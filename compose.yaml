@@ -410,6 +410,7 @@ services:
       WORDPRESS_DB_USER: cms
       WORDPRESS_DB_PASSWORD_FILE: /geheim/WORDPRESS_DB_PASSWORD   # offizielles Image liest den Wert aus der Datei (auch für wp-cli und php-fpm)
       SW_REALM_ADDRESS: ${SW_REALM_ADDRESS:-127.0.0.1}
+      SW_WILLKOMMEN_PORT: ${SW_WILLKOMMEN_PORT:-8099}   # nur für den Hinweis im Einrichtungstor
       SW_REALM_PUBLIC_ADDRESS: ${SW_REALM_PUBLIC_ADDRESS:-}   # öffentlicher Name (sw-site.php schreibt Adressen um)
       CMS_URL: ${CMS_URL:-}
       CMS_TITLE: ${CMS_TITLE:-Silberwacht}

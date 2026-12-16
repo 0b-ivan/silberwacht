@@ -895,7 +895,7 @@ function sw_ei_status(string $id): array {
 
 function sw_ei_html_code(string $fehler): string {
     return '<p>Die Welt steht still, bis die Einrichtung abgeschlossen ist. Es gibt noch keine Bots, keine Spielzeit und keine Anmeldung.</p>'
-        . '<p>Wer den Server betreibt, findet den Einrichtungscode auf dem Server: auf der Willkommensseite <code>http://127.0.0.1:8099</code> (nur von diesem Rechner aus; der Port steht in <code>SW_WILLKOMMEN_PORT</code>) oder mit diesem Befehl:</p><pre>docker compose run --rm --no-deps init schluessel</pre>'
+        . '<p>Wer den Server betreibt, findet den Einrichtungscode auf dem Server: auf der Willkommensseite <code>http://127.0.0.1:' . (int) (getenv('SW_WILLKOMMEN_PORT') ?: 8099) . '</code> (nur von diesem Rechner aus; der Port steht in <code>SW_WILLKOMMEN_PORT</code>) oder mit diesem Befehl:</p><pre>docker compose run --rm --no-deps init schluessel</pre>'
         . ($fehler ? '<p class="fehler">' . esc_html($fehler) . '</p>' : '')
         . '<form method="post" action="' . esc_url(home_url('/')) . '"><label>Einrichtungscode<input name="sw_ei_code" autocomplete="off" autocapitalize="characters" '
         . 'placeholder="XXXX-XXXX-XXXX-XXXX" required autofocus></label><button>Weiter</button></form>';
