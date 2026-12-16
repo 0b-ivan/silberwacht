@@ -1,0 +1,74 @@
+# Schankraum (SW-698): Wege unter /schankraum/ – nur eingehängt, wenn compose.schankraum.yaml mitläuft (Staging seit C0).
+# Vorlage: stoatchat/self-hosted Caddyfile, dort unter / statt /schankraum/.
+# Ausweis (SW-700): angemeldet wird nur über die Website. WordPress (features/schankraum.php, /wp-json/sw/v1/schankraum-tor – ohne die Funktion 404 = gesperrt)
+# prüft das Cookie; nur POST /auth/session/silberwacht bekommt den Spieler als X-Sw-*-Köpfe plus das gemeinsame Geheimnis
+# SW_SCHANKRAUM_TOR. Passwort-Login und eigene Registrierung sind gesperrt; Seitenaufrufe ohne Website-Anmeldung gehen
+# zur WordPress-Anmeldung.
+redir /schankraum /schankraum/ 308
+# Ausweis-Köpfe aus dem Browser nie durchlassen
+request_header /schankraum/* -X-Sw-Nutzer
+request_header /schankraum/* -X-Sw-Name
+request_header /schankraum/* -X-Sw-Rolle
+request_header /schankraum/* -X-Sw-Fraktion
+request_header /schankraum/* -X-Sw-Gilden
+request_header /schankraum/* -X-Sw-Schluessel
+handle /schankraum/api/auth/session/silberwacht {
+	forward_auth 127.0.0.1:80 {
+		uri /wp-json/sw/v1/schankraum-tor
+		copy_headers X-Sw-Nutzer X-Sw-Name X-Sw-Rolle X-Sw-Fraktion X-Sw-Gilden
+	}
+	request_header X-Sw-Schluessel {$SW_SCHANKRAUM_TOR}
+	uri strip_prefix /schankraum/api
+	reverse_proxy schankraum-api:14702
+}
+handle_path /schankraum/api/* {
+	@sw_gesperrt path /auth/session/login /auth/account/create /auth/account/reverify /auth/account/reset_password /auth/account/change/* /auth/account/delete /onboard/complete
+	respond @sw_gesperrt "Anmeldung nur über die Website" 403
+	# Standard-Profilbild (Stoat-Platzhalter) → Silberwacht-Grafik vom CMS, je Zeitalter (SW-742)
+	@sw_stdbild path_regexp ^/users/[^/]+/default_avatar$
+	redir @sw_stdbild /wp-json/sw/v1/schankraum-bild/abenteurer 302
+	reverse_proxy schankraum-api:14702 {
+		header_down Location "^/" "/schankraum/api/"
+	}
+}
+handle /schankraum/ws* {
+	uri strip_prefix /schankraum/ws
+	reverse_proxy schankraum-events:14703
+}
+handle_path /schankraum/autumn/* {
+	request_body {
+		max_size 25MB
+	}
+	reverse_proxy schankraum-autumn:14704 {
+		header_down Location "^/" "/schankraum/autumn/"
+	}
+}
+handle_path /schankraum/january/* {
+	reverse_proxy schankraum-january:14705 {
+		header_down Location "^/" "/schankraum/january/"
+	}
+}
+handle_path /schankraum/livekit/* {
+	reverse_proxy schankraum-livekit:7880
+}
+handle /schankraum/livekit {
+	uri strip_prefix /schankraum/livekit
+	reverse_proxy schankraum-livekit:7880
+}
+handle_path /schankraum/ingress/* {
+	reverse_proxy schankraum-voice:8500
+}
+handle_path /schankraum/* {
+	# Seitenaufrufe nur mit Website-Anmeldung (Dateien der App und der Service Worker ohne Prüfung)
+	@sw_seite header Accept *text/html*
+	forward_auth @sw_seite 127.0.0.1:80 {
+		uri /wp-json/sw/v1/schankraum-tor
+	}
+	# SW-782: App-Dateien tragen den Inhalt im Namen (ewig zwischenspeichern); alles andere (index.html, Manifest) jedes Mal
+	# nachfragen – sonst hält Safari nach einem neuen Bau die alte Seite, deren Dateien es nicht mehr gibt → schwarzer Bildschirm
+	@sw_dauer path /assets/*
+	header @sw_dauer Cache-Control "public, max-age=31536000, immutable"
+	@sw_frisch not path /assets/*
+	header @sw_frisch Cache-Control "no-cache"
+	reverse_proxy schankraum-web:5000
+}

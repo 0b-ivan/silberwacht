@@ -1,0 +1,658 @@
+diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFactory.cpp
+index d635cae..4428dcf 100644
+--- a/src/Bot/Factory/PlayerbotFactory.cpp
++++ b/src/Bot/Factory/PlayerbotFactory.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "SwBotAuction.h"
++#include "SwRetire.h"
+ #include "PlayerbotFactory.h"
+ #include "PlayerbotsDatabase.h"
+ #include "AccountMgr.h"
+@@ -1085,7 +1086,8 @@ void PlayerbotFactory::Randomize(bool incremental)
+     // SW Startgeld: neu ist, wer noch nie gespielt hat – nicht wer 0 Kupfer hat (sonst bekäme ein pleiter Bot
+     // oder Wolf das Startgeld geschenkt).
+     uint32 const rolledMoney = SwBotAuction::StartMoney(level);
+-    bool const fresh = !bot->GetTotalPlayedTime() && !bot->GetMoney();
++    // SW 0029: ein vorgemerkter Neuling hat beim ersten Auswürfeln schon ein paar Sekunden gespielt – trotzdem Startgeld
++    bool const fresh = (!bot->GetTotalPlayedTime() && !bot->GetMoney()) || SwRetire::IsNeuling(bot);
+     bot->SetMoney(fresh ? rolledMoney : SwBotAuction::RandomizedMoney(bot, rolledMoney));
+     bot->SetHealth(bot->GetMaxHealth());
+     bot->SetPower(POWER_MANA, bot->GetMaxPower(POWER_MANA));
+diff --git a/src/Bot/SwRetire.cpp b/src/Bot/SwRetire.cpp
+index 6d6c50b..4679a60 100644
+--- a/src/Bot/SwRetire.cpp
++++ b/src/Bot/SwRetire.cpp
+@@ -52,6 +52,10 @@ namespace
+         bool unretireBelowCap = true;   // beim Start: Ruheständler unter der Höchststufe kehren zurück
+         bool neulingStart = false;      // Neuling.Level = start (Stufe 1) statt bereich
+         uint32 neulingMaxLevel = 0;     // 0 = Höchststufe − 1
++        bool neulingEnable = false;
++        uint32 neulingStartZoneUpTo = 5;
++        uint32 neulingMaxPerDay = 60;
++        uint32 neulingPendingTimeout = 7200;
+     };
+ 
+     struct PoolChar
+@@ -76,6 +80,15 @@ namespace
+         uint8 level = 0;
+     };
+ 
++    struct Neuling
++    {
++        TeamId team = TEAM_NEUTRAL;
++        int8 bereich = -1;
++        uint8 ziel = 1;
++        uint32 seit = 0;
++        uint32 platziert = 0;
++    };
++
+     struct Stand
+     {
+         uint32 total = 0;
+@@ -93,6 +106,7 @@ namespace
+     std::shared_mutex retireLock;
+     std::unordered_map<uint32, PoolChar> pool;  // alle Charaktere der Typ-1-Konten
+     std::unordered_map<uint32, Ruhe> ruhe;      // aktive Ruheständler
++    std::unordered_map<uint32, Neuling> neulinge;
+     Stand stand[2];
+     std::vector<int> bedarf[2];                       // Neulings-Bedarf je Bereich
+     std::vector<std::pair<uint8, uint8>> spannen[2];  // Stufenspanne je Bereich für Neulinge
+@@ -119,6 +133,11 @@ namespace
+         std::transform(lvl.begin(), lvl.end(), lvl.begin(), [](unsigned char c) { return std::tolower(c); });
+         cfg.neulingStart = lvl == "start";
+         cfg.neulingMaxLevel = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.MaxLevel", 0);
++        cfg.neulingEnable = sConfigMgr->GetOption<bool>("Playerbots.Sw.Neuling.Enable", false);
++        cfg.neulingStartZoneUpTo = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.StartZoneUpTo", 5);
++        cfg.neulingMaxPerDay = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.MaxPerDay", 60);
++        cfg.neulingPendingTimeout =
++            std::max<uint32>(600, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.PendingTimeout", 7200));
+     }
+ 
+     ObjectGuid G(uint32 low) { return ObjectGuid::Create<HighGuid::Player>(low); }
+@@ -269,6 +288,17 @@ namespace
+             "`grund` VARCHAR(64) NOT NULL DEFAULT '', "
+             "PRIMARY KEY (`guid`), KEY `idx_aktiv` (`aktiv`, `seit`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 "
+             "COMMENT='SW Ruhestand: Bots auf der Höchststufe, die nicht mehr neu gewürfelt werden'");
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS `sw_bot_neuling` ("
++            "`guid` INT UNSIGNED NOT NULL, `name` VARCHAR(12) NOT NULL, `race` TINYINT UNSIGNED NOT NULL, "
++            "`class` TINYINT UNSIGNED NOT NULL, `team` TINYINT UNSIGNED NOT NULL COMMENT '0 Allianz, 1 Horde', "
++            "`bereich` TINYINT NOT NULL COMMENT 'Stufenbereich (0-basiert) mit Bedarf', "
++            "`ziel` TINYINT UNSIGNED NOT NULL COMMENT 'Zielstufe', "
++            "`seit` INT UNSIGNED NOT NULL COMMENT 'Unix-Zeit vorgemerkt', "
++            "`platziert` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Unix-Zeit erste Platzierung, 0 = offen', "
++            "`stufe` TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Stufe bei der Platzierung', "
++            "PRIMARY KEY (`guid`), KEY `idx_platziert` (`platziert`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 "
++            "COMMENT='SW Ruhestand: Neulinge (frische Charaktere ohne Geschichte), die fehlende Stufen füllen'");
+         // legt sonst lua_scripts/LivemapFeed.lua an – hier dasselbe Schema, falls Lua (noch) nicht lief
+         CharacterDatabase.DirectExecute(
+             "CREATE TABLE IF NOT EXISTS sw_livemap_feed (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, "
+@@ -349,6 +379,20 @@ namespace
+                 neuRuhe[f[0].Get<uint32>()] = {f[1].Get<uint32>(), f[2].Get<uint8>()};
+             } while (r->NextRow());
+ 
++        std::unordered_map<uint32, Neuling> neuNeulinge;
++        if (QueryResult r = CharacterDatabase.Query("SELECT guid, team, bereich, ziel, seit, platziert FROM sw_bot_neuling"))
++            do
++            {
++                Field* f = r->Fetch();
++                Neuling n;
++                n.team = f[1].Get<uint8>() ? TEAM_HORDE : TEAM_ALLIANCE;
++                n.bereich = int8(f[2].Get<int32>());
++                n.ziel = f[3].Get<uint8>();
++                n.seit = f[4].Get<uint32>();
++                n.platziert = f[5].Get<uint32>();
++                neuNeulinge[f[0].Get<uint32>()] = n;
++            } while (r->NextRow());
++
+         uint32 const mitternacht = Mitternacht();
+         uint32 hr = 0, hk = 0, hn = 0;
+         if (QueryResult r = CharacterDatabase.Query(
+@@ -358,12 +402,15 @@ namespace
+             hr = uint32(r->Fetch()[0].Get<uint64>());
+             hk = uint32(r->Fetch()[1].Get<uint64>());
+         }
++        if (QueryResult r = CharacterDatabase.Query("SELECT COUNT(*) FROM sw_bot_neuling WHERE seit >= {}", mitternacht))
++            hn = uint32(r->Fetch()[0].Get<uint64>());
+ 
+         size_t poolSize, ruheSize;
+         {
+             std::unique_lock<std::shared_mutex> guard(retireLock);
+             pool = std::move(neu);
+             ruhe = std::move(neuRuhe);
++            neulinge = std::move(neuNeulinge);
+             tag = Heute();
+             heuteRuhestand = hr;
+             heuteRueckkehr = hk;
+@@ -470,6 +517,28 @@ namespace
+             return true;
+         }
+ 
++        if (sub == "neulinge")
++        {
++            std::shared_lock<std::shared_mutex> guard(retireLock);
++            uint32 offen = 0, platziert = 0;
++            for (auto const& [guid, n] : neulinge)
++                (n.platziert ? platziert : offen)++;
++            handler->PSendSysMessage("{}Neulinge: {} offen, {} platziert (heute vorgemerkt {}/{}).", PREFIX, offen, platziert,
++                                     heuteNeulinge, cfg.neulingMaxPerDay);
++            std::vector<std::pair<uint32, uint32>> l;
++            for (auto const& [guid, n] : neulinge)
++                l.emplace_back(n.platziert ? n.platziert : n.seit, guid);
++            std::sort(l.rbegin(), l.rend());
++            for (size_t i = 0; i < l.size() && i < 20; ++i)
++            {
++                auto const& n = neulinge.at(l[i].second);
++                auto p = pool.find(l[i].second);
++                handler->PSendSysMessage("  {} – {}, Ziel Stufe {}{}", p != pool.end() ? p->second.name : "?",
++                                         TeamName(n.team), uint32(n.ziel), n.platziert ? "" : " (offen)");
++            }
++            return true;
++        }
++
+         // Status
+         std::shared_lock<std::shared_mutex> guard(retireLock);
+         uint32 online = 0;
+@@ -480,6 +549,15 @@ namespace
+                                  PREFIX, ruhe.size(), online, heuteRuhestand, heuteRueckkehr, cfg.maxPerDay);
+         handler->PSendSysMessage("  Pool {} Charaktere, Rückwürfe seit Start: {} erlaubt, {} gesperrt (Bots mit Geschichte).",
+                                  pool.size(), zRueckwurf.load(), zGesperrt.load());
++        uint32 vorrat = 0, offen = 0;
++        for (auto const& [guid, pc] : pool)
++            if (pc.level <= 1 && pc.played <= cfg.freshMaxPlayed && !pc.history && !ruhe.count(guid) && !neulinge.count(guid))
++                ++vorrat;
++        for (auto const& [guid, n] : neulinge)
++            if (!n.platziert)
++                ++offen;
++        handler->PSendSysMessage("  Neulinge {}: Vorrat {} unbeschriebene Charaktere, {} vorgemerkt, heute {}/{}.",
++                                 cfg.neulingEnable ? "an" : "aus", vorrat, offen, heuteNeulinge, cfg.neulingMaxPerDay);
+         for (int t = 0; t < 2; ++t)
+             if (stand[t].total)
+                 handler->PSendSysMessage("  {}: {} im Zensus, Höchststufen-Bereich {}/{} (Soll); {}", TeamName(TeamId(t)),
+@@ -574,11 +652,20 @@ namespace
+                 std::unique_lock<std::shared_mutex> guard(retireLock);
+                 pool.erase(low);
+                 ruhe.erase(low);
++                neulinge.erase(low);
+             }
+             CharacterDatabase.Execute("DELETE FROM sw_bot_ruhestand WHERE guid = {}", low);
++            CharacterDatabase.Execute("DELETE FROM sw_bot_neuling WHERE guid = {}", low);
+         }
+     };
+ 
++    // Aufrufer hält retireLock (geteilt oder exklusiv)
++    bool IsVorratLocked(uint32 guid, PoolChar const& pc)
++    {
++        return pc.level <= 1 && pc.played <= cfg.freshMaxPlayed && !pc.history && !ruhe.count(guid) &&
++               !neulinge.count(guid);
++    }
++
+     uint8 NeulingMaxLevel()
+     {
+         uint32 const cap = Cap();
+@@ -613,6 +700,9 @@ namespace SwRetire
+             std::shared_lock<std::shared_mutex> guard(retireLock);
+             if (ruhe.count(guid))
+                 return false;
++            auto n = neulinge.find(guid);
++            if (n != neulinge.end())
++                return !n->second.platziert;  // Neuling: nur die erste Platzierung
+             auto p = pool.find(guid);
+             if (p != pool.end())
+                 history = p->second.history;
+@@ -647,12 +737,35 @@ namespace SwRetire
+         bool const dkOff = sPlayerbotAIConfig.DisableDeathKnightLogin;
+         uint32 total = 0;
+         std::unique_lock<std::shared_mutex> guard(retireLock);
++        // Vormerkungen, die nie eingeloggt/platziert wurden, verfallen (sonst blockieren sie den Bedarf)
++        uint32 const now = Now();
++        for (auto itr = neulinge.begin(); itr != neulinge.end();)
++        {
++            if (!itr->second.platziert && now - itr->second.seit > cfg.neulingPendingTimeout &&
++                !ObjectAccessor::FindConnectedPlayer(G(itr->first)))
++            {
++                CharacterDatabase.Execute("DELETE FROM sw_bot_neuling WHERE guid = {} AND platziert = 0", itr->first);
++                itr = neulinge.erase(itr);
++            }
++            else
++                ++itr;
++        }
+         for (auto const& [guid, pc] : pool)
+         {
+             if (pc.team != team || ruhe.count(guid))
+                 continue;
+             if (dkOff && pc.cls == CLASS_DEATH_KNIGHT)
+                 continue;  // loggt nie ein
++            auto n = neulinge.find(guid);
++            if (n != neulinge.end() && !n->second.platziert)
++            {
++                if (n->second.bereich >= 0 && n->second.bereich < numRanges)
++                    ++counts[n->second.bereich];
++                ++total;
++                continue;
++            }
++            if (IsVorratLocked(guid, pc))
++                continue;  // Reserve für Neulinge, noch ohne Stufe
+             ++total;
+             int r = rangeOf(pc.level);
+             if (r >= 0 && r < numRanges)
+@@ -703,6 +816,8 @@ namespace SwRetire
+                 {
+                     if (pc.team != team || pc.level < lo || pc.level > hi || ruhe.count(guid))
+                         continue;
++                    if (neulinge.count(guid) && !neulinge.at(guid).platziert)
++                        continue;
+                     if (Geschuetzt(guid, pc.name))
+                         continue;
+                     uint32 played = pc.played;
+@@ -802,6 +917,186 @@ namespace SwRetire
+                      s.ruhestand, s.rueckkehr, s.bereiche);
+         }
+     }
++
++    bool NeulingEnabled() { return Enabled() && cfg.neulingEnable; }
++
++    bool IsNeuling(Player* bot)
++    {
++        if (!NeulingEnabled() || !bot)
++            return false;
++        std::shared_lock<std::shared_mutex> guard(retireLock);
++        auto n = neulinge.find(bot->GetGUID().GetCounter());
++        return n != neulinge.end() && !n->second.platziert;
++    }
++
++    bool IsVorrat(uint32 guid)
++    {
++        if (!NeulingEnabled())
++            return false;
++        std::shared_lock<std::shared_mutex> guard(retireLock);
++        auto p = pool.find(guid);
++        return p != pool.end() && IsVorratLocked(guid, p->second);
++    }
++
++    bool LoginListe(std::vector<uint32> const& accounts, std::vector<LoginChar>& out)
++    {
++        if (!Enabled())
++            return false;
++        std::unordered_set<uint32> acc(accounts.begin(), accounts.end());
++        std::shared_lock<std::shared_mutex> guard(retireLock);
++        out.reserve(out.size() + pool.size());
++        for (auto const& [guid, pc] : pool)
++            if (acc.count(pc.account))
++                out.push_back({guid, pc.account, pc.race, pc.cls});
++        return true;
++    }
++
++    std::vector<LoginChar> NeulingeAuswaehlen(uint32 max)
++    {
++        std::vector<LoginChar> out;
++        if (!NeulingEnabled() || !max)
++            return out;
++        std::unique_lock<std::shared_mutex> guard(retireLock);
++        TagPruefenLocked();
++
++        // 1) offene Vormerkungen, die noch nicht im Spiel sind
++        for (auto const& [guid, n] : neulinge)
++        {
++            if (out.size() >= max)
++                return out;
++            if (n.platziert || ObjectAccessor::FindConnectedPlayer(G(guid)))
++                continue;
++            auto p = pool.find(guid);
++            if (p != pool.end())
++                out.push_back({guid, p->second.account, p->second.race, p->second.cls});
++        }
++
++        // 2) neu aus dem Vorrat, je Fraktion nach Bedarf (größter Fehlbestand zuerst)
++        static std::mt19937 rng(std::random_device{}());
++        uint32 const now = Now();
++        for (TeamId team : {TEAM_ALLIANCE, TEAM_HORDE})
++        {
++            int const t = team == TEAM_ALLIANCE ? 0 : 1;
++            std::vector<int>& b = bedarf[t];
++            if (b.empty() || std::all_of(b.begin(), b.end(), [](int v) { return v <= 0; }))
++                continue;
++            std::vector<uint32> vorrat;
++            for (auto const& [guid, pc] : pool)
++                if (pc.team == team && IsVorratLocked(guid, pc) &&
++                    !(sPlayerbotAIConfig.DisableDeathKnightLogin && pc.cls == CLASS_DEATH_KNIGHT))
++                    vorrat.push_back(guid);
++            std::shuffle(vorrat.begin(), vorrat.end(), rng);
++            for (uint32 guid : vorrat)
++            {
++                if (out.size() >= max || heuteNeulinge >= cfg.neulingMaxPerDay)
++                    return out;
++                int r = int(std::max_element(b.begin(), b.end()) - b.begin());
++                if (b[r] <= 0)
++                    break;
++                PoolChar const& pc = pool.at(guid);
++                auto const& sp = spannen[t][r];
++                Neuling n;
++                n.team = team;
++                n.bereich = int8(r);
++                n.ziel = cfg.neulingStart ? StartLevel() : uint8(urand(sp.first, std::max(sp.first, sp.second)));
++                n.seit = now;
++                neulinge[guid] = n;
++                --b[r];
++                ++heuteNeulinge;
++                CharacterDatabase.Execute(
++                    "REPLACE INTO sw_bot_neuling (guid,name,race,class,team,bereich,ziel,seit,platziert,stufe) "
++                    "VALUES ({},'{}',{},{},{},{},{},{},0,0)",
++                    guid, Esc(pc.name), uint32(pc.race), uint32(pc.cls), uint32(t), r, uint32(n.ziel), now);
++                LOG_INFO("playerbots", "Ruhestand: Neuling {} (#{}, {}) vorgemerkt für Stufe {} (Bereich {}–{}).", pc.name,
++                         guid, TeamName(team), uint32(n.ziel), uint32(sp.first), uint32(sp.second));
++                out.push_back({guid, pc.account, pc.race, pc.cls});
++            }
++            static uint32 letzteMeldung[2] = {0, 0};
++            if (vorrat.empty() && now - letzteMeldung[t] >= 10 * MINUTE)
++            {
++                letzteMeldung[t] = now;
++                LOG_INFO("playerbots", "Ruhestand: Neulings-Bedarf {} ({}), aber kein Vorrat – sw erhöht beim nächsten "
++                         "Start Playerbots.RandomBotAccountCount.",
++                         std::accumulate(b.begin(), b.end(), 0), TeamName(team));
++            }
++        }
++        return out;
++    }
++
++    bool NeulingStufe(Player* bot, uint32& level, bool& keinTeleport)
++    {
++        if (!NeulingEnabled() || !bot)
++            return false;
++        std::shared_lock<std::shared_mutex> guard(retireLock);
++        auto n = neulinge.find(bot->GetGUID().GetCounter());
++        if (n == neulinge.end() || n->second.platziert)
++            return false;
++        level = n->second.ziel;
++        keinTeleport = level <= cfg.neulingStartZoneUpTo;
++        return true;
++    }
++
++    uint32 NeulingeWartend()
++    {
++        if (!NeulingEnabled())
++            return 0;
++        std::shared_lock<std::shared_mutex> guard(retireLock);
++        uint32 n = 0;
++        for (auto const& [guid, ne] : neulinge)
++            if (!ne.platziert && !ObjectAccessor::FindConnectedPlayer(G(guid)))
++                ++n;
++        if (heuteNeulinge >= cfg.neulingMaxPerDay)
++            return n;
++        uint32 vorrat[2] = {0, 0};
++        for (auto const& [guid, pc] : pool)
++            if (pc.team != TEAM_NEUTRAL && IsVorratLocked(guid, pc) &&
++                !(sPlayerbotAIConfig.DisableDeathKnightLogin && pc.cls == CLASS_DEATH_KNIGHT))
++                ++vorrat[pc.team == TEAM_ALLIANCE ? 0 : 1];
++        uint32 neu = 0;
++        for (int t = 0; t < 2; ++t)
++        {
++            uint32 b = 0;
++            for (int v : bedarf[t])
++                b += v > 0 ? uint32(v) : 0;
++            neu += std::min(b, vorrat[t]);
++        }
++        return n + std::min(neu, cfg.neulingMaxPerDay - heuteNeulinge);
++    }
++
++    bool NeulingGeschuetzt(uint32 guid)
++    {
++        if (!NeulingEnabled())
++            return false;
++        std::shared_lock<std::shared_mutex> guard(retireLock);
++        auto n = neulinge.find(guid);
++        return n != neulinge.end() && (!n->second.platziert || Now() - n->second.platziert < 2 * HOUR);
++    }
++
++    void NeulingPlatziert(Player* bot)
++    {
++        if (!NeulingEnabled() || !bot)
++            return;
++        uint32 const guid = bot->GetGUID().GetCounter();
++        PoolChar pc;
++        {
++            std::unique_lock<std::shared_mutex> guard(retireLock);
++            auto n = neulinge.find(guid);
++            if (n == neulinge.end() || n->second.platziert)
++                return;
++            n->second.platziert = Now();
++            auto p = pool.find(guid);
++            if (p != pool.end())
++            {
++                p->second.level = bot->GetLevel();
++                pc = p->second;
++            }
++        }
++        CharacterDatabase.Execute("UPDATE sw_bot_neuling SET platziert = {}, stufe = {} WHERE guid = {}", Now(),
++                                  uint32(bot->GetLevel()), guid);
++        LOG_INFO("playerbots", "Ruhestand: Neuling {} (#{}, {}) beginnt auf Stufe {} in Zone {}.", bot->GetName(), guid,
++                 TeamName(bot->GetTeamId()), uint32(bot->GetLevel()), bot->GetZoneId());
++        Feed("neuling", guid, pc, bot->GetLevel(), "Neuling auf Stufe " + std::to_string(bot->GetLevel()));
++    }
+ }
+ 
+ void AddSC_sw_retire()
+diff --git a/src/Bot/SwRetire.h b/src/Bot/SwRetire.h
+index b4a67c9..199554a 100644
+--- a/src/Bot/SwRetire.h
++++ b/src/Bot/SwRetire.h
+@@ -58,6 +58,34 @@ namespace SwRetire
+     void NeulingBedarf(TeamId team, std::vector<LevelBracketConfig> const& ranges, uint8 numRanges,
+                        std::vector<int> const& counts, uint32 total);
+     void ZensusLog();
++
++    // ---- 0029 Neulinge ----
++    struct LoginChar
++    {
++        uint32 guid;
++        uint32 account;
++        uint8 race;
++        uint8 cls;
++    };
++    // Neuling-Funktion an (Retire.Enable und Neuling.Enable)
++    bool NeulingEnabled();
++    // Vorgemerkter Neuling, noch nicht platziert (bekommt Stufe aus dem Bedarf und das Startgeld)
++    bool IsNeuling(Player* bot);
++    // Unbeschriebener Charakter im Vorrat (Stufe 1, keine Spielzeit, keine Geschichte, noch nicht vorgemerkt)
++    bool IsVorrat(uint32 guid);
++    // Alle Typ-1-Charaktere der Konten (aus dem Speicher statt einer DB-Abfrage je Konto). false = Pool nicht geladen.
++    bool LoginListe(std::vector<uint32> const& accounts, std::vector<LoginChar>& out);
++    // Neulinge mit Bedarf, die jetzt einloggen sollen (offene Vormerkungen zuerst, dann neu aus dem Vorrat), höchstens max
++    std::vector<LoginChar> NeulingeAuswaehlen(uint32 max);
++    // RandomizeFirst: Stufe für einen vorgemerkten Neuling. keinTeleport = im Startgebiet bleiben (StartZoneUpTo).
++    bool NeulingStufe(Player* bot, uint32& level, bool& keinTeleport);
++    // Nach dem ersten Auswürfeln: Neuling ist platziert (Log, Feed, Tabelle)
++    void NeulingPlatziert(Player* bot);
++    // Wie viele Neulinge könnten jetzt einloggen (offene Vormerkungen + Bedarf, für den Vorrat da ist, bis MaxPerDay)?
++    // Ist die Ziel-Botzahl erreicht, macht RandomPlayerbotMgr dafür Platz (Ablösung).
++    uint32 NeulingeWartend();
++    // Neuling noch nicht platziert oder erst seit kurzem (2 h) im Spiel – nicht für eine Ablösung ausloggen
++    bool NeulingGeschuetzt(uint32 guid);
+ }
+ 
+ void AddSC_sw_retire();
+diff --git a/src/Bot/RandomBotLevelMgr.cpp b/src/Bot/RandomBotLevelMgr.cpp
+index 0bef1d3..e6bb2c8 100644
+--- a/src/Bot/RandomBotLevelMgr.cpp
++++ b/src/Bot/RandomBotLevelMgr.cpp
+@@ -726,6 +726,8 @@ void RandomBotLevelMgr::RunLevelBracketsDistribution()
+                     continue;
+                 if (!sRandomPlayerbotMgr.IsRandomBot(player) || !SwRetire::DarfNeuWuerfeln(player))
+                     continue;
++                if (SwRetire::IsNeuling(player))
++                    continue;  // wartet auf seine erste Platzierung (RandomizeFirst), nicht vorher verschieben
+                 if (IsNameInExcludeList(player, sPlayerbotAIConfig.LevelBracketsExcludeNames))
+                     continue;
+                 PlayerbotAI* botAI = GET_PLAYERBOT_AI(player);
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index cc2eaef..027c20b 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -429,6 +429,57 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
+     if (sPlayerbotAIConfig.DailyPopulationEnabled)
+         ApplyDailyPopulation(maxAllowedBotCount);
+ 
++    // SW 0029: Neulinge loggen nur in freie Plätze ein (AddRandomBots). Ist die Ziel-Botzahl erreicht – z. B. gleich nach
++    // dem Start, weil alle Plätze vergeben waren, bevor der erste Zensus (nach CheckFrequency) Bedarf gemeldet hat –,
++    // käme bis zum Ende der nächsten Sitzungen (1–4 h) keiner. Darum machen einmal pro Minute bis zu zwei gewöhnliche
++    // Bots Feierabend (Ruheständler zuerst, sonst zufällig; nur wer gefahrlos gehen kann), und AddRandomBots gibt die
++    // frei gewordenen Plätze zuerst den Neulingen.
++    {
++        static time_t lastNeulingSwap = 0;
++        time_t const now = time(nullptr);
++        uint32 wartend = 0;
++        if (now - lastNeulingSwap >= MINUTE && currentBots.size() >= maxAllowedBotCount &&
++            (wartend = SwRetire::NeulingeWartend()) > 0)
++        {
++            lastNeulingSwap = now;
++            std::vector<uint32> retirees, others;
++            for (uint32 bot : currentBots)
++            {
++                if (SwBotBuddy::WantsOnline(bot) || SwGuildAdmin::WantsOnline(bot) || SwPortal::WantsOnline(bot) ||
++                    SwRetire::NeulingGeschuetzt(bot))
++                    continue;
++                Player* player = GetPlayerBot(ObjectGuid::Create<HighGuid::Player>(bot));
++                if (!player || !player->IsInWorld() || player->IsBeingTeleported() || player->GetGroup() ||
++                    player->IsInCombat() || player->HasUnitState(UNIT_STATE_IN_FLIGHT) || player->InBattleground() ||
++                    player->InBattlegroundQueue() || player->InArena() || !player->GetMap() ||
++                    player->GetMap()->Instanceable() || player->GetTradeData())
++                    continue;
++                (SwRetire::IsRetired(bot) ? retirees : others).push_back(bot);
++            }
++            std::mt19937 rng(std::random_device{}());
++            std::shuffle(retirees.begin(), retirees.end(), rng);
++            std::shuffle(others.begin(), others.end(), rng);
++            retirees.insert(retirees.end(), others.begin(), others.end());
++            uint32 const count = std::min<uint32>({2, wartend, uint32(retirees.size())});
++            for (uint32 i = 0; i < count; ++i)
++            {
++                uint32 const bot = retirees[i];
++                ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(bot);
++                Player* player = GetPlayerBot(guid);
++                LOG_INFO("playerbots", "Ruhestand: {} macht Feierabend – Platz für einen Neuling ({} warten, Ziel {}).",
++                         player ? player->GetName() : std::to_string(bot), wartend, maxAllowedBotCount);
++                SetEventValue(bot, "add", 0, 0);
++                SetEventValue(bot, "logout", 1,
++                              sPlayerbotAIConfig.DailyPopulationEnabled
++                                  ? urand(sPlayerbotAIConfig.DailyPopulationRestMin, sPlayerbotAIConfig.DailyPopulationRestMax)
++                                  : urand(sPlayerbotAIConfig.MinRandomBotInWorldTime, sPlayerbotAIConfig.MaxRandomBotInWorldTime));
++                currentBots.erase(bot);
++                if (player)
++                    LogoutPlayerBot(guid);
++            }
++        }
++    }
++
+     // SW 0024: BGJoinAction::gatherArenaTeam() loggt fehlende Arena-Teammitglieder per AddPlayerBot() ein – ohne
+     // Sitzung ("add") und ohne Eintrag in currentBots. Solche Bots bearbeitete niemand: kein Sitzungsende, keine
+     // Wiederbelebung, kein Teleport; sie blieben bis zum Neustart online (Nachttest 19.11.: Keralda 9 h). Einmal pro
+@@ -777,6 +828,27 @@ void RandomPlayerbotMgr::AssignAccountTypes()
+         }
+     }
+ 
++    // SW 0029: Ruhestand statt Verjüngung. Sobald genug Typ-1-Konten da waren, blieben neue Konten Typ 0 und loggten nie
++    // ein – der Vorrat für Neulinge (sw erhöht RandomBotAccountCount) ebenso wie die Volkskonten nach einem
++    // Erweiterungswechsel. Mit Retire an werden alle noch freien RNDBOT-Konten Typ 1 (AddClass-Konten sind oben vergeben).
++    if (sConfigMgr->GetOption<bool>("Playerbots.Sw.Retire.Enable", false) && sPlayerbotAIConfig.MaxRandomBots > 0)
++    {
++        uint32 swNeu = 0;
++        for (auto& [accountId, accountType] : currentAssignments)
++        {
++            if (accountType != 0)
++                continue;
++            PlayerbotsDatabasePreparedStatement* stmt = PlayerbotsDatabase.GetPreparedStatement(PLAYERBOTS_UPD_ACCOUNT_TYPE);
++            stmt->SetData(0, uint8(1));
++            stmt->SetData(1, accountId);
++            PlayerbotsDatabase.DirectExecute(stmt);
++            accountType = 1;
++            ++swNeu;
++        }
++        if (swNeu)
++            LOG_INFO("playerbots", "Ruhestand: {} freie RNDBOT-Konten (Typ 0) werden Zufallsbot-Konten (Typ 1).", swNeu);
++    }
++
+     // Populate filtered account lists with ALL accounts of each type
+     for (auto const& [accountId, accountType] : currentAssignments)
+     {
+@@ -868,6 +940,14 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
+         };
+         std::vector<CharacterInfo> allCharacters;
+ 
++        // SW 0029: Charaktere aus dem Speicher (Pool von SwRetire) statt einer DB-Abfrage je Konto bei jedem Aufruf
++        std::vector<SwRetire::LoginChar> swListe;
++        if (SwRetire::LoginListe(accountsToUse, swListe))
++        {
++            for (SwRetire::LoginChar const& c : swListe)
++                allCharacters.push_back({c.guid, c.cls, c.race, c.account});
++        }
++        else
+         for (uint32 accountId : accountsToUse)
+         {
+             CharacterDatabasePreparedStatement* stmt =
+@@ -917,6 +997,10 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
+                 return false;
+             }
+ 
++            // SW 0029: der Vorrat unbeschriebener Charaktere bleibt den Neulingen vorbehalten
++            if (SwRetire::IsVorrat(charInfo.guid))
++                return false;
++
+             // SW: mit Tagesablauf spielt ein Bot eine "Sitzung" von SessionMin..SessionMax und geht dann
+             uint32 add_time = sPlayerbotAIConfig.DailyPopulationEnabled
+                                 ? urand(sPlayerbotAIConfig.DailyPopulationSessionMin,
+@@ -933,6 +1017,19 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
+             return true;
+         };
+ 
++        // SW 0029: Neulinge mit Bedarf zuerst (offene Vormerkungen, dann frische Charaktere aus dem Vorrat), höchstens
++        // drei pro Aufruf, damit sie sich über die Zeit verteilen
++        for (SwRetire::LoginChar const& c : SwRetire::NeulingeAuswaehlen(std::min<uint32>(3, maxAllowedBotCount)))
++        {
++            SetEventValue(c.guid, "randomize", 0, 0);  // erste Platzierung gleich nach dem Einloggen
++            if (tryLoginBot({c.guid, c.cls, c.race, c.account}))
++            {
++                maxAllowedBotCount--;
++                if (allowedAllianceCount && IsAlliance(c.race))
++                    allowedAllianceCount--;
++            }
++        }
++
+         // PHASE 1: Log-in Alliance bots up to allowedAllianceCount
+         for (auto const& charInfo : allianceChars)
+         {
+@@ -2542,11 +2639,23 @@ void RandomPlayerbotMgr::RandomizeFirst(Player* bot)
+                                                       : sPlayerbotAIConfig.RandomBotStartingLevel;
+     }
+ 
++    // SW 0029: vorgemerkter Neuling – Stufe aus dem Bedarf der Stufenverteilung; bis Neuling.StartZoneUpTo bleibt er
++    // im Startgebiet (kein Teleport)
++    uint32 swNeulingLevel = 0;
++    bool swKeinTeleport = false;
++    bool const swNeuling = SwRetire::NeulingStufe(bot, swNeulingLevel, swKeinTeleport);
++    if (swNeuling)
++        level = bot->getClass() == CLASS_DEATH_KNIGHT
++                    ? std::max(swNeulingLevel, sWorld->getIntConfig(CONFIG_START_HEROIC_PLAYER_LEVEL))
++                    : swNeulingLevel;
++
+     uint8 const swVon = bot->GetLevel();
+     SetValue(bot, "level", level);
+     PlayerbotFactory factory(bot, level);
+     factory.Randomize(false);
+     SwRetire::LogRueckwurf(bot, swVon, uint8(level), "RandomizeFirst");
++    if (swNeuling)
++        SwRetire::NeulingPlatziert(bot);
+ 
+     uint32 randomTime =
+         urand(sPlayerbotAIConfig.MinRandomBotRandomizeTime, sPlayerbotAIConfig.MaxRandomBotRandomizeTime);
+@@ -2574,6 +2683,9 @@ void RandomPlayerbotMgr::RandomizeFirst(Player* bot)
+     if (pmo)
+         pmo->finish();
+ 
++    if (swNeuling && swKeinTeleport)
++        return;
++
+     RandomTeleportForLevel(bot);
+ }
+ 

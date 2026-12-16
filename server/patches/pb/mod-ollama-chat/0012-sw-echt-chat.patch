@@ -1,0 +1,1094 @@
+Silberwacht SW-650 (Epic SW-647 Echtheit, N2): Chat-Takt und Schreibstil – Schalter „echt-chat“
+
+Befund 10.12.: Bots antworten so schnell, wie das Modell rechnet (Tipp-Simulation aus), auf direkte Ansprache fast
+immer (DirectAddressReplyChance 95), in fehlerfreien, langen Sätzen. Neu (nur wenn der Schalter gilt – für den echten
+Spieler, sonst für den Bot über den GUID-Anteil):
+- SwEchtChat.h/.cpp: gemeinsamer Baustein für mod-ollama-chat und mod-pbc (Patch 0024): Antwortquote, Rederecht je
+  Nachricht, Takt nach Jones & Bergen (1 s + 0,03 s/Zeichen Ansprache + Gamma(2,5; 0,25 s) + 0,24–0,33 s/Zeichen
+  Antwort, ±10 % fest je Bot), Längenbudget 35/55/80 Zeichen, Nachbearbeitung nach der Spielerkarte
+  (sw_spieler.spieler.wuerfel.schreibstil: Kleinschrift, wenig Satzzeichen, Abkürzungen, seltene Tippfehler),
+  *Sternchen* per Regel weg, Wendungs-Sperre über Konten (Ringpuffer). Stellschrauben „EchtChat.*“ in
+  sw_bot_einstellung (Liste mit Grenzen in SwEchtChat.cpp).
+- Submit (Welt-Thread): Schalter prüfen, Konto/Gegenüber/Eingang merken; direkte Ansprache nur mit der Antwortquote,
+  weitere Bots auf dieselbe Nachricht nur über das Rederecht.
+- Handler: die Frage nach dem Wesen („seid ihr Bots?“) wird bei geltendem Schalter nie weggewürfelt.
+- Arbeiter: Wendungs-Sperre (ungefragt: ganz still), Schreibstil; Zustellung nach Lese- + Tippzeit ab Eingang
+  (Modell-Laufzeit zählt mit, nicht zusätzlich) statt der alten Tipp-Simulation.
+Die Frage nach dem Wesen wird IMMER beantwortet (KI-VO Art. 50) – nie durch Quote, Rederecht oder Sperre unterdrückt;
+den Inhalt regelt SW-84 unverändert. Schalter „aus“: request.echt bleibt false, alles wie vorher.
+
+diff --git a/src/SwEchtChat.cpp b/src/SwEchtChat.cpp
+new file mode 100644
+index 0000000..68c3c23
+--- /dev/null
++++ b/src/SwEchtChat.cpp
+@@ -0,0 +1,807 @@
++// Silberwacht SW-650: Chat-Takt und Schreibstil (Schalter „echt-chat“). Überblick: SwEchtChat.h.
++//
++// Stellschrauben (acore_characters.sw_bot_einstellung, Schlüssel mit „EchtChat.“ davor; Vorgabe [Grenzen]):
++//   Quote.Basis 75 [60–85]       % Antworten auf direkte Ansprache
++//   Quote.Frage 10 [0–20]        + %, wenn die Ansprache eine Frage ist
++//   Quote.Max 85 [60–95]         Obergrenze für Basis + Frage
++//   Quote.Kampf 30 [0–85]        % im Kampf
++//   Tipp.Gelegenheit 300, Tipp.Stamm 270, Tipp.Viel 240, Tipp.Twinker 255, Tipp.Abbrecher 330 [150–400] ms je Zeichen
++//                                (Jones & Bergen: 0,24–0,33 s je Zeichen der eigenen Antwort)
++//   Tipp.Neuling 20 [0–100]      + ms je Zeichen für Neulinge;  Tipp.Veteran 10 [0–100] − ms je Zeichen für Veteranen
++//   Tipp.Rollenspieler 15 [0–100] + ms je Zeichen (sorgfältiger)
++//   Tipp.BotStreuung 10 [0–25]   ± % fest je Bot (aus dem Konto, derselbe Bot tippt immer gleich schnell)
++//   Tipp.Streuung 0 [0–50]       ± % Zufall je Nachricht
++//   Lese.Basis 1000 [0–5000] ms, Lese.JeZeichen 30 [0–150] ms je Zeichen der vorigen Nachricht, Lese.Max 6000 [500–15000]
++//   Denk.Form 25, Denk.Skala 250 [1–100 bzw. 0–2000]: Denkzeit Gamma(Form/10; Skala ms) – Vorgabe Gamma(2,5; 0,25 s)
++//   Pause.Pct 0 [0–40]           % Chance auf Ablenkung;  Pause.MaxMs 12000 [0–30000] ms (gleichverteilt ab 2 s)
++//   Deckel 30000 [5000–60000]    ms ab Eingang der Nachricht, höchstens (die Modell-Laufzeit zählt mit, nicht zusätzlich)
++//   Laenge.Kurz 35, Laenge.Mittel 55, Laenge.Lang 80 [20–400] Zeichen gesprochener Text (Ziel 20–60, Menschen ~18):
++//                                ganze Sätze, mind. einer; ist der erste Satz über 1,5 × Grenze, Schnitt am Komma
++//   Abk.JeStufe 25 [0–40]        % je Abkürzungs-Stufe der Karte (0–3) und Fundstelle
++//   Fehler.Faktor 50 [0–200]     % des Kartenwerts (Tippfehler je 100 Wörter; laut Bührke 2021 wenig Wirkung)
++//   Fehler.Max 3 [0–3]           harte Obergrenze je 100 Wörter
++//   Fehler.Rp 10 [0–30]          % davon bei Rollenspielern
++//   Klein.Anfang 75 [0–90]       % kleiner Anfangsbuchstabe (Karte ohne „klein“, nicht Rollenspieler)
++//   Punkt.Weg 85 [0–100]         % Schlusspunkt weg (nicht Rollenspieler)
++//   Komma.Weg 30 [0–100]         % je Komma weg (nicht Rollenspieler)
++//   Erzaehler 2 [0–2]            2 niemand zeigt *…* und „denkt nach…“ (Vorgabe), 0 nur Rollenspieler, 1 alle
++//   Rede.Zweiter 30, Rede.Dritter 10 [0–100] % – Rederecht je Nachricht: der erste Bot antwortet, weitere nur so oft
++//   Rede.AbstandMs 5000 [1000–30000] ms Abstand je weiterem Bot (plus Zufall bis zu einem Abstand)
++//   Wendung.Enable 1 [0–1], Wendung.Fenster 1800 [300–14400] s, Wendung.Puffer 512 [64–4096] Einträge
++//   Log 0 [0–1]
++
++#include "SwEchtChat.h"
++
++#include "DatabaseEnv.h"
++#include "Log.h"
++#include "Player.h"
++#include "StringConvert.h"
++#include "SwSchalter.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cctype>
++#include <deque>
++#include <functional>
++#include <mutex>
++#include <random>
++#include <shared_mutex>
++#include <unordered_map>
++
++namespace
++{
++    uint32 Sekunden()
++    {
++        return uint32(std::chrono::duration_cast<std::chrono::seconds>(SwEchtChat::Uhr::now().time_since_epoch()).count());
++    }
++
++    std::mt19937& Rng()
++    {
++        thread_local std::mt19937 rng{ std::random_device{}() };
++        return rng;
++    }
++
++    uint32 Wurf(uint32 lo, uint32 hi)   // [lo, hi]
++    {
++        if (hi <= lo)
++            return lo;
++        return std::uniform_int_distribution<uint32>(lo, hi)(Rng());
++    }
++
++    bool Chance(uint32 prozent) { return prozent > 0 && (prozent >= 100 || Wurf(0, 99) < prozent); }
++
++    // ---- Stellschrauben -------------------------------------------------------------------------------------------
++
++    std::shared_mutex g_optMx;
++    std::unordered_map<std::string, std::string> g_opt;
++    std::atomic<uint32> g_optStand{ 0 };
++
++    // Arbeiter-/Ereignis-Thread: höchstens einmal je Minute nachlesen; genau ein Thread lädt (wie SwBotAuction SW-446).
++    void OptNachladen()
++    {
++        uint32 const jetzt = Sekunden();
++        uint32 stand = g_optStand.load(std::memory_order_relaxed);
++        if ((stand && jetzt < stand + 60) || !g_optStand.compare_exchange_strong(stand, jetzt ? jetzt : 1))
++            return;
++        std::unordered_map<std::string, std::string> neu;
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT schluessel, wert FROM sw_bot_einstellung WHERE schluessel LIKE 'EchtChat.%'"))
++            do
++                neu[(*r)[0].Get<std::string>()] = (*r)[1].Get<std::string>();
++            while (r->NextRow());
++        std::unique_lock<std::shared_mutex> lock(g_optMx);
++        g_opt.swap(neu);
++    }
++
++    // Jeder Thread: nur der Zwischenspeicher, nie die Datenbank. Werte außerhalb der Grenzen werden geklemmt.
++    int32 Opt(char const* key, int32 def, int32 lo, int32 hi)
++    {
++        int32 v = def;
++        {
++            std::shared_lock<std::shared_mutex> lock(g_optMx);
++            auto it = g_opt.find(std::string("EchtChat.") + key);
++            if (it != g_opt.end())
++                if (Optional<int32> n = Acore::StringTo<int32>(it->second))
++                    v = *n;
++        }
++        return std::clamp(v, lo, hi);
++    }
++
++    // ---- Spielerkarten ---------------------------------------------------------------------------------------------
++
++    std::shared_mutex g_stilMx;
++    std::unordered_map<uint32, SwEchtChat::Stil> g_stil;
++    std::atomic<uint32> g_stilStand{ 0 };
++
++    void StilNachladen()
++    {
++        uint32 const jetzt = Sekunden();
++        uint32 stand = g_stilStand.load(std::memory_order_relaxed);
++        if ((stand && jetzt < stand + 600) || !g_stilStand.compare_exchange_strong(stand, jetzt ? jetzt : 1))
++            return;
++        std::unordered_map<uint32, SwEchtChat::Stil> neu;
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT CAST(konto AS UNSIGNED), CAST(typ AS UNSIGNED), "
++                "CAST(IFNULL(JSON_UNQUOTE(JSON_EXTRACT(wuerfel, '$.stil')), '') AS CHAR), "
++                "CAST(IFNULL(JSON_UNQUOTE(JSON_EXTRACT(wuerfel, '$.erfahrung')), '') AS CHAR), "
++                "CAST(IFNULL(JSON_EXTRACT(wuerfel, '$.schreibstil.abk'), 0) AS UNSIGNED), "
++                "CAST(IFNULL(JSON_EXTRACT(wuerfel, '$.schreibstil.klein'), 0) AS UNSIGNED), "
++                "CAST(IFNULL(JSON_EXTRACT(wuerfel, '$.schreibstil.tippfehler'), 0) AS UNSIGNED), "
++                "CAST(IFNULL(JSON_UNQUOTE(JSON_EXTRACT(wuerfel, '$.schreibstil.satz')), 'mittel') AS CHAR) "
++                "FROM sw_spieler.spieler WHERE aktiv = 1"))
++            do
++            {
++                Field* f = r->Fetch();
++                SwEchtChat::Stil s;
++                s.karte = true;
++                s.typ = uint8(std::clamp<uint64>(f[1].Get<uint64>(), 1, 5));
++                s.rollenspieler = f[2].Get<std::string>() == "rollenspieler";
++                std::string const erf = f[3].Get<std::string>();
++                s.erfahrung = erf == "neuling" ? -1 : erf == "veteran" ? 1 : 0;
++                s.abk = uint8(std::min<uint64>(f[4].Get<uint64>(), 3));
++                s.klein = uint8(std::min<uint64>(f[5].Get<uint64>(), 1));
++                s.tippfehler = uint8(std::min<uint64>(f[6].Get<uint64>(), 3));
++                std::string const satz = f[7].Get<std::string>();
++                s.satz = satz == "kurz" ? 0 : satz == "lang" ? 2 : 1;
++                neu[uint32(f[0].Get<uint64>())] = s;
++            } while (r->NextRow());
++        std::unique_lock<std::shared_mutex> lock(g_stilMx);
++        g_stil.swap(neu);
++    }
++
++    // ---- Text-Helfer (UTF-8: nur ASCII und Ä/Ö/Ü werden umgestellt, alle anderen Bytes bleiben) ---------------------
++
++    bool Wortzeichen(unsigned char c) { return std::isalnum(c) || c >= 0x80 || c == '-' || c == '\''; }
++
++    void KleinAscii(std::string& s)
++    {
++        for (char& c : s)
++            c = char(std::tolower(static_cast<unsigned char>(c)));
++    }
++
++    // Wort (Bytes [a, b)) klein schreiben, Ä/Ö/Ü eingeschlossen
++    void KleinUtf8(std::string& s, size_t a, size_t b)
++    {
++        for (size_t i = a; i < b; ++i)
++        {
++            unsigned char const c = static_cast<unsigned char>(s[i]);
++            if (c >= 'A' && c <= 'Z')
++                s[i] = char(c + 32);
++            else if (c == 0xC3 && i + 1 < b)
++            {
++                unsigned char const d = static_cast<unsigned char>(s[i + 1]);
++                if (d == 0x84 || d == 0x96 || d == 0x9C)
++                    s[i + 1] = char(d + 0x20);
++                ++i;
++            }
++        }
++    }
++
++    bool HatZiffer(std::string const& s, size_t a, size_t b)
++    {
++        for (size_t i = a; i < b; ++i)
++            if (std::isdigit(static_cast<unsigned char>(s[i])))
++                return true;
++        return false;
++    }
++
++    bool GanzGross(std::string const& s, size_t a, size_t b)   // „AH“, „LFG“
++    {
++        size_t gross = 0;
++        for (size_t i = a; i < b; ++i)
++        {
++            unsigned char const c = static_cast<unsigned char>(s[i]);
++            if (std::islower(c))
++                return false;
++            if (std::isupper(c))
++                ++gross;
++        }
++        return gross >= 2;
++    }
++
++    bool Geschuetzt(std::string const& s, size_t a, size_t b, std::vector<std::string> const& schutz)
++    {
++        if (HatZiffer(s, a, b) || GanzGross(s, a, b))
++            return true;
++        std::string w = s.substr(a, b - a);
++        KleinAscii(w);
++        for (std::string n : schutz)
++        {
++            KleinAscii(n);
++            if (n.size() >= 3 && (w == n || w == n + "s" || w.find(n) != std::string::npos))
++                return true;
++        }
++        return false;
++    }
++
++    struct Spanne { size_t a, b; bool erzaehler; };
++
++    // Text in gesprochene Teile und *…*-Teile zerlegen (ein einzelnes * ohne Gegenstück zählt als gesprochen)
++    std::vector<Spanne> Spannen(std::string const& t)
++    {
++        std::vector<Spanne> out;
++        size_t i = 0;
++        while (i < t.size())
++        {
++            size_t const s = t.find('*', i);
++            size_t const e = s == std::string::npos ? std::string::npos : t.find('*', s + 1);
++            if (s == std::string::npos || e == std::string::npos)
++            {
++                out.push_back({ i, t.size(), false });
++                break;
++            }
++            if (s > i)
++                out.push_back({ i, s, false });
++            out.push_back({ s, e + 1, true });
++            i = e + 1;
++        }
++        return out;
++    }
++
++    bool HatBuchstaben(std::string const& t)
++    {
++        for (unsigned char c : t)
++            if (std::isalpha(c) || c >= 0x80)
++                return true;
++        return false;
++    }
++
++    std::string Trimmen(std::string t)
++    {
++        size_t a = t.find_first_not_of(" \t\n");
++        if (a == std::string::npos)
++            return std::string();
++        size_t b = t.find_last_not_of(" \t\n");
++        return t.substr(a, b - a + 1);
++    }
++
++    // Satzgrenzen im gesprochenen Text: Index direkt hinter . ! ? (… zählt mit), gefolgt von Leerraum oder Ende
++    std::vector<size_t> Satzenden(std::string const& t, size_t a, size_t b)
++    {
++        std::vector<size_t> out;
++        for (size_t i = a; i < b; ++i)
++        {
++            char const c = t[i];
++            if (c != '.' && c != '!' && c != '?')
++                continue;
++            size_t j = i + 1;
++            while (j < b && (t[j] == '.' || t[j] == '!' || t[j] == '?'))
++                ++j;
++            if (j >= b || t[j] == ' ' || t[j] == '\n')
++                out.push_back(j);
++            i = j - 1;
++        }
++        return out;
++    }
++
++    // Länge: ganze Sätze, solange der gesprochene Text unter der Grenze bleibt – mindestens ein Satz und mindestens
++    // 15 Zeichen („Hm.“ allein ist keine Antwort). *…* zählen nicht mit.
++    std::string Kuerzen(std::string const& t, size_t grenze)
++    {
++        std::vector<Spanne> const sp = Spannen(t);
++        size_t gesamt = 0;
++        for (Spanne const& x : sp)
++            if (!x.erzaehler)
++                gesamt += x.b - x.a;
++        if (gesamt <= grenze)
++            return t;
++        size_t schnitt = std::string::npos;
++        size_t beiSchnitt = 0;
++        size_t gesprochen = 0;
++        for (Spanne const& x : sp)
++        {
++            if (x.erzaehler)
++                continue;
++            size_t vorher = x.a;
++            for (size_t ende : Satzenden(t, x.a, x.b))
++            {
++                gesprochen += ende - vorher;
++                vorher = ende;
++                if (gesprochen <= grenze || schnitt == std::string::npos || beiSchnitt < 15)
++                {
++                    schnitt = ende;
++                    beiSchnitt = gesprochen;
++                }
++                else
++                    return Trimmen(t.substr(0, schnitt));
++            }
++            gesprochen += x.b - vorher;
++        }
++        return schnitt == std::string::npos ? t : Trimmen(t.substr(0, schnitt));
++    }
++
++    // Längenbudget: nach dem Satzschnitt noch über 1,5 × Grenze (ein langer erster Satz) → am letzten Komma bzw.
++    // Semikolon davor schneiden, wenn dann mindestens 15 Zeichen bleiben.
++    std::string KuerzenBudget(std::string const& t, size_t grenze)
++    {
++        std::string r = Kuerzen(t, grenze);
++        size_t const hart = grenze + grenze / 2;
++        if (r.size() <= hart)
++            return r;
++        for (size_t i = std::min(hart, r.size() - 1); i >= 15; --i)
++            if ((r[i] == ',' || r[i] == ';') && r.find('*') == std::string::npos)
++                return Trimmen(r.substr(0, i));
++        return r;
++    }
++
++    // Chat-Gewohnheit: wenig Satzzeichen – je Komma (vor einem Leerzeichen) mit Chance p weg
++    void KommasWeg(std::string& t, size_t a, size_t& b, uint32 p)
++    {
++        if (!p)
++            return;
++        for (size_t i = b; i-- > a;)
++            if (t[i] == ',' && i + 1 < b && t[i + 1] == ' ' && Chance(p))
++            {
++                t.erase(i, 1);
++                --b;
++            }
++    }
++
++    struct Abk { char const* von; char const* nach; uint8 abStufe; };
++
++    // Fundstellen ohne Rücksicht auf Groß/Klein am Wortrand, längere Wendungen zuerst
++    Abk const ABK[] = {
++        { "vielen dank", "thx", 1 },   { "danke schön", "thx", 1 },  { "danke dir", "thx", 1 },
++        { "dankeschön", "thx", 1 },    { "danke", "thx", 1 },        { "kein problem", "np", 1 },
++        { "keine ursache", "np", 1 },  { "alles klar", "kk", 1 },    { "okay", "kk", 1 },
++        { "vielleicht", "vllt", 1 },   { "zum beispiel", "zb", 1 },  { "keine ahnung", "kp", 1 },
++        { "gleich wieder da", "brb", 1 }, { "übrigens", "btw", 2 },  { "eigentlich", "eig", 2 },
++        { "einen moment", "sec", 2 },  { "moment", "mom", 2 },       { "bitte", "pls", 2 },
++        { "ich habe", "ich hab", 2 },  { "habe ich", "hab ich", 2 }, { "nicht", "nich", 3 },
++    };
++
++    void Abkuerzen(std::string& t, size_t a, size_t& b, uint8 stufe, uint32 jeStufe)
++    {
++        if (!stufe || !jeStufe)
++            return;
++        uint32 const p = std::min<uint32>(stufe * jeStufe, 90);
++        for (Abk const& k : ABK)
++        {
++            if (k.abStufe > stufe)
++                continue;
++            std::string const von = k.von;
++            size_t pos = a;
++            while (true)
++            {
++                std::string klein = t.substr(0, b);
++                KleinUtf8(klein, 0, klein.size());   // gleiche Bytelänge, Ü → ü
++                size_t f = klein.find(von, pos);
++                if (f == std::string::npos || f + von.size() > b)
++                    break;
++                bool const links = f == a || !Wortzeichen(static_cast<unsigned char>(t[f - 1]));
++                bool const rechts = f + von.size() >= t.size() || !Wortzeichen(static_cast<unsigned char>(t[f + von.size()]));
++                if (links && rechts && Chance(p))
++                {
++                    std::string const nach = k.nach;
++                    t.replace(f, von.size(), nach);
++                    b = b - von.size() + nach.size();
++                    pos = f + nach.size();
++                }
++                else
++                    pos = f + von.size();
++            }
++        }
++    }
++
++    // Ein Tippfehler in einem klein geschriebenen ASCII-Wort (≥ 4 Buchstaben): vertauscht, verschluckt oder doppelt.
++    void Vertippen(std::string& w)
++    {
++        size_t const n = w.size();
++        switch (Wurf(0, 2))
++        {
++            case 0:
++            {
++                size_t const i = Wurf(1, uint32(n - 2));
++                if (w[i] != w[i + 1])
++                {
++                    std::swap(w[i], w[i + 1]);
++                    return;
++                }
++                [[fallthrough]];
++            }
++            case 1:
++                w.erase(Wurf(1, uint32(n - 1)), 1);
++                return;
++            default:
++            {
++                size_t const i = Wurf(1, uint32(n - 1));
++                w.insert(i, 1, w[i]);
++                return;
++            }
++        }
++    }
++
++    // promille: Chance je Wort in ‰ (Kartenwert je 100 Wörter × 10)
++    void Tippfehler(std::string& t, size_t a, size_t& b, uint32 promille, std::vector<std::string> const& schutz)
++    {
++        if (!promille)
++            return;
++        size_t i = a;
++        while (i < b)
++        {
++            while (i < b && !Wortzeichen(static_cast<unsigned char>(t[i])))
++                ++i;
++            size_t const s = i;
++            while (i < b && Wortzeichen(static_cast<unsigned char>(t[i])))
++                ++i;
++            if (i - s < 4)
++                continue;
++            bool nurKlein = true;
++            for (size_t k = s; k < i && nurKlein; ++k)
++                nurKlein = std::islower(static_cast<unsigned char>(t[k])) != 0;
++            if (!nurKlein || Geschuetzt(t, s, i, schutz) || Wurf(0, 999) >= promille)
++                continue;
++            std::string w = t.substr(s, i - s);
++            Vertippen(w);
++            t.replace(s, i - s, w);
++            b = b - (i - s) + w.size();
++            i = s + w.size();
++        }
++    }
++
++    void AllesKlein(std::string& t, size_t a, size_t b, std::vector<std::string> const& schutz)
++    {
++        size_t i = a;
++        while (i < b)
++        {
++            while (i < b && !Wortzeichen(static_cast<unsigned char>(t[i])))
++                ++i;
++            size_t const s = i;
++            while (i < b && Wortzeichen(static_cast<unsigned char>(t[i])))
++                ++i;
++            if (i > s && !HatZiffer(t, s, i) && !GanzGross(t, s, i))
++                KleinUtf8(t, s, i);
++        }
++        (void)schutz;   // Kleinschrift ist kein Fehler: auch Namen schreiben „klein“-Spieler klein (orgrimmar)
++    }
++
++    // ---- Wendungs-Sperre -------------------------------------------------------------------------------------------
++
++    struct Eintrag { uint64 h; uint32 konto; uint32 zeit; };
++    std::mutex g_wendMx;
++    std::deque<Eintrag> g_wend;
++
++    std::vector<uint64> Vierer(std::string const& t, size_t a, size_t b)
++    {
++        std::vector<std::string> w;
++        size_t i = a;
++        while (i < b)
++        {
++            while (i < b && !Wortzeichen(static_cast<unsigned char>(t[i])))
++                ++i;
++            size_t const s = i;
++            while (i < b && Wortzeichen(static_cast<unsigned char>(t[i])))
++                ++i;
++            if (i > s)
++            {
++                std::string x = t.substr(s, i - s);
++                KleinUtf8(x, 0, x.size());
++                w.push_back(std::move(x));
++            }
++        }
++        std::vector<uint64> out;
++        for (size_t k = 0; k + 4 <= w.size(); ++k)
++        {
++            uint32 lang = 0;
++            for (size_t j = k; j < k + 4; ++j)
++                lang += w[j].size() >= 4 ? 1 : 0;
++            if (lang < 2)   // „ich bin mir so“ – Allerweltsfolgen zählen nicht
++                continue;
++            out.push_back(std::hash<std::string>{}(w[k] + ' ' + w[k + 1] + ' ' + w[k + 2] + ' ' + w[k + 3]));
++        }
++        return out;
++    }
++}
++
++namespace SwEchtChat
++{
++    bool Protokoll() { return Opt("Log", 0, 0, 1) != 0; }
++
++    bool Gilt(Player const* bot, Player const* partner, bool partnerEcht)
++    {
++        if (!bot)
++            return false;
++        return SwSchalter::Gilt(SCHALTER, partnerEcht && partner ? partner : bot);
++    }
++
++    bool IstKiFrage(std::string const& nachricht)
++    {
++        std::string k = nachricht;
++        KleinAscii(k);
++        std::string w = " ";
++        for (char c : k)
++        {
++            if (Wortzeichen(static_cast<unsigned char>(c)) && c != '\'')
++                w += c;
++            else if (w.back() != ' ')
++                w += ' ';
++        }
++        if (w.back() != ' ')
++            w += ' ';
++        auto hat = [&w](std::initializer_list<char const*> muster)
++        {
++            for (char const* m : muster)
++                if (w.find(std::string(" ") + m + " ") != std::string::npos)
++                    return true;
++            return false;
++        };
++        // KI-VO Art. 50: jede Frage nach dem Wesen gilt – nicht nur die „ernsthafte“. Lieber einmal zu oft ehrlich.
++        return hat({ "bist du ein bot", "bist du n bot", "bist du ne ki", "bist du eine ki", "bist du ki", "bist du ein mensch",
++                     "bist du real", "bist du ein echter", "bist du eine ai", "bist du chatgpt", "mensch oder bot",
++                     "mensch oder ki", "ki oder mensch", "bot oder mensch", "echter spieler oder", "echter mensch",
++                     "are you a bot", "are you human", "are you an ai", "redest du mit einer ki", "steckt da ein mensch",
++                     "spielt dich eine ki", "chatgpt", "seid ihr bots", "alles bots", "nur bots", "sind das bots" })
++            || (hat({ "du", "ihr", "dich", "euch", "dein", "deine", "you", "u" })
++                && hat({ "bot", "bots", "ki", "kis", "ai", "npc", "npcs", "programm", "human", "mensch", "menschen",
++                         "maschine", "computer", "roboter", "skript", "script", "llm", "echt", "real" })
++                && (k.find('?') != std::string::npos || hat({ "bist", "seid", "are", "sag mal", "ehrlich" })));
++    }
++
++    bool Antworten(std::string const& nachricht, bool kampf)
++    {
++        if (IstKiFrage(nachricht))
++            return true;   // SW-84: die ernsthafte Frage wird immer (und ehrlich) beantwortet
++        uint32 q;
++        if (kampf)
++            q = uint32(Opt("Quote.Kampf", 30, 0, 85));
++        else
++        {
++            q = uint32(Opt("Quote.Basis", 75, 60, 85));
++            if (nachricht.find('?') != std::string::npos)
++                q += uint32(Opt("Quote.Frage", 10, 0, 20));
++            q = std::min(q, uint32(Opt("Quote.Max", 85, 60, 95)));
++        }
++        bool const ja = Chance(q);
++        if (Protokoll())
++            LOG_INFO("module", "[SW EchtChat] Quote {} % ({}) → {}", q, kampf ? "Kampf" : "ruhig", ja ? "antwortet" : "schweigt");
++        return ja;
++    }
++
++    int32 Rederecht(std::string const& schluessel)
++    {
++        struct Rede { uint32 zeit; uint32 n; };
++        static std::mutex mx;
++        static std::unordered_map<std::string, Rede> reden;
++        uint32 const jetzt = Sekunden();
++        uint32 n;
++        {
++            std::lock_guard<std::mutex> lock(mx);
++            if (reden.size() > 256)
++                for (auto it = reden.begin(); it != reden.end();)
++                    it = it->second.zeit + 120 < jetzt ? reden.erase(it) : std::next(it);
++            Rede& r = reden[schluessel];
++            if (r.zeit + 120 < jetzt)
++                r = { jetzt, 0 };
++            n = r.n++;
++        }
++        if (n == 0)
++            return 0;   // der Erste hat das Wort
++        uint32 const p = n == 1 ? uint32(Opt("Rede.Zweiter", 30, 0, 100)) : n == 2 ? uint32(Opt("Rede.Dritter", 10, 0, 100)) : 0;
++        if (!Chance(p))
++            return -1;
++        uint32 const abstand = uint32(Opt("Rede.AbstandMs", 5000, 1000, 30000));
++        return int32(n * abstand + Wurf(0, abstand));
++    }
++
++    Stil StilVon(uint32 konto)
++    {
++        OptNachladen();
++        StilNachladen();
++        std::shared_lock<std::shared_mutex> lock(g_stilMx);
++        auto it = g_stil.find(konto);
++        return it == g_stil.end() ? Stil() : it->second;
++    }
++
++    // Jones & Bergen: 1 s + 0,03 s je Zeichen der vorigen Nachricht + Denkzeit Gamma(2,5; 0,25 s)
++    uint32 LeseMs(uint32 konto, size_t zeichenAnsprache)
++    {
++        OptNachladen();
++        (void)konto;
++        uint32 ms = uint32(Opt("Lese.Basis", 1000, 0, 5000)) + uint32(zeichenAnsprache) * uint32(Opt("Lese.JeZeichen", 30, 0, 150));
++        ms = std::min(ms, uint32(Opt("Lese.Max", 6000, 500, 15000)));
++        double const form = Opt("Denk.Form", 25, 1, 100) / 10.0;
++        double const skala = double(Opt("Denk.Skala", 250, 0, 2000));
++        if (skala > 0)
++            ms += uint32(std::min(20000.0, std::gamma_distribution<double>(form, skala)(Rng())));
++        if (Chance(uint32(Opt("Pause.Pct", 0, 0, 40))))   // kurz abgelenkt (Kampf, Tasche, Kaffee)
++        {
++            uint32 const maxMs = uint32(Opt("Pause.MaxMs", 12000, 0, 30000));
++            if (maxMs >= 2000)
++                ms += Wurf(2000, maxMs);
++        }
++        return ms;
++    }
++
++    uint32 TippMs(uint32 konto, size_t zeichenAntwort)
++    {
++        Stil const s = StilVon(konto);
++        int32 jeZeichen;
++        switch (s.typ)
++        {
++            case 2:  jeZeichen = Opt("Tipp.Stamm", 270, 150, 400); break;
++            case 3:  jeZeichen = Opt("Tipp.Viel", 240, 150, 400); break;
++            case 4:  jeZeichen = Opt("Tipp.Twinker", 255, 150, 400); break;
++            case 5:  jeZeichen = Opt("Tipp.Abbrecher", 330, 150, 400); break;
++            default: jeZeichen = Opt("Tipp.Gelegenheit", 300, 150, 400); break;
++        }
++        if (s.erfahrung < 0)
++            jeZeichen += Opt("Tipp.Neuling", 20, 0, 100);
++        else if (s.erfahrung > 0)
++            jeZeichen -= Opt("Tipp.Veteran", 10, 0, 100);
++        if (s.rollenspieler)
++            jeZeichen += Opt("Tipp.Rollenspieler", 15, 0, 100);
++        // fest je Bot ± BotStreuung % (Jones & Bergen ±10 %): aus dem Konto, nicht gewürfelt
++        int32 const botStreu = Opt("Tipp.BotStreuung", 10, 0, 25);
++        if (botStreu)
++        {
++            uint32 const h = (konto * 2654435761u) >> 16;
++            jeZeichen = jeZeichen * (100 - botStreu + int32(h % uint32(2 * botStreu + 1))) / 100;
++        }
++        jeZeichen = std::clamp(jeZeichen, 150, 400);
++        int32 const streu = Opt("Tipp.Streuung", 0, 0, 50);
++        int32 const faktor = 100 + int32(Wurf(0, uint32(2 * streu))) - streu;
++        return uint32(uint64(zeichenAntwort) * uint64(jeZeichen) * uint64(faktor) / 100);
++    }
++
++    uint32 DeckelMs() { return uint32(Opt("Deckel", 30000, 5000, 60000)); }
++
++    bool Erzaehler(uint32 konto)
++    {
++        switch (Opt("Erzaehler", 2, 0, 2))
++        {
++            case 1:  return true;
++            case 2:  return false;
++            default: return StilVon(konto).rollenspieler;
++        }
++    }
++
++    std::string OhneErzaehler(std::string const& text)
++    {
++        std::string out;
++        for (Spanne const& sp : Spannen(text))
++            if (!sp.erzaehler)
++                out += text.substr(sp.a, sp.b - sp.a);
++        // doppelte Leerzeichen, die das Herausnehmen hinterlässt
++        std::string sauber;
++        for (char c : out)
++            if (!(c == ' ' && !sauber.empty() && sauber.back() == ' '))
++                sauber += c;
++        sauber = Trimmen(sauber);
++        return HatBuchstaben(sauber) ? sauber : text;
++    }
++
++    std::string Nachbearbeiten(uint32 konto, std::string const& text, std::vector<std::string> const& schutz, bool kiFrage)
++    {
++        Stil const s = StilVon(konto);
++        std::string t = text;
++
++        // 1. Länge nach „satz“ der Karte (nicht bei der KI-Frage: die Antwort soll vollständig bleiben)
++        if (!kiFrage)
++        {
++            size_t const grenze = size_t(s.satz == 0 ? Opt("Laenge.Kurz", 35, 20, 400)
++                                       : s.satz == 2 ? Opt("Laenge.Lang", 80, 20, 400)
++                                                     : Opt("Laenge.Mittel", 55, 20, 400));
++            t = KuerzenBudget(t, grenze);
++        }
++
++        // 2. Abkürzungen und Tippfehler – nur im gesprochenen Text, von hinten, damit die Spannen gültig bleiben
++        uint32 fehler = 0;   // ‰ je Wort
++        if (!kiFrage)
++        {
++            fehler = uint32(s.tippfehler) * 10 * uint32(Opt("Fehler.Faktor", 50, 0, 200)) / 100;
++            if (s.rollenspieler)
++                fehler = fehler * uint32(Opt("Fehler.Rp", 10, 0, 30)) / 100;
++            fehler = std::min(fehler, uint32(Opt("Fehler.Max", 3, 0, 3)) * 10);
++        }
++        std::vector<Spanne> sp = Spannen(t);
++        for (auto it = sp.rbegin(); it != sp.rend(); ++it)
++        {
++            if (it->erzaehler)
++                continue;
++            size_t b = it->b;
++            if (!s.rollenspieler && !kiFrage)
++                Abkuerzen(t, it->a, b, s.abk, uint32(Opt("Abk.JeStufe", 25, 0, 40)));
++            Tippfehler(t, it->a, b, fehler, schutz);
++            if (!s.rollenspieler && s.klein)
++                AllesKlein(t, it->a, b, schutz);
++            if (!s.rollenspieler)
++                KommasWeg(t, it->a, b, uint32(Opt("Komma.Weg", 30, 0, 100)));
++        }
++
++        // 3. Anfang klein, Schlusspunkt weg (Chat-Gewohnheit; nicht bei Rollenspielern)
++        if (!s.rollenspieler)
++        {
++            sp = Spannen(t);
++            for (Spanne const& x : sp)
++            {
++                if (x.erzaehler)
++                    continue;
++                size_t i = x.a;
++                while (i < x.b && !Wortzeichen(static_cast<unsigned char>(t[i])))
++                    ++i;
++                if (i >= x.b)
++                    continue;
++                size_t e = i;
++                while (e < x.b && Wortzeichen(static_cast<unsigned char>(t[e])))
++                    ++e;
++                if (!s.klein && !Geschuetzt(t, i, e, schutz) && Chance(uint32(Opt("Klein.Anfang", 75, 0, 90))))
++                    KleinUtf8(t, i, std::min(e, i + 2));   // nur der erste Buchstabe (Ä ist zwei Bytes)
++                break;
++            }
++            if (t.size() >= 2 && t.back() == '.' && t[t.size() - 2] != '.' && Chance(uint32(Opt("Punkt.Weg", 85, 0, 100))))
++                t.pop_back();
++        }
++
++        if (Protokoll() && t != text)
++            LOG_INFO("module", "[SW EchtChat] Konto {} (Typ {}, Karte {}): '{}' → '{}'", konto, s.typ, s.karte ? "ja" : "nein", text, t);
++        return HatBuchstaben(t) ? t : text;
++    }
++
++    Wendung WendungPruefen(uint32 konto, std::string& text)
++    {
++        if (!Opt("Wendung.Enable", 1, 0, 1))
++            return Wendung::Frei;
++        uint32 const jetzt = Sekunden();
++        uint32 const fenster = uint32(Opt("Wendung.Fenster", 1800, 300, 14400));
++
++        // Sätze (gesprochen wie erzählt, Grenzen über den ganzen Text)
++        std::vector<std::pair<size_t, size_t>> saetze;
++        size_t vorher = 0;
++        for (size_t ende : Satzenden(text, 0, text.size()))
++        {
++            saetze.emplace_back(vorher, ende);
++            vorher = ende;
++        }
++        if (vorher < text.size())
++            saetze.emplace_back(vorher, text.size());
++
++        std::vector<bool> fremd(saetze.size(), false);
++        bool treffer = false;
++        {
++            std::lock_guard<std::mutex> lock(g_wendMx);
++            for (size_t k = 0; k < saetze.size(); ++k)
++                for (uint64 h : Vierer(text, saetze[k].first, saetze[k].second))
++                {
++                    for (Eintrag const& e : g_wend)
++                        if (e.h == h && e.konto != konto && e.zeit + fenster >= jetzt)
++                        {
++                            fremd[k] = true;
++                            break;
++                        }
++                    if (fremd[k])
++                        break;
++                }
++        }
++        std::string rest;
++        for (size_t k = 0; k < saetze.size(); ++k)
++        {
++            if (fremd[k])
++                treffer = true;
++            else
++                rest += text.substr(saetze[k].first, saetze[k].second - saetze[k].first);
++        }
++        if (!treffer)
++            return Wendung::Frei;
++        rest = Trimmen(rest);
++        if (Protokoll())
++            LOG_INFO("module", "[SW EchtChat] Wendung schon von anderem Konto: '{}' → '{}'", text, rest);
++        if (!HatBuchstaben(rest))
++            return Wendung::Gesperrt;
++        text = rest;
++        return Wendung::Gekuerzt;
++    }
++
++    void WendungMerken(uint32 konto, std::string const& text)
++    {
++        if (!Opt("Wendung.Enable", 1, 0, 1))
++            return;
++        uint32 const jetzt = Sekunden();
++        size_t const puffer = size_t(Opt("Wendung.Puffer", 512, 64, 4096));
++        std::vector<uint64> const neu = Vierer(text, 0, text.size());
++        std::lock_guard<std::mutex> lock(g_wendMx);
++        for (uint64 h : neu)
++            g_wend.push_back({ h, konto, jetzt });
++        while (g_wend.size() > puffer)
++            g_wend.pop_front();
++    }
++}
+diff --git a/src/SwEchtChat.h b/src/SwEchtChat.h
+new file mode 100644
+index 0000000..c9732d9
+--- /dev/null
++++ b/src/SwEchtChat.h
+@@ -0,0 +1,95 @@
++/*
++ * Silberwacht SW-650 (Epic SW-647 „Echtheit“, N2): Chat-Takt und Schreibstil – Schalter „echt-chat“ (docs/schalter.md).
++ *
++ * Gemeinsam für mod-ollama-chat (Kanäle, Gilde, Gruppe, Bot-zu-Bot) und mod-pbc (Flüstern, /s, Gruppe, Patch 0024):
++ *   - Antwortquote: auf direkte Ansprache antwortet ein Bot nur meist (Vorgabe 75 %, mit Frage 85 %, im Kampf 30 %).
++ *     Die Frage nach dem Wesen („bist du ein Bot/eine KI?“) wird IMMER beantwortet – jede, nicht nur die „ernsthafte“
++ *     (KI-VO Art. 50); nie durch Quote, Rederecht oder Sperre unterdrückt. Den Inhalt der Antwort regelt SW-84.
++ *   - Rederecht je Nachricht: höchstens ein Bot antwortet sofort, weitere selten und mit Abstand (pbc + Ollama-Chat).
++ *   - Takt (Jones & Bergen): 1 s + 0,03 s je Zeichen der Ansprache + Denkzeit Gamma(2,5; 0,25 s) + 0,24–0,33 s je
++ *     Zeichen der Antwort (je Spielertyp, ±10 % fest je Bot), ab Eingang gerechnet (Modell-Laufzeit zählt mit), Deckel.
++ *   - Schreibstil der Spielerkarte (sw_spieler.spieler.wuerfel.schreibstil): Längenbudget nach „satz“ (35/55/80 Zeichen),
++ *     Abkürzungen (thx, np, kk …) nach „abk“, Kleinschrift, wenig Satzzeichen, seltene Tippfehler nach „tippfehler“.
++ *     Rollenspieler: keine Abkürzungen/Kleinschrift, Tippfehler fast keine. Nie verändert: Namen (Schutzliste), groß
++ *     geschriebene Wörter (Orte, Eigennamen), Wörter mit Ziffern. *Sternchen-Erzählung* fällt per Regel weg.
++ *   - Wendungs-Sperre: gleiche 4-Wort-Folgen über Konten hinweg (Ringpuffer, 30 Min.) → Satz fällt weg.
++ *
++ * Stellschrauben: acore_characters.sw_bot_einstellung, Schlüssel „EchtChat.*“ (Liste in SwEchtChat.cpp, feste
++ * Grenzen), höchstens einmal je Minute nachgelesen – ohne Neubau verstellbar. Ohne Eintrag gilt die Vorgabe.
++ * Schalter „aus“: Gilt() ist false, die Aufrufer gehen den alten Weg, nichts hier läuft.
++ */
++
++#ifndef SW_ECHT_CHAT_H
++#define SW_ECHT_CHAT_H
++
++#include "Define.h"
++#include <chrono>
++#include <string>
++#include <vector>
++
++class Player;
++
++namespace SwEchtChat
++{
++    using Uhr = std::chrono::steady_clock;
++
++    constexpr char const* SCHALTER = "echt-chat";
++
++    // Welt-/Kartenthread. partnerEcht: das Gegenüber ist ein echter Spieler – dann entscheidet sein Konto (Baumeister),
++    // sonst der Bot selbst (fester GUID-Anteil bei „beta“).
++    bool Gilt(Player const* bot, Player const* partner, bool partnerEcht);
++
++    // Frage nach dem Wesen („bist du ein Bot/eine KI?“) – jede, nicht nur die „ernsthafte“ (KI-VO Art. 50): wird nie
++    // durch Antwortquote, Rederecht oder Wendungs-Sperre unterdrückt. Muster wie SW-84, etwas breiter. Jeder Thread.
++    bool IstKiFrage(std::string const& nachricht);
++
++    // Jeder Thread, ohne Datenbank: antwortet der Bot auf diese direkte Ansprache? Bei KI-Frage immer true.
++    bool Antworten(std::string const& nachricht, bool kampf);
++
++    // Jeder Thread, ohne Datenbank: Rederecht je Nachricht (schluessel = Absender-GUID + Text, für pbc und Ollama-Chat
++    // gleich). Der erste Bot antwortet sofort (0), weitere nur mit fallender Chance und Abstand (ms), sonst −1 = still.
++    // Nicht für die Frage nach dem Wesen aufrufen – die beantwortet jeder Gefragte.
++    int32 Rederecht(std::string const& schluessel);
++
++    // ---- ab hier nur Ereignis-/Arbeiter-Threads (lesen beim Nachladen die Datenbank), nie der Welt-Thread ----
++
++    struct Stil
++    {
++        bool  karte = false;          // Spielerkarte gefunden
++        uint8 typ = 1;                // sw_bot_spieler: 1 Gelegenheit, 2 Stamm, 3 Viel, 4 Twinker, 5 Abbrecher
++        bool  rollenspieler = false;  // wuerfel.stil = rollenspieler
++        int8  erfahrung = 0;          // −1 Neuling, 0 Wiederkehrer, +1 Veteran
++        uint8 abk = 0;                // 0–3
++        uint8 klein = 0;              // 0/1
++        uint8 tippfehler = 0;         // 0–3
++        uint8 satz = 1;               // 0 kurz, 1 mittel, 2 lang
++    };
++
++    Stil StilVon(uint32 konto);
++
++    uint32 LeseMs(uint32 konto, size_t zeichenAnsprache);   // Lesepause (mit gelegentlicher Ablenkung)
++    uint32 TippMs(uint32 konto, size_t zeichenAntwort);     // Tippzeit
++    uint32 DeckelMs();                                      // höchstens so lange ab Eingang
++
++    // Sternchen-Erzählung (*lächelt*) und „denkt nach…“ zeigen? Vorgabe: niemand (Stellschraube Erzaehler).
++    bool Erzaehler(uint32 konto);
++    // Text ohne *…*-Spannen; bliebe nichts übrig, das Original.
++    std::string OhneErzaehler(std::string const& text);
++
++    // Länge, Abkürzungen, Tippfehler, Kleinschrift nach der Spielerkarte. schutz: Namen, die unverändert bleiben.
++    // kiFrage: nicht kürzen, keine Abkürzungen und Tippfehler (die ehrliche Antwort soll klar lesbar sein).
++    std::string Nachbearbeiten(uint32 konto, std::string const& text, std::vector<std::string> const& schutz, bool kiFrage);
++
++    enum class Wendung : uint8
++    {
++        Frei,       // nichts gefunden
++        Gekuerzt,   // Sätze mit fremden Wendungen entfernt, text geändert
++        Gesperrt,   // jeder Satz trägt eine fremde Wendung, text unverändert – Aufrufer entscheidet
++    };
++    Wendung WendungPruefen(uint32 konto, std::string& text);
++    void WendungMerken(uint32 konto, std::string const& text);
++
++    bool Protokoll();   // Stellschraube EchtChat.Log
++}
++
++#endif
+diff --git a/src/mod-ollama-chat_dispatch.cpp b/src/mod-ollama-chat_dispatch.cpp
+index f37f955..e8feede 100644
+--- a/src/mod-ollama-chat_dispatch.cpp
++++ b/src/mod-ollama-chat_dispatch.cpp
+@@ -1,4 +1,5 @@
+ #include "SwVerbindlichkeitHaken.h"
++#include "SwEchtChat.h"
+ #include "mod-ollama-chat_dispatch.h"
+ #include "mod-ollama-chat_api.h"
+ #include "mod-ollama-chat_config.h"
+@@ -204,6 +205,7 @@ namespace
+     std::atomic<uint64_t> g_droppedGovernor{ 0 };
+     std::atomic<uint64_t> g_droppedWorldState{ 0 };
+     std::atomic<uint64_t> g_totalFailed{ 0 };
++    std::atomic<uint64_t> g_droppedEcht{ 0 };   // SW-650: bewusst nicht geantwortet (Antwortquote, Wendung)
+ 
+     std::mutex  g_errorMutex;
+     std::string g_lastError;
+@@ -289,6 +291,26 @@ namespace
+             return;
+         }
+ 
++        // Silberwacht SW-650 (Schalter „echt-chat“): Wendungs-Sperre, Schreibstil der Spielerkarte, Tippzeit
++        const bool echt = task.request.echt;
++        if (echt)
++        {
++            const uint32_t konto = task.request.echtKonto;
++            if (!task.request.echtKiFrage)
++            {
++                if (!SwEchtChat::Erzaehler(konto))
++                    text = SwEchtChat::OhneErzaehler(text);
++                if (SwEchtChat::WendungPruefen(konto, text) == SwEchtChat::Wendung::Gesperrt && !task.request.directAddress)
++                {
++                    ++g_droppedEcht;
++                    return;   // nur Wendungen, die schon andere Konten sagten – ungefragt dann lieber nichts
++                }
++            }
++            text = SwEchtChat::Nachbearbeiten(konto, text, { task.request.botName, task.request.echtPartner },
++                                              task.request.echtKiFrage);
++            SwEchtChat::WendungMerken(konto, text);
++        }
++
+         Completion completion;
+         completion.request = task.request;
+         completion.text    = std::move(text);
+@@ -296,7 +318,21 @@ namespace
+         completion.wort    = std::move(wort);
+ 
+         uint32_t delayMs = 0;
+-        if (g_EnableTypingSimulation)
++        if (echt)
++        {
++            // Lesepause nach der Ansprache, Tippzeit nach der Antwort – ab Eingang, die Modell-Laufzeit zählt mit
++            const uint32_t konto = task.request.echtKonto;
++            uint64_t ziel = uint64_t(SwEchtChat::LeseMs(konto, task.request.originMessage.size())) +
++                            SwEchtChat::TippMs(konto, completion.text.size());
++            ziel = std::min<uint64_t>(ziel, SwEchtChat::DeckelMs()) + task.request.echtAbstandMs;
++            const auto schon = std::chrono::duration_cast<std::chrono::milliseconds>(
++                Clock::now() - task.request.echtEingang).count();
++            delayMs = schon >= 0 && uint64_t(schon) < ziel ? uint32_t(ziel - uint64_t(schon)) : 0;
++            if (SwEchtChat::Protokoll())
++                LOG_INFO("module.ollamachat", "[SW EchtChat] {}: Takt {} ms (Modell {} ms) für {} Zeichen",
++                         task.request.botName, ziel, schon, completion.text.size());
++        }
++        else if (g_EnableTypingSimulation)
+         {
+             delayMs = g_TypingSimulationBaseDelay +
+                       static_cast<uint32_t>(completion.text.length()) * g_TypingSimulationDelayPerChar;
+@@ -666,6 +702,39 @@ bool OllamaDispatch_Submit(OllamaChatRequest request)
+     if (request.prompt.empty() || request.botGuid == 0)
+         return false;
+ 
++    // Silberwacht SW-650 (Schalter „echt-chat“, Welt-Thread): gilt für den echten Spieler, sonst für den Bot (Anteil).
++    // Auf direkte Ansprache antwortet ein Mensch nicht immer – die ernsthafte Frage „Mensch oder KI?“ aber schon.
++    if (Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(request.botGuid)))
++    {
++        Player* partner = request.targetGuid ? ObjectAccessor::FindConnectedPlayer(ObjectGuid(request.targetGuid)) : nullptr;
++        if (SwEchtChat::Gilt(bot, partner, OllamaIsRealPlayer(partner)))
++        {
++            request.echt        = true;
++            request.echtKiFrage = !request.originMessage.empty() && SwEchtChat::IstKiFrage(request.originMessage);
++            request.echtKonto   = bot->GetSession() ? bot->GetSession()->GetAccountId() : 0;
++            request.echtPartner = partner ? partner->GetName() : std::string();
++            request.echtEingang = Clock::now();
++            if (request.directAddress && !request.originMessage.empty() &&
++                !SwEchtChat::Antworten(request.originMessage, bot->IsInCombat()))
++            {
++                ++g_droppedEcht;
++                return true;   // bewusst still – kein Fehler, nichts zu protokollieren
++            }
++            // Rederecht je Nachricht (gemeinsam mit mod-pbc): einer sofort, weitere selten und mit Abstand.
++            // Die Frage nach dem Wesen beantwortet jeder Gefragte (KI-VO Art. 50).
++            if (!request.echtKiFrage && !request.originMessage.empty() && request.targetGuid)
++            {
++                const int32 abstand = SwEchtChat::Rederecht(std::to_string(request.targetGuid) + "|" + request.originMessage);
++                if (abstand < 0)
++                {
++                    ++g_droppedEcht;
++                    return true;
++                }
++                request.echtAbstandMs = uint32_t(abstand);
++            }
++        }
++    }
++
+     Task task;
+     task.type    = TaskType::ChatReply;
+     task.request = std::move(request);
+diff --git a/src/mod-ollama-chat_dispatch.h b/src/mod-ollama-chat_dispatch.h
+index 277ed0a..5022153 100644
+--- a/src/mod-ollama-chat_dispatch.h
++++ b/src/mod-ollama-chat_dispatch.h
+@@ -5,6 +5,7 @@
+ #include "mod-ollama-chat_handler.h"
+ 
+ #include "ObjectGuid.h"
++#include <chrono>
+ #include <string>
+ #include <cstdint>
+ #include "mod-ollama-chat_wissen.h"
+@@ -97,6 +98,14 @@ struct OllamaChatRequest
+     // Silberwacht SW-8: what to look up before the LLM call (filled on the world
+     // thread, searched on the worker). Not enabled = nothing is added.
+     WissenFrage wissen;
++
++    // Silberwacht SW-650 (Schalter „echt-chat“): in OllamaDispatch_Submit (Welt-Thread) gesetzt, sonst unbenutzt
++    bool        echt = false;          // Takt und Schreibstil gelten für diese Antwort
++    bool        echtKiFrage = false;   // ernsthafte Frage „Mensch oder KI?“ – nie unterdrücken, nicht kürzen, keine Tippfehler
++    uint32_t    echtKonto = 0;         // Konto des Bots (Spielerkarte)
++    std::string echtPartner;           // Name des Gegenübers (bleibt in der Nachbearbeitung unverändert)
++    std::chrono::steady_clock::time_point echtEingang{};   // Eingang der Nachricht – ab hier zählen Lese- und Tippzeit
++    uint32_t    echtAbstandMs = 0;     // Rederecht: weiterer Bot auf dieselbe Nachricht wartet so viel länger
+ };
+ 
+ // Submit a request. Returns false when the queue is at MaxQueueDepth, in which
+diff --git a/src/mod-ollama-chat_handler.cpp b/src/mod-ollama-chat_handler.cpp
+index 7686f40..03fd8e7 100644
+--- a/src/mod-ollama-chat_handler.cpp
++++ b/src/mod-ollama-chat_handler.cpp
+@@ -1,4 +1,5 @@
+ ﻿#include "SwVerbindlichkeitHaken.h"
++#include "SwEchtChat.h"
+ #include "Log.h"
+ #include "Language.h"
+ #include "Player.h"
+@@ -1660,9 +1661,14 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
+                 // on whether to acknowledge your next sentence.
+                 const bool botIsAddressed =
+                     OllamaIsDirectAddress(bot, player, sourceLocal, trimmedMsg, senderIsBot, scopeKey);
+-                const uint32_t botChance = botIsAddressed
++                uint32_t botChance = botIsAddressed
+                                                ? std::max(chance, g_DirectAddressReplyChance)
+                                                : chance;
++                // Silberwacht SW-650 (Schalter „echt-chat“): die Frage nach dem Wesen („seid ihr Bots?“) bleibt nie
++                // unbeantwortet (KI-VO Art. 50) – mindestens die gewürfelten Bots bis MaxBotsToPick antworten
++                if (botChance < 100 && SwEchtChat::IstKiFrage(trimmedMsg) &&
++                    SwEchtChat::Gilt(bot, player, !senderIsBot))
++                    botChance = 100;
+ 
+                 uint32_t roll = urand(0, 99);
+                 if (roll < botChance)

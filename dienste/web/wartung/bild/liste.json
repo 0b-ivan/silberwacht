@@ -1,0 +1,32 @@
+{
+ "classic": [
+  "classic-dampfserver.jpg",
+  "classic-kobolde.jpg",
+  "classic-kristall.jpg",
+  "classic-leck.jpg",
+  "classic-roboter.jpg",
+  "classic-streit.jpg",
+  "classic-zahnrad.jpg",
+  "classic-zeppelin.jpg"
+ ],
+ "tbc": [
+  "tbc-dampfserver.jpg",
+  "tbc-kobolde.jpg",
+  "tbc-kristall.jpg",
+  "tbc-leck.jpg",
+  "tbc-roboter.jpg",
+  "tbc-streit.jpg",
+  "tbc-zahnrad.jpg",
+  "tbc-zeppelin.jpg"
+ ],
+ "wotlk": [
+  "wotlk-dampfserver.jpg",
+  "wotlk-kobolde.jpg",
+  "wotlk-kristall.jpg",
+  "wotlk-leck.jpg",
+  "wotlk-roboter.jpg",
+  "wotlk-streit.jpg",
+  "wotlk-zahnrad.jpg",
+  "wotlk-zeppelin.jpg"
+ ]
+}

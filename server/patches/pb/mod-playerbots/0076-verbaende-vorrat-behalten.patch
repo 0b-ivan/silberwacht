@@ -1,0 +1,80 @@
+SW 0076: Sanitäter behalten eigene Verbände als Vorrat, Post zählt beim Vorrat mit (SW-103)
+
+Live 28.11.2026: Seit 0059 (Verbände als Vorrat) stellten Sanitäter ihre hergestellten Verbände ein und kauften sich
+danach fremde als Vorrat – 808 Sanitäter kauften 11.192 der rund 15.900 gekauften Verbände, 796-mal ging ein Verband
+binnen 2 Stunden vom selben Bot wieder ins Auktionshaus. Kurs Leinenverband 1s89k → 98k.
+- SellItems: Verbände, die der Bot anlegen kann, nur einstellen, wenn danach noch Supplies.BandageStock übrig sind.
+- SupplyCount: Verband- und Trankvorrat zählt auch Ware in der Post (gekaufte Auktionen, noch nicht abgeholt).
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -883,6 +883,28 @@
+             if (Bag* bag = bot->GetBagByPos(b))
+                 for (uint32 s = 0; s < bag->GetBagSize(); ++s)
+                     add(bag->GetItemByPos(uint8(s)));
++        return n;
++    }
++
++    // SW 0076 (SW-103): Vorräte zählen auch, was schon in der Post liegt (gekaufte Auktionen, noch nicht abgeholt) –
++    // sonst kauft der Bot beim nächsten Durchgang dieselbe Ware noch einmal
++    template <class Pred>
++    uint32 SupplyCount(Player* bot, Pred pred)
++    {
++        uint32 n = BagCount(bot, pred);
++        for (Mail const* m : bot->GetMails())
++        {
++            if (!m || m->state == MAIL_STATE_DELETED || m->COD)
++                continue;
++            for (MailItemInfo const& mi : m->items)
++            {
++                ItemTemplate const* p = sObjectMgr->GetItemTemplate(mi.item_template);
++                if (!p || !pred(p))
++                    continue;
++                Item const* it = bot->GetMItem(mi.item_guid);
++                n += it ? it->GetCount() : 1;
++            }
++        }
+         return n;
+     }
+ 
+@@ -906,7 +928,7 @@
+     bool PotionLow(Player* bot, uint8 kind)
+     {
+         uint32 const lvl = bot->GetLevel();
+-        uint32 const have = BagCount(bot, [&](ItemTemplate const* p) { return PotionKind(p) == kind && p->RequiredLevel <= lvl; });
++        uint32 const have = SupplyCount(bot, [&](ItemTemplate const* p) { return PotionKind(p) == kind && p->RequiredLevel <= lvl; });
+         return have < std::max<uint32>(1, Opt<uint32>("Supplies.PotionStock", 6) / 2);
+     }
+ 
+@@ -914,11 +936,15 @@
+ 
+     // Verbände: Bots legen sie außerhalb des Kampfs an (ImbueAction), bisher kauften sie sie nur „zum Verbrauch nach Stunden“
+     bool IsBandage(ItemTemplate const* p) { return p && p->Class == ITEM_CLASS_CONSUMABLE && p->SubClass == ITEM_SUBCLASS_BANDAGE; }
++
++    uint32 UsableBandages(Player* bot)
++    {
++        return SupplyCount(bot, [&](ItemTemplate const* p) { return IsBandage(p) && bot->CanUseItem(p) == EQUIP_ERR_OK; });
++    }
+ 
+     bool BandageLow(Player* bot)
+     {
+-        uint32 const have = BagCount(bot, [&](ItemTemplate const* p) { return IsBandage(p) && bot->CanUseItem(p) == EQUIP_ERR_OK; });
+-        return have < std::max<uint32>(1, Opt<uint32>("Supplies.BandageStock", 10) / 2);
++        return UsableBandages(bot) < std::max<uint32>(1, Opt<uint32>("Supplies.BandageStock", 10) / 2);
+     }
+ 
+     uint32 AmmoSubclassFor(Player* bot)
+@@ -2515,6 +2541,12 @@
+             bool const spec = SpecGet(me, proto->ItemId, si);
+             if (spec && CargoHeld(bot, proto->ItemId, r.house))
+                 continue;  // SW 0069: Fracht des Fernhandels nur am richtigen Ende
++            // SW 0076 (SW-103): Verbände, die der Bot selbst anlegen kann, nur einstellen, wenn danach noch
++            // Supplies.BandageStock übrig bleiben. Live 28.11.: Sanitäter stellten ihre Verbände ein und kauften sich
++            // dann fremde als Vorrat (808 Sanitäter, 70 % aller gekauften Verbände).
++            if (SuppliesOn() && IsBandage(proto) && bot->CanUseItem(proto) == EQUIP_ERR_OK &&
++                UsableBandages(bot) < Opt<uint32>("Supplies.BandageStock", 10) + item->GetCount())
++                continue;
+             uint64 const paid = si.unitPaid;
+             // Ware ohne Händlerpreis (z. B. Essenzen) nur, wenn sie zum Spekulieren gekauft wurde
+             // SW 0050: Ware über der Phase nie ins Auktionshaus, auch keine Spekulationsware

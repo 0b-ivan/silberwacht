@@ -1,0 +1,75 @@
+From: Claude <noreply@silberwacht.invalid>
+Subject: [PATCH] BotBonds: Rivalitaeten begrenzen (SW-7)
+
+Rivalen hatten beim Vergeben neuer Bindungen Vorrang (Kills x10) und
+konnten alle 5 Plaetze eines Bots fuellen. Jetzt hoechstens
+PBC.BotBonds.MaxRivalsPerBot (2) Rivalen je Bot, Freundschaften zuerst,
+Rivalen nur noch x3 gewichtet.
+---
+diff --git a/src/events/pbc_bot_bonds.cpp b/src/events/pbc_bot_bonds.cpp
+index 5f8ec1b..c67fac2 100644
+--- a/src/events/pbc_bot_bonds.cpp
++++ b/src/events/pbc_bot_bonds.cpp
+@@ -53,6 +53,7 @@ namespace
+         uint32   friendEncounters = 3;    // separate encounters needed for a friendship (same guild: one less)
+         float    rivalKills      = 4.0f;  // (fading) PvP kills between the two for a rivalry
+         uint32   rivalEncounters = 2;     // separate encounters needed for a rivalry
++        uint32   maxRivalsPerBot = 2;     // rivalries per bot (of maxPerBot), so PvP never fills all slots
+         uint32   encounterGapMin = 120;   // a contact after this long without one is a new encounter
+     } sCfg;
+ 
+@@ -652,6 +653,7 @@ void PBC_BotBondsLoad()
+     sCfg.friendEncounters = std::max<uint32>(1, sConfigMgr->GetOption<uint32>("PBC.BotBonds.FriendEncounters", 3));
+     sCfg.rivalKills       = std::max(1.0f, sConfigMgr->GetOption<float>("PBC.BotBonds.RivalKills", 4.0f));
+     sCfg.rivalEncounters  = std::max<uint32>(1, sConfigMgr->GetOption<uint32>("PBC.BotBonds.RivalEncounters", 2));
++    sCfg.maxRivalsPerBot  = sConfigMgr->GetOption<uint32>("PBC.BotBonds.MaxRivalsPerBot", 2);
+     sCfg.encounterGapMin  = std::max<uint32>(5, sConfigMgr->GetOption<uint32>("PBC.BotBonds.EncounterGapMinutes", 120));
+ 
+     sBonds.clear();
+@@ -818,12 +820,17 @@ void PBC_BotBondsTick()
+     while (!sNewTimes.empty() && uint32(now) - sNewTimes.front() >= 3600)
+         sNewTimes.pop_front();
+ 
+-    std::unordered_map<uint32, uint32> perBot;
++    std::unordered_map<uint32, uint32> perBot, rivalsPerBot;
+     for (auto const& [key, b] : sBonds)
+         if (b.kind != KIND_NONE)
+         {
+             ++perBot[KeyA(key)];
+             ++perBot[KeyB(key)];
++            if (b.kind == KIND_RIVAL)
++            {
++                ++rivalsPerBot[KeyA(key)];
++                ++rivalsPerBot[KeyB(key)];
++            }
+         }
+ 
+     std::vector<std::pair<float, uint64>> fresh;   // candidates for a new relationship, strongest first
+@@ -835,7 +842,7 @@ void PBC_BotBondsTick()
+         if (b.kind == KIND_NONE)
+         {
+             if (t != KIND_NONE)
+-                fresh.emplace_back(b.cross ? Rival(b, now) * 10.0f : Score(b, now), key);
++                fresh.emplace_back(b.cross ? Rival(b, now) * 3.0f : Score(b, now) + (t == KIND_FRIEND ? 1000.0f : 0.0f), key);
+             else if (Score(b, now) < 1.0f && Rival(b, now) < 0.5f && uint32(now) - b.lastContact > PRUNE_AFTER_SEC)
+                 prune.push_back(key);
+             continue;
+@@ -872,10 +879,18 @@ void PBC_BotBondsTick()
+             continue;
+         Bond& b = sBonds[key];
+         uint8 t = Target(b, now);
++        // PvP in a battleground touches every enemy at once: without a cap, rivalries fill all slots
++        if (t == KIND_RIVAL && (rivalsPerBot[a] >= sCfg.maxRivalsPerBot || rivalsPerBot[c] >= sCfg.maxRivalsPerBot))
++            continue;
+         b.kind = t;
+         WriteNotes(key, b, t, now);
+         ++perBot[a];
+         ++perBot[c];
++        if (t == KIND_RIVAL)
++        {
++            ++rivalsPerBot[a];
++            ++rivalsPerBot[c];
++        }
+         sNewTimes.push_back(uint32(now));
+         ++created;
+         PBC_Log(PBC_LogLevel::PBC_DEFAULT, "BotBonds: {} und {} sind jetzt {} (Punkte {:.1f}, Rivalität {:.1f}, Begegnungen {}): {}",

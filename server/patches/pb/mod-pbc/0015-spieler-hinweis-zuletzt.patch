@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sat, 28 Nov 2026 10:07:43 +0100
+Subject: [PATCH] KI-Hinweis des Spielers zuletzt, direkt vor [CURRENT EVENT]
+ (SW-84)
+
+---
+ src/character/pbc_character.cpp |  6 +++++-
+ src/character/pbc_spieler.cpp   | 10 +++++++---
+ src/character/pbc_spieler.h     |  2 ++
+ src/core/pbc_commands.cpp       |  1 +
+ 4 files changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/src/character/pbc_character.cpp b/src/character/pbc_character.cpp
+index 3da0604..8031daf 100644
+--- a/src/character/pbc_character.cpp
++++ b/src/character/pbc_character.cpp
+@@ -1007,7 +1007,11 @@ std::string PBC_BuildUserPromptFromSnapshot(const PBC_CharacterSnapshot& snap,
+ 
+     // SW-79: the player behind the bot – who he is, how he talks, what he knows (before the knowledge block)
+     if (PBC_Spieler_Enabled())
+-        wissen.block = PBC_Spieler_Block(snap) + wissen.block;
++    {
++        const std::string sb = PBC_Spieler_Block(snap);
++        // SW-84: the hint comes last, after the knowledge block – closest to the event, so small models follow it
++        wissen.block = sb + wissen.block + PBC_Spieler_Hinweis(snap, sb);
++    }
+ 
+     // SW-18: the knowledge block goes right before the current event
+     if (!wissen.block.empty())
+diff --git a/src/character/pbc_spieler.cpp b/src/character/pbc_spieler.cpp
+index 53c4539..28ad26a 100644
+--- a/src/character/pbc_spieler.cpp
++++ b/src/character/pbc_spieler.cpp
+@@ -104,12 +104,16 @@ std::string PBC_Spieler_Block(const PBC_CharacterSnapshot& snap, std::string* su
+         PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Spieler: {} '{}' → {}", snap.charName, snap.wissenNachricht, zeile);
+     if (!block.empty() && block.back() != '\n')
+         block += '\n';
+-    // SW-84: hint for this very reply (OOC asked for, stay in role, AI question, spontaneous) – last, closest to the event
+-    if (!block.empty() && !snap.spielerHinweis.empty())
+-        block += snap.spielerHinweis + '\n';
++    // SW-84: the hint for this very reply (OOC asked for, stay in role, AI question, spontaneous) is not part of the block:
++    // the prompt builder puts it after the knowledge block, directly before [CURRENT EVENT] (see PBC_Spieler_Hinweis)
+     return block;
+ }
+ 
++std::string PBC_Spieler_Hinweis(const PBC_CharacterSnapshot& snap, const std::string& block)
++{
++    return block.empty() || snap.spielerHinweis.empty() ? std::string() : snap.spielerHinweis + '\n';
++}
++
+ std::string PBC_Spieler_Signal(const std::string& message)
+ {
+     const std::string k = Klein(message);
+diff --git a/src/character/pbc_spieler.h b/src/character/pbc_spieler.h
+index 279f89c..95aed29 100644
+--- a/src/character/pbc_spieler.h
++++ b/src/character/pbc_spieler.h
+@@ -25,6 +25,8 @@ bool PBC_Spieler_Enabled();
+ // Event thread (blocking database query). Empty if off, no player behind the account or on error.
+ // summary (optional): one line for the log / .chars spieler.
+ std::string PBC_Spieler_Block(const PBC_CharacterSnapshot& snap, std::string* summary = nullptr);
++// SW-84: the hint for this reply (empty without a player block) – goes last, right before [CURRENT EVENT]
++std::string PBC_Spieler_Hinweis(const PBC_CharacterSnapshot& snap, const std::string& block);
+ 
+ // Silberwacht SW-84: the player breaks the role – above all in the group, when a REAL player asks for it or plays along.
+ // Simple patterns here, the decision is the model's (hint in the block). The counter lives in sw_spieler.echt, per bot
+diff --git a/src/core/pbc_commands.cpp b/src/core/pbc_commands.cpp
+index 972f827..77d6f9e 100644
+--- a/src/core/pbc_commands.cpp
++++ b/src/core/pbc_commands.cpp
+@@ -628,6 +628,7 @@ static bool HandleCharsSpieler(ChatHandler* handler, std::string_view charNameAr
+     snap.spielerHinweis = PBC_Spieler_Echt(snap, signal, true, false);
+     std::string zeile;
+     std::string block = PBC_Spieler_Block(snap, &zeile);
++    block += PBC_Spieler_Hinweis(snap, block);
+     handler->PSendSysMessage("[Spieler] {}: {} | Signal: {}", target->GetName(), zeile, signal.empty() ? std::string("–") : signal);
+     size_t start = 0;
+     while (start < block.size())
+-- 
+2.56.0
+

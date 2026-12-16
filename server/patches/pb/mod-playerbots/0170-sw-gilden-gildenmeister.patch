@@ -1,0 +1,341 @@
+Silberwacht SW-740: Bots gehen unter der neuen RPG-Strategie zum Gildenmeister, kaufen dort die Urkunde und reichen sie ein (Schalter gilden)
+
+diff --git a/src/Ai/Base/Actions/GuildCreateActions.cpp b/src/Ai/Base/Actions/GuildCreateActions.cpp
+index 252027c..b339007 100644
+--- a/src/Ai/Base/Actions/GuildCreateActions.cpp
++++ b/src/Ai/Base/Actions/GuildCreateActions.cpp
+@@ -15,15 +15,22 @@
+ #include "SharedDefines.h"
+ #include "SwGilden.h"
+ 
+-bool BuyPetitionAction::Execute(Event /*event*/)
++bool BuyPetitionAction::Execute(Event event)
+ {
+     GuidVector vendors = botAI->GetAiObjectContext()->GetValue<GuidVector>("nearest npcs")->Get();
++    bool const swGilden = SwGilden::Gilt(bot);
++    // SW-740 (0169): der angesteuerte Gildenmeister zuerst (die Liste "nearest npcs" kann veraltet sein)
++    if (swGilden && event.getObject())
++        vendors.insert(vendors.begin(), event.getObject());
+     for (GuidVector::iterator i = vendors.begin(); i != vendors.end(); ++i)
+     {
+         ObjectGuid vendorguid = *i;
+         Creature* pCreature = bot->GetNPCIfCanInteractWith(vendorguid, UNIT_NPC_FLAG_PETITIONER);
+         if (!pCreature)
+             continue;
++        // SW-740 (0169): Arenaorganisatoren verkaufen auch Urkunden – nur beim Gildenmeister kaufen
++        if (swGilden && !SwGilden::IstGildenmeister(pCreature))
++            continue;
+ 
+         std::string const guildName = RandomPlayerbotFactory::CreateRandomGuildName();
+         if (guildName.empty())
+@@ -217,7 +224,7 @@ bool PetitionOfferNearbyAction::isUseful()
+            AI_VALUE(uint8, "petition signs") < sWorld->getIntConfig(CONFIG_MIN_PETITION_SIGNS);
+ }
+ 
+-bool PetitionTurnInAction::Execute(Event /*event*/)
++bool PetitionTurnInAction::Execute(Event event)
+ {
+     GuidVector vendors = botAI->GetAiObjectContext()->GetValue<GuidVector>("nearest npcs")->Get();
+     std::vector<Item*> petitions = AI_VALUE2(std::vector<Item*>, "inventory items", chat->FormatQItem(5863));
+@@ -225,6 +232,10 @@ bool PetitionTurnInAction::Execute(Event /*event*/)
+     if (petitions.empty())
+         return false;
+ 
++    // SW-740 (0169): der angesteuerte Gildenmeister zuerst (die Liste "nearest npcs" kann veraltet sein)
++    if (SwGilden::Gilt(bot) && event.getObject())
++        vendors.insert(vendors.begin(), event.getObject());
++
+     for (GuidVector::iterator i = vendors.begin(); i != vendors.end(); ++i)
+     {
+         ObjectGuid vendorguid = *i;
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index ca41d84..31b6f0c 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -11,6 +11,7 @@
+ #include "SwQuestGedraenge.h"
+ #include "SwGasthaus.h"
+ #include "SwTrunksucht.h"
++#include "SwGilden.h"
+ #include "SwLebensglut.h"
+ #include "SwPlatz.h"
+ #include "SwWille.h"
+@@ -805,6 +806,20 @@ bool NewRpgWanderNpcAction::Execute(Event /*event*/)
+     auto& data = *dataPtr;
+     if (!data.npcOrGo)
+     {
++        // SW-740 (0169): wer gründen will oder eine volle Urkunde trägt, geht in der Hauptstadt zum Gildenmeister
++        if (SwGilden::Gilt(bot) && SwGilden::WillZumGildenmeister(bot, botAI))
++        {
++            ObjectGuid const meister = SwGilden::GildenmeisterNah(bot, AI_VALUE(GuidVector, "possible new rpg targets"));
++            if (!meister.IsEmpty())
++            {
++                data.npcOrGo = meister;
++                data.lastReach = 0;
++                return true;
++            }
++            float x, y, z;
++            if (SwGilden::GildenmeisterWeg(bot, x, y, z) && MoveFarTo(WorldPosition(bot->GetMapId(), x, y, z)))
++                return true;
++        }
+         // No npc can be found, switch to IDLE
+         ObjectGuid npcOrGo = ChooseNpcOrGameObjectToInteract();
+         if (npcOrGo.IsEmpty())
+@@ -855,6 +870,10 @@ bool NewRpgWanderNpcAction::Execute(Event /*event*/)
+                 // SW Bot-Auktionen: Besuch für den World-Thread einreihen
+                 if (creature->HasNpcFlag(UNIT_NPC_FLAG_AUCTIONEER))
+                     SwBotAuction::OnAuctioneerReached(bot, botAI, creature);
++
++                // SW-740 (0169): beim Gildenmeister Urkunde einreichen oder kaufen
++                if (SwGilden::Gilt(bot) && SwGilden::IstGildenmeister(creature))
++                    SwGilden::BeimGildenmeister(bot, botAI, creature);
+             }
+ 
+             return true;
+diff --git a/src/Mgr/Guild/SwGilden.cpp b/src/Mgr/Guild/SwGilden.cpp
+index ca1d936..78e3706 100644
+--- a/src/Mgr/Guild/SwGilden.cpp
++++ b/src/Mgr/Guild/SwGilden.cpp
+@@ -12,12 +12,23 @@
+ #include "Log.h"
+ #include "Player.h"
+ #include "PlayerbotAIConfig.h"
++#include "Creature.h"
++#include "DBCStores.h"
++#include "GuildCreateActions.h"
++#include "Map.h"
++#include "ObjectAccessor.h"
++#include "ObjectMgr.h"
++#include "PlayerbotAI.h"
++#include "Playerbots.h"
++#include "RandomPlayerbotMgr.h"
+ #include "SwSchalter.h"
++#include "World.h"
+ 
+ #include <algorithm>
+ #include <deque>
+ #include <mutex>
+ #include <unordered_map>
++#include <vector>
+ 
+ namespace
+ {
+@@ -32,6 +43,26 @@ namespace
+     uint32 g_gegruendetDb = 0;                       // Bot-Gilden der letzten 24 h laut Datenbank
+     std::deque<uint32> g_kaeufe;                     // Zeitpunkte der Urkunden-Käufe seit dem Weltstart
+     std::unordered_map<uint32, uint32> g_eingeladen;  // guildId -> Zeitpunkt der letzten Einladung
++    uint32 g_wegZeit = 4 * MINUTE;
++    uint32 g_pause = 30 * MINUTE;
++    struct Weg
++    {
++        uint32 seit = 0;   // Aufbruch zum fernen Gildenmeister
++        uint32 pause = 0;  // bis dahin kein neuer Weg
++    };
++    std::unordered_map<uint32, Weg> g_wege;  // Bot-GUID -> Weg zum Gildenmeister
++
++    // Standorte aller Gildenmeister, einmal beim ersten Bedarf gebaut, danach nur gelesen
++    struct Standort
++    {
++        uint32 map;
++        float x, y, z;
++    };
++    std::once_flag g_standorteOnce;
++    std::vector<Standort> g_standorte;
++
++    constexpr uint32 GILDENMEISTER = UNIT_NPC_FLAG_PETITIONER | UNIT_NPC_FLAG_TABARDDESIGNER;
++    constexpr uint32 URKUNDE = 5863;  // Gildenurkunde
+ 
+     uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
+ 
+@@ -50,8 +81,39 @@ namespace
+         g_minStufe = minStufe;
+         g_proTag = proTag;
+         g_abstand = minuten * MINUTE;
++        g_wegZeit = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Gilde.WegMinuten", 4, false) * MINUTE;
++        g_pause = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Gilde.PauseMinuten", 30, false) * MINUTE;
++    }
++
++    void StandorteBauen()
++    {
++        for (auto const& [spawnId, d] : sObjectMgr->GetAllCreatureData())
++        {
++            CreatureTemplate const* t = sObjectMgr->GetCreatureTemplate(d.id);
++            if (!t)
++                continue;
++            uint32 const flags = d.npcflag ? d.npcflag : t->npcflag;
++            if ((flags & GILDENMEISTER) == GILDENMEISTER)
++                g_standorte.push_back({d.mapid, d.posX, d.posY, d.posZ});
++        }
++        LOG_INFO("playerbots", "[SW Gilden] {} Gildenmeister-Standorte", g_standorte.size());
+     }
+ 
++    bool InEigenerHauptstadt(Player* bot)
++    {
++        AreaTableEntry const* zone = sAreaTableStore.LookupEntry(bot->GetZoneId());
++        if (!zone || !(zone->flags & AREA_FLAG_CAPITAL))
++            return false;
++        // team: 2 = Allianz, 4 = Horde (wie IsOwnCapital im Stadtleben)
++        if (zone->team == 4 && bot->GetTeamId() == TEAM_ALLIANCE)
++            return false;
++        if (zone->team == 2 && bot->GetTeamId() == TEAM_HORDE)
++            return false;
++        return true;
++    }
++
++    bool HatUrkunde(Player* bot) { return bot->GetItemCount(URKUNDE) > 0; }
++
+     void DatenbankZaehlen(uint32 now)
+     {
+         {
+@@ -128,4 +190,102 @@ namespace SwGilden
+         std::lock_guard<std::mutex> lock(g_mx);
+         g_eingeladen[guildId] = Now();
+     }
++
++    bool IstGildenmeister(Creature const* npc)
++    {
++        return npc && npc->HasNpcFlag(UNIT_NPC_FLAG_PETITIONER) && npc->HasNpcFlag(UNIT_NPC_FLAG_TABARDDESIGNER);
++    }
++
++    bool WillZumGildenmeister(Player* bot, PlayerbotAI* botAI)
++    {
++        if (!bot || !botAI || !sRandomPlayerbotMgr.IsRandomBot(bot) || bot->GetGuildId() || bot->GetGuildIdInvited())
++            return false;
++        if (!InEigenerHauptstadt(bot))
++            return false;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            auto it = g_wege.find(bot->GetGUID().GetCounter());
++            if (it != g_wege.end() && Now() < it->second.pause)
++                return false;
++        }
++        if (HatUrkunde(bot))
++            return botAI->GetAiObjectContext()->GetValue<uint8>("petition signs")->Get() >=
++                   sWorld->getIntConfig(CONFIG_MIN_PETITION_SIGNS);
++        return BuyPetitionAction::canBuyPetition(bot);
++    }
++
++    ObjectGuid GildenmeisterNah(Player* bot, GuidVector const& kandidaten)
++    {
++        Creature* bester = nullptr;
++        for (ObjectGuid const& guid : kandidaten)
++        {
++            Creature* npc = ObjectAccessor::GetCreature(*bot, guid);
++            if (!npc || !npc->IsInWorld() || !npc->IsAlive() || !IstGildenmeister(npc) || npc->IsHostileTo(bot))
++                continue;
++            if (!bester || bot->GetExactDist(npc) < bot->GetExactDist(bester))
++                bester = npc;
++        }
++        if (!bester)
++            return ObjectGuid();
++        std::lock_guard<std::mutex> lock(g_mx);
++        g_wege.erase(bot->GetGUID().GetCounter());  // in Sichtweite: der ferne Weg ist zu Ende
++        return bester->GetGUID();
++    }
++
++    bool GildenmeisterWeg(Player* bot, float& x, float& y, float& z)
++    {
++        std::call_once(g_standorteOnce, StandorteBauen);
++        Map* map = bot->GetMap();
++        if (!map)
++            return false;
++        uint32 const now = Now();
++        EinstellungenLesen(now);
++        float besteDist = 0.0f;
++        bool gefunden = false;
++        for (Standort const& s : g_standorte)
++        {
++            if (s.map != bot->GetMapId())
++                continue;
++            float const dist = bot->GetExactDist(s.x, s.y, s.z);
++            if (dist > 1500.0f || (gefunden && dist >= besteDist))
++                continue;
++            if (map->GetZoneId(bot->GetPhaseMask(), s.x, s.y, s.z) != bot->GetZoneId())
++                continue;
++            x = s.x;
++            y = s.y;
++            z = s.z;
++            besteDist = dist;
++            gefunden = true;
++        }
++        std::lock_guard<std::mutex> lock(g_mx);
++        Weg& w = g_wege[bot->GetGUID().GetCounter()];
++        if (gefunden && !w.seit)
++            w.seit = now;
++        if (!gefunden || now >= w.seit + g_wegZeit)
++        {
++            w.seit = 0;
++            w.pause = now + g_pause;  // kein Gildenmeister in der Zone oder nicht angekommen: später wieder
++            return false;
++        }
++        return true;
++    }
++
++    void BeimGildenmeister(Player* bot, PlayerbotAI* botAI, Creature* npc)
++    {
++        if (!IstGildenmeister(npc) || bot->GetGuildId())
++            return;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            g_wege.erase(bot->GetGUID().GetCounter());
++        }
++        if (HatUrkunde(bot))
++        {
++            if (botAI->DoSpecificAction("turn in petition", Event("sw gilden", npc->GetGUID()), true) && bot->GetGuildId())
++                LOG_INFO("playerbots", "[SW Gilden] {} (Stufe {}) gründet die Gilde {}", bot->GetName(),
++                         bot->GetLevel(), bot->GetGuildName());
++            return;
++        }
++        if (BuyPetitionAction::canBuyPetition(bot))
++            botAI->DoSpecificAction("buy petition", Event("sw gilden", npc->GetGUID()), true);
++    }
+ }
+diff --git a/src/Mgr/Guild/SwGilden.h b/src/Mgr/Guild/SwGilden.h
+index eed2434..257c07f 100644
+--- a/src/Mgr/Guild/SwGilden.h
++++ b/src/Mgr/Guild/SwGilden.h
+@@ -17,6 +17,13 @@
+  * Gilden mit echtem Gildenmeister bleiben unberührt (Bot-Gilde = Gildenmeister auf einem Zufallsbot-Konto),
+  * die Handelsgilden der Börse (0019) laden ohnehin niemanden aus der Nähe ein.
+  * Einstellungen liest der Baustein höchstens alle 5 Minuten, die Datenbank höchstens einmal pro Minute.
++ *
++ * 0169 – Weg zum Gildenmeister: Urkunden gibt es in Playerbots nur in der alten RPG-Strategie ("rpg buy
++ * petition"); mit Playerbots.EnableNewRpgStrategy = 1 kaufte kein Bot eine. Mit Schalter geht ein Bot, der in einer
++ * eigenen Hauptstadt NSCs besucht (WANDER_NPC) und gründen darf oder eine Urkunde mit genug Unterschriften trägt,
++ * zum Gildenmeister (Urkundenverkäufer mit Wappengestalter, also kein Arenaorganisator) – in Sichtweite direkt,
++ * sonst zu dessen Standort in derselben Zone (höchstens Playerbots.Sw.Gilde.WegMinuten, Vorgabe 4, danach
++ * Pause Playerbots.Sw.Gilde.PauseMinuten, Vorgabe 30). Dort kauft er die Urkunde bzw. reicht sie ein.
+  * Thread: Aufrufe kommen aus den Kartenthreads; g_mx schützt nur die Zähler und Zeiten (Blattsperre).
+  */
+ 
+@@ -24,9 +31,12 @@
+ #define SW_GILDEN_H
+ 
+ #include "Define.h"
++#include "ObjectGuid.h"
+ 
++class Creature;
+ class Guild;
+ class Player;
++class PlayerbotAI;
+ 
+ namespace SwGilden
+ {
+@@ -40,6 +50,17 @@ namespace SwGilden
+     bool EinladenErlaubt(Guild const* guild);
+     // Einladung verschickt: der Abstand für diese Gilde beginnt
+     void Eingeladen(uint32 guildId);
++
++    // 0169: Gildenmeister = Urkundenverkäufer und Wappengestalter (Arenaorganisatoren haben kein Wappen)
++    bool IstGildenmeister(Creature const* npc);
++    // 0169: soll der Bot jetzt zum Gildenmeister? (Hauptstadt, ohne Gilde, Urkunde kaufen oder voll einreichen)
++    bool WillZumGildenmeister(Player* bot, PlayerbotAI* botAI);
++    // 0169: nächster Gildenmeister unter den Kandidaten in Sichtweite; leer, wenn keiner
++    ObjectGuid GildenmeisterNah(Player* bot, GuidVector const& kandidaten);
++    // 0169: Standort des nächsten Gildenmeisters in dieser Zone; false ohne Standort oder nach der Zeitgrenze
++    bool GildenmeisterWeg(Player* bot, float& x, float& y, float& z);
++    // 0169: angekommen – volle Urkunde einreichen, sonst Urkunde kaufen
++    void BeimGildenmeister(Player* bot, PlayerbotAI* botAI, Creature* npc);
+ }
+ 
+ #endif

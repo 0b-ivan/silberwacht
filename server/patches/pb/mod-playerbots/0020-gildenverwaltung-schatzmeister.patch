@@ -1,0 +1,2252 @@
+diff --git a/src/Ai/Base/Actions/BattleGroundJoinAction.cpp b/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
+index 9f2dc00..3771c6e 100644
+--- a/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
++++ b/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
+@@ -10,6 +10,7 @@
+ #include "BattlegroundMgr.h"
+ #include "Event.h"
+ #include "GroupMgr.h"
++#include "SwGuildAdmin.h"
+ #include "PlayerbotAI.h"
+ #include "PlayerbotOperations.h"
+ #include "PlayerbotWorldThreadProcessor.h"
+@@ -326,6 +327,10 @@ bool BGJoinAction::isUseful()
+     if (bot->InBattleground())
+         return false;
+ 
++    // SW 0020: ein Schatzmeister mit offenen Aufträgen geht nicht aufs Schlachtfeld
++    if (SwGuildAdmin::WantsOnline(bot->GetGUID().GetCounter()))
++        return false;
++
+     // can't queue while in BG/Arena queue
+     if (bot->InBattlegroundQueue())
+         return false;
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 44b164d..ca2c43b 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -35,6 +35,7 @@
+ #include "G3D/Vector2.h"
+ #include "Config.h"
+ #include "SwBotAuction.h"
++#include "SwGuildAdmin.h"
+ #include "GameTime.h"
+ #include "MapMgr.h"
+ #include <algorithm>
+@@ -470,6 +471,9 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+ 
+     NewRpgInfo& info = botAI->rpgInfo;
+     SwBotAuction::ProcessPending(bot, botAI);
++    // SW 0020: der Schatzmeister ist für seine Gilde unterwegs (Auktionator, Händler)
++    if (SwGuildAdmin::UpdateTreasurer(bot, botAI))
++        return true;
+     // SW 0017: Arbeitsanimation endet, sobald der Bot die Pause verlässt (Kampf, Statuswechsel …)
+     if (info.GetStatus() != RPG_REST)
+         CityLifeClearWork(bot);
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 78cc53a..8cc6d7c 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "SwBotAuction.h"
++#include "SwGuildAdmin.h"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -1702,6 +1703,9 @@ namespace SwBotAuction
+     {
+         if (!Enabled() || !bot || !botAI || botAI->HasGameClientMaster())
+             return false;
++        // SW Gildenverwaltung (0020): der Schatzmeister handelt nur noch für seine Gilde
++        if (SwGuildAdmin::IsTreasurer(bot->GetGUID().GetCounter()))
++            return false;
+         if (bot->GetLevel() < Opt<uint32>("MinLevel", 10))
+             return false;
+         return sRandomPlayerbotMgr.IsRandomBot(bot);
+@@ -1782,6 +1786,30 @@ namespace SwBotAuction
+         return WorthAuction(proto, item->GetCount(), Lookup(snap.get(), proto), DemandFactor(proto->ItemId));
+     }
+ 
++    bool IsWolfCharacter(ObjectGuid guid) { return !WolfFamilyOf(guid).empty(); }
++
++    uint64 SuggestUnitPrice(AuctionHouseObject* house, ItemTemplate const* p)
++    {
++        if (!p)
++            return 1;
++        std::shared_ptr<Market const> snap = house ? Snapshot(house) : nullptr;
++        if (!snap && house)
++        {
++            Market const market = BuildMarket(house, ObjectGuid::Empty);
++            StoreSnapshot(house, market);
++            snap = Snapshot(house);
++        }
++        MarketInfo const mi = Lookup(snap.get(), p);
++        double const demand = DemandFactor(p->ItemId);
++        uint64 unit = uint64(double(mi.anchor) * demand);
++        if (!mi.offers)
++            unit = unit * 110 / 100;  // keine Konkurrenz: etwas Aufschlag
++        else if (mi.cheapest * 100 >= mi.anchor * 75)
++            unit = std::min<uint64>(unit, mi.cheapest * 97 / 100);  // knapp unterbieten, aber nicht Verramschtem folgen
++        unit = std::max<uint64>({unit, uint64(p->SellPrice) * 130 / 100, 1});
++        return RoundPriceUp(unit);
++    }
++
+     bool IsSpeculation(Player* bot, uint32 itemEntry)
+     {
+         uint64 paid = 0;
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+index 7b369a9..46492dd 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -27,8 +27,11 @@
+ 
+ #include <string>
+ 
++class AuctionHouseObject;
+ class Creature;
+ class Item;
++class ObjectGuid;
++struct ItemTemplate;
+ class Player;
+ class PlayerbotAI;
+ 
+@@ -65,6 +68,13 @@ namespace SwBotAuction
+     // Goblin-Kartell): Playerbots verteilt keine fremden Bots hinein und lässt Mitglieder nicht austreten
+     bool IsTraderGuild(uint32 guildId);
+     bool IsTraderGuildName(std::string const& name);
++
++    // SW Gildenverwaltung (0020): Wolf der Beutebucht – auch für Charaktere, die gerade offline sind
++    bool IsWolfCharacter(ObjectGuid guid);
++
++    // SW Gildenverwaltung (0020): Sofortkaufpreis je Stück, den der Schatzmeister ansetzt, wenn der Auftrag keinen
++    // Preis nennt – Marktwert × Nachfrage, knapp unter dem billigsten glaubwürdigen Angebot. Nur World-Thread.
++    uint64 SuggestUnitPrice(AuctionHouseObject* house, ItemTemplate const* proto);
+ }
+ 
+ #endif
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 0a0a28c..52798cc 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "RandomPlayerbotMgr.h"
+ #include "SwBotBuddy.h"
++#include "SwGuildAdmin.h"
+ #include "PlayerbotsDatabase.h"
+ #include "AiFactory.h"
+ #include "Battleground.h"
+@@ -332,7 +333,7 @@ void RandomPlayerbotMgr::ApplyDailyPopulation(uint32 target)
+     candidates.reserve(currentBots.size());
+     for (uint32 bot : currentBots)
+     {
+-        if (SwBotBuddy::WantsOnline(bot))  // SW 0016: Begleiter bleiben, solange ihr Spieler da ist
++        if (SwBotBuddy::WantsOnline(bot) || SwGuildAdmin::WantsOnline(bot))  // SW 0016/0020: Begleiter und Schatzmeister mit Arbeit bleiben
+             continue;
+         Player* player = GetPlayerBot(ObjectGuid::Create<HighGuid::Player>(bot));
+         if (player)
+@@ -1552,7 +1553,7 @@ bool RandomPlayerbotMgr::ProcessBot(uint32 bot)
+ 
+     uint32 isValid = GetEventValue(bot, "add");
+     // SW 0016: Sitzung eines Begleiters endet nicht, solange sein Spieler online ist
+-    if (!isValid && SwBotBuddy::WantsOnline(bot))
++    if (!isValid && (SwBotBuddy::WantsOnline(bot) || SwGuildAdmin::WantsOnline(bot)))
+     {
+         SetEventValue(bot, "add", 1, 1800);
+         isValid = 1;
+@@ -2480,6 +2481,21 @@ void RandomPlayerbotMgr::SwBuddyKeepOnline(uint32 bot, uint32 seconds)
+     }
+ }
+ 
++void RandomPlayerbotMgr::SwKeepOnline(uint32 bot, uint32 seconds, char const* why)
++{
++    ObjectGuid guid = ObjectGuid::Create<HighGuid::Player>(bot);
++    if (!sPlayerbotAIConfig.IsInRandomAccountList(sCharacterCache->GetCharacterAccountIdByGuid(guid)))
++        return;
++    SetEventValue(bot, "add", 1, seconds);
++    SetEventValue(bot, "logout", 0, 0);
++    currentBots.insert(bot);
++    if (!GetPlayerBot(guid))
++    {
++        LOG_INFO("playerbots", "Bot #{} wird eingeloggt ({}).", bot, why);
++        AddPlayerBot(guid, 0);
++    }
++}
++
+ bool RandomPlayerbotMgr::IsRandomBot(Player* bot)
+ {
+     if (bot && GET_PLAYERBOT_AI(bot))
+diff --git a/src/Bot/RandomPlayerbotMgr.h b/src/Bot/RandomPlayerbotMgr.h
+index abc2ba3..9367032 100644
+--- a/src/Bot/RandomPlayerbotMgr.h
++++ b/src/Bot/RandomPlayerbotMgr.h
+@@ -166,6 +166,8 @@ public:
+     void RandomTeleportForLevel(Player* bot);
+     // SW (Patch 0016): Begleiter eines eingeloggten Spielers einplanen bzw. einloggen
+     void SwBuddyKeepOnline(uint32 bot, uint32 seconds);
++    // SW Gildenverwaltung (0020): Bot einloggen bzw. eingeloggt halten (Grund steht im Log)
++    void SwKeepOnline(uint32 bot, uint32 seconds, char const* why);
+     void RandomTeleportGrindForLevel(Player* bot);
+     void RandomTeleportForRpg(Player* bot);
+     uint32 GetMaxAllowedBotCount();
+diff --git a/src/Mgr/Guild/SwGuildAdmin.cpp b/src/Mgr/Guild/SwGuildAdmin.cpp
+new file mode 100644
+index 0000000..973f63e
+--- /dev/null
++++ b/src/Mgr/Guild/SwGuildAdmin.cpp
+@@ -0,0 +1,1981 @@
++/*
++ * SW Gildenverwaltung und Schatzmeister – siehe SwGuildAdmin.h
++ */
++
++#include "SwGuildAdmin.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
++
++#include "AuctionHouseMgr.h"
++#include "Bag.h"
++#include "CellImpl.h"
++#include "CharacterCache.h"
++#include "Config.h"
++#include "Creature.h"
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "GridNotifiers.h"
++#include "GridNotifiersImpl.h"
++#include "SwBotAuction.h"
++#include "Guild.h"
++#include "GuildMgr.h"
++#include "Item.h"
++#include "ItemPackets.h"
++#include "Log.h"
++#include "Mail.h"
++#include "Map.h"
++#include "NewRpgInfo.h"
++#include "ObjectAccessor.h"
++#include "ObjectMgr.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "PlayerbotAIConfig.h"
++#include "PlayerbotOperation.h"
++#include "PlayerbotWorldThreadProcessor.h"
++#include "Playerbots.h"
++#include "Random.h"
++#include "RandomPlayerbotMgr.h"
++#include "ScriptMgr.h"
++#include "World.h"
++#include "WorldPacket.h"
++#include "WorldSession.h"
++
++namespace
++{
++    constexpr uint32 SW_GOLD = 10000;
++
++    template <class T>
++    T Opt(char const* key, T def)
++    {
++        return sConfigMgr->GetOption<T>(std::string("Playerbots.GuildTreasurer.") + key, def, false);
++    }
++
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++    bool Enabled() { return Opt<bool>("Enable", true); }
++    bool Verbose() { return Opt<bool>("Log", false); }
++
++    std::string Esc(std::string s)
++    {
++        CharacterDatabase.EscapeString(s);
++        return s;
++    }
++
++    ObjectGuid PlayerGuid(uint32 low) { return ObjectGuid::Create<HighGuid::Player>(low); }
++
++    // 12345678 Kupfer -> "1234 g 56 s 78 k"
++    std::string Money(uint64 c)
++    {
++        std::string out;
++        uint64 const g = c / SW_GOLD, s = c % SW_GOLD / 100, k = c % 100;
++        if (g)
++            out += std::to_string(g) + " g";
++        if (s)
++            out += (out.empty() ? "" : " ") + std::to_string(s) + " s";
++        if (k || out.empty())
++            out += (out.empty() ? "" : " ") + std::to_string(k) + " k";
++        return out;
++    }
++
++    std::string ItemName(uint32 entry)
++    {
++        if (ItemLocale const* l = sObjectMgr->GetItemLocale(entry))
++            if (l->Name.size() > LOCALE_deDE && !l->Name[LOCALE_deDE].empty())
++                return l->Name[LOCALE_deDE];
++        ItemTemplate const* p = sObjectMgr->GetItemTemplate(entry);
++        return p ? p->Name1 : "Ware " + std::to_string(entry);
++    }
++
++    // Text auf höchstens n UTF-8-Zeichen kürzen (ohne ein Zeichen zu zerschneiden)
++    std::string Utf8Cut(std::string const& s, size_t n)
++    {
++        size_t chars = 0, i = 0;
++        while (i < s.size() && chars < n)
++        {
++            unsigned char c = static_cast<unsigned char>(s[i]);
++            i += c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : 4;
++            ++chars;
++        }
++        return s.substr(0, std::min(i, s.size()));
++    }
++
++    std::vector<std::string> Split(std::string const& s, char sep)
++    {
++        std::vector<std::string> out;
++        size_t start = 0;
++        while (true)
++        {
++            size_t const p = s.find(sep, start);
++            out.push_back(s.substr(start, p == std::string::npos ? std::string::npos : p - start));
++            if (p == std::string::npos)
++                break;
++            start = p + 1;
++        }
++        return out;
++    }
++
++    uint64 ToU64(std::string const& s) { return s.empty() ? 0 : std::strtoull(s.c_str(), nullptr, 10); }
++
++    // ---------------------------------------------------------------- Tabellen (dieselben legt die Website nie an)
++    std::once_flag g_tablesOnce;
++
++    void EnsureTables()
++    {
++        std::call_once(g_tablesOnce, []()
++        {
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS sw_gilde_befehl (id INT UNSIGNED NOT NULL AUTO_INCREMENT, guildid INT UNSIGNED NOT NULL, "
++                "art VARCHAR(24) NOT NULL, ziel INT UNSIGNED NOT NULL DEFAULT 0, wert BIGINT NOT NULL DEFAULT 0, "
++                "text VARCHAR(600) NOT NULL DEFAULT '', von_guid INT UNSIGNED NOT NULL DEFAULT 0, von_konto INT UNSIGNED NOT NULL DEFAULT 0, "
++                "von_name VARCHAR(64) NOT NULL DEFAULT '', erstellt INT UNSIGNED NOT NULL, status VARCHAR(12) NOT NULL DEFAULT 'neu', "
++                "ergebnis VARCHAR(255) NOT NULL DEFAULT '', erledigt INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (id), "
++                "KEY status (status), KEY guildid (guildid)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS sw_schatzmeister (guildid INT UNSIGNED NOT NULL, guid INT UNSIGNED NOT NULL, "
++                "npc INT UNSIGNED NOT NULL DEFAULT 0, seit INT UNSIGNED NOT NULL, von_name VARCHAR(64) NOT NULL DEFAULT '', "
++                "PRIMARY KEY (guildid), UNIQUE KEY guid (guid)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS sw_schatzmeister_auftrag (id INT UNSIGNED NOT NULL AUTO_INCREMENT, guildid INT UNSIGNED NOT NULL, "
++                "art VARCHAR(16) NOT NULL, entry INT UNSIGNED NOT NULL DEFAULT 0, menge INT UNSIGNED NOT NULL DEFAULT 1, "
++                "erledigt_menge INT UNSIGNED NOT NULL DEFAULT 0, fach TINYINT UNSIGNED NOT NULL DEFAULT 0, platz TINYINT UNSIGNED NOT NULL DEFAULT 255, "
++                "preis BIGINT UNSIGNED NOT NULL DEFAULT 0, startgebot BIGINT UNSIGNED NOT NULL DEFAULT 0, dauer TINYINT UNSIGNED NOT NULL DEFAULT 24, "
++                "hoechst BIGINT UNSIGNED NOT NULL DEFAULT 0, auktion INT UNSIGNED NOT NULL DEFAULT 0, haus TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++                "npc INT UNSIGNED NOT NULL DEFAULT 0, status VARCHAR(12) NOT NULL DEFAULT 'offen', meldung VARCHAR(255) NOT NULL DEFAULT '', "
++                "erloes BIGINT UNSIGNED NOT NULL DEFAULT 0, kosten BIGINT UNSIGNED NOT NULL DEFAULT 0, von_guid INT UNSIGNED NOT NULL DEFAULT 0, "
++                "von_konto INT UNSIGNED NOT NULL DEFAULT 0, von_name VARCHAR(64) NOT NULL DEFAULT '', erstellt INT UNSIGNED NOT NULL, "
++                "geaendert INT UNSIGNED NOT NULL DEFAULT 0, ablauf INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (id), "
++                "KEY guild_status (guildid, status)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS sw_schatzmeister_auktion (auktion INT UNSIGNED NOT NULL, auftrag INT UNSIGNED NOT NULL, "
++                "guildid INT UNSIGNED NOT NULL, art VARCHAR(8) NOT NULL, entry INT UNSIGNED NOT NULL, menge INT UNSIGNED NOT NULL, "
++                "preis BIGINT UNSIGNED NOT NULL, erstellt INT UNSIGNED NOT NULL, status VARCHAR(12) NOT NULL DEFAULT 'laeuft', "
++                "erloes BIGINT UNSIGNED NOT NULL DEFAULT 0, fach TINYINT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (auktion), "
++                "KEY auftrag (auftrag), KEY guildid (guildid)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
++        });
++    }
++
++    // ---------------------------------------------------------------- Stand der Schatzmeister (World-Thread baut, alle lesen)
++    struct Target
++    {
++        uint32 order = 0;  // 0 = Auktionspost abholen
++        uint32 npc = 0;    // Spawn-GUID (creature.guid) des Auktionators/Händlers
++        bool vendor = false;  // Auftrag beim Händler (verkauf_h / kauf_h)
++    };
++
++    struct TreasurerInfo
++    {
++        uint32 guildId = 0;
++        uint32 homeNpc = 0;  // Auktionator der Heimatstadt
++        bool pool = false;   // Zufalls-Bot: geht selbst; sonst Spieler-Schatzmeister (selbst oder als eigener Bot am NPC)
++        std::vector<Target> targets;
++    };
++
++    using StateMap = std::unordered_map<uint32, TreasurerInfo>;  // Bot-GUID -> Stand
++
++    std::mutex g_stateLock;
++    std::shared_ptr<StateMap const> g_state = std::make_shared<StateMap const>();
++
++    std::shared_ptr<StateMap const> State()
++    {
++        std::lock_guard<std::mutex> lock(g_stateLock);
++        return g_state;
++    }
++
++    // Gedächtnis je Bot für die Map-Threads (Weg zum NPC)
++    struct BotMem
++    {
++        uint32 lastTravel = 0;
++        uint32 lastVisit = 0;
++        uint32 arrivedAt = 0;
++        uint32 npc = 0;
++    };
++    std::mutex g_memLock;
++    std::unordered_map<uint32, BotMem> g_mem;
++
++    // Diagnose je Bot: gleiche Meldung höchstens alle 30 s (Map-Threads und World-Thread)
++    std::mutex g_diagLock;
++    std::unordered_map<uint32, std::pair<std::string, uint32>> g_diag;
++    void Diag(Player* bot, std::string const& what)
++    {
++        if (!sConfigMgr->GetOption<bool>("Playerbots.GuildTreasurer.Log", false, false) || !bot)
++            return;
++        uint32 const now = uint32(GameTime::GetGameTime().count());
++        {
++            std::lock_guard<std::mutex> lock(g_diagLock);
++            auto& d = g_diag[bot->GetGUID().GetCounter()];
++            if (d.first == what && now - d.second < 30)
++                return;
++            d = {what, now};
++        }
++        LOG_INFO("playerbots", "[Schatzmeister] {}: {}", bot->GetName(), what);
++    }
++
++    // nur World-Thread
++    std::unordered_map<uint32, uint32> g_orderNext;  // Kaufauftrag -> nächster Gang frühestens
++    std::unordered_map<uint32, uint32> g_loginNext;  // Bot -> nächster Anstoß zum Einloggen
++
++    void Refresh();
++
++    // ---------------------------------------------------------------- Rechte
++    bool IsLeader(Guild* g, Guild::Member const* m)
++    {
++        return m && (m->GetRankId() == GR_GUILDMASTER || g->GetLeaderGUID() == m->GetGUID());
++    }
++
++    // Auftraggeber (0 = Spielleitung) hat das Ranggrundrecht
++    bool ActorMay(Guild* g, uint32 vonGuid, uint32 right)
++    {
++        if (!vonGuid)
++            return true;
++        Guild::Member const* m = g->GetMember(PlayerGuid(vonGuid));
++        if (!m)
++            return false;
++        return IsLeader(g, m) || (g->GetRankRights(m->GetRankId()) & right) == right;
++    }
++
++    // Auftraggeber darf aus diesem Lagerfach entnehmen (Fach sehen + Entnahmen je Tag > 0)
++    bool ActorMayTab(Guild* g, uint32 vonGuid, uint8 tab)
++    {
++        if (!vonGuid)
++            return true;
++        Guild::Member const* m = g->GetMember(PlayerGuid(vonGuid));
++        if (!m)
++            return false;
++        if (IsLeader(g, m))
++            return true;
++        return (g->SwRankBankTabRights(m->GetRankId(), tab) & GUILD_BANK_RIGHT_VIEW_TAB) &&
++               g->SwRankBankTabSlots(m->GetRankId(), tab) != 0;
++    }
++
++    // Goldentnahme des Auftraggebers je Auftrag höchstens sein Tageslimit (Gildenmeister unbegrenzt)
++    bool ActorMoneyOk(Guild* g, uint32 vonGuid, uint64 amount)
++    {
++        if (!vonGuid)
++            return true;
++        Guild::Member const* m = g->GetMember(PlayerGuid(vonGuid));
++        if (!m)
++            return false;
++        if (IsLeader(g, m))
++            return true;
++        int32 const perDay = g->SwRankMoneyPerDay(m->GetRankId());
++        return perDay < 0 || uint32(perDay) == GUILD_WITHDRAW_MONEY_UNLIMITED || amount <= uint64(uint32(perDay));
++    }
++
++    // ---------------------------------------------------------------- Ein Gang des Schatzmeisters (World-Thread)
++    struct Order
++    {
++        uint32 id = 0;
++        std::string art;
++        uint32 entry = 0;
++        uint32 menge = 0;
++        uint32 done = 0;
++        uint8 fach = 0;
++        uint8 platz = 255;
++        uint64 preis = 0;
++        uint64 startgebot = 0;
++        uint32 dauer = 24;
++        uint64 hoechst = 0;
++        uint32 auktion = 0;
++        uint32 haus = 0;
++        uint32 npc = 0;
++        std::string status;
++        std::string loaded;  // Status beim Laden – nur von dort aus wird er geändert (die Website kann stornieren)
++        uint64 erloes = 0;
++        uint64 kosten = 0;
++        uint32 vonGuid = 0;
++        std::string meldung;
++        bool dirty = false;
++
++        bool Open() const { return status == "offen" || status == "unterwegs"; }
++        void Fail(std::string const& why)
++        {
++            status = "fehler";
++            meldung = why;
++            dirty = true;
++        }
++    };
++
++    struct GuildAuction
++    {
++        uint32 order = 0;
++        std::string art;
++        uint8 fach = 0;
++        uint32 entry = 0;
++        uint32 menge = 0;
++    };
++
++    class Visit
++    {
++    public:
++        Visit(Player* bot, Guild* guild, Creature* npc) : m_bot(bot), m_guild(guild), m_npc(npc) {}
++
++        void Run()
++        {
++            EnsureTables();
++            m_trans = CharacterDatabase.BeginTransaction();
++            LoadOrders();
++            LoadAuctions();
++            Diag(m_bot, "Besuch bei " + m_npc->GetName() + " (Spawn " + std::to_string(m_npc->GetSpawnId()) + "): " +
++                        std::to_string(m_orders.size()) + " Aufträge geladen");
++            m_money0 = m_bot->GetMoney();
++            m_guild->SwTrust(m_bot->GetGUID());
++
++            bool const auc = m_npc->HasNpcFlag(UNIT_NPC_FLAG_AUCTIONEER);
++            bool const vendor = m_npc->HasNpcFlag(UNIT_NPC_FLAG_VENDOR);
++            if (auc)
++            {
++                m_house = sAuctionMgr->GetAuctionsMap(m_npc->GetFaction());
++                m_ahEntry = AuctionHouseMgr::GetAuctionHouseEntryFromFactionTemplate(m_npc->GetFaction());
++                m_houseId = m_ahEntry ? m_ahEntry->houseId : 0;
++            }
++            if (auc && m_house && m_ahEntry)
++            {
++                CollectMail();
++                for (Order& o : m_orders)
++                {
++                    if (o.haus && o.haus != m_houseId)
++                        continue;
++                    if (o.status == "abbruch")
++                        CancelAuctions(o);
++                    else if (o.art == "verkauf_ah" && o.Open())
++                        SellAuction(o);
++                    else if (o.art == "kauf_ah" && o.Open())
++                        BuyAuction(o);
++                    else if (o.art == "kauf_auftrag" && (o.Open() || o.status == "laeuft"))
++                        BuyStanding(o);
++                }
++                CollectMail();  // Sofortkäufe und abgebrochene Auktionen kommen ohne Verzögerung
++            }
++            if (vendor)
++            {
++                for (Order& o : m_orders)
++                {
++                    if (!o.Open())
++                        continue;
++                    if (o.art == "verkauf_h")
++                        SellVendor(o);
++                    else if (o.art == "kauf_h")
++                        BuyVendor(o);
++                }
++            }
++
++            // Alles Gold über dem Anfangsstand (ohne Privates aus alter Auktionspost) gehört der Gilde
++            uint64 const now = m_bot->GetMoney();
++            if (now > m_money0)
++                m_guild->HandleMemberDepositMoney(m_bot->GetSession(), uint32(std::min<uint64>(now - m_money0, MAX_MONEY_AMOUNT)));
++            m_guild->SwTrust(ObjectGuid::Empty);
++
++            SaveOrders();
++            // Verkaufsaufträge im Auktionshaus sind fertig, wenn keine ihrer Auktionen mehr läuft
++            std::string const g = std::to_string(m_guild->GetId());
++            m_trans->Append(
++                "UPDATE sw_schatzmeister_auftrag o SET o.status = IF(o.status = 'abbruch', 'storniert', 'erledigt'), o.geaendert = " +
++                std::to_string(Now()) + " WHERE o.guildid = " + g + " AND o.art = 'verkauf_ah' AND o.status IN ('laeuft', 'abbruch') "
++                "AND o.erledigt_menge > 0 AND NOT EXISTS (SELECT 1 FROM sw_schatzmeister_auktion a WHERE a.auftrag = o.id AND a.status = 'laeuft')");
++            CharacterDatabase.CommitTransaction(m_trans);
++
++            m_bot->SaveToDB(false, false);
++            Announce();
++        }
++
++    private:
++        Player* m_bot;
++        Guild* m_guild;
++        Creature* m_npc;
++        AuctionHouseObject* m_house = nullptr;
++        AuctionHouseEntry const* m_ahEntry = nullptr;
++        uint32 m_houseId = 0;
++        uint64 m_money0 = 0;
++        CharacterDatabaseTransaction m_trans;
++        std::vector<Order> m_orders;
++        std::unordered_map<uint32, GuildAuction> m_auctions;  // Auktions-ID -> Gildenauktion
++        std::vector<std::string> m_notes;
++
++        // -------------------------------------------------------- Laden/Speichern
++        void LoadOrders()
++        {
++            QueryResult r = CharacterDatabase.Query(
++                "SELECT id, art, entry, menge, erledigt_menge, fach, platz, preis, startgebot, dauer, hoechst, auktion, haus, npc, "
++                "status, erloes, kosten, von_guid, meldung FROM sw_schatzmeister_auftrag WHERE guildid = {} "
++                "AND status IN ('offen', 'unterwegs', 'abbruch', 'laeuft') ORDER BY id LIMIT 50", m_guild->GetId());
++            if (!r)
++                return;
++            do
++            {
++                Field* f = r->Fetch();
++                Order o;
++                o.id = f[0].Get<uint32>();
++                o.art = f[1].Get<std::string>();
++                o.entry = f[2].Get<uint32>();
++                o.menge = std::max<uint32>(1, f[3].Get<uint32>());
++                o.done = f[4].Get<uint32>();
++                o.fach = f[5].Get<uint8>();
++                o.platz = f[6].Get<uint8>();
++                o.preis = f[7].Get<uint64>();
++                o.startgebot = f[8].Get<uint64>();
++                o.dauer = f[9].Get<uint8>();
++                o.hoechst = f[10].Get<uint64>();
++                o.auktion = f[11].Get<uint32>();
++                o.haus = f[12].Get<uint8>();
++                o.npc = f[13].Get<uint32>();
++                o.status = o.loaded = f[14].Get<std::string>();
++                o.erloes = f[15].Get<uint64>();
++                o.kosten = f[16].Get<uint64>();
++                o.vonGuid = f[17].Get<uint32>();
++                o.meldung = f[18].Get<std::string>();
++                m_orders.push_back(o);
++            } while (r->NextRow());
++        }
++
++        void LoadAuctions()
++        {
++            QueryResult r = CharacterDatabase.Query(
++                "SELECT auktion, auftrag, art, fach, entry, menge FROM sw_schatzmeister_auktion WHERE guildid = {} AND status IN ('laeuft', 'gekauft')",
++                m_guild->GetId());
++            if (!r)
++                return;
++            do
++            {
++                Field* f = r->Fetch();
++                GuildAuction a;
++                a.order = f[1].Get<uint32>();
++                a.art = f[2].Get<std::string>();
++                a.fach = f[3].Get<uint8>();
++                a.entry = f[4].Get<uint32>();
++                a.menge = f[5].Get<uint32>();
++                m_auctions[f[0].Get<uint32>()] = a;
++            } while (r->NextRow());
++        }
++
++        Order* FindOrder(uint32 id)
++        {
++            for (Order& o : m_orders)
++                if (o.id == id)
++                    return &o;
++            return nullptr;
++        }
++
++        void SaveOrders()
++        {
++            std::string const now = std::to_string(Now());
++            for (Order const& o : m_orders)
++            {
++                if (!o.dirty)
++                    continue;
++                m_trans->Append("UPDATE sw_schatzmeister_auftrag SET erledigt_menge = " + std::to_string(o.done) +
++                                ", erloes = " + std::to_string(o.erloes) + ", kosten = " + std::to_string(o.kosten) +
++                                ", meldung = '" + Esc(Utf8Cut(o.meldung, 250)) + "', status = IF(status = '" + Esc(o.loaded) +
++                                "', '" + Esc(o.status) + "', status), geaendert = " + now + " WHERE id = " + std::to_string(o.id));
++            }
++        }
++
++        void AuctionRow(uint32 aid, Order const& o, char const* art, uint32 entry, uint32 count, uint64 price, char const* status)
++        {
++            m_trans->Append("REPLACE INTO sw_schatzmeister_auktion (auktion, auftrag, guildid, art, entry, menge, preis, erstellt, status, erloes, fach) VALUES (" +
++                            std::to_string(aid) + "," + std::to_string(o.id) + "," + std::to_string(m_guild->GetId()) + ",'" + art + "'," +
++                            std::to_string(entry) + "," + std::to_string(count) + "," + std::to_string(price) + "," + std::to_string(Now()) +
++                            ",'" + status + "',0," + std::to_string(o.fach) + ")");
++            GuildAuction a;
++            a.order = o.id;
++            a.art = art;
++            a.fach = o.fach;
++            a.entry = entry;
++            a.menge = count;
++            m_auctions[aid] = a;
++        }
++
++        // -------------------------------------------------------- Taschen und Gildenlager
++        std::vector<Item*> BagItems()
++        {
++            std::vector<Item*> items;
++            for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
++                if (Item* item = m_bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
++                    items.push_back(item);
++            for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
++                if (Bag* bag = m_bot->GetBagByPos(bagSlot))
++                    for (uint32 j = 0; j < bag->GetBagSize(); ++j)
++                        if (Item* item = bag->GetItemByPos(uint8(j)))
++                            items.push_back(item);
++            return items;
++        }
++
++        // Freier Platz in den Taschen – Gildenware kommt immer in einen leeren Platz, nie auf einen eigenen Stapel
++        // vendor: Händlerkauf – der Core nimmt dort keine Rucksack-Plätze über MAX_BAG_SIZE an
++        bool FreeSlot(uint8& bag, uint8& slot, bool vendor = false)
++        {
++            for (uint8 s = INVENTORY_SLOT_ITEM_START; s < INVENTORY_SLOT_ITEM_END; ++s)
++                if (!(vendor && s > MAX_BAG_SIZE) && !m_bot->GetItemByPos(INVENTORY_SLOT_BAG_0, s))
++                {
++                    bag = INVENTORY_SLOT_BAG_0;
++                    slot = s;
++                    return true;
++                }
++            for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
++                if (Bag* pBag = m_bot->GetBagByPos(b))
++                {
++                    ItemTemplate const* bp = pBag->GetTemplate();
++                    if (bp && bp->SubClass != ITEM_SUBCLASS_CONTAINER)
++                        continue;  // Spezialtaschen (Kräuter, Seelensplitter …) nicht
++                    for (uint32 j = 0; j < pBag->GetBagSize(); ++j)
++                        if (!pBag->GetItemByPos(uint8(j)))
++                        {
++                            bag = b;
++                            slot = uint8(j);
++                            return true;
++                        }
++                }
++            return false;
++        }
++
++        // Aus dem Gildenlager in einen leeren Taschenplatz; nullptr = ging nicht
++        Item* TakeFromBank(uint8 tab, uint8 bankSlot, uint32 count)
++        {
++            Item* src = m_guild->SwBankItem(tab, bankSlot);
++            if (!src)
++                return nullptr;
++            uint8 bag = 0, slot = 0;
++            if (!FreeSlot(bag, slot))
++                return nullptr;
++            uint32 const split = count < src->GetCount() ? count : 0;
++            m_guild->SwapItemsWithInventory(m_bot, true, tab, bankSlot, bag, slot, split);
++            Item* got = m_bot->GetItemByPos(bag, slot);
++            return got && got->GetEntry() == src->GetEntry() ? got : nullptr;
++        }
++
++        // Ins Gildenlager (bevorzugtes Fach zuerst). Passt es nirgends hin, geht die Ware per Post an den Gildenmeister.
++        void PutIntoBank(Item* item, uint8 prefTab, std::string const& why)
++        {
++            if (!item)
++                return;
++            ObjectGuid const guid = item->GetGUID();
++            uint8 const tabs = m_guild->SwBankTabsCount();
++            std::vector<uint8> order;
++            if (prefTab < tabs)
++                order.push_back(prefTab);
++            for (uint8 t = 0; t < tabs; ++t)
++                if (t != prefTab)
++                    order.push_back(t);
++            for (uint8 t : order)
++            {
++                Item* cur = m_bot->GetItemByGuid(guid);
++                if (!cur)
++                    return;
++                m_guild->SwapItemsWithInventory(m_bot, false, t, NULL_SLOT, cur->GetBagSlot(), cur->GetSlot(), 0);
++            }
++            Item* rest = m_bot->GetItemByGuid(guid);
++            if (!rest)
++                return;
++            MailToLeader(rest, why);
++        }
++
++        void MailToLeader(Item* item, std::string const& why)
++        {
++            ObjectGuid const leader = m_guild->GetLeaderGUID();
++            if (!leader || leader == m_bot->GetGUID())
++                return;  // bleibt beim Schatzmeister
++            std::string const name = ItemName(item->GetEntry());
++            m_bot->MoveItemFromInventory(item->GetBagSlot(), item->GetSlot(), true);
++            CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
++            item->DeleteFromInventoryDB(trans);
++            item->SaveToDB(trans);
++            MailDraft draft("Ware vom Schatzmeister", "Das Gildenlager hatte keinen Platz mehr für " + name + " (" + why +
++                            "). Ich schicke sie Euch darum per Post.\n\n– " + m_bot->GetName() + ", Schatzmeister");
++            draft.AddItem(item);
++            Player* receiver = ObjectAccessor::FindConnectedPlayer(leader);
++            draft.SendMailTo(trans, MailReceiver(receiver, leader.GetCounter()), MailSender(m_bot), MAIL_CHECK_MASK_COPIED);
++            CharacterDatabase.CommitTransaction(trans);
++            m_notes.push_back("Das Gildenlager ist voll – " + name + " geht per Post an den Gildenmeister.");
++        }
++
++        bool TakeGold(uint64 amount)
++        {
++            if (!amount)
++                return true;
++            if (amount > MAX_MONEY_AMOUNT || m_guild->GetTotalBankMoney() < amount)
++                return false;
++            return m_guild->HandleMemberWithdrawMoney(m_bot->GetSession(), uint32(amount), false);
++        }
++
++        // Lagerplätze eines Fachs mit dieser Ware (oder genau der eine Platz)
++        std::vector<uint8> BankSlots(Order const& o)
++        {
++            std::vector<uint8> slots;
++            if (o.fach >= m_guild->SwBankTabsCount())
++                return slots;
++            for (uint8 s = 0; s < GUILD_BANK_MAX_SLOTS; ++s)
++            {
++                if (o.platz != 255 && s != o.platz)
++                    continue;
++                Item* it = m_guild->SwBankItem(o.fach, s);
++                if (it && it->GetEntry() == o.entry)
++                    slots.push_back(s);
++            }
++            return slots;
++        }
++
++        // -------------------------------------------------------- Auktionspost
++        void CollectMail()
++        {
++            time_t const now = GameTime::GetGameTime().count();
++            std::vector<Mail*> mails(m_bot->GetMails().begin(), m_bot->GetMails().end());
++            for (Mail* m : mails)
++            {
++                if (!m || m->state == MAIL_STATE_DELETED || m->deliver_time > now || m->messageType != MAIL_AUCTION || m->COD)
++                    continue;
++                uint32 entry = 0, response = 0, aid = 0, cnt = 0;
++                std::sscanf(m->subject.c_str(), "%u:%*u:%u:%u:%u", &entry, &response, &aid, &cnt);
++                auto ga = m_auctions.find(aid);
++                bool const mine = aid && ga != m_auctions.end();
++                bool changed = false;
++
++                if (m->money)
++                {
++                    if (!m_bot->ModifyMoney(int32(m->money), false))
++                        continue;
++                    if (mine)
++                    {
++                        if (Order* o = FindOrder(ga->second.order))
++                        {
++                            o->erloes += m->money;
++                            o->dirty = true;
++                        }
++                        if (response == AUCTION_SUCCESSFUL)
++                        {
++                            m_trans->Append("UPDATE sw_schatzmeister_auktion SET status = 'verkauft', erloes = " + std::to_string(m->money) +
++                                            " WHERE auktion = " + std::to_string(aid));
++                            m_notes.push_back(std::to_string(ga->second.menge) + "× " + ItemName(ga->second.entry) + " verkauft: " +
++                                              Money(m->money) + " für die Gildenbank.");
++                        }
++                    }
++                    else
++                        m_money0 += m->money;  // eigenes Gold des Bots von früher
++                    m->money = 0;
++                    changed = true;
++                }
++
++                std::vector<ObjectGuid::LowType> guids;
++                for (MailItemInfo const& info : m->items)
++                    guids.push_back(info.item_guid);
++                for (ObjectGuid::LowType itemGuid : guids)
++                {
++                    Item* item = m_bot->GetMItem(itemGuid);
++                    if (!item)
++                        continue;
++                    uint8 bag = 0, slot = 0;
++                    if (!FreeSlot(bag, slot))
++                        break;
++                    ItemPosCountVec dest;
++                    if (m_bot->CanStoreItem(bag, slot, dest, item, false) != EQUIP_ERR_OK)
++                        break;
++                    m->RemoveItem(itemGuid);
++                    m->removedItems.push_back(itemGuid);
++                    m_bot->RemoveMItem(itemGuid);
++                    item->SetState(ITEM_UNCHANGED);
++                    m_bot->MoveItemToInventory(dest, item, true);
++                    changed = true;
++                    if (!mine)
++                        continue;
++                    Item* stored = m_bot->GetItemByPos(bag, slot);
++                    char const* why = response == AUCTION_WON ? "gekauft" : response == AUCTION_EXPIRED ? "nicht verkauft" : "Auktion abgebrochen";
++                    PutIntoBank(stored, ga->second.fach, why);
++                    if (response == AUCTION_EXPIRED || response == AUCTION_CANCELED)
++                    {
++                        m_trans->Append(std::string("UPDATE sw_schatzmeister_auktion SET status = '") +
++                                        (response == AUCTION_EXPIRED ? "abgelaufen" : "abgebrochen") + "' WHERE auktion = " + std::to_string(aid));
++                        m_notes.push_back(std::to_string(ga->second.menge) + "× " + ItemName(ga->second.entry) +
++                                          (response == AUCTION_EXPIRED ? " fand keinen Käufer – zurück im Gildenlager." : " zurück im Gildenlager."));
++                        if (Order* o = FindOrder(ga->second.order))
++                        {
++                            if (response == AUCTION_EXPIRED)
++                                o->meldung = "Nicht alles verkauft – der Rest liegt wieder im Gildenlager.";
++                            o->dirty = true;
++                        }
++                    }
++                    else if (response == AUCTION_WON)
++                        m_trans->Append("UPDATE sw_schatzmeister_auktion SET status = 'eingelagert' WHERE auktion = " + std::to_string(aid));
++                }
++
++                if (!m->money && m->items.empty())
++                {
++                    m->state = MAIL_STATE_DELETED;
++                    changed = true;
++                }
++                else if (changed)
++                    m->state = MAIL_STATE_CHANGED;
++                if (changed)
++                    m_bot->m_mailsUpdated = true;
++            }
++        }
++
++        // -------------------------------------------------------- Auktionshaus
++        void SellAuction(Order& o)
++        {
++            if (!ActorMayTab(m_guild, o.vonGuid, o.fach))
++                return o.Fail("Der Auftraggeber darf aus diesem Lagerfach nichts mehr entnehmen.");
++            ItemTemplate const* p = sObjectMgr->GetItemTemplate(o.entry);
++            if (!p)
++                return o.Fail("Unbekannte Ware.");
++            uint32 const etime = (o.dauer == 12 || o.dauer == 48 ? o.dauer : 24) * 60;
++            uint32 remaining = o.menge > o.done ? o.menge - o.done : 0;
++            uint32 listed = 0;
++            for (uint8 bankSlot : BankSlots(o))
++            {
++                if (!remaining)
++                    break;
++                Item* bi = m_guild->SwBankItem(o.fach, bankSlot);
++                if (!bi || bi->IsSoulBound() || !bi->CanBeTraded())
++                    continue;
++                uint32 const cnt = std::min(remaining, bi->GetCount());
++                Item* it = TakeFromBank(o.fach, bankSlot, cnt);
++                if (!it)
++                {
++                    o.meldung = "Die Taschen des Schatzmeisters sind voll.";
++                    break;
++                }
++                uint64 const unit = o.preis ? o.preis : SwBotAuction::SuggestUnitPrice(m_house, p);
++                uint64 const buyout = std::min<uint64>(unit * cnt, MAX_MONEY_AMOUNT);
++                uint64 bid = o.startgebot ? o.startgebot * cnt : std::max<uint64>(buyout * 80 / 100, uint64(p->SellPrice) * cnt);
++                bid = std::max<uint64>(1, std::min(bid, buyout));
++                uint32 const fee = AuctionHouseMgr::GetAuctionDeposit(m_ahEntry, etime, it, cnt);
++                if (!TakeGold(fee))
++                {
++                    PutIntoBank(it, o.fach, "zurückgelegt");
++                    o.meldung = "Zu wenig Gold in der Gildenbank für die Einstellgebühr (" + Money(fee) + ").";
++                    break;
++                }
++                ObjectGuid const ig = it->GetGUID();
++                WorldPacket packet(CMSG_AUCTION_SELL_ITEM, 8 + 4 + 8 + 4 + 4 + 4 + 4);
++                packet << m_npc->GetGUID() << uint32(1) << ig << cnt << uint32(bid) << uint32(buyout) << etime;
++                m_bot->GetSession()->HandleAuctionSellItem(packet);
++                if (Item* still = m_bot->GetItemByGuid(ig))
++                {
++                    PutIntoBank(still, o.fach, "zurückgelegt");
++                    o.meldung = "Das Auktionshaus hat die Ware nicht angenommen.";
++                    break;
++                }
++                uint32 aid = 0;
++                for (auto const& [id, a] : m_house->GetAuctions())
++                    if (a && a->item_guid == ig)
++                    {
++                        aid = id;
++                        break;
++                    }
++                if (aid)
++                    AuctionRow(aid, o, "verkauf", o.entry, cnt, buyout, "laeuft");
++                o.done += cnt;
++                remaining -= cnt;
++                ++listed;
++                m_notes.push_back(std::to_string(cnt) + "× " + ItemName(o.entry) + " im Auktionshaus eingestellt (Sofortkauf " +
++                                  Money(buyout) + ").");
++            }
++            o.dirty = true;
++            if (o.done >= o.menge)
++                o.status = "laeuft";
++            else if (o.done)
++            {
++                o.status = "laeuft";
++                if (o.meldung.empty())
++                    o.meldung = "Nur " + std::to_string(o.done) + " von " + std::to_string(o.menge) + " im Gildenlager gefunden.";
++            }
++            else if (!listed && o.meldung.empty())
++                o.Fail("Die Ware liegt nicht (mehr) in diesem Lagerfach.");
++            else if (!listed)
++                o.status = "fehler";
++        }
++
++        void CancelAuctions(Order& o)
++        {
++            for (auto const& [aid, ga] : std::vector<std::pair<uint32, GuildAuction>>(m_auctions.begin(), m_auctions.end()))
++            {
++                if (ga.order != o.id || ga.art != "verkauf")
++                    continue;
++                AuctionEntry* a = m_house->GetAuction(aid);
++                if (!a || a->owner != m_bot->GetGUID())
++                    continue;  // schon verkauft oder abgelaufen – die Post kommt
++                if (a->bidder)
++                {
++                    o.meldung = "Auf eine Auktion wurde schon geboten – sie läuft weiter.";
++                    continue;
++                }
++                WorldPacket packet(CMSG_AUCTION_REMOVE_ITEM, 8 + 4);
++                packet << m_npc->GetGUID() << aid;
++                m_bot->GetSession()->HandleAuctionRemoveItem(packet);
++            }
++            o.dirty = true;
++        }
++
++        bool PlaceBuyout(uint32 aid, uint64 price)
++        {
++            WorldPacket packet(CMSG_AUCTION_PLACE_BID, 8 + 4 + 4);
++            packet << m_npc->GetGUID() << aid << uint32(price);
++            m_bot->GetSession()->HandleAuctionPlaceBid(packet);
++            return !m_house->GetAuction(aid);
++        }
++
++        void BuyAuction(Order& o)
++        {
++            if (!ActorMay(m_guild, o.vonGuid, GR_RIGHT_WITHDRAW_GOLD))
++                return o.Fail("Der Auftraggeber darf kein Gold mehr aus der Gildenbank nehmen.");
++            AuctionEntry* a = m_house->GetAuction(o.auktion);
++            if (!a)
++                return o.Fail("Das Angebot gibt es nicht mehr.");
++            if (!a->buyout)
++                return o.Fail("Das Angebot hat keinen Sofortkaufpreis.");
++            if (a->owner == m_bot->GetGUID())
++                return o.Fail("Das ist ein Angebot der eigenen Gilde.");
++            if (o.hoechst && a->buyout > o.hoechst)
++                return o.Fail("Der Preis liegt über der Freigabe (" + Money(o.hoechst) + ").");
++            if (!ActorMoneyOk(m_guild, o.vonGuid, a->buyout))
++                return o.Fail("Mehr als das Tageslimit des Auftraggebers.");
++            uint32 const entry = a->item_template, cnt = a->itemCount;
++            uint64 const price = a->buyout;
++            if (!TakeGold(price))
++                return o.Fail("Zu wenig Gold in der Gildenbank (" + Money(price) + " nötig).");
++            if (!PlaceBuyout(o.auktion, price))
++                return o.Fail("Der Kauf hat nicht geklappt.");
++            AuctionRow(o.auktion, o, "kauf", entry, cnt, price, "gekauft");
++            o.kosten += price;
++            o.done = cnt;
++            o.status = "erledigt";
++            o.dirty = true;
++            m_notes.push_back(std::to_string(cnt) + "× " + ItemName(entry) + " für " + Money(price) + " gekauft.");
++        }
++
++        void BuyStanding(Order& o)
++        {
++            if (!ActorMay(m_guild, o.vonGuid, GR_RIGHT_WITHDRAW_GOLD))
++                return o.Fail("Der Auftraggeber darf kein Gold mehr aus der Gildenbank nehmen.");
++            uint32 remaining = o.menge > o.done ? o.menge - o.done : 0;
++            std::vector<std::pair<uint64, uint32>> offers;  // Stückpreis, Auktion
++            for (auto const& [id, a] : m_house->GetAuctions())
++                if (a && a->item_template == o.entry && a->buyout && a->itemCount && a->itemCount <= remaining &&
++                    a->owner != m_bot->GetGUID() && a->buyout / a->itemCount <= o.hoechst)
++                    offers.emplace_back(a->buyout / a->itemCount, id);
++            std::sort(offers.begin(), offers.end());
++            uint32 const maxBuys = Opt<uint32>("MaxBuysPerVisit", 10);
++            uint32 bought = 0, boughtItems = 0;
++            uint64 spent = 0;
++            for (auto const& [unit, aid] : offers)
++            {
++                if (bought >= maxBuys || !remaining)
++                    break;
++                AuctionEntry* a = m_house->GetAuction(aid);
++                if (!a || a->itemCount > remaining)
++                    continue;
++                uint64 const price = a->buyout;
++                uint32 const cnt = a->itemCount;
++                if (!ActorMoneyOk(m_guild, o.vonGuid, o.kosten + price))
++                {
++                    o.meldung = "Das Tageslimit des Auftraggebers ist erreicht.";
++                    break;
++                }
++                if (!TakeGold(price))
++                {
++                    o.meldung = "Die Gildenbank hat nicht genug Gold.";
++                    break;
++                }
++                if (!PlaceBuyout(aid, price))
++                    continue;
++                AuctionRow(aid, o, "kauf", o.entry, cnt, price, "gekauft");
++                o.kosten += price;
++                o.done += cnt;
++                remaining -= cnt;
++                spent += price;
++                boughtItems += cnt;
++                ++bought;
++            }
++            if (bought)
++                m_notes.push_back(std::to_string(boughtItems) + "× " + ItemName(o.entry) + " für zusammen " + Money(spent) + " gekauft.");
++            o.status = remaining ? "laeuft" : "erledigt";
++            o.dirty = true;
++            g_orderNext[o.id] = Now() + Opt<uint32>("RepeatMinutes", 15) * MINUTE;
++        }
++
++        // -------------------------------------------------------- Händler
++        void SellVendor(Order& o)
++        {
++            if (!ActorMayTab(m_guild, o.vonGuid, o.fach))
++                return o.Fail("Der Auftraggeber darf aus diesem Lagerfach nichts mehr entnehmen.");
++            ItemTemplate const* p = sObjectMgr->GetItemTemplate(o.entry);
++            if (!p)
++                return o.Fail("Unbekannte Ware.");
++            if (!p->SellPrice)
++                return o.Fail("Händler kaufen diese Ware nicht an.");
++            uint32 remaining = o.menge > o.done ? o.menge - o.done : 0;
++            for (uint8 bankSlot : BankSlots(o))
++            {
++                if (!remaining)
++                    break;
++                Item* bi = m_guild->SwBankItem(o.fach, bankSlot);
++                if (!bi)
++                    continue;
++                uint32 const cnt = std::min(remaining, bi->GetCount());
++                Item* it = TakeFromBank(o.fach, bankSlot, cnt);
++                if (!it)
++                {
++                    o.meldung = "Die Taschen des Schatzmeisters sind voll.";
++                    break;
++                }
++                ObjectGuid const ig = it->GetGUID();
++                uint64 const before = m_bot->GetMoney();
++                WorldPacket pk(CMSG_SELL_ITEM);
++                pk << m_npc->GetGUID() << ig << uint32(cnt);
++                WorldPackets::Item::SellItem sell(std::move(pk));
++                sell.Read();
++                m_bot->GetSession()->HandleSellItemOpcode(sell);
++                uint64 const gain = m_bot->GetMoney() > before ? m_bot->GetMoney() - before : 0;
++                if (!gain)
++                {
++                    if (Item* still = m_bot->GetItemByGuid(ig))
++                        PutIntoBank(still, o.fach, "zurückgelegt");
++                    o.meldung = "Der Händler hat die Ware nicht genommen.";
++                    break;
++                }
++                o.erloes += gain;
++                o.done += cnt;
++                remaining -= cnt;
++                m_notes.push_back(std::to_string(cnt) + "× " + ItemName(o.entry) + " an " + m_npc->GetName() + " verkauft: " + Money(gain) + ".");
++            }
++            o.dirty = true;
++            if (o.done >= o.menge)
++                o.status = "erledigt";
++            else if (o.done)
++            {
++                o.status = "erledigt";
++                if (o.meldung.empty())
++                    o.meldung = "Nur " + std::to_string(o.done) + " von " + std::to_string(o.menge) + " im Gildenlager gefunden.";
++            }
++            else
++                o.Fail(o.meldung.empty() ? "Die Ware liegt nicht (mehr) in diesem Lagerfach." : o.meldung);
++        }
++
++        void BuyVendor(Order& o)
++        {
++            if (!ActorMay(m_guild, o.vonGuid, GR_RIGHT_WITHDRAW_GOLD))
++                return o.Fail("Der Auftraggeber darf kein Gold mehr aus der Gildenbank nehmen.");
++            ItemTemplate const* p = sObjectMgr->GetItemTemplate(o.entry);
++            VendorItemData const* list = m_npc->GetVendorItems();
++            if (!p || !list)
++                return;  // anderer Händler – der richtige kommt noch
++            uint32 vslot = UINT32_MAX;
++            for (uint32 i = 0; i < list->GetItemCount(); ++i)
++                if (VendorItem const* vi = list->GetItem(i))
++                    if (vi->item == o.entry && !vi->ExtendedCost)
++                    {
++                        vslot = i;
++                        break;
++                    }
++            if (vslot == UINT32_MAX)
++            {
++                if (o.npc == m_npc->GetSpawnId())
++                    o.Fail("Dieser Händler führt die Ware nicht (mehr).");
++                return;
++            }
++            uint32 const buyCount = std::max<uint32>(1, p->BuyCount);
++            uint32 const perStack = std::max<uint32>(1, p->GetMaxStackSize() / buyCount);
++            uint32 remaining = o.menge > o.done ? o.menge - o.done : 0;
++            float const discount = m_bot->GetReputationPriceDiscount(m_npc);
++            uint32 boughtItems = 0;
++            uint64 spent = 0;
++            std::vector<Item*> bought;
++            while (remaining)
++            {
++                uint8 bag = 0, slot = 0;
++                if (!FreeSlot(bag, slot, true))
++                {
++                    o.meldung = "Die Taschen des Schatzmeisters sind voll.";
++                    break;
++                }
++                uint32 const units = std::min<uint32>({(remaining + buyCount - 1) / buyCount, perStack, 255u});
++                uint64 const cost = uint64(std::ceil(double(p->BuyPrice) * discount)) * units;
++                if (!ActorMoneyOk(m_guild, o.vonGuid, o.kosten + cost))
++                {
++                    o.meldung = "Das Tageslimit des Auftraggebers ist erreicht.";
++                    break;
++                }
++                if (!TakeGold(cost))
++                {
++                    o.meldung = "Die Gildenbank hat nicht genug Gold.";
++                    break;
++                }
++                uint64 const before = m_bot->GetMoney();
++                // Rückgabewert heißt im Core „begrenzte Ware“, nicht Erfolg – geklappt hat es, wenn die Ware im Platz liegt
++                m_bot->BuyItemFromVendorSlot(m_npc->GetGUID(), vslot, o.entry, uint8(units), bag, slot);
++                uint64 const paid = before > m_bot->GetMoney() ? before - m_bot->GetMoney() : 0;
++                Item* it = m_bot->GetItemByPos(bag, slot);
++                if (!it || it->GetEntry() != o.entry)
++                {
++                    o.meldung = "Der Händler hat nichts mehr davon.";
++                    break;
++                }
++                bought.push_back(it);
++                uint32 const got = it->GetCount();
++                o.kosten += paid;
++                spent += paid;
++                o.done += got;
++                boughtItems += got;
++                remaining = remaining > got ? remaining - got : 0;
++            }
++            for (Item* it : bought)
++                PutIntoBank(it, o.fach, "eingekauft");
++            if (boughtItems)
++                m_notes.push_back(std::to_string(boughtItems) + "× " + ItemName(o.entry) + " bei " + m_npc->GetName() + " für " + Money(spent) + " gekauft.");
++            o.dirty = true;
++            if (!remaining)
++                o.status = "erledigt";
++            else if (!boughtItems)
++                o.Fail(o.meldung.empty() ? "Der Kauf hat nicht geklappt." : o.meldung);
++            else
++                o.status = "erledigt";
++        }
++
++        void Announce()
++        {
++            if (m_notes.empty())
++                return;
++            if (Verbose())
++                for (std::string const& n : m_notes)
++                    LOG_INFO("playerbots", "[Schatzmeister] {} <{}>: {}", m_bot->GetName(), m_guild->GetName(), n);
++            if (!Opt<bool>("GuildChat", true))
++                return;
++            uint32 shown = 0;
++            for (std::string const& n : m_notes)
++            {
++                if (++shown > 3)
++                {
++                    m_guild->BroadcastToGuild(m_bot->GetSession(), false, "… und " + std::to_string(m_notes.size() - 3) +
++                                              " weitere Geschäfte. Alles steht auf der Website unter Gilde → Schatzmeister.", LANG_UNIVERSAL);
++                    break;
++                }
++                m_guild->BroadcastToGuild(m_bot->GetSession(), false, n, LANG_UNIVERSAL);
++            }
++        }
++    };
++
++    // ---------------------------------------------------------------- Weltthread-Operationen
++    bool BotReady(Player* bot)
++    {
++        return bot && bot->IsInWorld() && !bot->IsBeingTeleported() && bot->IsAlive() && !bot->IsInCombat() && !bot->IsInFlight() &&
++               !bot->InBattleground() && bot->GetMap() && !bot->GetMap()->Instanceable();
++    }
++
++    class TreasurerVisitOperation : public PlayerbotOperation
++    {
++    public:
++        TreasurerVisitOperation(ObjectGuid bot, ObjectGuid npc) : m_bot(bot), m_npc(npc) {}
++
++        bool Execute() override
++        {
++            Player* bot = ObjectAccessor::FindConnectedPlayer(m_bot);
++            if (!BotReady(bot))
++            {
++                Diag(bot, "Besuch abgebrochen: nicht bereit");
++                return false;
++            }
++            std::shared_ptr<StateMap const> st = State();
++            auto itr = st->find(bot->GetGUID().GetCounter());
++            if (itr == st->end())
++                return false;
++            Guild* guild = sGuildMgr->GetGuildById(itr->second.guildId);
++            if (!guild || bot->GetGuildId() != guild->GetId())
++                return false;
++            Creature* npc = bot->GetNPCIfCanInteractWith(m_npc, UNIT_NPC_FLAG_NONE);
++            if (!npc || !(npc->HasNpcFlag(UNIT_NPC_FLAG_AUCTIONEER) || npc->HasNpcFlag(UNIT_NPC_FLAG_VENDOR)))
++            {
++                Diag(bot, std::string("Besuch abgebrochen: NPC ") + (npc ? "ist weder Auktionator noch Händler" : "nicht erreichbar (Abstand/Ruf)"));
++                return false;
++            }
++            Visit(bot, guild, npc).Run();
++            Refresh();  // erledigte Ziele sofort aus dem Stand nehmen
++            return true;
++        }
++
++        ObjectGuid GetBotGuid() const override { return m_bot; }
++        uint32 GetPriority() const override { return 5; }
++        std::string GetName() const override { return "SwTreasurerVisit"; }
++        bool IsValid() const override { return ObjectAccessor::FindConnectedPlayer(m_bot) != nullptr; }
++
++    private:
++        ObjectGuid m_bot;
++        ObjectGuid m_npc;
++    };
++
++    // Heimkehr (far = Ruhestein in die Stadt) oder die letzten Schritte zum NPC (Weg versperrt)
++    class TreasurerTravelOperation : public PlayerbotOperation
++    {
++    public:
++        TreasurerTravelOperation(ObjectGuid bot, uint32 npcSpawn, bool far) : m_bot(bot), m_npc(npcSpawn), m_far(far) {}
++
++        bool Execute() override
++        {
++            Player* bot = ObjectAccessor::FindConnectedPlayer(m_bot);
++            if (!BotReady(bot))
++                return false;
++            CreatureData const* cd = sObjectMgr->GetCreatureData(m_npc);
++            if (!cd)
++                return false;
++            float const ang = frand(0.0f, 2.0f * float(M_PI));
++            float const d = m_far ? 3.0f : 2.0f;
++            float const x = cd->posX + std::cos(ang) * d, y = cd->posY + std::sin(ang) * d;
++            float const face = std::atan2(cd->posY - y, cd->posX - x);
++            if (m_far)
++            {
++                std::shared_ptr<StateMap const> st = State();
++                auto itr = st->find(bot->GetGUID().GetCounter());
++                Guild* guild = itr == st->end() ? nullptr : sGuildMgr->GetGuildById(itr->second.guildId);
++                if (guild && bot->GetGuildId() == guild->GetId())
++                {
++                    CharacterDatabase.Execute("UPDATE sw_schatzmeister_auftrag SET status = 'unterwegs', geaendert = {} WHERE guildid = {} AND status = 'offen'",
++                                              Now(), guild->GetId());
++                    if (Opt<bool>("GuildChat", true))
++                    {
++                        CreatureTemplate const* ct = sObjectMgr->GetCreatureTemplate(cd->id);
++                        bool const auc = ct && (ct->npcflag & UNIT_NPC_FLAG_AUCTIONEER);
++                        guild->BroadcastToGuild(bot->GetSession(), false,
++                            std::string("Ich nehme den Ruhestein und gehe für die Gilde ") + (auc ? "zum Auktionshaus." : "zum Händler."), LANG_UNIVERSAL);
++                    }
++                }
++                if (bot->HasUnitState(UNIT_STATE_CASTING))
++                    bot->InterruptNonMeleeSpells(true);
++            }
++            bot->GetMotionMaster()->Clear();
++            bot->TeleportTo(cd->mapid, x, y, cd->posZ + 0.2f, face);
++            return true;
++        }
++
++        ObjectGuid GetBotGuid() const override { return m_bot; }
++        uint32 GetPriority() const override { return 5; }
++        std::string GetName() const override { return "SwTreasurerTravel"; }
++        bool IsValid() const override { return ObjectAccessor::FindConnectedPlayer(m_bot) != nullptr; }
++
++    private:
++        ObjectGuid m_bot;
++        uint32 m_npc;
++        bool m_far;
++    };
++
++    // ---------------------------------------------------------------- Stand neu aufbauen (World-Thread)
++    void Refresh()
++    {
++        EnsureTables();
++        uint32 const now = Now();
++        auto next = std::make_shared<StateMap>();
++        if (QueryResult r = CharacterDatabase.Query("SELECT guildid, guid, npc FROM sw_schatzmeister"))
++            do
++            {
++                Field* f = r->Fetch();
++                TreasurerInfo ti;
++                ti.guildId = f[0].Get<uint32>();
++                ti.homeNpc = f[2].Get<uint32>();
++                uint32 const low = f[1].Get<uint32>();
++                CharacterCacheEntry const* ce = sCharacterCache->GetCharacterCacheByGuid(PlayerGuid(low));
++                ti.pool = ce && sPlayerbotAIConfig.IsInRandomAccountList(ce->AccountId);
++                (*next)[low] = ti;
++            } while (r->NextRow());
++
++        if (!next->empty())
++        {
++            std::unordered_map<uint32, uint32> byGuild;
++            std::string bots;
++            for (auto const& [bot, ti] : *next)
++            {
++                byGuild[ti.guildId] = bot;
++                bots += (bots.empty() ? "" : ",") + std::to_string(bot);
++            }
++            CharacterDatabase.DirectExecute(
++                "UPDATE sw_schatzmeister_auftrag SET status = 'abgelaufen', geaendert = " + std::to_string(now) +
++                ", meldung = IF(meldung = '', 'Die Frist ist abgelaufen.', meldung) WHERE art = 'kauf_auftrag' "
++                "AND status IN ('offen', 'unterwegs', 'laeuft') AND ablauf > 0 AND ablauf < " + std::to_string(now));
++            if (QueryResult o = CharacterDatabase.Query(
++                    "SELECT id, guildid, art, status, npc FROM sw_schatzmeister_auftrag WHERE status IN ('offen', 'unterwegs', 'abbruch', 'laeuft') ORDER BY id"))
++                do
++                {
++                    Field* f = o->Fetch();
++                    uint32 const id = f[0].Get<uint32>();
++                    auto g = byGuild.find(f[1].Get<uint32>());
++                    if (g == byGuild.end())
++                        continue;
++                    std::string const art = f[2].Get<std::string>(), status = f[3].Get<std::string>();
++                    TreasurerInfo& ti = (*next)[g->second];
++                    uint32 npc = f[4].Get<uint32>();
++                    bool due = status != "laeuft";
++                    if (status == "laeuft" && art == "kauf_auftrag")
++                    {
++                        auto itr = g_orderNext.find(id);
++                        due = itr == g_orderNext.end() || now >= itr->second;
++                    }
++                    if (!npc)
++                        npc = ti.homeNpc;
++                    if (due && npc)
++                        ti.targets.push_back({id, npc, art == "verkauf_h" || art == "kauf_h"});
++                } while (o->NextRow());
++
++            // Auktionspost liegt bereit (Erlöse kommen eine Stunde nach dem Verkauf)
++            if (QueryResult m = CharacterDatabase.Query("SELECT DISTINCT receiver FROM mail WHERE messageType = 2 AND deliver_time <= " +
++                                                        std::to_string(now) + " AND receiver IN (" + bots + ")"))
++                do
++                {
++                    auto itr = next->find(m->Fetch()[0].Get<uint32>());
++                    if (itr != next->end() && itr->second.homeNpc)
++                        itr->second.targets.push_back({0, itr->second.homeNpc, false});
++                } while (m->NextRow());
++        }
++
++        // Schatzmeister mit Arbeit einloggen bzw. eingeloggt halten
++        for (auto const& [bot, ti] : *next)
++        {
++            if (ti.targets.empty() || !ti.pool)
++                continue;
++            uint32& n = g_loginNext[bot];
++            if (now < n)
++                continue;
++            bool const online = ObjectAccessor::FindConnectedPlayer(PlayerGuid(bot)) != nullptr;
++            n = now + (online ? 600 : 90);
++            sRandomPlayerbotMgr.SwKeepOnline(bot, 1800, "Schatzmeister hat Arbeit");
++        }
++
++        std::lock_guard<std::mutex> lock(g_stateLock);
++        g_state = next;
++    }
++
++    // ---------------------------------------------------------------- Spieler-Schatzmeister als eigener Bot (World-Thread)
++    // Ein Schatzmeister, der kein Zufalls-Bot ist, geht nie von selbst los. Ist er gerade als Bot eines Spielers
++    // eingeloggt, erledigt er die Aufträge, sobald er bei einem Auktionator oder Händler steht – sonst erinnert er
++    // seinen Spieler. Als Spieler selbst eingeloggt erledigt er sie von Hand (Website: „erledigt“).
++    struct SwTradeNpcCheck
++    {
++        WorldObject const* obj;
++        float range;
++        bool operator()(Creature* c) const
++        {
++            return c && c->IsAlive() && (c->HasNpcFlag(UNIT_NPC_FLAG_AUCTIONEER) || c->HasNpcFlag(UNIT_NPC_FLAG_VENDOR)) &&
++                   obj->IsWithinDist(c, range, false);
++        }
++    };
++
++    std::unordered_map<uint32, uint32> g_companionNext;  // nur World-Thread: Bot -> nächster Gang / Erinnerung
++
++    // Aufsicht im World-Thread für Bot-Schatzmeister: der Weg über die RPG-Aktion kommt bei Stadtbots selten dran.
++    // Weit weg → Ruhestein; am NPC → Geschäft; kommt er nicht näher → nach ApproachSeconds die letzten Schritte.
++    void WatchPoolTreasurer(uint32 low, TreasurerInfo const& ti)
++    {
++        Player* bot = ObjectAccessor::FindConnectedPlayer(PlayerGuid(low));
++        PlayerbotAI* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
++        if (!ai || ai->HasGameClientMaster() || bot->GetGuildId() != ti.guildId)
++            return;
++        if (!BotReady(bot))
++        {
++            Diag(bot, std::string("Aufsicht wartet: ") + (bot->IsBeingTeleported() ? "Teleport " : "") + (bot->IsInCombat() ? "Kampf " : "") +
++                      (bot->IsInFlight() ? "Flug " : "") + (bot->InBattleground() ? "Schlachtfeld " : "") + (!bot->IsAlive() ? "tot " : ""));
++            return;
++        }
++        Guild* guild = sGuildMgr->GetGuildById(ti.guildId);
++        if (!guild)
++            return;
++
++        CreatureData const* cd = nullptr;
++        uint32 npcSpawn = 0;
++        float best = 0.0f;
++        for (Target const& t : ti.targets)
++        {
++            CreatureData const* d = sObjectMgr->GetCreatureData(t.npc);
++            if (!d)
++                continue;
++            float const dist = d->mapid == bot->GetMapId() ? bot->GetDistance(d->posX, d->posY, d->posZ) : 1e9f;
++            if (!cd || dist < best)
++            {
++                cd = d;
++                npcSpawn = t.npc;
++                best = dist;
++            }
++        }
++        if (!cd)
++            return;
++
++        uint32 const now = Now();
++        BotMem m;
++        {
++            std::lock_guard<std::mutex> lock(g_memLock);
++            BotMem& r = g_mem[low];
++            if (r.npc != npcSpawn)
++            {
++                r.npc = npcSpawn;
++                r.arrivedAt = 0;
++            }
++            m = r;
++        }
++        auto store = [&]()
++        {
++            std::lock_guard<std::mutex> lock(g_memLock);
++            g_mem[low] = m;
++        };
++
++        if (best > float(Opt<uint32>("TravelRadius", 250)))
++        {
++            if (now - m.lastTravel < 90)
++                return;
++            m.lastTravel = now;
++            m.arrivedAt = 0;
++            store();
++            Diag(bot, "Aufsicht: Reise zu Spawn " + std::to_string(npcSpawn) + " (Abstand " + std::to_string(int(best)) + ")");
++            TreasurerTravelOperation(bot->GetGUID(), npcSpawn, true).Execute();
++            return;
++        }
++
++        Creature* npc = nullptr;
++        auto bounds = bot->GetMap()->GetCreatureBySpawnIdStore().equal_range(npcSpawn);
++        for (auto i = bounds.first; i != bounds.second; ++i)
++            if (i->second && i->second->IsInWorld() && i->second->IsAlive())
++            {
++                npc = i->second;
++                break;
++            }
++
++        if (npc && bot->IsWithinDistInMap(npc, INTERACTION_DISTANCE - 0.5f))
++        {
++            if (now - m.lastVisit < 20)
++                return;
++            m.lastVisit = now;
++            m.arrivedAt = 0;
++            store();
++            if (!bot->GetNPCIfCanInteractWith(npc->GetGUID(), UNIT_NPC_FLAG_NONE))
++            {
++                Diag(bot, "Aufsicht: " + npc->GetName() + " nicht ansprechbar");
++                return;
++            }
++            bot->StopMoving();
++            bot->SetFacingToObject(npc);
++            Visit(bot, guild, npc).Run();
++            Refresh();
++            return;
++        }
++
++        if (!m.arrivedAt)
++        {
++            m.arrivedAt = now;
++            store();
++            return;
++        }
++        if (now - m.arrivedAt > Opt<uint32>("ApproachSeconds", 120))
++        {
++            m.arrivedAt = now;
++            store();
++            Diag(bot, "Aufsicht: letzte Schritte zu Spawn " + std::to_string(npcSpawn) + " (Abstand " + std::to_string(int(best)) + ")");
++            TreasurerTravelOperation(bot->GetGUID(), npcSpawn, false).Execute();
++        }
++    }
++
++    void ServeCompanions()
++    {
++        std::shared_ptr<StateMap const> const snap = State();  // hält den Schnappschuss, auch wenn Refresh() einen neuen setzt
++        uint32 const now = Now();
++        for (auto const& [low, ti] : *snap)
++        {
++            if (ti.targets.empty())
++                continue;
++            if (ti.pool)
++            {
++                WatchPoolTreasurer(low, ti);
++                continue;
++            }
++            Player* bot = ObjectAccessor::FindConnectedPlayer(PlayerGuid(low));
++            PlayerbotAI* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
++            if (!ai || !BotReady(bot) || bot->GetGuildId() != ti.guildId)
++                continue;
++            Guild* guild = sGuildMgr->GetGuildById(ti.guildId);
++            if (!guild)
++                continue;
++            uint32& nextAt = g_companionNext[low];
++            if (now < nextAt)
++                continue;
++
++            bool needAuc = false, needVendor = false;
++            for (Target const& t : ti.targets)
++                (t.vendor ? needVendor : needAuc) = true;
++
++            std::list<Creature*> found;
++            SwTradeNpcCheck check{bot, INTERACTION_DISTANCE};
++            Acore::CreatureListSearcher<SwTradeNpcCheck> searcher(bot, found, check);
++            Cell::VisitObjects(bot, searcher, INTERACTION_DISTANCE);
++            Creature* npc = nullptr;
++            for (Creature* c : found)
++                if ((needAuc && c->HasNpcFlag(UNIT_NPC_FLAG_AUCTIONEER)) || (needVendor && c->HasNpcFlag(UNIT_NPC_FLAG_VENDOR)))
++                    if (bot->GetNPCIfCanInteractWith(c->GetGUID(), UNIT_NPC_FLAG_NONE))
++                    {
++                        npc = c;
++                        break;
++                    }
++
++            if (npc)
++            {
++                nextAt = now + 20;
++                bot->StopMoving();
++                bot->SetFacingToObject(npc);
++                Visit(bot, guild, npc).Run();
++                Refresh();  // neuer Stand; die Schleife läuft über den festgehaltenen alten Schnappschuss weiter
++                continue;
++            }
++
++            nextAt = now + 60;
++            uint32& remind = g_loginNext[low];  // für Spieler-Schatzmeister: nächste Erinnerung
++            if (now < remind || !ai->GetMaster())
++                continue;
++            remind = now + Opt<uint32>("RepeatMinutes", 15) * MINUTE;
++            std::string where = needAuc && needVendor ? "zum Auktionator oder zu einem Händler" : needAuc ? "zum Auktionator" : "zu einem Händler";
++            ai->TellMaster("Für die Gilde liegen " + std::to_string(ti.targets.size()) + " Aufträge an. Nimm mich mit " + where +
++                           ", dann erledige ich sie.");
++        }
++    }
++
++    // ---------------------------------------------------------------- Gildenbefehle der Website (World-Thread)
++    struct Command
++    {
++        uint32 id = 0;
++        uint32 guildId = 0;
++        std::string art;
++        uint32 ziel = 0;
++        int64 wert = 0;
++        std::string text;
++        uint32 vonGuid = 0;
++        uint32 vonKonto = 0;
++        std::string vonName;
++    };
++
++    bool SameTeam(uint8 raceA, uint8 raceB) { return Player::TeamIdForRace(raceA) == Player::TeamIdForRace(raceB); }
++
++    void ClearTreasurer(Guild* g, uint32 botLow)
++    {
++        CharacterDatabase.DirectExecute("DELETE FROM sw_schatzmeister WHERE guid = " + std::to_string(botLow));
++        if (Guild::Member* m = g ? g->GetMember(PlayerGuid(botLow)) : nullptr)
++            if (m->GetPublicNote() == "Schatzmeister")
++                m->SetPublicNote("");
++    }
++
++    bool IsTreasurerOf(uint32 guildId, uint32 botLow)
++    {
++        std::shared_ptr<StateMap const> st = State();
++        auto itr = st->find(botLow);
++        return itr != st->end() && itr->second.guildId == guildId;
++    }
++
++    // true = erledigt, Text = Ergebnis (bei false: Fehlermeldung)
++    bool RunCommand(Command const& c, std::string& out)
++    {
++        Guild* g = sGuildMgr->GetGuildById(c.guildId);
++        if (!g)
++            return out = "Diese Gilde gibt es nicht mehr.", false;
++        bool const admin = c.vonGuid == 0;
++        ObjectGuid const actor = admin ? ObjectGuid::Empty : PlayerGuid(c.vonGuid);
++        Guild::Member const* am = admin ? nullptr : g->GetMember(actor);
++        if (!admin && !am)
++            return out = "Du bist nicht (mehr) in dieser Gilde.", false;
++        uint8 const arank = admin ? 0 : am->GetRankId();
++        bool const gm = admin || IsLeader(g, am);
++        auto may = [&](uint32 right) { return gm || (g->GetRankRights(arank) & right) == right; };
++        ObjectGuid const tg = c.ziel ? PlayerGuid(c.ziel) : ObjectGuid::Empty;
++        Guild::Member* tm = c.ziel ? g->GetMember(tg) : nullptr;
++        std::string const tname = tm ? tm->GetName() : std::string();
++        char const* noRight = "Dafür fehlt dir in der Gilde das Recht.";
++        char const* onlyGm = "Das darf nur der Gildenmeister.";
++        char const* notMember = "Dieser Charakter ist nicht in der Gilde.";
++
++        if (c.art == "einladen")
++        {
++            if (!may(GR_RIGHT_INVITE))
++                return out = noRight, false;
++            CharacterCacheEntry const* t = sCharacterCache->GetCharacterCacheByGuid(tg);
++            if (!t)
++                return out = "Diesen Charakter gibt es nicht.", false;
++            if (t->GuildId)
++                return out = t->Name + " ist schon in einer Gilde.", false;
++            if (!admin)
++            {
++                bool const bot = sPlayerbotAIConfig.IsInRandomAccountList(t->AccountId);
++                if (!bot && t->AccountId != c.vonKonto)
++                    return out = "Echte Spieler lädst du bitte im Spiel ein (/ginvite " + t->Name + ") – sie sollen selbst zustimmen.", false;
++            }
++            if (!sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_INTERACTION_GUILD))
++                if (CharacterCacheEntry const* l = sCharacterCache->GetCharacterCacheByGuid(g->GetLeaderGUID()))
++                    if (!SameTeam(l->Race, t->Race))
++                        return out = t->Name + " gehört zur anderen Fraktion.", false;
++            if (!g->AddMember(tg))
++                return out = "Die Aufnahme hat nicht geklappt.", false;
++            return out = t->Name + " ist jetzt Mitglied der Gilde.", true;
++        }
++        if (c.art == "entfernen")
++        {
++            if (!tm)
++                return out = notMember, false;
++            if (tg == g->GetLeaderGUID())
++                return out = "Den Gildenmeister kann man nicht entfernen.", false;
++            if (!gm && !(may(GR_RIGHT_REMOVE) && tm->GetRankId() > arank))
++                return out = "Du kannst nur Mitglieder unter deinem eigenen Rang entfernen.", false;
++            if (IsTreasurerOf(g->GetId(), c.ziel))
++                ClearTreasurer(g, c.ziel);
++            g->DeleteMember(tg, false, true);
++            return out = tname + " wurde aus der Gilde entfernt.", true;
++        }
++        if (c.art == "rang")
++        {
++            if (!tm)
++                return out = notMember, false;
++            uint8 const nr = uint8(std::clamp<int64>(c.wert, 0, 255));
++            if (nr == GR_GUILDMASTER || nr >= g->SwRanksCount())
++                return out = "Diesen Rang gibt es nicht (Gildenmeister nur über „Gildenmeister übergeben“).", false;
++            if (tg == g->GetLeaderGUID())
++                return out = "Den Gildenmeister stufst du über „Gildenmeister übergeben“ um.", false;
++            uint8 const cur = tm->GetRankId();
++            if (!gm)
++            {
++                if (cur <= arank || nr <= arank)
++                    return out = "Du kannst nur Ränge unter deinem eigenen vergeben.", false;
++                if (nr < cur && !may(GR_RIGHT_PROMOTE))
++                    return out = "Befördern darfst du nicht.", false;
++                if (nr > cur && !may(GR_RIGHT_DEMOTE))
++                    return out = "Degradieren darfst du nicht.", false;
++            }
++            if (nr == cur)
++                return out = tname + " hat diesen Rang schon.", true;
++            if (!g->ChangeMemberRank(tg, nr))
++                return out = "Der Rangwechsel hat nicht geklappt.", false;
++            return out = tname + (nr < cur ? " wurde befördert." : " wurde herabgestuft."), true;
++        }
++        if (c.art == "notiz")
++        {
++            if (!tm)
++                return out = notMember, false;
++            bool const officer = c.wert == 1;
++            if (!may(officer ? GR_RIGHT_EOFFNOTE : GR_RIGHT_EPNOTE))
++                return out = noRight, false;
++            std::string const note = Utf8Cut(c.text, 31);
++            if (officer)
++                tm->SetOfficerNote(note);
++            else
++                tm->SetPublicNote(note);
++            return out = (officer ? "Offiziersnotiz" : "Notiz") + std::string(" von ") + tname + " gespeichert.", true;
++        }
++        if (c.art == "motd")
++        {
++            if (!may(GR_RIGHT_SETMOTD))
++                return out = noRight, false;
++            g->SetMOTD(Utf8Cut(c.text, 127));
++            return out = "Nachricht des Tages gespeichert.", true;
++        }
++        if (c.art == "info")
++        {
++            if (!may(GR_RIGHT_MODIFY_GUILD_INFO))
++                return out = noRight, false;
++            g->SetInfo(Utf8Cut(c.text, 500));
++            return out = "Gildeninformation gespeichert.", true;
++        }
++        if (c.art == "rangname" || c.art == "rangrechte" || c.art == "rangtab" || c.art == "rang_neu" || c.art == "rang_weg" ||
++            c.art == "anfuehrer" || c.art == "schatzmeister" || c.art == "fach_neu" || c.art == "fach_info" || c.art == "wappen")
++        {
++            if (!gm)
++                return out = onlyGm, false;
++        }
++        if (c.art == "rangname")
++        {
++            uint8 const rid = uint8(std::clamp<int64>(c.wert, 0, 255));
++            std::string const name = Utf8Cut(c.text, 15);
++            if (rid >= g->SwRanksCount() || name.empty())
++                return out = "Diesen Rang gibt es nicht.", false;
++            g->HandleSetRankInfo(rid, std::string_view(name));
++            return out = "Rang umbenannt in „" + name + "“.", true;
++        }
++        if (c.art == "rangrechte")
++        {
++            uint8 const rid = uint8(std::clamp<int64>(c.wert, 0, 255));
++            if (rid == GR_GUILDMASTER)
++                return out = "Der Gildenmeister hat immer alle Rechte.", false;
++            if (rid >= g->SwRanksCount())
++                return out = "Diesen Rang gibt es nicht.", false;
++            std::vector<std::string> p = Split(c.text, ';');
++            uint32 const rights = uint32(ToU64(p[0])) & GR_RIGHT_ALL;
++            uint32 const money = p.size() > 1 ? uint32(std::min<uint64>(ToU64(p[1]), GUILD_WITHDRAW_MONEY_UNLIMITED)) : 0;
++            g->HandleSetRankInfo(rid, {}, rights | GR_RIGHT_GCHATLISTEN, money);
++            return out = "Rechte des Rangs gespeichert.", true;
++        }
++        if (c.art == "rangtab")
++        {
++            uint8 const rid = uint8(std::clamp<int64>(c.wert, 0, 255));
++            std::vector<std::string> p = Split(c.text, ';');
++            if (rid == GR_GUILDMASTER || rid >= g->SwRanksCount() || p.size() < 3)
++                return out = "Diesen Rang gibt es nicht.", false;
++            uint8 const tab = uint8(ToU64(p[0]));
++            if (tab >= g->SwBankTabsCount())
++                return out = "Dieses Lagerfach gibt es nicht.", false;
++            g->SwSetRankBankTab(rid, tab, int8(ToU64(p[1]) & GUILD_BANK_RIGHT_FULL), int32(std::min<uint64>(ToU64(p[2]), 1000)));
++            return out = "Rechte für Lagerfach " + std::to_string(tab + 1) + " gespeichert.", true;
++        }
++        if (c.art == "rang_neu")
++        {
++            std::string const name = Utf8Cut(c.text, 15);
++            if (name.empty() || !g->SwAddRank(name, GR_RIGHT_GCHATLISTEN | GR_RIGHT_GCHATSPEAK))
++                return out = "Mehr als 10 Ränge gehen nicht.", false;
++            return out = "Neuer Rang „" + name + "“ angelegt.", true;
++        }
++        if (c.art == "rang_weg")
++        {
++            if (!g->SwRemoveLowestRank())
++                return out = "Der unterste Rang bleibt: Es braucht mindestens 5 Ränge, und niemand darf ihn noch tragen.", false;
++            return out = "Untersten Rang entfernt.", true;
++        }
++        if (c.art == "anfuehrer")
++        {
++            if (!tm)
++                return out = notMember, false;
++            if (!admin && g->GetLeaderGUID() != actor)
++                return out = "Nur der Gildenmeister selbst kann sein Amt übergeben.", false;
++            if (!g->SwSetLeader(tg))
++                return out = "Die Übergabe hat nicht geklappt.", false;
++            return out = tname + " ist jetzt Gildenmeister.", true;
++        }
++        if (c.art == "schatzmeister")
++        {
++            std::shared_ptr<StateMap const> st = State();
++            for (auto const& [bot, ti] : *st)
++                if (ti.guildId == g->GetId())
++                    ClearTreasurer(g, bot);
++            if (!c.ziel)
++            {
++                Refresh();
++                return out = "Die Gilde hat keinen Schatzmeister mehr.", true;
++            }
++            if (!tm)
++                return out = notMember, false;
++            CharacterCacheEntry const* t = sCharacterCache->GetCharacterCacheByGuid(tg);
++            if (!t)
++                return out = notMember, false;
++            bool const pool = sPlayerbotAIConfig.IsInRandomAccountList(t->AccountId);
++            if (SwBotAuction::IsWolfCharacter(tg))
++                return out = tname + " ist ein Wolf der Beutebucht und gehört zu seiner Handelsgilde.", false;
++            if (pool)
++                if (Player* p = ObjectAccessor::FindConnectedPlayer(tg))
++                    if (PlayerbotAI* ai = GET_PLAYERBOT_AI(p); ai && ai->HasGameClientMaster())
++                        return out = tname + " ist gerade Begleiter eines Spielers.", false;
++            CharacterDatabase.DirectExecute("DELETE FROM sw_schatzmeister WHERE guid = " + std::to_string(c.ziel) +
++                                            " OR guildid = " + std::to_string(g->GetId()));
++            CharacterDatabase.DirectExecute("INSERT INTO sw_schatzmeister (guildid, guid, npc, seit, von_name) VALUES (" +
++                                            std::to_string(g->GetId()) + "," + std::to_string(c.ziel) + "," +
++                                            std::to_string(uint32(std::max<int64>(0, c.wert))) + "," + std::to_string(Now()) + ",'" +
++                                            Esc(Utf8Cut(c.vonName, 60)) + "')");
++            tm->SetPublicNote("Schatzmeister");
++            Refresh();
++            if (!pool)
++                return out = tname + " ist jetzt Schatzmeister der Gilde. Die Aufträge erledigt er selbst – ist er als Bot unterwegs, "
++                             "erledigt er sie, sobald er bei einem Auktionator oder Händler steht.", true;
++            return out = tname + " ist jetzt Schatzmeister der Gilde.", true;
++        }
++        if (c.art == "fach_neu")
++        {
++            uint8 const tabs = g->SwBankTabsCount();
++            if (tabs >= GUILD_BANK_MAX_TABS)
++                return out = "Mehr als 6 Lagerfächer gehen nicht.", false;
++            uint32 const costs[] = {CONFIG_GUILD_BANK_TAB_COST_0, CONFIG_GUILD_BANK_TAB_COST_1, CONFIG_GUILD_BANK_TAB_COST_2,
++                                    CONFIG_GUILD_BANK_TAB_COST_3, CONFIG_GUILD_BANK_TAB_COST_4, CONFIG_GUILD_BANK_TAB_COST_5};
++            uint32 const price = admin ? 0 : sWorld->getIntConfig(ServerConfigs(costs[tabs]));
++            if (price)
++            {
++                CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
++                if (!g->ModifyBankMoney(trans, price, false))
++                    return out = "Die Gildenbank hat nicht genug Gold (" + Money(price) + ").", false;
++                CharacterDatabase.CommitTransaction(trans);
++            }
++            if (!g->SwCreateBankTab())
++                return out = "Das Lagerfach ließ sich nicht anlegen.", false;
++            return out = "Lagerfach " + std::to_string(tabs + 1) + " gekauft" + (price ? " (" + Money(price) + " aus der Gildenbank)." : "."), true;
++        }
++        if (c.art == "fach_info")
++        {
++            std::vector<std::string> p = Split(c.text, ';');
++            uint8 const tab = uint8(std::clamp<int64>(c.wert, 0, 255));
++            if (tab >= g->SwBankTabsCount())
++                return out = "Dieses Lagerfach gibt es nicht.", false;
++            std::string const name = Utf8Cut(p[0], 15);
++            std::string const icon = p.size() > 1 ? p[1].substr(0, 100) : "";
++            g->SwSetBankTabInfo(tab, name, icon);
++            return out = "Lagerfach " + std::to_string(tab + 1) + " heißt jetzt „" + name + "“.", true;
++        }
++        if (c.art == "wappen")
++        {
++            std::vector<std::string> p = Split(c.text, ';');
++            if (p.size() < 5)
++                return out = "Unvollständiges Wappen.", false;
++            uint32 const v[5] = {uint32(std::min<uint64>(ToU64(p[0]), 255)), uint32(std::min<uint64>(ToU64(p[1]), 16)),
++                                 uint32(std::min<uint64>(ToU64(p[2]), 7)), uint32(std::min<uint64>(ToU64(p[3]), 16)),
++                                 uint32(std::min<uint64>(ToU64(p[4]), 50))};
++            if (!admin)
++            {
++                CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
++                if (!g->ModifyBankMoney(trans, 10 * SW_GOLD, false))
++                    return out = "Die Gildenbank hat nicht genug Gold (10 g).", false;
++                CharacterDatabase.CommitTransaction(trans);
++            }
++            g->HandleSetEmblem(EmblemInfo(v[0], v[1], v[2], v[3], v[4]));
++            return out = std::string("Neues Wappen gespeichert") + (admin ? "." : " (10 g aus der Gildenbank)."), true;
++        }
++        // nur Spielleitung
++        if (c.art == "umbenennen" || c.art == "aufloesen" || c.art == "gold")
++        {
++            if (!admin)
++                return out = "Das darf nur die Spielleitung.", false;
++        }
++        if (c.art == "umbenennen")
++        {
++            std::string const name = Utf8Cut(c.text, 24);
++            if (name.size() < 2 || sGuildMgr->GetGuildByName(name))
++                return out = "Den Namen gibt es schon (oder er ist zu kurz).", false;
++            std::string const old = g->GetName();
++            if (!g->SetName(name))
++                return out = "Der Name wurde abgelehnt.", false;
++            return out = "„" + old + "“ heißt jetzt „" + name + "“.", true;
++        }
++        if (c.art == "aufloesen")
++        {
++            std::string const name = g->GetName();
++            if (SwBotAuction::IsTraderGuild(g->GetId()))
++                return out = "Handelsgilden der Wölfe löst man nicht auf.", false;
++            std::shared_ptr<StateMap const> st = State();
++            for (auto const& [bot, ti] : *st)
++                if (ti.guildId == g->GetId())
++                    ClearTreasurer(nullptr, bot);
++            CharacterDatabase.DirectExecute("UPDATE sw_schatzmeister_auftrag SET status = 'storniert', meldung = 'Gilde aufgelöst' "
++                                            "WHERE guildid = " + std::to_string(g->GetId()) + " AND status IN ('offen', 'unterwegs', 'laeuft', 'abbruch')");
++            g->Disband();
++            delete g;
++            Refresh();
++            return out = "Die Gilde „" + name + "“ wurde aufgelöst.", true;
++        }
++        if (c.art == "gold")
++        {
++            uint64 const amount = uint64(c.wert < 0 ? -c.wert : c.wert);
++            if (!amount)
++                return out = "Kein Betrag.", false;
++            CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
++            if (!g->ModifyBankMoney(trans, amount, c.wert > 0))
++                return out = "So viel liegt nicht in der Gildenbank.", false;
++            CharacterDatabase.CommitTransaction(trans);
++            return out = std::string(c.wert > 0 ? "Gildenbank: " + Money(amount) + " eingezahlt." : "Gildenbank: " + Money(amount) + " abgezogen."), true;
++        }
++        return out = "Unbekannter Befehl „" + c.art + "“.", false;
++    }
++
++    void ProcessCommands()
++    {
++        EnsureTables();
++        QueryResult r = CharacterDatabase.Query(
++            "SELECT id, guildid, art, ziel, wert, text, von_guid, von_konto, von_name FROM sw_gilde_befehl WHERE status = 'neu' ORDER BY id LIMIT 25");
++        if (!r)
++            return;
++        do
++        {
++            Field* f = r->Fetch();
++            Command c;
++            c.id = f[0].Get<uint32>();
++            c.guildId = f[1].Get<uint32>();
++            c.art = f[2].Get<std::string>();
++            c.ziel = f[3].Get<uint32>();
++            c.wert = f[4].Get<int64>();
++            c.text = f[5].Get<std::string>();
++            c.vonGuid = f[6].Get<uint32>();
++            c.vonKonto = f[7].Get<uint32>();
++            c.vonName = f[8].Get<std::string>();
++            std::string out;
++            bool const ok = RunCommand(c, out);
++            CharacterDatabase.DirectExecute("UPDATE sw_gilde_befehl SET status = '" + std::string(ok ? "erledigt" : "fehler") + "', ergebnis = '" +
++                                            Esc(Utf8Cut(out, 250)) + "', erledigt = " + std::to_string(Now()) + " WHERE id = " + std::to_string(c.id));
++            if (Verbose())
++                LOG_INFO("playerbots", "[Gildenverwaltung] #{} {} (Gilde {}, von {}): {}", c.id, c.art, c.guildId,
++                         c.vonGuid ? c.vonName : std::string("Spielleitung"), out);
++        } while (r->NextRow());
++    }
++
++    class SwGuildAdminWorldScript : public WorldScript
++    {
++    public:
++        SwGuildAdminWorldScript() : WorldScript("SwGuildAdminWorldScript") {}
++
++        void OnUpdate(uint32 diff) override
++        {
++            if (!Enabled())
++                return;
++            m_cmdTimer += diff;
++            m_stateTimer += diff;
++            if (m_cmdTimer >= Opt<uint32>("PollSeconds", 3) * IN_MILLISECONDS)
++            {
++                m_cmdTimer = 0;
++                ProcessCommands();
++            }
++            if (m_stateTimer >= Opt<uint32>("RefreshSeconds", 10) * IN_MILLISECONDS)
++            {
++                m_stateTimer = 0;
++                Refresh();
++                ServeCompanions();
++            }
++        }
++
++    private:
++        uint32 m_cmdTimer = 0;
++        uint32 m_stateTimer = 0;
++    };
++}
++
++namespace SwGuildAdmin
++{
++    bool IsTreasurer(uint32 botLow)
++    {
++        std::shared_ptr<StateMap const> st = State();
++        return st->find(botLow) != st->end();
++    }
++
++    bool WantsOnline(uint32 botLow)
++    {
++        if (!Enabled())
++            return false;
++        std::shared_ptr<StateMap const> st = State();
++        auto itr = st->find(botLow);
++        return itr != st->end() && itr->second.pool && !itr->second.targets.empty();
++    }
++
++    bool UpdateTreasurer(Player* bot, PlayerbotAI* botAI)
++    {
++        if (!Enabled() || !bot || !botAI || botAI->HasGameClientMaster())
++            return false;
++        uint32 const low = bot->GetGUID().GetCounter();
++        std::shared_ptr<StateMap const> st = State();
++        auto itr = st->find(low);
++        if (itr == st->end() || !itr->second.pool || itr->second.targets.empty() || bot->GetGuildId() != itr->second.guildId)
++            return false;
++        if (!BotReady(bot))
++        {
++            Diag(bot, std::string("wartet: ") + (bot->IsBeingTeleported() ? "Teleport " : "") + (bot->IsInCombat() ? "Kampf " : "") +
++                      (bot->IsInFlight() ? "Flug " : "") + (bot->InBattleground() ? "Schlachtfeld " : "") + (!bot->IsAlive() ? "tot " : ""));
++            return false;
++        }
++
++        // nächstes Ziel: das nächstgelegene auf derselben Karte, sonst das erste
++        CreatureData const* cd = nullptr;
++        uint32 npcSpawn = 0;
++        float best = 0.0f;
++        for (Target const& t : itr->second.targets)
++        {
++            CreatureData const* d = sObjectMgr->GetCreatureData(t.npc);
++            if (!d)
++                continue;
++            float const dist = d->mapid == bot->GetMapId() ? bot->GetDistance(d->posX, d->posY, d->posZ) : 1e9f;
++            if (!cd || dist < best)
++            {
++                cd = d;
++                npcSpawn = t.npc;
++                best = dist;
++            }
++        }
++        if (!cd)
++            return false;
++
++        uint32 const now = Now();
++        BotMem mem;
++        {
++            std::lock_guard<std::mutex> lock(g_memLock);
++            BotMem& m = g_mem[low];
++            if (m.npc != npcSpawn)
++            {
++                m.npc = npcSpawn;
++                m.arrivedAt = 0;
++            }
++            mem = m;
++        }
++        auto store = [&](BotMem const& m)
++        {
++            std::lock_guard<std::mutex> lock(g_memLock);
++            g_mem[low] = m;
++        };
++
++        if (best > float(Opt<uint32>("TravelRadius", 250)))
++        {
++            if (now - mem.lastTravel >= 60)
++            {
++                mem.lastTravel = now;
++                mem.arrivedAt = 0;
++                store(mem);
++                PlayerbotWorldThreadProcessor::instance().QueueOperation(
++                    std::make_unique<TreasurerTravelOperation>(bot->GetGUID(), npcSpawn, true));
++                Diag(bot, "reist zu Spawn " + std::to_string(npcSpawn) + " (Abstand " + std::to_string(int(best)) + ")");
++            }
++            return true;
++        }
++        if (!mem.arrivedAt)
++        {
++            mem.arrivedAt = now;
++            store(mem);
++        }
++
++        Creature* npc = nullptr;
++        auto bounds = bot->GetMap()->GetCreatureBySpawnIdStore().equal_range(npcSpawn);
++        for (auto i = bounds.first; i != bounds.second; ++i)
++            if (i->second && i->second->IsInWorld() && i->second->IsAlive())
++            {
++                npc = i->second;
++                break;
++            }
++        if (!npc)
++        {
++            Diag(bot, "NPC-Spawn " + std::to_string(npcSpawn) + " nicht auf der Karte geladen (Abstand " + std::to_string(int(best)) + ")");
++            return false;
++        }
++
++        if (bot->IsWithinDistInMap(npc, INTERACTION_DISTANCE - 0.5f))
++        {
++            if (now - mem.lastVisit >= 20)
++            {
++                mem.lastVisit = now;
++                mem.arrivedAt = 0;
++                store(mem);
++                bot->StopMoving();
++                bot->SetFacingToObject(npc);
++                PlayerbotWorldThreadProcessor::instance().QueueOperation(
++                    std::make_unique<TreasurerVisitOperation>(bot->GetGUID(), npc->GetGUID()));
++                Diag(bot, "am NPC " + npc->GetName() + ", Besuch eingereiht");
++            }
++            return true;
++        }
++        if (now - mem.arrivedAt > Opt<uint32>("ApproachSeconds", 120))
++        {
++            // der Weg klemmt – die letzten Schritte überspringen
++            mem.arrivedAt = now;
++            store(mem);
++            PlayerbotWorldThreadProcessor::instance().QueueOperation(
++                std::make_unique<TreasurerTravelOperation>(bot->GetGUID(), npcSpawn, false));
++            return true;
++        }
++
++        Diag(bot, "läuft zu " + npc->GetName() + " (Abstand " + std::to_string(int(bot->GetDistance(npc))) + ")");
++        // zum NPC laufen (über die normale RPG-Bewegung „zum NPC“)
++        NewRpgInfo& info = botAI->rpgInfo;
++        auto* w = std::get_if<NewRpgInfo::WanderNpc>(&info.data);
++        if (!w || w->npcOrGo != npc->GetGUID())
++        {
++            info.ChangeToWanderNpc();
++            w = std::get_if<NewRpgInfo::WanderNpc>(&info.data);
++            if (w)
++            {
++                w->npcOrGo = npc->GetGUID();
++                w->lastReach = 0;
++            }
++        }
++        return true;
++    }
++}
++
++void AddSC_sw_guild_admin()
++{
++    new SwGuildAdminWorldScript();
++}
+diff --git a/src/Mgr/Guild/SwGuildAdmin.h b/src/Mgr/Guild/SwGuildAdmin.h
+new file mode 100644
+index 0000000..2ca3bfb
+--- /dev/null
++++ b/src/Mgr/Guild/SwGuildAdmin.h
+@@ -0,0 +1,48 @@
++/*
++ * SW Gildenverwaltung und Schatzmeister (Patch 0020).
++ *
++ * Website → Spiel: Die Website (wp-admin → Verwaltung → Gilden, Spielerbereich → Gilde, Auktionshaus-Seite)
++ * schreibt nur in eigene Tabellen von acore_characters:
++ *   sw_gilde_befehl           Gildenbefehle (einladen, entfernen, Rang, Notiz, Nachricht des Tages, Ränge und
++ *                              Rechte, Gildenmeister, Lagerfächer, Wappen, Schatzmeister ernennen …)
++ *   sw_schatzmeister          wer in welcher Gilde Schatzmeister ist (schreibt nur der Worldserver)
++ *   sw_schatzmeister_auftrag  Aufträge an den Schatzmeister (verkaufen an Händler / über Auktionator,
++ *                              Angebot kaufen, Kaufauftrag mit Höchstpreis, Händlerware kaufen)
++ *   sw_schatzmeister_auktion  Auktionen, die der Schatzmeister für die Gilde eingestellt oder gekauft hat
++ * Der World-Thread liest die Befehle alle paar Sekunden und führt sie über die Guild-API aus (keine Rohschreib-
++ * zugriffe auf guild_*, solange der Worldserver Gilden im Speicher hält). Rechte prüft die Website und hier noch
++ * einmal gegen den lebenden Gildenstand (Rang des Auftraggebers).
++ *
++ * Schatzmeister: ein Random-Bot der Gilde (kein Wolf der Beutebucht). Hat er Arbeit, bleibt er eingeloggt, kehrt
++ * per Ruhestein in die Stadt heim, läuft zum Auktionator bzw. Händler und erledigt dort im World-Thread die
++ * Aufträge: Ware aus dem Gildenlager nehmen, verkaufen oder einstellen, Gold aus der Gildenbank nehmen und kaufen,
++ * Erlöse und gekaufte Ware wieder einlagern. Rechte im Gildenlager überspringt er nur während eines Auftrags
++ * (Guild::SwTrust, Core-Patch 0006) – Einträge im Gildenbank-Protokoll entstehen wie bei einem echten Spieler.
++ *
++ * Schalter: Playerbots.GuildTreasurer.* (siehe playerbots.conf).
++ */
++
++#ifndef SW_GUILD_ADMIN_H
++#define SW_GUILD_ADMIN_H
++
++#include "Define.h"
++
++class Player;
++class PlayerbotAI;
++
++namespace SwGuildAdmin
++{
++    // Map-Thread (NewRpgStatusUpdateAction): Schatzmeister mit Arbeit zum Ziel-NPC führen.
++    // true = der Bot ist unterwegs für die Gilde, RPG-Status nicht weiter bearbeiten.
++    bool UpdateTreasurer(Player* bot, PlayerbotAI* botAI);
++
++    // thread-sicher: ist dieser Charakter irgendwo Schatzmeister? (Bot-Auktionen lassen ihn dann in Ruhe)
++    bool IsTreasurer(uint32 botLow);
++
++    // thread-sicher: Schatzmeister mit offener Arbeit soll eingeloggt bleiben
++    bool WantsOnline(uint32 botLow);
++}
++
++void AddSC_sw_guild_admin();
++
++#endif
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index 425d5ac..457340b 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -652,6 +652,7 @@ void AddSC_IcecrownBotScripts();
+ void AddSC_RubySanctumBotScripts();
+ void AddSC_randombot_level_mgr();
+ void AddSC_sw_bot_buddy();
++void AddSC_sw_guild_admin();
+ 
+ void AddPlayerbotsScripts()
+ {
+@@ -677,4 +678,5 @@ void AddPlayerbotsScripts()
+     AddSC_RubySanctumBotScripts();
+     AddSC_randombot_level_mgr();
+     AddSC_sw_bot_buddy();
++    AddSC_sw_guild_admin();
+ }

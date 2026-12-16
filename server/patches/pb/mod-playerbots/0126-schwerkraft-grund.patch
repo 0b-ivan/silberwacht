@@ -1,0 +1,132 @@
+SW 0126 Schwerkraft: Grund im Lauf-Gedächtnis (SW-404)
+
+Auf 0125. Messung 19:40–19:56: weiterhin 24 gerade Linien ≥ 60 m als „Punkt 2 Pkt“. Damit sichtbar wird, an welcher
+Stelle GeradeAnsGelaende aufgibt, steht der Grund jetzt als Art in den letzten Bewegungen (Punkt ausgenommen / ohne
+Lauf / fallend / alt / kurz / Boden / glatt).
+
+diff --git a/src/Ai/Base/Actions/MovementActions.cpp b/src/Ai/Base/Actions/MovementActions.cpp
+index e865e4b..50f2e5f 100644
+--- a/src/Ai/Base/Actions/MovementActions.cpp
++++ b/src/Ai/Base/Actions/MovementActions.cpp
+@@ -1802,9 +1802,11 @@ void MovementAction::DoMovePoint(Unit* unit, float x, float y, float z, bool gen
+             /*forceDestination*/ false);
+         // SW 0122 (SW-404): findet der Wegfinder keinen Weg (Bots meiden steile Hänge), läuft der Bot eine gerade
+         // Linie durch Hügel und Luft – dann lieber dem Gelände entlang
++        char const* grund = "Punkt";
+         if (unit == bot && generatePath &&
+-            !SwSchwerkraft::GeradeAnsGelaende(bot, botAI, x, y, z, karawane ? FORCED_MOVEMENT_WALK : FORCED_MOVEMENT_NONE))
+-            SwSchwerkraft::Merke(bot, botAI, "Punkt", x, y, z);
++            !SwSchwerkraft::GeradeAnsGelaende(bot, botAI, x, y, z,
++                                               karawane ? FORCED_MOVEMENT_WALK : FORCED_MOVEMENT_NONE, &grund))
++            SwSchwerkraft::Merke(bot, botAI, grund, x, y, z);
+         else if (unit == bot && !generatePath)
+             SwSchwerkraft::Merke(bot, botAI, "Punkt ohne Weg", x, y, z);
+     }
+diff --git a/src/Bot/SwSchwerkraft.cpp b/src/Bot/SwSchwerkraft.cpp
+index f3b8a7c..5fa7b92 100644
+--- a/src/Bot/SwSchwerkraft.cpp
++++ b/src/Bot/SwSchwerkraft.cpp
+@@ -130,25 +130,35 @@ namespace SwSchwerkraft
+                        : 0;
+     }
+ 
+-    bool GeradeAnsGelaende(Player* bot, PlayerbotAI* botAI, float x, float y, float z, ForcedMovement fm)
++    bool GeradeAnsGelaende(Player* bot, PlayerbotAI* botAI, float x, float y, float z, ForcedMovement fm,
++                           char const** grund)
+     {
++        char const* dummy = nullptr;
++        char const*& g = grund ? *grund : dummy;
+         if (!bot || !botAI || !An("Enable") || !An("Gelaende"))
+             return false;
+         if (Ausgenommen(bot, botAI))
+         {
+             ++g_bleibtAus;
++            g = "Punkt ausgenommen";
+             return false;
+         }
+         Movement::MoveSpline const* ms = bot->movespline;
+         if (!ms->Initialized() || ms->Finalized() || ms->isFalling())
++        {
++            g = ms->isFalling() ? "Punkt fallend" : "Punkt ohne Lauf";
+             return false;
++        }
+         int32 const punkte = ms->_Spline().last() - ms->_Spline().first() + 1;
+         // nur der gerade eben gestartete Lauf (bei Wurzel/Zauber startet MovePoint keinen, ein alter läuft weiter).
+         // SW 0125: sein Ende ist nicht immer das angefragte Ziel – findet der Wegfinder nur einen Teilweg, baut
+         // MoveSplineInit::MoveTo erneut einen und endet am letzten erreichbaren Punkt. Bisher blieb so gerade die weite
+         // Luftlinie (Orgrimmar: vom Dach quer durch die Stadt) unangetastet. Angepasst wird die Linie, die er wirklich läuft.
+         if (ms->timePassed() > 0)
++        {
++            g = "Punkt alt";
+             return false;
++        }
+         G3D::Vector3 ziel = ms->FinalDestination();
+         (void)x;
+         (void)y;
+@@ -157,11 +167,17 @@ namespace SwSchwerkraft
+         G3D::Vector3 const start(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+         float const weit = std::sqrt((ziel.x - start.x) * (ziel.x - start.x) + (ziel.y - start.y) * (ziel.y - start.y));
+         if (weit < 6.0f)
++        {
++            g = "Punkt kurz";
+             return false;
++        }
+         // gerade Notlinie: 2 Punkte; bei weiten Zielen auch ein Rest-Weg mit Abschnitten weit über der Glättung (4 m)
+         bool const gerade = punkte == 2 || (weit > 45.0f && (punkte == 3 || weit / float(punkte - 1) > 20.0f));
+         if (!gerade)
++        {
++            g = "Punkt";
+             return false;
++        }
+ 
+         Map* map = bot->GetMap();
+ 
+@@ -178,12 +194,13 @@ namespace SwSchwerkraft
+             if (ez <= INVALID_HEIGHT || map->IsInWater(bot->GetPhaseMask(), ex, ey, ez, bot->GetCollisionHeight()))
+             {
+                 ++g_bleibtBoden;
++                g = "Punkt Boden";
+                 return false;
+             }
+             bot->GetMotionMaster()->MovePoint(0, ex, ey, ez, fm, 0.0f, 0.0f, true, false);
+             Merke(bot, botAI, "Etappe", ex, ey, ez);
+             ++g_etappe;
+-            GeradeAnsGelaende(bot, botAI, ex, ey, ez, fm);  // auch die Etappe kann eine gerade Notlinie sein
++            GeradeAnsGelaende(bot, botAI, ex, ey, ez, fm, nullptr);  // auch die Etappe kann eine gerade Notlinie sein
+             return true;
+         }
+ 
+@@ -204,6 +221,7 @@ namespace SwSchwerkraft
+             if (gz <= INVALID_HEIGHT || map->IsInWater(bot->GetPhaseMask(), px, py, gz, bot->GetCollisionHeight()))
+             {
+                 ++g_bleibtBoden;
++                g = "Punkt Boden";
+                 return false;  // Wasser oder unklarer Boden: die alte Linie bleibt
+             }
+             // eine Wand/ein Dach höher als 4 m: nicht hindurch und nicht hinauf – bis davor laufen. Eine Kante hinunter
+@@ -222,7 +240,10 @@ namespace SwSchwerkraft
+             letzteZ = gz;
+         }
+         if (abweichung < 1.0f)
++        {
++            g = "Punkt glatt";
+             return false;
++        }
+         weg.push_back(ziel);
+ 
+         bot->GetMotionMaster()->MoveSplinePath(&weg, fm);
+diff --git a/src/Bot/SwSchwerkraft.h b/src/Bot/SwSchwerkraft.h
+index 7840a48..60e120c 100644
+--- a/src/Bot/SwSchwerkraft.h
++++ b/src/Bot/SwSchwerkraft.h
+@@ -49,7 +49,9 @@ namespace SwSchwerkraft
+ {
+     void Merke(Player* bot, PlayerbotAI* botAI, char const* art, float tx, float ty, float tz);
+     // nach MovePoint: gerade Notlinie dem Gelände anpassen; true, wenn der Lauf ersetzt wurde
+-    bool GeradeAnsGelaende(Player* bot, PlayerbotAI* botAI, float x, float y, float z, ForcedMovement fm);
++    // grund: Art für Merke, wenn die Linie bleibt ("Punkt alt", "Punkt Boden" …)
++    bool GeradeAnsGelaende(Player* bot, PlayerbotAI* botAI, float x, float y, float z, ForcedMovement fm,
++                           char const** grund = nullptr);
+     void Tick(Player* bot, PlayerbotAI* botAI);
+     void AddScripts();
+ }

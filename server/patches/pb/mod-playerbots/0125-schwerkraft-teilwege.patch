@@ -1,0 +1,88 @@
+SW 0125 Schwerkraft: auch Teilwege des Wegfinders in Etappen (SW-404)
+
+Auf 0124. Messung 5.12. 19:18–19:34: 1332 Läufe, nur 13 Etappen, aber 36 gerade Linien ≥ 60 m (bis 833 m).
+Ursache: PointMovementGenerator ruft bei fehlendem/kurzem Weg MoveSplineInit::MoveTo(…, generatePath=true) – der baut
+den Weg erneut, und bei einem Teilweg (PATHFIND_INCOMPLETE) endet der Spline am letzten erreichbaren Punkt statt am
+Ziel. GeradeAnsGelaende verlangte Spline-Ende = Ziel und ließ genau diese Linien laufen. Neu: geprüft wird der eben
+gestartete Spline (timePassed 0) mit seinem echten Ende. Stundenzeile zählt, warum eine Linie blieb.
+
+diff --git a/src/Bot/SwSchwerkraft.cpp b/src/Bot/SwSchwerkraft.cpp
+index 7289705..f3b8a7c 100644
+--- a/src/Bot/SwSchwerkraft.cpp
++++ b/src/Bot/SwSchwerkraft.cpp
+@@ -30,6 +30,8 @@ namespace
+ 
+     // Zähler aus mehreren Map-Threads
+     std::atomic<uint32> g_gefallen{0}, g_gehoben{0}, g_gelaende{0}, g_hinweis{0}, g_etappe{0};
++    // SW 0125: warum eine gerade Linie blieb (zur Kontrolle im Stundenlog)
++    std::atomic<uint32> g_bleibtAus{0}, g_bleibtBoden{0};
+     uint32 g_naechsteSumme = 0;  // nur Welt-Thread
+ 
+     // Liegt in (x, y) ein begehbares Polygon des Navigationsnetzes nahe der Höhe z (± hoch)? Dieselben Daten, über die
+@@ -130,16 +132,27 @@ namespace SwSchwerkraft
+ 
+     bool GeradeAnsGelaende(Player* bot, PlayerbotAI* botAI, float x, float y, float z, ForcedMovement fm)
+     {
+-        if (!bot || !botAI || !An("Enable") || !An("Gelaende") || Ausgenommen(bot, botAI))
++        if (!bot || !botAI || !An("Enable") || !An("Gelaende"))
+             return false;
++        if (Ausgenommen(bot, botAI))
++        {
++            ++g_bleibtAus;
++            return false;
++        }
+         Movement::MoveSpline const* ms = bot->movespline;
+         if (!ms->Initialized() || ms->Finalized() || ms->isFalling())
+             return false;
+         int32 const punkte = ms->_Spline().last() - ms->_Spline().first() + 1;
+-        // nur der gerade eben gestartete Lauf zu genau diesem Ziel (bei Wurzel/Zauber startet MovePoint keinen)
+-        G3D::Vector3 ziel = ms->FinalDestination();
+-        if (std::fabs(ziel.x - x) > 1.0f || std::fabs(ziel.y - y) > 1.0f)
++        // nur der gerade eben gestartete Lauf (bei Wurzel/Zauber startet MovePoint keinen, ein alter läuft weiter).
++        // SW 0125: sein Ende ist nicht immer das angefragte Ziel – findet der Wegfinder nur einen Teilweg, baut
++        // MoveSplineInit::MoveTo erneut einen und endet am letzten erreichbaren Punkt. Bisher blieb so gerade die weite
++        // Luftlinie (Orgrimmar: vom Dach quer durch die Stadt) unangetastet. Angepasst wird die Linie, die er wirklich läuft.
++        if (ms->timePassed() > 0)
+             return false;
++        G3D::Vector3 ziel = ms->FinalDestination();
++        (void)x;
++        (void)y;
++        (void)z;
+ 
+         G3D::Vector3 const start(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+         float const weit = std::sqrt((ziel.x - start.x) * (ziel.x - start.x) + (ziel.y - start.y) * (ziel.y - start.y));
+@@ -163,7 +176,10 @@ namespace SwSchwerkraft
+             float const ez = bot->GetMapHeight(ex, ey, std::max(start.z, start.z + (ziel.z - start.z) * t) + 6.0f, true,
+                                                60.0f);
+             if (ez <= INVALID_HEIGHT || map->IsInWater(bot->GetPhaseMask(), ex, ey, ez, bot->GetCollisionHeight()))
++            {
++                ++g_bleibtBoden;
+                 return false;
++            }
+             bot->GetMotionMaster()->MovePoint(0, ex, ey, ez, fm, 0.0f, 0.0f, true, false);
+             Merke(bot, botAI, "Etappe", ex, ey, ez);
+             ++g_etappe;
+@@ -186,7 +202,10 @@ namespace SwSchwerkraft
+             // von oberhalb der Linie und des letzten Bodenpunkts nach unten suchen: die Linie kann im Hang stecken
+             float const gz = bot->GetMapHeight(px, py, std::max(linie, letzteZ) + 4.0f, true, 40.0f);
+             if (gz <= INVALID_HEIGHT || map->IsInWater(bot->GetPhaseMask(), px, py, gz, bot->GetCollisionHeight()))
++            {
++                ++g_bleibtBoden;
+                 return false;  // Wasser oder unklarer Boden: die alte Linie bleibt
++            }
+             // eine Wand/ein Dach höher als 4 m: nicht hindurch und nicht hinauf – bis davor laufen. Eine Kante hinunter
+             // darf er (springt hinab), statt waagerecht durch die Luft zu gehen.
+             if (gz - letzteZ > 4.0f)
+@@ -299,9 +318,10 @@ namespace SwSchwerkraft
+                 return;
+             if (g_naechsteSumme && (g_gefallen || g_gehoben || g_gelaende || g_hinweis))
+                 LOG_INFO("playerbots", "SW Schwerkraft (Stunde): {} gefallen, {} aus dem Gelände gehoben, {} Luftlinien "
+-                                       "dem Gelände angepasst, {} weite Ziele in Etappen, {} Hinweise ohne Netz",
++                                       "dem Gelände angepasst, {} weite Ziele in Etappen, {} Hinweise ohne Netz; Linie blieb: {} "
++                                       "ausgenommen, {} Boden unklar/Wasser",
+                          g_gefallen.exchange(0), g_gehoben.exchange(0), g_gelaende.exchange(0), g_etappe.exchange(0),
+-                         g_hinweis.exchange(0));
++                         g_hinweis.exchange(0), g_bleibtAus.exchange(0), g_bleibtBoden.exchange(0));
+             g_naechsteSumme = now + HOUR;
+         }
+     };

@@ -1,0 +1,45 @@
+SW 0127 Schwerkraft: Etappen auch über Wasser und bei unklarer Höhe (SW-404)
+
+Auf 0126. Messung 20:07–20:20 mit Gründen: die verbliebenen geraden Linien ≥ 60 m waren „Punkt Boden“ (20, z. B.
+Beutebucht, Ziele 4–15 km quer über Meer und Berge) und „ausgenommen“ (meist echte Wege mit 34–110 Punkten). Neu: liegt
+der Etappenpunkt im Wasser, endet die Etappe an der Oberfläche (der Bot schwimmt); findet die Höhenmessung nichts,
+werden 20 und 10 m versucht, Suchtiefe 120 m.
+
+diff --git a/src/Bot/SwSchwerkraft.cpp b/src/Bot/SwSchwerkraft.cpp
+index 5fa7b92..a31a59e 100644
+--- a/src/Bot/SwSchwerkraft.cpp
++++ b/src/Bot/SwSchwerkraft.cpp
+@@ -186,12 +186,27 @@ namespace SwSchwerkraft
+         // echter Wegsuche; die KI fragt nach MaxWaitForMove (5 s) ohnehin neu.
+         if (weit > 45.0f)
+         {
+-            float const t = 40.0f / weit;
+-            float const ex = start.x + (ziel.x - start.x) * t;
+-            float const ey = start.y + (ziel.y - start.y) * t;
+-            float const ez = bot->GetMapHeight(ex, ey, std::max(start.z, start.z + (ziel.z - start.z) * t) + 6.0f, true,
+-                                               60.0f);
+-            if (ez <= INVALID_HEIGHT || map->IsInWater(bot->GetPhaseMask(), ex, ey, ez, bot->GetCollisionHeight()))
++            // SW 0127: liegt der Punkt im Wasser (Hafen, Küste) oder findet die Höhenmessung nichts, gab 0124 auf und
++            // ließ die ganze Luftlinie stehen (Beutebucht: 4–15 km quer über Meer und Berge). Jetzt: im Wasser an die
++            // Oberfläche (er schwimmt), ohne Höhe kürzer versuchen.
++            float ex = 0.0f, ey = 0.0f, ez = INVALID_HEIGHT;
++            for (float const d : {40.0f, 20.0f, 10.0f})
++            {
++                float const t = d / weit;
++                ex = start.x + (ziel.x - start.x) * t;
++                ey = start.y + (ziel.y - start.y) * t;
++                float const oben = std::max(start.z, start.z + (ziel.z - start.z) * t) + 6.0f;
++                float const boden = bot->GetMapHeight(ex, ey, oben, true, 120.0f);
++                float const wasser = map->GetWaterLevel(ex, ey);
++                if (boden > INVALID_HEIGHT && wasser > boden && wasser < oben &&
++                    map->IsInWater(bot->GetPhaseMask(), ex, ey, wasser - 1.0f, bot->GetCollisionHeight()))
++                    ez = wasser;
++                else
++                    ez = boden;
++                if (ez > INVALID_HEIGHT)
++                    break;
++            }
++            if (ez <= INVALID_HEIGHT)
+             {
+                 ++g_bleibtBoden;
+                 g = "Punkt Boden";

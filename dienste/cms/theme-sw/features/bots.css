@@ -1,0 +1,250 @@
+/* Silberwacht – Die Bots: Steckbriefe, Bot des Tages, Belauscht, Beziehungsnetz */
+.sw-sb, .sw-bel, .sw-bz { --sb-line: rgba(205, 191, 164, .22); --sb-card: var(--wp--preset--color--accent-5, var(--wp--preset--color--accent-5)); }
+.sw-sb h2, .sw-sb h3, .sw-bel h2, .sw-bz h2, .sw-bz h3 { font-family: var(--wp--preset--font-family--vollkorn, serif); }
+
+/* Bot des Tages */
+.sw-sb-botd { display: grid; grid-template-columns: minmax(0, 260px) 1fr; gap: 1.4rem; align-items: start; background: var(--sb-card, var(--wp--preset--color--accent-5));
+    border: 1px solid var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); border-radius: 10px; padding: 1.2rem; margin: 0 0 2rem; }
+.sw-sb-botd.is-small { grid-template-columns: minmax(0, 150px) 1fr; padding: 1rem; margin: 0; }
+.sw-sb-botd:not(:has(figure)) { grid-template-columns: 1fr; }
+.sw-sb-fig { margin: 0; position: relative; }
+.sw-sb-fig img, .sw-sb-portrait { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--sb-line, rgba(205,191,164,.22)); }
+.sw-sb-fig figcaption { position: absolute; right: .4rem; bottom: .4rem; font-size: .65rem; background: rgba(var(--sw-grund-rgb), .75); color: #CDBFA4;
+    padding: .05rem .35rem; border-radius: 3px; letter-spacing: .04em; }
+.sw-sb-botd-name { margin: .2rem 0 .1rem; font-size: clamp(1.6rem, 4vw, 2.3rem); line-height: 1.1; }
+.sw-sb-botd.is-small .sw-sb-botd-name { font-size: 1.5rem; }
+.sw-sb-botd-name a, .sw-sb-item, .sw-sb-rels a { text-decoration: none; }
+.sw-sb-botd-body p { margin: .35rem 0; }
+.sw-sb-story { font-style: italic; line-height: 1.6; }
+.sw-sb-pers { display: inline-block; font-size: .8rem; letter-spacing: .05em; text-transform: uppercase; color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1));
+    border: 1px solid rgba(var(--sw-akzent-rgb), .45); border-radius: 999px; padding: .05rem .55rem; margin: .2rem 0; }
+.sw-sb-more { font-weight: 600; }
+
+/* Startseiten-Kasten */
+.sw-sb-home { padding: var(--wp--preset--spacing--50, 1.5rem) var(--wp--preset--spacing--50, 1.25rem) 0; }
+.sw-sb-home-in { max-width: 860px; margin: 0 auto; }
+
+/* Filter + Liste */
+.sw-sb-filter { display: flex; flex-wrap: wrap; gap: .7rem 1rem; align-items: flex-end; margin: 1rem 0 1.2rem; padding: .9rem 1rem;
+    background: var(--sb-card, var(--wp--preset--color--accent-5)); border: 1px solid var(--sb-line, rgba(205,191,164,.22)); border-radius: 8px; }
+.sw-sb-filter label { display: flex; flex-direction: column; gap: .2rem; font-size: .8rem; color: var(--wp--preset--color--accent-4, #CDBFA4); min-width: 0; }
+.sw-sb-filter label.sw-sb-check { flex-direction: row; align-items: center; gap: .4rem; font-size: .9rem; }
+.sw-sb-filter input[type=search], .sw-sb-filter select { background: var(--wp--preset--color--base, var(--wp--preset--color--base)); color: var(--wp--preset--color--contrast, #F1E6CF);
+    border: 1px solid var(--sb-line, rgba(205,191,164,.3)); border-radius: 5px; padding: .4rem .55rem; font: inherit; font-size: .95rem; max-width: 100%; }
+.sw-sb-filter button, .sw-sb-admin button { background: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); color: var(--wp--preset--color--base); border: 0; border-radius: 5px;
+    padding: .45rem 1rem; font: inherit; font-weight: 700; cursor: pointer; }
+.sw-sb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: .8rem; margin: .6rem 0 1.5rem; }
+.sw-sb-item { display: flex; flex-direction: column; gap: .2rem; padding: .8rem .95rem; background: var(--sb-card, var(--wp--preset--color--accent-5)); color: inherit;
+    border: 1px solid var(--sb-line, rgba(205,191,164,.22)); border-radius: 8px; transition: border-color .15s, transform .15s; position: relative; min-width: 0; }
+.sw-sb-item:hover, .sw-sb-item:focus-visible { border-color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); transform: translateY(-2px); }
+.sw-sb-item strong { font-family: var(--wp--preset--font-family--vollkorn, serif); font-size: 1.2rem; }
+.sw-sb-item .sw-muted, .sw-sb-guild, .sw-sb-count { font-size: .85rem; }
+.sw-sb-guild { color: #9fd18b; }
+.sw-sb-count { opacity: .7; }
+.sw-sb-item .sw-sb-pers { align-self: flex-start; font-size: .68rem; }
+.sw-sb-tag { position: absolute; top: .6rem; right: .6rem; font-size: .62rem; text-transform: uppercase; letter-spacing: .06em;
+    background: var(--wp--preset--color--accent-2, #8F1D14); color: #fff; border-radius: 3px; padding: .05rem .35rem; }
+
+/* Detail */
+.sw-sb-head { display: grid; grid-template-columns: minmax(0, 220px) 1fr; gap: 1.2rem; align-items: start; margin-bottom: 1rem; }
+.sw-sb-head:not(:has(figure)) { grid-template-columns: 1fr; }
+.sw-sb-name { margin: .1rem 0 .3rem; font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1.1; }
+.sw-sb-head p { margin: .25rem 0; }
+.sw-sb-sec { margin: 1.4rem 0; padding-top: .8rem; border-top: 1px solid var(--sb-line, rgba(205,191,164,.22)); }
+.sw-sb-sec h3 { margin: 0 0 .5rem; color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); font-size: 1.25rem; }
+.sw-sb-small { font-size: .8rem; }
+.sw-sb-admin { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .6rem; font-size: .85rem; }
+.sw-sb-mem { list-style: none; padding: 0; margin: 0; display: grid; gap: .45rem; }
+.sw-sb-mem li { padding: .5rem .8rem; background: var(--sb-card, var(--wp--preset--color--accent-5)); border-left: 2px solid var(--wp--preset--color--accent-4, #CDBFA4);
+    border-radius: 0 6px 6px 0; font-style: italic; }
+.sw-sb-rels { list-style: none; padding: 0; margin: 0; display: grid; gap: .55rem; }
+.sw-sb-rels li { padding: .55rem .8rem; background: var(--sb-card, var(--wp--preset--color--accent-5)); border-radius: 6px; border-left: 3px solid #8a7d66; }
+.sw-sb-rels li.is-freund { border-left-color: #6fbf5a; }
+.sw-sb-rels li.is-rivale { border-left-color: #d0483b; }
+.sw-sb-rel-kind { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; opacity: .75; margin-right: .3rem; }
+.sw-sb-rel-text { display: block; font-size: .9rem; opacity: .85; margin-top: .15rem; }
+.sw-sb-links { margin-top: 1.5rem; }
+
+/* Belauscht */
+.sw-bel-bar { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; margin: .5rem 0 1rem; font-size: .85rem; }
+.sw-bel-live { display: inline-flex; align-items: center; gap: .4rem; color: #6fd36f; }
+.sw-bel-live::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: currentColor; animation: sw-bel-pulse 2s infinite; }
+.sw-bel-live.is-off { color: var(--wp--preset--color--accent-4, #CDBFA4); }
+.sw-bel-live.is-off::before { animation: none; opacity: .5; }
+@keyframes sw-bel-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .sw-bel-live::before { animation: none; } }
+.sw-bel-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.sw-bel-item { display: grid; grid-template-columns: 1fr; gap: .2rem; padding: .65rem .9rem; background: var(--sb-card, var(--wp--preset--color--accent-5));
+    border: 1px solid var(--sb-line, rgba(205,191,164,.22)); border-radius: 8px; min-width: 0; overflow-wrap: anywhere; }
+.sw-bel-item.is-new { animation: sw-bel-in .8s ease-out; }
+@keyframes sw-bel-in { from { background: rgba(var(--sw-akzent-rgb), .18); } }
+.sw-bel-meta { display: flex; flex-wrap: wrap; gap: .2rem .6rem; align-items: baseline; font-size: .82rem; }
+.sw-bel-meta a { font-weight: 700; text-decoration: none; font-size: .95rem; }
+.sw-bel-ch { font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; border-radius: 3px; padding: 0 .35rem; background: rgba(205, 191, 164, .14); }
+.sw-bel-ch.is-gruppe { background: rgba(111, 170, 222, .2); color: #a9d0f5; }
+.sw-bel-ch.is-sagen { background: rgba(var(--sw-pergament-rgb), .12); }
+.sw-bel-ch.is-gespraech { background: rgba(var(--sw-akzent-rgb), .18); color: var(--wp--preset--color--accent-1); }
+.sw-bel-ch.is-taverne { background: rgba(178, 120, 64, .22); color: #e0a86a; }   /* SW-74: Sätze aus der Taverne */
+.sw-bel-time { margin-left: auto; opacity: .6; }
+.sw-bel-text { margin: 0; line-height: 1.55; }
+.sw-bel-text em { color: var(--wp--preset--color--accent-4, #CDBFA4); }
+
+/* Beziehungsnetz */
+.sw-bz-wrap { position: relative; background: var(--sb-card, var(--wp--preset--color--accent-5)); border: 1px solid var(--sb-line, rgba(205,191,164,.22)); border-radius: 10px;
+    overflow: hidden; margin: 1rem 0; }
+.sw-bz-svg { display: block; width: 100%; height: auto; min-height: 320px; touch-action: pan-y; cursor: grab; user-select: none; -webkit-user-select: none; }
+.sw-bz-svg.is-dragging { cursor: grabbing; }
+.sw-bz-svg .sw-bz-node { cursor: pointer; touch-action: none; }
+.sw-bz-svg.is-dragging .sw-bz-node { cursor: grabbing; }
+.sw-bz-svg .is-center .sw-bz-ring { animation: sw-bz-pulse 2.4s ease-in-out infinite; }
+@keyframes sw-bz-pulse { 50% { stroke-opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .sw-bz-svg .is-center .sw-bz-ring { animation: none; } }
+.sw-bz-ctrl { position: absolute; top: .6rem; right: .6rem; display: flex; flex-direction: column; gap: .3rem; z-index: 2; }
+.sw-bz-ctrl button { width: 2rem; height: 2rem; padding: 0; font: 700 1.1rem/1 inherit; color: var(--wp--preset--color--contrast, #F1E6CF);
+    background: rgba(var(--sw-grund-rgb), .85); border: 1px solid var(--sb-line, rgba(205,191,164,.3)); border-radius: 6px; cursor: pointer; }
+.sw-bz-ctrl button:hover, .sw-bz-ctrl button:focus-visible { border-color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); }
+.sw-bz-zoomhint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; padding: .55rem .9rem; max-width: 80%;
+    font-size: .85rem; text-align: center; color: #F1E6CF; background: rgba(var(--sw-grund-rgb), .88); border-radius: 8px; pointer-events: none;
+    opacity: 0; transition: opacity .2s; z-index: 3; }
+.sw-bz-zoomhint.is-on { opacity: 1; }
+.sw-sb-relnet { margin: .4rem 0 1rem; }
+.sw-sb-relnet .sw-bz-svg { min-height: 280px; }
+.sw-sb-relnet-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem 1rem; font-size: .85rem; margin: -.4rem 0 1rem; }
+.sw-bz-svg text { font-family: inherit; pointer-events: none; }
+.sw-bz-svg a:focus-visible circle, .sw-bz-svg a:hover circle { stroke: #F1E6CF; stroke-width: 3; }
+.sw-bz-svg .sw-bz-dim { opacity: .15; }
+.sw-bz-legend { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; font-size: .85rem; margin: .4rem 0 0; padding: 0; list-style: none; }
+.sw-bz-legend li { display: inline-flex; align-items: center; gap: .4rem; }
+.sw-bz-legend i { display: inline-block; width: 1.6rem; height: 0; border-top: 3px solid; }
+.sw-bz-legend i.is-gilde { border-top-style: dashed; border-top-width: 2px; }
+.sw-bz-legend i.is-guild-node { width: .8rem; height: .8rem; border: 0; transform: rotate(45deg); }
+.sw-bz-hint { font-size: .8rem; opacity: .7; padding: .4rem .8rem; margin: 0; }
+.sw-bz-noscript { padding: 1rem; }
+.sw-bz-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .7rem; margin: 1rem 0; padding: 0; list-style: none; }
+.sw-bz-list > li { padding: .65rem .85rem; background: var(--sb-card, var(--wp--preset--color--accent-5)); border: 1px solid var(--sb-line, rgba(205,191,164,.22)); border-radius: 8px; min-width: 0; }
+.sw-bz-list > li > a { font-weight: 700; text-decoration: none; }
+.sw-bz-list ul { margin: .3rem 0 0; padding-left: 1.1rem; font-size: .88rem; }
+.sw-bz-list .is-freund::marker { color: #6fbf5a; }
+.sw-bz-list .is-rivale::marker { color: #d0483b; }
+
+@media (max-width: 640px) {
+    .sw-sb-botd, .sw-sb-botd.is-small, .sw-sb-head { grid-template-columns: 1fr; }
+    .sw-sb-botd .sw-sb-fig, .sw-sb-head .sw-sb-fig { max-width: 220px; }
+    .sw-sb-botd.is-small .sw-sb-fig { max-width: 140px; }
+    .sw-sb-filter label { flex: 1 1 140px; }
+    .sw-sb-filter input[type=search] { width: 100%; }
+    .sw-bel-time { margin-left: 0; }
+}
+
+/* Wesen: als erzählte Beschreibung */
+.sw-sb-wesen { font-size: 1.08rem; line-height: 1.6; margin: .2rem 0 0; }
+
+/* Eigene Charaktere des Angemeldeten im Graphen (nur in seiner Ansicht) */
+.sw-bz-legend i.is-me { width: .9rem; height: .9rem; border: 2.5px solid #7fd0ff; border-radius: 50%; }
+.sw-bz-svg .is-me .sw-bz-ring { animation: sw-bz-pulse 2.4s ease-in-out infinite; }
+.sw-bz-mine { margin: 1rem 0; padding: .8rem 1rem; background: rgba(127, 208, 255, .06); border: 1px solid rgba(127, 208, 255, .35); border-radius: 10px; }
+.sw-bz-mine h2 { margin: 0 0 .3rem; font-size: 1.2rem; }
+.sw-bz-mine ul { margin: .3rem 0 0; padding-left: 1.1rem; }
+
+/* Gesamtübersicht aller Charaktere (Beziehungsseite) */
+.sw-bz-all { margin: 2rem 0 1rem; }
+.sw-bz-all > h2 { margin-bottom: .2rem; }
+.sw-bz-filter label.is-wide { flex: 1 1 200px; }
+.sw-bz-filter label.is-wide input { width: 100%; }
+.sw-bz-count { margin: .2rem 0 .4rem; font-size: .85rem; }
+.sw-bz-table th button { all: unset; cursor: pointer; }
+.sw-bz-table th button:focus-visible { outline: 2px solid var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); outline-offset: 2px; }
+.sw-bz-table th[aria-sort=ascending] button::after { content: " ▲"; }
+.sw-bz-table th[aria-sort=descending] button::after { content: " ▼"; }
+.sw-bz-table td a { text-decoration: none; }
+.sw-bz-table td:first-child { white-space: nowrap; }
+.sw-bz-table td:first-child a { font-weight: 700; }
+.sw-bz-show { background: none; border: 0; padding: 0 .2rem; font: inherit; color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); cursor: pointer; }
+.sw-bz-show:hover, .sw-bz-show:focus-visible { color: var(--wp--preset--color--contrast, #F1E6CF); }
+.sw-bz-morep { text-align: center; margin: .8rem 0; }
+.sw-bz-more { background: transparent; color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); border: 1px solid currentColor; border-radius: 5px;
+    padding: .45rem 1rem; font: inherit; cursor: pointer; }
+.sw-bz-svg .sw-bz-focus { animation: sw-bz-pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .sw-bz-svg .sw-bz-focus { animation: none; } }
+.sw-bz-conn { margin-top: 1.5rem; }
+.sw-bz-conn > summary { cursor: pointer; }
+.sw-bz-conn > summary h2 { display: inline; }
+@media (max-width: 640px) { .sw-bz-table .is-opt { display: none; } }
+
+/* Beziehungsnetz, Überarbeitung SW-7 (25.11.2026): breite Bühne, Filterknöpfe, Infokasten, Namen nur wo Platz ist */
+.sw-bz-how { margin: .2rem 0 1rem; font-size: .92rem; }
+.sw-bz-how summary { cursor: pointer; color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); }
+.sw-bz-how ul { margin: .4rem 0 0; padding-left: 1.2rem; line-height: 1.55; }
+.sw-bz-how b.is-freund { color: #6fbf5a; } .sw-bz-how b.is-rivale { color: #e06a5e; } .sw-bz-how b.is-bekannt { color: #c9b994; }
+/* Bühne breiter als die Textspalte (höchstens 1440 px), auf schmalen Bildschirmen normal */
+.sw-bz-stage { margin: 1.2rem calc(50% - min(720px, 50vw - 1.25rem)) 1.5rem; }
+.sw-bz-stage .sw-bz-wrap { margin: .5rem 0 .4rem; }
+.sw-bz-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.sw-bz-sum { margin: 0; font-size: .95rem; }
+.sw-bz-sum b { font-size: 1.15rem; color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); }
+.sw-bz-chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.sw-bz-chips button { display: inline-flex; align-items: center; gap: .45rem; padding: .3rem .7rem; border-radius: 999px; cursor: pointer;
+    font: inherit; font-size: .88rem; color: var(--wp--preset--color--contrast, #F1E6CF); background: transparent; border: 1px solid var(--sb-line, rgba(205,191,164,.3)); }
+.sw-bz-chips button span { opacity: .65; font-variant-numeric: tabular-nums; }
+.sw-bz-chips button i { display: inline-block; width: 1.3rem; height: 0; border-top: 2.5px solid; }
+.sw-bz-chips .is-freund i { border-color: #6fbf5a; }
+.sw-bz-chips .is-bekannt i { border-color: #a89878; }
+.sw-bz-chips .is-rivale i { border-color: #d0483b; border-top-style: dashed; }
+.sw-bz-chips .is-gilde i { border-color: var(--wp--preset--color--accent-1); border-top-style: dotted; }
+.sw-bz-chips button[aria-pressed=true] { background: rgba(var(--sw-pergament-rgb), .08); border-color: rgba(var(--sw-pergament-rgb), .45); }
+.sw-bz-chips button[aria-pressed=false] { opacity: .5; text-decoration: line-through; }
+.sw-bz-chips button:focus-visible { outline: 2px solid var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); outline-offset: 2px; }
+.sw-bz-legend i.is-dot { width: .7rem; height: .7rem; border: 0; border-radius: 50%; background: linear-gradient(135deg, #69ccf0 50%, #fff569 50%); }
+/* Namen, für die kein Platz war: beim Zeigen, Auswählen und für die Nachbarn sichtbar */
+.sw-bz-svg text.sw-bz-opt { display: none; }
+.sw-bz-svg .sw-bz-node:hover text.sw-bz-opt, .sw-bz-svg .sw-bz-node:focus text.sw-bz-opt,
+.sw-bz-svg .is-nb text.sw-bz-opt, .sw-bz-svg .is-sel text.sw-bz-opt { display: inline; }
+.sw-bz-svg .is-sel circle:not(.sw-bz-ring) { stroke: #F1E6CF; stroke-width: 2.5; }
+.sw-bz-svg .sw-bz-edges line { stroke-opacity: .8; }
+.sw-bz-svg .sw-bz-edges line.sw-bz-dim, .sw-bz-svg .sw-bz-dim { opacity: .12; }
+/* Infokasten zum ausgewählten Bot */
+.sw-bz-info { position: absolute; left: .6rem; top: .6rem; z-index: 2; width: min(340px, calc(100% - 4rem)); max-height: calc(100% - 1.2rem); overflow: auto;
+    padding: .7rem .9rem .6rem; background: rgba(var(--sw-grund-rgb), .94); border: 1px solid var(--sb-line, rgba(205,191,164,.3)); border-radius: 8px; font-size: .88rem; }
+.sw-bz-info[hidden] { display: none; }
+.sw-bz-info p { margin: 0 0 .35rem; }
+.sw-bz-info-name { font-family: var(--wp--preset--font-family--vollkorn, serif); font-size: 1.15rem; font-weight: 700; padding-right: 1.5rem; }
+.sw-bz-info-name a { text-decoration: none; }
+.sw-bz-info-sub { opacity: .7; font-size: .82rem; }
+.sw-bz-info-rel span { opacity: .75; }
+.sw-bz-info-rel.is-freund span { color: #6fbf5a; opacity: 1; } .sw-bz-info-rel.is-rivale span { color: #e06a5e; opacity: 1; }
+.sw-bz-info-rel button { all: unset; cursor: pointer; color: var(--wp--preset--color--contrast, #F1E6CF); text-decoration: underline dotted; text-underline-offset: 3px; }
+.sw-bz-info-rel button:hover, .sw-bz-info-rel button:focus-visible { color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); }
+.sw-bz-info-go { margin: .5rem 0 0 !important; font-weight: 700; }
+.sw-bz-info-x { position: absolute; top: .35rem; right: .45rem; all: unset; position: absolute; top: .3rem; right: .55rem; cursor: pointer; font-size: 1.3rem; line-height: 1; opacity: .7; }
+.sw-bz-info-x:hover, .sw-bz-info-x:focus-visible { opacity: 1; color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); }
+@media (max-width: 560px) {
+    /* SW-743: relative statt static – sonst hing das absolut gesetzte „×“ der Karte am äußeren Rahmen (.sw-bz-wrap)
+       oben rechts, genau unter dem Zoomknopf „+“; ein Tippen auf „×“ zoomte */
+    .sw-bz-info { position: relative; width: auto; max-height: none; margin: 0 .6rem .6rem; }
+}
+
+/* SW-474 Seelenfaden: Kasten „Gemüt, Wille und Ziele“ im Steckbrief (features/seelenfaden.php) */
+.gsf-fakten { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1rem; margin: 0; }
+.gsf-fakten dt { color: var(--wp--preset--color--accent-1); font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; padding-top: .15rem; }
+.gsf-fakten dd { margin: 0; }
+.gsf-warum, .gsf-anlass { display: block; opacity: .75; font-size: .92em; }
+.gsf-punkt { display: inline-block; width: .6rem; height: .6rem; margin-right: .4rem; border-radius: 50%; vertical-align: .05rem; background: #9a8f7a; }
+.gsf-st0 { background: #8e3b2c; } .gsf-st1 { background: #b9752e; } .gsf-st2 { background: #9a8f7a; }
+.gsf-st3 { background: #8fae4a; } .gsf-st4 { background: #e0b43c; box-shadow: 0 0 6px rgba(224,180,60,.55); }
+.gsf-balken { display: inline-block; position: relative; width: 6rem; height: .4rem; margin: 0 .5rem; vertical-align: .1rem;
+  border-radius: .2rem; background: rgba(205,191,164,.18); overflow: hidden; }
+.gsf-balken i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--wp--preset--color--accent-1); }
+.gsf-h4 { margin: 1rem 0 .4rem; font-size: 1rem; }
+.gsf-erlebt { margin: 0; padding-left: 1.1rem; }
+.gsf-erlebt li { margin: .15rem 0; }
+.gsf-erlebt li.gsf-w7, .gsf-erlebt li.gsf-w8, .gsf-erlebt li.gsf-w9 { font-weight: 600; }
+@media (max-width: 600px) { .gsf-fakten { grid-template-columns: 1fr; gap: .1rem; } .gsf-fakten dd { margin-bottom: .5rem; } }
+
+/* SW-471 Seelenfaden: Tagebuch im Steckbrief */
+.gsf-tb { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.gsf-tb li { display: grid; grid-template-columns: 7.5rem 1fr; gap: .75rem; align-items: baseline; }
+.gsf-tb time { color: var(--muted, #8a8a8a); font-size: .9em; white-space: nowrap; }
+.gsf-tb p { margin: 0; }
+.gsf-tb li.gsf-tb-ki p { font-style: italic; }
+.gsf-tb li.gsf-tb-kurz p { color: var(--muted, #8a8a8a); }
+@media (max-width: 600px) { .gsf-tb li { grid-template-columns: 1fr; gap: .1rem; } }

@@ -1,0 +1,295 @@
+diff --git a/conf/mod_lore_codex.conf.dist b/conf/mod_lore_codex.conf.dist
+index 328fce2..8b6e610 100644
+--- a/conf/mod_lore_codex.conf.dist
++++ b/conf/mod_lore_codex.conf.dist
+@@ -34,3 +34,11 @@ LoreCodex.Backfill = 1
+ #
+ 
+ LoreCodex.ChatFallback = 1
++#
++#    LoreCodex.BotChronicle
++#        Description: Playerbots keep no codex. With this on (and mod-pbc's PBC.LoreChronicle),
++#                     the entries a bot lives through for the first time are passed to mod-pbc,
++#                     which writes them into the bot's diary (mod_pbc_chronicle).
++#        Default:     1
++#
++LoreCodex.BotChronicle = 1
+diff --git a/data/sql/db-characters/2026_11_07_00_lore_codex_bot_seen.sql b/data/sql/db-characters/2026_11_07_00_lore_codex_bot_seen.sql
+new file mode 100644
+index 0000000..c70ed72
+--- /dev/null
++++ b/data/sql/db-characters/2026_11_07_00_lore_codex_bot_seen.sql
+@@ -0,0 +1,7 @@
++-- mod-lore-codex: entries a playerbot has already lived through (LoreCodex.BotChronicle), so each
++-- one reaches its diary only once, also across restarts.
++CREATE TABLE IF NOT EXISTS `mod_lore_codex_bot_seen` (
++  `guid` INT UNSIGNED NOT NULL,
++  `entry` INT UNSIGNED NOT NULL,
++  PRIMARY KEY (`guid`, `entry`)
++) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+diff --git a/src/LoreCodex.cpp b/src/LoreCodex.cpp
+index 606fb92..5dccca3 100644
+--- a/src/LoreCodex.cpp
++++ b/src/LoreCodex.cpp
+@@ -106,6 +106,7 @@ namespace LoreCodex
+         sConfig.enabled = sConfigMgr->GetOption<bool>("LoreCodex.Enable", true);
+         sConfig.backfill = sConfigMgr->GetOption<bool>("LoreCodex.Backfill", true);
+         sConfig.chatFallback = sConfigMgr->GetOption<bool>("LoreCodex.ChatFallback", true);
++        sConfig.botChronicle = sConfigMgr->GetOption<bool>("LoreCodex.BotChronicle", true);
+         sConfig.progressionEnabled = sConfigMgr->GetOption<bool>("IndividualProgression.Enable", false, false);
+     }
+ 
+@@ -189,6 +190,11 @@ namespace LoreCodex
+         return state;
+     }
+ 
++    bool IsBot(Player* player)
++    {
++        return !player->GetSession() || player->GetSession()->IsSocketClosed();
++    }
++
+     bool IsProgressionQuest(uint32 questId)
+     {
+         return questId > IP_PROGRESSION_QUEST_BASE && questId <= IP_PROGRESSION_QUEST_BASE + IP_STATE_MAX;
+@@ -244,6 +250,7 @@ public:
+             PLAYERHOOK_ON_CREATURE_KILL_CREDIT,
+             PLAYERHOOK_ON_PLAYER_QUEST_ACCEPT,
+             PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST,
++            PLAYERHOOK_ON_UPDATE_AREA,
+         }) { }
+ 
+     // The addon whispers itself; swallow those messages so they never show up as chat.
+@@ -271,7 +278,7 @@ public:
+         // Playerbots run in sessions without a socket. Hundreds of them would each cost two queries,
+         // a backfill over every trigger and a database row per discovery, for a codex nobody reads.
+         // Without an entry in the discovery cache every later hook returns early for them.
+-        if (GetConfig().enabled && player->GetSession() && !player->GetSession()->IsSocketClosed())
++        if (GetConfig().enabled && !IsBot(player))
+             Data::OnLogin(player);
+     }
+ 
+@@ -285,6 +292,7 @@ public:
+     {
+         trans->Append("DELETE FROM mod_lore_codex_discovered WHERE guid = {}", guid);
+         trans->Append("DELETE FROM mod_lore_codex_discovered_part WHERE guid = {}", guid);
++        trans->Append("DELETE FROM mod_lore_codex_bot_seen WHERE guid = {}", guid);
+     }
+ 
+     // Runs from the game's exploration check, after its own tests: the player moved, is alive
+@@ -292,11 +300,20 @@ public:
+     bool OnPlayerCanAreaExploreAndOutdoor(Player* player) override
+     {
+         // Runs very often for every bot on every map thread: skip them before the shared lock.
+-        if (GetConfig().enabled && player->GetSession() && !player->GetSession()->IsSocketClosed())
++        if (GetConfig().enabled && !IsBot(player))
+             Data::OnExplore(player);
+         return true;
+     }
+ 
++    // Bots: the area changes far less often than the exploration check runs, so they are
++    // credited here (alive and not on a flight path, like exploration).
++    void OnPlayerUpdateArea(Player* player, uint32 /*oldArea*/, uint32 newArea) override
++    {
++        if (GetConfig().enabled && GetConfig().botChronicle && newArea && IsBot(player) && player->IsAlive()
++            && !player->IsInFlight())
++            Data::OnBotArea(player, newArea);
++    }
++
+     // The game names one player for a kill (the looter); everyone in their group close enough to
+     // share the kill's reward was there for it too.
+     void OnPlayerCreatureKillCredit(Player* player, Creature* killed) override
+@@ -363,6 +380,7 @@ public:
+     void OnStartup() override
+     {
+         Data::Load();
++        Data::LoadBotSeen();
+     }
+ };
+ 
+diff --git a/src/LoreCodex.h b/src/LoreCodex.h
+index a9e8504..763635a 100644
+--- a/src/LoreCodex.h
++++ b/src/LoreCodex.h
+@@ -74,6 +74,7 @@ namespace LoreCodex
+         bool backfill = true;         // credit what a character did before the codex knew it
+         bool chatFallback = true;     // announce discoveries in chat when the addon isn't running
+         bool progressionEnabled = false;
++        bool botChronicle = true;     // report what bots live through to mod-pbc (diary chapters)
+     };
+ 
+     Config& GetConfig();
+@@ -99,6 +100,9 @@ namespace LoreCodex
+     // Whether a quest is one of mod-individual-progression's hidden progress markers.
+     bool IsProgressionQuest(uint32 questId);
+ 
++    // Playerbots play in sessions without a socket.
++    bool IsBot(Player* player);
++
+     // Answers an addon message (everything after "LCX\t").
+     void Dispatch(Player* player, std::string_view message);
+ 
+@@ -123,6 +127,12 @@ namespace LoreCodex
+ 
+         void OnTrigger(Player* player, TriggerType type, uint32 value);
+ 
++        // Bots keep no codex. With LoreCodex.BotChronicle and mod-pbc's lore chronicle, what they
++        // live through for the first time (kept in mod_lore_codex_bot_seen) becomes material
++        // for their diary instead. OnBotArea: a bot entered an area (alive, not flying).
++        void LoadBotSeen();
++        void OnBotArea(Player* player, uint32 area);
++
+         // Credits entries whose triggers the character already met: areas it explored, quests
+         // it has taken or turned in. Silent; returns how many were added.
+         uint32 Backfill(Player* player);
+diff --git a/src/LoreCodexData.cpp b/src/LoreCodexData.cpp
+index 8166758..b618afe 100644
+--- a/src/LoreCodexData.cpp
++++ b/src/LoreCodexData.cpp
+@@ -40,6 +40,11 @@
+ #include <unordered_map>
+ #include <unordered_set>
+ 
++#if __has_include("pbc_lore_bridge.h")
++#include "pbc_lore_bridge.h"
++#define LORECODEX_PBC_BRIDGE 1
++#endif
++
+ namespace LoreCodex::Data
+ {
+     namespace
+@@ -129,6 +134,13 @@ namespace LoreCodex::Data
+         std::unordered_map<ObjectGuid::LowType, PlayerState> sPlayers;
+         std::mutex sPlayersLock;
+ 
++        // Entries each bot has already lived through (mod_lore_codex_bot_seen), map threads.
++        std::unordered_map<ObjectGuid::LowType, std::unordered_set<uint32>> sBotSeen;
++        std::mutex sBotSeenLock;
++
++        // New entries one trigger may report for a bot; the rest come with later visits.
++        constexpr std::size_t MAX_BOT_ENTRIES_PER_TRIGGER = 3;
++
+         char const* const KIND_NAMES[KIND_MAX] = { "Zone", "Place", "Person", "Story", "Peoples and Factions", "History" };
+ 
+         // Areas nest at most a couple of levels below their zone.
+@@ -315,6 +327,73 @@ namespace LoreCodex::Data
+             return true;
+         }
+ 
++        bool BotChronicleActive()
++        {
++#ifdef LORECODEX_PBC_BRIDGE
++            return GetConfig().botChronicle && PBC_LoreChronicleEnabled();
++#else
++            return false;
++#endif
++        }
++
++        // What happened, as a narrator line for the bot's diary.
++        std::string BotLine(Player* player, TriggerType type, Entry const& e)
++        {
++            std::string const& name = player->GetName();
++            switch (type)
++            {
++                case TRIGGER_AREA:
++                    return name + " erreicht " + e.title + ".";
++                case TRIGGER_TALK:
++                    return e.kind == KIND_PERSON ? name + " begegnet " + e.title + " und spricht mit ihm oder ihr."
++                                                 : name + " kommt ins Gespräch über " + e.title + ".";
++                case TRIGGER_KILL:
++                    return e.kind == KIND_PERSON ? name + " besiegt " + e.title + "."
++                                                 : name + " kämpft gegen " + e.title + ".";
++                case TRIGGER_QUEST_ACCEPT:
++                    return name + " nimmt einen Auftrag an, der mit " + e.title + " zu tun hat.";
++                case TRIGGER_QUEST_DONE:
++                    return name + " erledigt einen Auftrag rund um " + e.title + ".";
++                default:
++                    return name + " erlebt etwas, das mit " + e.title + " zu tun hat.";
++            }
++        }
++
++        // A bot met a trigger: report entries it has not lived through before.
++        void BotFire(Player* player, Content const& content, TriggerType type, uint32 value)
++        {
++#ifdef LORECODEX_PBC_BRIDGE
++            auto itr = content.byTrigger.find({ uint8(type), value });
++            if (itr == content.byTrigger.end())
++                return;
++
++            ObjectGuid::LowType guid = player->GetGUID().GetCounter();
++            std::vector<Entry const*> fresh;
++            {
++                std::lock_guard<std::mutex> guard(sBotSeenLock);
++                std::unordered_set<uint32>& seen = sBotSeen[guid];
++                for (auto const& [id, part] : itr->second)
++                {
++                    if (fresh.size() >= MAX_BOT_ENTRIES_PER_TRIGGER)
++                        break;
++                    auto entry = content.entries.find(id);
++                    if (entry == content.entries.end() || !FactionAllows(player, entry->second))
++                        continue;
++                    if (seen.insert(id).second)
++                        fresh.push_back(&entry->second);
++                }
++            }
++
++            for (Entry const* e : fresh)
++            {
++                CharacterDatabase.Execute("INSERT IGNORE INTO mod_lore_codex_bot_seen (guid, entry) VALUES ({}, {})", guid, e->id);
++                PBC_LoreExperience(guid, BotLine(player, type, *e), e->body);
++            }
++#else
++            (void)player; (void)content; (void)type; (void)value;
++#endif
++        }
++
+         void Fire(Player* player, Content const& content, TriggerType type, uint32 value)
+         {
+             auto itr = content.byTrigger.find({ uint8(type), value });
+@@ -612,9 +691,47 @@ namespace LoreCodex::Data
+ 
+     void OnTrigger(Player* player, TriggerType type, uint32 value)
+     {
++        if (IsBot(player))
++        {
++            if (GetConfig().botChronicle && BotChronicleActive())
++                BotFire(player, *Snapshot(), type, value);
++            return;
++        }
+         Fire(player, *Snapshot(), type, value);
+     }
+ 
++    void OnBotArea(Player* player, uint32 area)
++    {
++        if (!BotChronicleActive())
++            return;
++        // The area itself and every area it lies in, up to the zone.
++        std::shared_ptr<Content const> content = Snapshot();
++        for (uint32 depth = 0; area && depth < MAX_AREA_DEPTH; ++depth)
++        {
++            BotFire(player, *content, TRIGGER_AREA, area);
++            AreaTableEntry const* entry = sAreaTableStore.LookupEntry(area);
++            area = entry ? entry->zone : 0;
++        }
++    }
++
++    void LoadBotSeen()
++    {
++        std::unordered_map<ObjectGuid::LowType, std::unordered_set<uint32>> seen;
++        std::size_t rows = 0;
++        if (QueryResult result = CharacterDatabase.Query("SELECT guid, entry FROM mod_lore_codex_bot_seen"))
++        {
++            do
++            {
++                Field* f = result->Fetch();
++                seen[f[0].Get<uint32>()].insert(f[1].Get<uint32>());
++                ++rows;
++            } while (result->NextRow());
++        }
++        std::lock_guard<std::mutex> guard(sBotSeenLock);
++        sBotSeen = std::move(seen);
++        LOG_INFO("module", ">> LoreCodex: {} lore experiences of {} bots loaded.", rows, sBotSeen.size());
++    }
++
+     uint32 Backfill(Player* player)
+     {
+         if (!GetConfig().backfill)

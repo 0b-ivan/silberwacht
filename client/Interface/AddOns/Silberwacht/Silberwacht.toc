@@ -1,0 +1,6 @@
+## Interface: 30300
+## Title: Silberwacht
+## Notes: Silberwacht-Oberfläche (Streaming-Ladestand, Update-Hinweise)
+## LoadOnDemand: 1
+## SavedVariables: SilberwachtDB
+Silberwacht.lua

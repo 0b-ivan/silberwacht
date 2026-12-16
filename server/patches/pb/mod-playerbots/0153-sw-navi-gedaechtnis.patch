@@ -1,0 +1,355 @@
+Silberwacht SW-611: Navi-Gedächtnis – Bots merken sich Hänger und echte Reisezeiten je Fußweg (Schalter navi-lernen)
+
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index ece19f4..db9e875 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -49,6 +49,7 @@
+ #include "Playerbots.h"
+ #include "Random.h"
+ #include "RandomPlayerbotMgr.h"
++#include "SwSchalter.h"
+ #include "Timer.h"
+ #include "Transport.h"
+ #include "TransportMgr.h"
+@@ -582,6 +583,10 @@ namespace
+         uint32 bordMs = 0;                   // nächste Beschäftigung
+         uint32 wechselMs = 0;                // nächster möglicher Platzwechsel
+         uint8 wechselNr = 0;
++        // SW-611 Navi-Gedächtnis (Schalter „navi-lernen“)
++        bool lernt = false;                  // Schalter galt beim letzten Planen für diesen Bot
++        uint32 lernMs = 0;                   // letzter Takt der Zeitmessung
++        float lernIst = 0, lernSoll = 0;     // echte Reisezeit (s) und geschätzte (Strecke/Tempo) der laufenden Kante
+     };
+     enum : uint8
+     {
+@@ -1751,6 +1756,228 @@ namespace
+         return gTrampel;
+     }
+ 
++    // ------------------------------------------------------------------------------------------------ SW-611 Navi-Gedächtnis
++    // Schalter „navi-lernen“ (SW-592, docs/schalter.md): Bots merken sich je Fußweg des Netzes, wie es dort lief –
++    // Durchgänge, Hänger und echte Reisezeit gegen die geschätzte. Wo es oft hängt oder deutlich länger dauert, rechnet das
++    // Navi den Weg teurer – nie billiger, A* bleibt zulässig. Die Erfahrung verblasst mit Halbwertszeit (wie die
++    // Trampelpfade), damit behobene Stellen wieder freikommen. Gespeichert in acore_characters.sw_navi_kante über die
++    // Netz-Koordinaten (Knotennummern ändern sich mit jedem Netzaufbau). Bei „aus“ läuft nichts davon.
++    constexpr char const* LERNEN = "navi-lernen";
++    struct LernEreignis
++    {
++        uint32 map = 0;
++        int32 ax = 0, ay = 0, bx = 0, by = 0;
++        float versuche = 0, haenger = 0, ist = 0, soll = 0;
++    };
++    using LernKarte = std::unordered_map<uint64, float>;   // Netzkante (Knotennummern) → Kostenfaktor > 1
++    std::mutex gLernLock;
++    std::vector<LernEreignis> gLernPuffer;
++    std::shared_ptr<LernKarte const> gLern;
++    std::atomic<uint32> gLernStand{0};
++    std::atomic<uint32> gLernGeschrieben{0};
++    std::atomic<bool> gLernLaeuft{false};
++
++    bool LernenGilt(Player const* bot) { return SwSchalter::Gilt(LERNEN, bot); }
++
++    float LernOpt(char const* name, float vorgabe)
++    {
++        return sConfigMgr->GetOption<float>(std::string("Playerbots.Sw.Navi.Lernen.") + name, vorgabe);
++    }
++
++    // Netzkante → Ort; nur echte Kanten (Anschlüsse an Start und Ziel sind je Reise anders)
++    bool LernOrt(uint64 kante, LernEreignis& o)
++    {
++        uint32 const a = uint32(kante >> 32), b = uint32(kante & 0xFFFFFFFF);
++        if (a >= gK.size() || b >= gK.size() || gK[a].map != gK[b].map)
++            return false;
++        o.map = gK[a].map;
++        o.ax = int32(std::lround(gK[a].x));
++        o.ay = int32(std::lround(gK[a].y));
++        o.bx = int32(std::lround(gK[b].x));
++        o.by = int32(std::lround(gK[b].y));
++        return true;
++    }
++
++    uint64 LernOrtSchluessel(uint32 map, int32 ax, int32 ay, int32 bx, int32 by)
++    {
++        uint64 h = map;
++        for (int32 v : {ax, ay, bx, by})
++            h = h * 1000003ULL ^ uint64(uint32(v));
++        return h;
++    }
++
++    // gesammelt schreiben (asynchron); Zerfall beim Schreiben: alt × 0,5^(Tage/Halbwertszeit) + neu
++    void LernSchreiben(std::vector<LernEreignis> const& ereignisse)
++    {
++        std::unordered_map<uint64, LernEreignis> summe;
++        for (LernEreignis const& e : ereignisse)
++        {
++            LernEreignis& s = summe[LernOrtSchluessel(e.map, e.ax, e.ay, e.bx, e.by)];
++            if (!s.versuche && !s.haenger)
++            {
++                s.map = e.map; s.ax = e.ax; s.ay = e.ay; s.bx = e.bx; s.by = e.by;
++            }
++            s.versuche += e.versuche;
++            s.haenger += e.haenger;
++            s.ist += e.ist;
++            s.soll += e.soll;
++        }
++        uint32 const sek = uint32(std::max(1.0f, LernOpt("Halbwertszeit", 14.0f)) * 86400.0f);
++        std::string const zerfall = "POW(0.5, GREATEST(0, UNIX_TIMESTAMP() - stand) / " + std::to_string(sek) + ")";
++        std::ostringstream q;
++        q.setf(std::ios::fixed);
++        q.precision(2);
++        uint32 n = 0;
++        auto absenden = [&]()
++        {
++            if (!n)
++                return;
++            q << " ON DUPLICATE KEY UPDATE versuche = versuche * " << zerfall << " + VALUES(versuche), haenger = haenger * "
++              << zerfall << " + VALUES(haenger), ist_sek = ist_sek * " << zerfall << " + VALUES(ist_sek), soll_sek = soll_sek * "
++              << zerfall << " + VALUES(soll_sek), stand = UNIX_TIMESTAMP()";
++            CharacterDatabase.Execute(q.str());
++            q.str("");
++            n = 0;
++        };
++        for (auto const& [k, e] : summe)
++        {
++            q << (n ? ", " : "INSERT INTO sw_navi_kante (map, x1, y1, x2, y2, versuche, haenger, ist_sek, soll_sek, stand) VALUES ")
++              << "(" << e.map << ", " << e.ax << ", " << e.ay << ", " << e.bx << ", " << e.by << ", " << e.versuche << ", "
++              << e.haenger << ", " << e.ist << ", " << e.soll << ", UNIX_TIMESTAMP())";
++            if (++n >= 200)
++                absenden();
++        }
++        absenden();
++    }
++
++    // Erfahrung einer Kante merken (aus Kartenthreads); geschrieben wird höchstens einmal je Minute
++    void LernMerken(uint64 kante, bool haenger, float ist, float soll)
++    {
++        LernEreignis e;
++        if (!kante || !LernOrt(kante, e))
++            return;
++        e.versuche = 1.0f;
++        e.haenger = haenger ? 1.0f : 0.0f;
++        if (!haenger)
++        {
++            e.soll = soll;
++            e.ist = std::min(ist, soll * 8.0f);   // Ausreißer (Bot stand lange, ohne als Stillstand zu gelten) kappen
++        }
++        std::vector<LernEreignis> raus;
++        {
++            std::lock_guard<std::mutex> lock(gLernLock);
++            gLernPuffer.push_back(e);
++            uint32 const jetzt = uint32(time(nullptr));
++            if (jetzt - gLernGeschrieben.load() < 60 && gLernPuffer.size() < 1000)
++                return;
++            gLernGeschrieben = jetzt;
++            raus.swap(gLernPuffer);
++        }
++        LernSchreiben(raus);
++    }
++
++    // Kostenfaktoren aus der DB berechnen (Hintergrundfaden, alle 10 min)
++    void LernLaden()
++    {
++        uint32 const t0 = getMSTime();
++        uint32 const sek = uint32(std::max(1.0f, LernOpt("Halbwertszeit", 14.0f)) * 86400.0f);
++        float const minV = std::max(1.0f, LernOpt("MinVersuche", 3.0f));
++        float const normal = std::max(1.0f, LernOpt("Normal", 1.3f));
++        float const gewicht = std::max(0.0f, LernOpt("HaengerGewicht", 4.0f));
++        float const maxF = std::clamp(LernOpt("StrafeMax", 4.0f), 1.0f, 20.0f);
++        std::unordered_map<uint64, uint64> ort;   // Ort → Netzkante
++        for (uint32 a = 0; a < gK.size(); ++a)
++            for (NKante const& e : gA[a])
++            {
++                if (e.art != E_GEHEN || e.nach >= gK.size())
++                    continue;
++                LernEreignis o;
++                if (LernOrt(KantenSchluessel(a, e.nach), o))
++                    ort[LernOrtSchluessel(o.map, o.ax, o.ay, o.bx, o.by)] = KantenSchluessel(a, e.nach);
++            }
++        auto karte = std::make_shared<LernKarte>();
++        uint32 zeilen = 0, teuer = 0, verwaist = 0;
++        float summe = 0;
++        std::string const zerfall = "POW(0.5, GREATEST(0, UNIX_TIMESTAMP() - stand) / " + std::to_string(sek) + ")";
++        if (QueryResult r = CharacterDatabase.Query("SELECT map, x1, y1, x2, y2, versuche * " + zerfall + ", haenger * " + zerfall +
++                                                    ", ist_sek, soll_sek FROM sw_navi_kante"))
++            do
++            {
++                Field* f = r->Fetch();
++                ++zeilen;
++                float const v = float(f[5].Get<double>()), h = float(f[6].Get<double>());   // POW → DOUBLE
++                float const ist = f[7].Get<float>(), soll = f[8].Get<float>();
++                if (v < minV)
++                    continue;
++                auto it = ort.find(LernOrtSchluessel(f[0].Get<uint32>(), f[1].Get<int32>(), f[2].Get<int32>(), f[3].Get<int32>(),
++                                                     f[4].Get<int32>()));
++                if (it == ort.end())
++                {
++                    ++verwaist;   // Netz geändert (Straßen, Wegenetz) – die Zeile verblasst von selbst
++                    continue;
++                }
++                float const zeit = soll > 1.0f ? std::max(1.0f, ist / soll / normal) : 1.0f;
++                float const faktor = std::min(maxF, zeit * (1.0f + gewicht * std::min(1.0f, h / v)));
++                if (faktor > 1.02f)
++                {
++                    (*karte)[it->second] = faktor;
++                    ++teuer;
++                    summe += faktor;
++                }
++            } while (r->NextRow());
++        {
++            std::lock_guard<std::mutex> lock(gLernLock);
++            gLern = karte;
++        }
++        gLernStand = uint32(time(nullptr));
++        gLernLaeuft = false;
++        LOG_INFO("playerbots", "[SW Navi] Gedächtnis: {} Kanten bekannt, {} teurer (Ø ×{:.2f}), {} ohne Netzkante – {} ms", zeilen,
++                 teuer, teuer ? summe / float(teuer) : 0.0f, verwaist, GetMSTimeDiffToNow(t0));
++    }
++
++    std::shared_ptr<LernKarte const> LernWerte()
++    {
++        uint32 const jetzt = uint32(time(nullptr));
++        if (jetzt - gLernStand.load() > 600 && !gLernLaeuft.exchange(true))
++        {
++            gLernStand = jetzt;
++            std::thread(LernLaden).detach();
++        }
++        std::lock_guard<std::mutex> lock(gLernLock);
++        return gLern;
++    }
++
++    // Wegpunkt i eines Fußwegs erreicht: Strecke aufsummieren; ist die Netzkante zu Ende (Straßen haben Zwischenpunkte
++    // mit derselben Kante), die Erfahrung merken
++    void LernPunkt(Player* bot, Reise& r, Leg const& lg, uint32 i)
++    {
++        if (i >= lg.kanten.size() || i >= lg.punkte.size())
++            return;
++        if (i > 0)
++        {
++            G3D::Vector3 const& a = lg.punkte[i - 1];
++            G3D::Vector3 const& b = lg.punkte[i];
++            r.lernSoll += std::hypot(b.x - a.x, b.y - a.y) / (bot->GetLevel() >= 40 ? 11.0f : 7.0f);
++        }
++        if (i + 1 < lg.kanten.size() && lg.kanten[i + 1] == lg.kanten[i])
++            return;
++        if (i > 0 && r.lernSoll > 3.0f && r.lernIst > 0.0f)   // i = 0: Startpunkt unbekannt
++            LernMerken(lg.kanten[i], false, r.lernIst, r.lernSoll);
++        r.lernIst = 0.0f;
++        r.lernSoll = 0.0f;
++    }
++
++    // echte Reisezeit messen (wie der Fortschrittswächter 0064: ohne Kampf, Sitzen, Zaubern, Aufzug)
++    void LernTakt(Player* bot, PlayerbotAI* botAI, Reise& r)
++    {
++        uint32 const jetzt = getMSTime();
++        uint32 const dt = r.lernMs ? std::min<uint32>(getMSTimeDiff(r.lernMs, jetzt), 2 * IN_MILLISECONDS) : 0;
++        r.lernMs = jetzt;
++        if (bot->IsAlive() && !bot->IsInCombat() && !bot->IsSitState() && !bot->HasUnitState(UNIT_STATE_CASTING) &&
++            !bot->GetVehicle() && !bot->IsInFlight() && botAI->rpgInfo.elevState == SwElevator::NONE)
++            r.lernIst += float(dt) / 1000.0f;
++    }
++
+     struct NaviErgebnis
+     {
+         std::vector<Leg> legs;
+@@ -1797,6 +2024,10 @@ namespace
+         uint32 const bm = bot->GetMapId();
+ 
+         std::shared_ptr<TrampelKarte const> const trampel = TrampelWerte();
++        // SW-611: Erfahrung (Schalter „navi-lernen“); ein kleiner Teil der Planungen probiert ohne, sonst erholt sich ein
++        // teurer Weg nie
++        std::shared_ptr<LernKarte const> const lern =
++            LernenGilt(bot) && !roll_chance_f(std::clamp(LernOpt("Neugier", 0.05f), 0.0f, 1.0f) * 100.0f) ? LernWerte() : nullptr;
+         float const rabatt = std::clamp(sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Trampel.Rabatt", 0.25f), 0.0f, 0.6f);
+         // SW 0068: ein Yard Straße kostet so viel wie strFaktor Yard querfeldein. Die Straße kostet die echte Zeit,
+         // querfeldein (Fußwege abseits der Straße, Anschlüsse, direkter Weg) kostet 1/strFaktor mehr – so bleibt der
+@@ -1843,7 +2074,14 @@ namespace
+                         if (it != trampel->end())
+                             faktor = std::min(faktor, aufschlag * (1.0f - rabatt * it->second));
+                     }
+-                    return t * faktor + e.fix;
++                    float zeit = t * faktor;
++                    if (lern)   // SW-611: Erfahrung macht nur teurer
++                    {
++                        auto it = lern->find(KantenSchluessel(von, e.nach));
++                        if (it != lern->end())
++                            zeit *= it->second;
++                    }
++                    return zeit + e.fix;
+                 }
+                 case E_FLUG:
+                 {
+@@ -2055,6 +2293,12 @@ namespace
+                     if (it != trampel->end())
+                         det << " t" << int32(it->second * 100.0f) << "%";
+                 }
++                if (e && lern)   // SW-611: Erfahrungsfaktor
++                {
++                    auto it = lern->find(KantenSchluessel(u, v));
++                    if (it != lern->end())
++                        det << " l" << int32(it->second * 100.0f) << "%";
++                }
+                 det << " → " << int32(g[v]) << "s";
+             }
+             if (!e || e->art == E_GEHEN)
+@@ -2481,6 +2725,9 @@ namespace
+             if (NaviPlanen(bot, r.map, r.x, r.y, r.z, r.gesperrt, e))
+             {
+                 r.legs = std::move(e.legs);
++                r.lernt = LernenGilt(bot);   // SW-611
++                r.lernMs = 0;
++                r.lernIst = r.lernSoll = 0.0f;
+                 if (NaviLog())
+                     LOG_INFO("playerbots", "[SW Navi] {} plant {} Abschnitte, ~{} min, {} Knoten in {} ms", bot->GetName(),
+                              r.legs.size(), uint32(e.sekunden / 60.0f), e.schritte, GetMSTimeDiffToNow(t0));
+@@ -3923,6 +4170,11 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+             std::hypot(zx - bot->GetPositionX(), zy - bot->GetPositionY()) < 600.0f)
+         {
+             ++r.fest;
++            if (r.lernt)   // SW-611: festgesteckt zählt als Hänger der Kante
++            {
++                LernMerken(kante, true, 0.0f, 0.0f);
++                r.lernIst = r.lernSoll = 0.0f;
++            }
+             LOG_INFO("playerbots", "[SW Navi] {} steckt fest bei ({:.1f}, {:.1f}, {:.1f}) – kurzer Sprung zum Wegpunkt "
+                      "({:.1f}, {:.1f}, {:.1f}, {:.0f} yd)", bot->GetName(), bot->GetPositionX(), bot->GetPositionY(),
+                      bot->GetPositionZ(), zx, zy, zz, d);
+@@ -3934,6 +4186,11 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+         }
+         if (kante)
+             r.gesperrt.insert(kante);
++        if (r.lernt)   // SW-611
++        {
++            LernMerken(kante, true, 0.0f, 0.0f);
++            r.lernIst = r.lernSoll = 0.0f;
++        }
+         // SW 0082: Diagnose – wo und warum hängt der Bot? (Live 28.11.: 27 Neuplanungen je 100 Ankünfte, fast alle
+         // beim Laufen; die Meldung „plant neu“ allein sagt nicht, an welcher Stelle und in welchem Zustand)
+         if (sConfigMgr->GetOption<bool>("Playerbots.Sw.Navi.HaengerLog", true))
+@@ -3960,6 +4217,8 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+         {
+             // SW 0057: Wegpunkte des Navis (Wegenetz) nacheinander, überholte überspringen
+             Leg& lg = r.legs[r.idx];
++            if (r.lernt)   // SW-611
++                LernTakt(bot, botAI, r);
+             while (lg.pIdx + 1 < lg.punkte.size())
+             {
+                 G3D::Vector3 const& p = lg.punkte[lg.pIdx];
+@@ -3968,6 +4227,8 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+                 float const pq = std::hypot(q.x - p.x, q.y - p.y);
+                 if (dp < 15.0f || bot->GetExactDist2d(q.x, q.y) < pq)
+                 {
++                    if (r.lernt)   // SW-611
++                        LernPunkt(bot, r, lg, lg.pIdx);
+                     lg.pIdx++;
+                     r.bestD = FLT_MAX;
+                     r.bestMs = getMSTime();
+@@ -3990,6 +4251,8 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+                 return true;
+             if (d < (leg.ziel ? 25.0f : 4.0f))
+             {
++                if (r.lernt && !lg.punkte.empty())   // SW-611: letzte Kante des Fußwegs
++                    LernPunkt(bot, r, lg, uint32(lg.punkte.size() - 1));
+                 r.idx++;
+                 Setze(r, P_LAUF);
+                 if (r.idx >= r.legs.size())

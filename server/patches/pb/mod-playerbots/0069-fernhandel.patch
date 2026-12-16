@@ -1,0 +1,752 @@
+SW 0069: Fernhandel – Karawanen Stufe 1 (SW-39, Epic SW-38)
+
+Ohne Handel zwischen den Fraktionen liefen die Preise auseinander (Live 25.11.: Hirschfleisch Allianz 4,3 s / Horde
+1,3 s, Wollverband 4,7 s / 15,5 s), im neutralen Haus stellte fast nur das Handelskontor ein. Händler der
+Handelshäuser fahren jetzt auf Handelsfahrt (Playerbots.BotAuction.Fernhandel.*, auch über sw_bot_einstellung):
+- Zu Hause (Besuch am eigenen Auktionshaus, Fernhandel.Chance 15 % × Tagesaktivität, höchstens Fernhandel.MaxUnterwegs
+  5 je Fraktion, Pause Fernhandel.PauseMinuten 120 nach der Heimkehr): Handelswaren und Verbrauchsgüter kaufen, die im
+  neutralen Haus nach 15 % Gebühr mindestens Fernhandel.MinMarginPercent 25 % mehr bringen (Budget
+  Fernhandel.SpendPercent 30 % / Fernhandel.MaxGold 50 g, je Ware ein Drittel, höchstens Fernhandel.MaxWaren 6 Sorten)
+- Reise mit dem Navi (SwSchiff::Reisen, kein Teleport) zur Beutebucht (ab Stufe 30), nach Gadgetzan (40) oder zur
+  Ewigen Warte (55) – nur, wenn die Höchststufe der Welt mindestens Fernhandel.MinPhase 30 und die Stufe des Ziels
+  erreicht hat. Lasttier (Lastkodo / Packpferd, sql/world 2026-11-26-fernhandel-lasttiere.sql) folgt; nach Schiff,
+  Flug oder Teleport wartet es am neuen Ort
+- Am Ziel alle Fernhandel.BesuchSekunden 120 zum Auktionator: Ausfuhr einstellen, einmal Ware der Gegenseite (nicht
+  der eigenen Fraktion) kaufen, die zu Hause nach 5 % Gebühr die Spanne bringt; nach dem Einstellen oder
+  Fernhandel.WarteMinuten 20 Heimreise, zu Hause Verkauf der Einfuhr
+- Fracht ist Spekulationsware „Fernhandel“ und wird nur am richtigen Ende verkauft; auf der Fahrt kein Heimholen
+  per Teleport (IsWolf = false), Notsprung nur auf dem Heimweg nach Fernhandel.MaxVersuche 6 vergeblichen Planungen
+- Händler des Goblin-Kartells (Heimat Beutebucht) fahren nicht
+- Statistik sw_bot_essen (fern_start, fern_ankunft, fern_heim, fern_abbruch), Handelsprotokoll art fernkauf /
+  fernimport, strategie Fernhandel; Log „[Fernhandel]“
+- Test: .playerbots rndbot fernhandel <Name> (nächster Heimatbesuch startet ohne Stufe/Zufall), … <Name> los [0–2]
+  (sofort, ohne Ware, auch mit jedem Zufallsbot – Heimat = Ort des Aufbruchs), … <Name> heim, … status;
+  Fernhandel.TestOhneStufe = 1 hebt die Stufen-/Phasensperre auf
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index e75a794..dd67108 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -527,6 +527,9 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+ 
+     NewRpgInfo& info = botAI->rpgInfo;
+     SwBotAuction::ProcessPending(bot, botAI);
++    // SW 0069: Fernhändler auf Handelsfahrt – die Reise führt, kein neues RPG-Vorhaben
++    if (SwBotAuction::UpdateCaravan(bot, botAI))
++        return true;
+     // SW 0020: der Schatzmeister ist für seine Gilde unterwegs (Auktionator, Händler)
+     if (SwGuildAdmin::UpdateTreasurer(bot, botAI))
+         return true;
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index cdfa478..1561c1b 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -5,6 +5,9 @@
+ #include "SwBotAuction.h"
+ #include "SwTeleLog.h"
+ #include "SwGuildAdmin.h"
++#include "SwSchiff.h"
++#include "TemporarySummon.h"
++#include "AccountMgr.h"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -82,7 +85,8 @@ namespace
+     bool DbEinstellung(std::string const& key, std::string& out)
+     {
+         if (key.rfind("Food.", 0) != 0 && key.rfind("Kredit.", 0) != 0 && key.rfind("Inn.", 0) != 0 &&
+-            key.rfind("Supplies.", 0) != 0 && key.rfind("Enchant.", 0) != 0)  // SW 0059/0065: Vorräte, Verzaubern
++            key.rfind("Supplies.", 0) != 0 && key.rfind("Enchant.", 0) != 0 &&
++            key.rfind("Fernhandel.", 0) != 0)  // SW 0059/0065/0069: Vorräte, Verzaubern, Fernhandel
+             return false;
+         uint32 const jetzt = uint32(GameTime::GetGameTime().count());
+         {
+@@ -2465,6 +2469,8 @@ namespace
+                               " abgelaufen");
+     }
+ 
++    bool CargoHeld(Player* bot, uint32 entry, uint32 house);  // SW 0069 (unten)
++
+     void SellItems(Player* bot, PlayerbotAI* botAI, Creature* auctioneer, Market const& market, VisitResult& r)
+     {
+         uint32 const maxSell = Opt<uint32>("MaxSellPerVisit", 4);
+@@ -2500,6 +2506,8 @@ namespace
+                 continue;
+             SpecInfo si;
+             bool const spec = SpecGet(me, proto->ItemId, si);
++            if (spec && CargoHeld(bot, proto->ItemId, r.house))
++                continue;  // SW 0069: Fracht des Fernhandels nur am richtigen Ende
+             uint64 const paid = si.unitPaid;
+             // Ware ohne Händlerpreis (z. B. Essenzen) nur, wenn sie zum Spekulieren gekauft wurde
+             // SW 0050: Ware über der Phase nie ins Auktionshaus, auch keine Spekulationsware
+@@ -4422,6 +4430,386 @@ namespace
+         return nullptr;
+     }
+ 
++    // ---------------------------------------------------------------- SW 0069: Fernhandel (Karawanen Stufe 1, SW-39)
++    // Ohne Handel zwischen den Fraktionen laufen die Preise auseinander (Live 25.11.: Hirschfleisch Allianz 4,3 s,
++    // Horde 1,3 s; Wollverband 4,7 s zu 15,5 s), im neutralen Haus stellten fast nur das Handelskontor ein. Jetzt
++    // fahren Händler der Handelshäuser (Wölfe) auf Handelsfahrt: Sie kaufen zu Hause Ware, die im neutralen Haus mehr
++    // bringt (nach 15 % Gebühr und Fernhandel.MinMarginPercent), reisen mit dem Navi und einem Lasttier dorthin
++    // (Beutebucht ab Stufe 30, Gadgetzan ab 40, Ewige Warte ab 55 – und erst, wenn die Welt so weit ist), stellen ihre
++    // Ware ein, kaufen dort Ware der Gegenseite, die zu Hause mehr bringt, und verkaufen sie nach der Heimkehr.
++    // Die Ware ist Spekulationsware (Strategie „Fernhandel“) und wird nur am richtigen Ende verkauft.
++    // Schalter: Playerbots.BotAuction.Fernhandel.* (auch in sw_bot_einstellung).
++    bool FernOn() { return Opt<bool>("Fernhandel.Enable", true); }
++
++    struct FernZiel
++    {
++        char const* name;
++        uint32 map;
++        float x, y, z, o;
++        uint32 auctioneer;
++        uint32 minLevel;
++    };
++
++    std::vector<FernZiel> const& FernZiele()
++    {
++        static std::vector<FernZiel> const z = {
++            {"Beutebucht", 0, -14446.5f, 448.4f, 4.1f, 2.91f, 9858, 30},   // Auktionator Kresky
++            {"Gadgetzan", 1, -7239.1f, -3803.9f, 0.8f, 0.02f, 8661, 40},   // Auktionator Beardo
++            {"Ewige Warte", 1, 6772.4f, -4679.5f, 723.9f, 0.91f, 9857, 55}, // Auktionator Grizzlin
++        };
++        return z;
++    }
++
++    enum FernZustand : uint8
++    {
++        FERN_KEINE = 0,
++        FERN_HIN,
++        FERN_AMZIEL,
++        FERN_ZURUECK
++    };
++
++    char const* FernZustandName(uint8 z)
++    {
++        switch (z)
++        {
++            case FERN_HIN: return "Hinreise";
++            case FERN_AMZIEL: return "am Ziel";
++            case FERN_ZURUECK: return "Rückreise";
++            default: return "daheim";
++        }
++    }
++
++    struct Karawane
++    {
++        uint8 zustand = FERN_KEINE;
++        uint8 ziel = 0;
++        TeamId team = TEAM_NEUTRAL;
++        uint32 seit = 0;            // Beginn des Abschnitts
++        uint32 naechsterVersuch = 0;
++        uint32 naechsterBesuch = 0;
++        uint32 versuche = 0;
++        uint32 ende = 0;            // letzte Heimkehr
++        bool einkaufAmZiel = false;
++        bool test = false;
++        ObjectGuid tier;
++        uint64 eingesetzt = 0;
++        uint32 heimMap = 0;         // Heimweg: Ort des Aufbruchs (Auktionshaus der Heimatstadt)
++        float heimX = 0.0f, heimY = 0.0f, heimZ = 0.0f, heimO = 0.0f;
++        bool heim = false;
++        bool eigeneReise = false;   // die laufende Navi-Reise ist die Handelsfahrt (sonst ersetzen)
++        std::map<uint32, bool> fracht;  // Eintrag → true = Ausfuhr (ins neutrale Haus), false = Einfuhr (nach Hause)
++    };
++
++    std::mutex g_fernMx;
++    std::unordered_map<ObjectGuid::LowType, Karawane> g_fern;
++    std::unordered_set<ObjectGuid::LowType> g_fernErzwingen;  // Test: der nächste Heimatbesuch startet eine Fahrt
++
++    bool OnCaravanIntern(ObjectGuid::LowType g)
++    {
++        std::lock_guard<std::mutex> lock(g_fernMx);
++        auto it = g_fern.find(g);
++        return it != g_fern.end() && it->second.zustand != FERN_KEINE;
++    }
++
++    uint32 HomeHouseOf(TeamId team) { return team == TEAM_HORDE ? 6 : 2; }
++
++    // Fracht nur am richtigen Ende verkaufen: Ausfuhr im neutralen Haus, Einfuhr zu Hause
++    bool CargoHeld(Player* bot, uint32 entry, uint32 house)
++    {
++        std::lock_guard<std::mutex> lock(g_fernMx);
++        auto it = g_fern.find(bot->GetGUID().GetCounter());
++        if (it == g_fern.end())
++            return false;
++        auto f = it->second.fracht.find(entry);
++        if (f == it->second.fracht.end())
++            return false;
++        return f->second ? house != 7 : house != HomeHouseOf(bot->GetTeamId());
++    }
++
++    bool FernZielErlaubt(Player* bot, FernZiel const& z, bool test)
++    {
++        if (test || Opt<bool>("Fernhandel.TestOhneStufe", false))
++            return true;
++        uint32 const cap = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
++        return cap >= std::max<uint32>(Opt<uint32>("Fernhandel.MinPhase", 30), z.minLevel) && bot->GetLevel() >= z.minLevel;
++    }
++
++    // Das Goblin-Kartell wohnt schon in der Beutebucht – für seine Händler ist das neutrale Haus die Heimat
++    bool HeimIstNeutral(TraderGuild const* tg)
++    {
++        for (FernZiel const& z : FernZiele())
++            if (tg->map == z.map && std::hypot(tg->x - z.x, tg->y - z.y) < 300.0f)
++                return true;
++        return false;
++    }
++
++    // Einkauf für die Fahrt: Angebote mit der größten Spanne zum erwarteten Erlös am anderen Ende (zielwert = Stückpreis
++    // dort, cutPct = was nach der Gebühr bleibt: 85 % im neutralen Haus, 95 % zu Hause)
++    template <typename ZielWert, typename Erlaubt>
++    uint64 FernEinkaufen(Player* bot, Creature* auctioneer, AuctionHouseObject* house, VisitResult& r, uint64 budget,
++                         ZielWert zielwert, uint32 cutPct, Erlaubt erlaubt, bool ausfuhr, Karawane& k)
++    {
++        uint32 const margin = Opt<uint32>("Fernhandel.MinMarginPercent", 25);
++        uint32 const maxWaren = std::max<uint32>(1, Opt<uint32>("Fernhandel.MaxWaren", 6));
++        uint64 const perWare = std::max<uint64>(1, budget / 3);
++        ObjectGuid const me = bot->GetGUID();
++        uint32 const account = bot->GetSession()->GetAccountId();
++        struct Off
++        {
++            uint32 id;
++            uint32 entry;
++            uint32 count;
++            uint32 buyout;
++            uint64 unit;
++            uint64 ziel;
++        };
++        std::vector<Off> offs;
++        for (auto const& [id, a] : house->GetAuctions())
++        {
++            if (!a || !a->buyout || !a->itemCount || a->owner == me)
++                continue;
++            if (a->bidder && IsRealPlayerGuid(a->bidder))
++                continue;
++            ItemTemplate const* p = sObjectMgr->GetItemTemplate(a->item_template);
++            if (!p || (p->Class != ITEM_CLASS_TRADE_GOODS && p->Class != ITEM_CLASS_CONSUMABLE) ||
++                p->Bonding == BIND_WHEN_PICKED_UP || p->Bonding == BIND_QUEST_ITEM || AbovePhase(p))
++                continue;
++            if (!erlaubt(a))
++                continue;
++            uint64 const unit = a->buyout / a->itemCount;
++            uint64 const ziel = zielwert(p);
++            if (!ziel || unit * (100 + margin) > ziel * cutPct)
++                continue;
++            offs.push_back({a->Id, a->item_template, a->itemCount, a->buyout, unit, ziel});
++        }
++        std::sort(offs.begin(), offs.end(), [](Off const& x, Off const& y)
++                  { return double(x.ziel) / double(std::max<uint64>(1, x.unit)) > double(y.ziel) / double(std::max<uint64>(1, y.unit)); });
++        std::map<uint32, uint64> jeWare;
++        uint64 spent = 0;
++        for (Off const& o : offs)
++        {
++            if (spent + o.buyout > budget)
++                continue;
++            auto it = jeWare.find(o.entry);
++            if (it == jeWare.end() && jeWare.size() >= maxWaren)
++                continue;
++            if ((it != jeWare.end() ? it->second : 0) + o.buyout > perWare)
++                continue;
++            AuctionEntry* a = house->GetAuction(o.id);
++            if (!a || a->buyout != o.buyout || sCharacterCache->GetCharacterAccountIdByGuid(a->owner) == account)
++                continue;
++            uint32 const before = bot->GetMoney();
++            WorldPacket packet(CMSG_AUCTION_PLACE_BID, 8 + 4 + 4);
++            packet << auctioneer->GetGUID() << o.id << o.buyout;
++            bot->GetSession()->HandleAuctionPlaceBid(packet);
++            uint32 const after = bot->GetMoney();
++            if (after >= before)
++                continue;
++            uint64 const paid = before - after;
++            uint64 const unitPaid = paid / std::max<uint32>(1, o.count);
++            spent += paid;
++            jeWare[o.entry] += paid;
++            ++r.bought;
++            r.spent += paid;
++            RecordTrade(r.house, sObjectMgr->GetItemTemplate(o.entry), unitPaid);
++            RememberSpec(me.GetCounter(), o.entry, unitPaid, o.ziel, "Fernhandel");
++            k.fracht[o.entry] = ausfuhr;
++            LogTrade(bot, r.house, o.entry, o.count, paid, 0, ausfuhr ? "fernkauf" : "fernimport", "Fernhandel");
++        }
++        return spent;
++    }
++
++    // Zu Hause (Welt-Thread, im Besuch am Auktionshaus): Ware für eine Fahrt kaufen und aufbrechen
++    void PlanCaravan(Player* bot, Creature* auctioneer, AuctionHouseObject* house, Market const& market, VisitResult& r)
++    {
++        if (!FernOn() || !IsTraderBot(bot) || r.house == 7 || r.house != HomeHouseOf(bot->GetTeamId()))
++            return;
++        TraderGuild const* tg = TraderGuildFor(bot);
++        if (!tg || HeimIstNeutral(tg))
++            return;
++        ObjectGuid::LowType const g = bot->GetGUID().GetCounter();
++        uint32 ende = 0;
++        bool test = false;
++        uint32 unterwegs = 0;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(g);
++            if (it != g_fern.end())
++            {
++                if (it->second.zustand != FERN_KEINE)
++                    return;
++                ende = it->second.ende;
++            }
++            test = g_fernErzwingen.erase(g) > 0;
++            for (auto const& [o, v] : g_fern)
++                if (v.zustand != FERN_KEINE && v.team == bot->GetTeamId())
++                    ++unterwegs;
++        }
++        uint32 const now = Now();
++        if (!test)
++        {
++            if (ende && now < ende + Opt<uint32>("Fernhandel.PauseMinuten", 120) * MINUTE)
++                return;
++            if (unterwegs >= Opt<uint32>("Fernhandel.MaxUnterwegs", 5))
++                return;
++            if (bot->GetMoney() < uint64(Opt<uint32>("Fernhandel.MinGold", 10)) * SW_GOLD)
++                return;
++            if (!roll_chance_f(float(std::min(95.0, Opt<uint32>("Fernhandel.Chance", 15) * Activity()))))
++                return;
++        }
++        std::vector<uint8> ziele;
++        for (uint8 i = 0; i < FernZiele().size(); ++i)
++            if (FernZielErlaubt(bot, FernZiele()[i], test))
++                ziele.push_back(i);
++        if (ziele.empty())
++            return;
++        Karawane k;
++        k.team = bot->GetTeamId();
++        k.ziel = ziele[urand(0, uint32(ziele.size()) - 1)];
++        k.test = test;
++        k.ende = ende;
++        k.heim = true;
++        k.heimMap = tg->map;
++        k.heimX = tg->x;
++        k.heimY = tg->y;
++        k.heimZ = tg->z;
++        k.heimO = tg->o;
++        uint64 const budget = std::min<uint64>(uint64(bot->GetMoney()) * Opt<uint32>("Fernhandel.SpendPercent", 30) / 100,
++                                               uint64(Opt<uint32>("Fernhandel.MaxGold", 50)) * SW_GOLD);
++        AuctionHouseObject const* neutral = sAuctionMgr->GetAuctionsMapByHouseId(AuctionHouseId::Neutral);
++        std::shared_ptr<Market const> snap = neutral ? Snapshot(neutral) : nullptr;
++        // erwarteter Stückpreis im neutralen Haus: Marktwert dort (ohne Beobachtung der Grundwert), höchstens das
++        // Dreifache des Marktwerts zu Hause
++        uint64 const spent = FernEinkaufen(bot, auctioneer, house, r, budget,
++            [&](ItemTemplate const* p) -> uint64
++            { return std::min<uint64>(Lookup(snap.get(), p).anchor, Lookup(market, p).anchor * 3); },
++            85, [](AuctionEntry const*) { return true; }, true, k);
++        if (!spent && !test)
++            return;  // nichts Lohnendes – keine Fahrt
++        k.zustand = FERN_HIN;
++        k.seit = now;
++        k.eingesetzt = spent;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            g_fern[g] = k;
++        }
++        FoodStat("fern_start", 1, spent);
++        LOG_INFO("playerbots", "[Fernhandel] {} bricht nach {} auf, Ware für {}c ({} Sorten)", bot->GetName(),
++                 FernZiele()[k.ziel].name, spent, k.fracht.size());
++        if (MaySay(bot, 60))
++            SayOne(bot, {"Ich breche zum Fernhandel auf!", "Die Ware ist gepackt, auf zur Küste!",
++                         "Zeit für eine Handelsfahrt.", "Drüben zahlen sie mehr dafür – auf geht's."});
++    }
++
++    // Im neutralen Haus (Welt-Thread): Ankunft, Ware der Gegenseite kaufen, nach dem Einstellen heimkehren
++    void TradeAtDestination(Player* bot, Creature* auctioneer, AuctionHouseObject* house, VisitResult& r)
++    {
++        if (r.house != 7)
++            return;
++        ObjectGuid::LowType const g = bot->GetGUID().GetCounter();
++        Karawane k;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(g);
++            if (it == g_fern.end() || (it->second.zustand != FERN_HIN && it->second.zustand != FERN_AMZIEL))
++                return;
++            k = it->second;
++        }
++        FernZiel const& z = FernZiele()[k.ziel];
++        if (bot->GetMapId() != z.map || bot->GetExactDist2d(z.x, z.y) > 80.0f)
++            return;  // ein anderes neutrales Haus
++        uint32 const now = Now();
++        if (k.zustand == FERN_HIN)
++        {
++            k.zustand = FERN_AMZIEL;
++            k.seit = now;
++            FoodStat("fern_ankunft", 1, 0);
++            LOG_INFO("playerbots", "[Fernhandel] {} ist in {} angekommen", bot->GetName(), z.name);
++        }
++        if (!k.einkaufAmZiel)
++        {
++            k.einkaufAmZiel = true;
++            AuctionHouseObject const* heim = sAuctionMgr->GetAuctionsMapByHouseId(
++                k.team == TEAM_HORDE ? AuctionHouseId::Horde : AuctionHouseId::Alliance);
++            std::shared_ptr<Market const> snap = heim ? Snapshot(heim) : nullptr;
++            uint64 const budget = std::min<uint64>(uint64(bot->GetMoney()) * Opt<uint32>("Fernhandel.SpendPercent", 30) / 100,
++                                                   uint64(Opt<uint32>("Fernhandel.MaxGold", 50)) * SW_GOLD);
++            TeamId const team = k.team;
++            uint64 const spent = FernEinkaufen(bot, auctioneer, house, r, budget,
++                [&](ItemTemplate const* p) -> uint64 { return Lookup(snap.get(), p).anchor; }, 95,
++                [team](AuctionEntry const* a)
++                {
++                    // nur Ware der Gegenseite und des Handelskontors – eigene Fernhändler nicht zurückkaufen
++                    static uint32 const kontor = AccountMgr::GetId("AHBOT");
++                    CharacterCacheEntry const* c = sCharacterCache->GetCharacterCacheByGuid(a->owner);
++                    return !c || (kontor && c->AccountId == kontor) || Player::TeamIdForRace(c->Race) != team;
++                },
++                false, k);
++            if (spent)
++                LOG_INFO("playerbots", "[Fernhandel] {} kauft in {} Ware für {}c", bot->GetName(), z.name, spent);
++        }
++        bool rest = false;
++        for (auto const& [e, aus] : k.fracht)
++            if (aus && bot->GetItemCount(e) > 0)
++                rest = true;
++        if (!rest || now >= k.seit + Opt<uint32>("Fernhandel.WarteMinuten", 20) * MINUTE)
++        {
++            k.zustand = FERN_ZURUECK;
++            k.seit = now;
++            k.versuche = 0;
++            k.naechsterVersuch = 0;
++            for (auto it = k.fracht.begin(); it != k.fracht.end();)
++                it = it->second ? k.fracht.erase(it) : std::next(it);  // unverkaufte Ausfuhr ist wieder freie Ware
++            LOG_INFO("playerbots", "[Fernhandel] {} macht sich auf den Heimweg", bot->GetName());
++        }
++        std::lock_guard<std::mutex> lock(g_fernMx);
++        g_fern[g] = k;
++    }
++
++    void DespawnAnimal(Player* bot, Karawane& k)
++    {
++        if (!k.tier.IsEmpty())
++            if (Creature* c = ObjectAccessor::GetCreature(*bot, k.tier))
++                if (c->IsSummon())
++                    c->ToTempSummon()->UnSummon();
++        k.tier.Clear();
++    }
++
++    // Lasttier: folgt dem Händler; nach Schiff, Flug oder Teleport wartet es am neuen Ort (neu gerufen)
++    void EnsureAnimal(Player* bot, Karawane& k)
++    {
++        if (!Opt<bool>("Fernhandel.Lasttier", true))
++            return;
++        Creature* c = k.tier.IsEmpty() ? nullptr : ObjectAccessor::GetCreature(*bot, k.tier);
++        if (c && c->IsAlive() && c->IsInWorld() && c->GetDistance(bot) < 60.0f)
++        {
++            c->SetSpeed(MOVE_RUN, bot->GetSpeedRate(MOVE_RUN));
++            c->SetSpeed(MOVE_WALK, bot->GetSpeedRate(MOVE_WALK));
++            if (c->GetMotionMaster()->GetCurrentMovementGeneratorType() != FOLLOW_MOTION_TYPE)
++                c->GetMotionMaster()->MoveFollow(bot, 2.5f, float(M_PI));
++            return;
++        }
++        DespawnAnimal(bot, k);
++        if (bot->IsInFlight() || bot->GetTransport() || SwSchiff::Faehrt(bot))
++            return;
++        uint32 const entry = bot->GetTeamId() == TEAM_HORDE ? Opt<uint32>("Fernhandel.TierHorde", 9510100)
++                                                             : Opt<uint32>("Fernhandel.TierAllianz", 9510101);
++        if (!sObjectMgr->GetCreatureTemplate(entry))
++            return;
++        float const a = bot->GetOrientation() + float(M_PI);
++        TempSummon* s = bot->SummonCreature(entry, bot->GetPositionX() + 2.5f * std::cos(a), bot->GetPositionY() + 2.5f * std::sin(a),
++                                            bot->GetPositionZ(), bot->GetOrientation(), TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
++                                            Opt<uint32>("Fernhandel.TierMinuten", 30) * MINUTE * IN_MILLISECONDS);
++        if (!s)
++            return;
++        s->SetLevel(bot->GetLevel());
++        s->SetReactState(REACT_PASSIVE);
++        s->GetMotionMaster()->MoveFollow(bot, 2.5f, float(M_PI));
++        k.tier = s->GetGUID();
++        if (Verbose() || k.test)
++            LOG_INFO("playerbots", "[Fernhandel] {} führt sein Lasttier ({}) in Zone {}", bot->GetName(), entry, bot->GetZoneId());
++    }
++
+     std::mutex g_setupLock;
+     std::unordered_map<ObjectGuid::LowType, uint32> g_setupNext;
+ 
+@@ -4491,6 +4879,7 @@ namespace
+             // 3. Heimatstadt: wer sich entfernt hat, kehrt zum Auktionshaus seiner Stadt zurück
+             float const radius = float(Opt<uint32>("Trader.HomeRadius", 120));
+             if (bot->IsAlive() && !bot->IsInCombat() && !bot->InBattleground() && !bot->GetMap()->Instanceable() &&
++                !OnCaravanIntern(bot->GetGUID().GetCounter()) &&  // SW 0069: auf Handelsfahrt nicht heimholen
+                 (bot->GetMapId() != tg->map || bot->GetDistance2d(tg->x, tg->y) > radius))
+             {
+                 SwTeleLog(bot, "haendler-heim", tg->map, tg->x, tg->y, tg->z);
+@@ -4562,9 +4951,13 @@ namespace
+                 CraftForMarket(bot, auctioneer, house, market, r);
+             }
+             if (wolf)
++            {
+                 TraderDeals(bot, auctioneer, house, market, r);
++                PlanCaravan(bot, auctioneer, house, market, r);  // SW 0069 Fernhandel: zu Hause aufbrechen
++            }
+             else if (Opt<bool>("Speculate", true))
+                 Speculate(bot, auctioneer, house, market, r);
++            TradeAtDestination(bot, auctioneer, house, r);  // SW 0069 Fernhandel: im neutralen Haus (auch Testfahrten)
+             if (r.bought || r.speculated)
+                 CollectMail(bot, botAI, r);  // Sofortkäufe kommen ohne Verzögerung per Post
+ 
+@@ -4657,7 +5050,11 @@ namespace SwBotAuction
+             std::make_unique<BotAuctionVisitOperation>(bot->GetGUID(), auctioneer->GetGUID()));
+     }
+ 
+-    bool IsWolf(Player* bot) { return bot && sRandomPlayerbotMgr.IsRandomBot(bot) && IsTraderBot(bot); }
++    // SW 0069: auf Handelsfahrt gehört der Händler nicht ans Heimat-Auktionshaus (darf reisen)
++    bool IsWolf(Player* bot)
++    {
++        return bot && sRandomPlayerbotMgr.IsRandomBot(bot) && IsTraderBot(bot) && !OnCaravanIntern(bot->GetGUID().GetCounter());
++    }
+ 
+     bool IsTraderGuildName(std::string const& name)
+     {
+@@ -4754,6 +5151,220 @@ namespace SwBotAuction
+ 
+     bool EnchantServiceOn() { return EnchantOn(); }
+ 
++    // SW 0069 Fernhandel: Fahrt im Takt der RPG-Statusprüfung (Map-Thread) führen – true = Fahrt läuft, RPG ruht
++    bool UpdateCaravan(Player* bot, PlayerbotAI* botAI)
++    {
++        if (!bot || !botAI)
++            return false;
++        ObjectGuid::LowType const g = bot->GetGUID().GetCounter();
++        Karawane k;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(g);
++            if (it == g_fern.end())
++                return false;
++            k = it->second;
++        }
++        auto speichern = [&]()
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            g_fern[g] = k;
++        };
++        if (k.zustand == FERN_KEINE)
++        {
++            if (!k.tier.IsEmpty())
++            {
++                DespawnAnimal(bot, k);
++                speichern();
++            }
++            return false;
++        }
++        if (!bot->IsInWorld() || bot->IsBeingTeleported() || bot->InBattleground() || bot->GetMap()->Instanceable() ||
++            !bot->IsAlive() || bot->IsInCombat())
++            return false;  // Kampf, Tod, Instanz wie sonst
++        uint32 const now = Now();
++        EnsureAnimal(bot, k);
++        FernZiel const& z = FernZiele()[k.ziel];
++        bool const hin = k.zustand != FERN_ZURUECK;
++        TraderGuild const* tg = TraderGuildFor(bot);
++        if (!hin && !k.heim && !tg)
++        {
++            k.zustand = FERN_KEINE;
++            DespawnAnimal(bot, k);
++            speichern();
++            return false;
++        }
++        uint32 const map = hin ? z.map : k.heim ? k.heimMap : tg->map;
++        float const x = hin ? z.x + 3.0f * std::cos(z.o) : k.heim ? k.heimX : tg->x;
++        float const y = hin ? z.y + 3.0f * std::sin(z.o) : k.heim ? k.heimY : tg->y;
++        float const zz = hin ? z.z : k.heim ? k.heimZ : tg->z;
++        float const o = hin ? z.o + float(M_PI) : k.heim ? k.heimO : tg->o;
++        if (SwSchiff::Unterwegs(bot))
++        {
++            // eine andere Reise (Stufenumzug, Stadtbesuch …) weicht der Handelsfahrt – außer an Bord oder im Flug
++            if (!k.eigeneReise && now >= k.naechsterVersuch)
++            {
++                k.naechsterVersuch = now + 30;
++                if (SwSchiff::Reisen(bot, map, x, y, zz, "Fernhandel", true))
++                    k.eigeneReise = true;
++            }
++            speichern();
++            return true;
++        }
++        k.eigeneReise = false;
++        // angekommen = in Reichweite des Auktionators (räumlich – in der Beutebucht liegen Stockwerke übereinander)
++        if (bot->GetMapId() == map && bot->GetExactDist(x, y, zz) <= 4.5f)
++        {
++            if (hin)
++            {
++                // am Ziel: alle Fernhandel.BesuchSekunden zum Auktionator (Ware einstellen, Gegenseite einkaufen)
++                if (now >= k.naechsterBesuch)
++                {
++                    k.naechsterBesuch = now + Opt<uint32>("Fernhandel.BesuchSekunden", 120);
++                    if (Creature* a = bot->FindNearestCreature(z.auctioneer, 15.0f))
++                        PlayerbotWorldThreadProcessor::instance().QueueOperation(
++                            std::make_unique<BotAuctionVisitOperation>(bot->GetGUID(), a->GetGUID()));
++                }
++                speichern();
++                return true;
++            }
++            // daheim: Einfuhr wird beim nächsten Besuch am eigenen Haus verkauft
++            k.zustand = FERN_KEINE;
++            k.ende = now;
++            for (auto it = k.fracht.begin(); it != k.fracht.end();)
++                it = it->second ? k.fracht.erase(it) : std::next(it);
++            DespawnAnimal(bot, k);
++            speichern();
++            FoodStat("fern_heim", 1, 0);
++            LOG_INFO("playerbots", "[Fernhandel] {} ist wieder daheim", bot->GetName());
++            return false;
++        }
++        if (now < k.naechsterVersuch)
++        {
++            speichern();
++            return true;
++        }
++        k.naechsterVersuch = now + 15;
++        // das letzte Stück (unter 150 yd) zu Fuß mit Wegfindung, zählt nicht als Planungsversuch
++        if (bot->GetMapId() == map && bot->GetExactDist2d(x, y) < 150.0f)
++        {
++            botAI->rpgInfo.ChangeToIdle();
++            bot->GetMotionMaster()->MovePoint(0, x, y, zz);
++            speichern();
++            return true;
++        }
++        k.naechsterVersuch = now + 30;
++        if (k.versuche >= Opt<uint32>("Fernhandel.MaxVersuche", 6))
++        {
++            // kein Weg: Fahrt abbrechen; nur für den Heimweg notfalls springen
++            FoodStat("fern_abbruch", 1, 0);
++            LOG_INFO("playerbots", "[Fernhandel] {} findet keinen Weg ({}) und bricht ab", bot->GetName(), FernZustandName(k.zustand));
++            for (auto it = k.fracht.begin(); it != k.fracht.end();)
++                it = it->second ? k.fracht.erase(it) : std::next(it);
++            if (hin)
++            {
++                k.zustand = FERN_ZURUECK;
++                k.versuche = 0;
++                speichern();
++                return true;
++            }
++            k.zustand = FERN_KEINE;
++            k.ende = now;
++            DespawnAnimal(bot, k);
++            speichern();
++            SwTeleLog(bot, "fernhandel-heim", map, x, y, zz);
++            bot->TeleportTo(map, x, y, zz, o);
++            return false;
++        }
++        ++k.versuche;
++        botAI->rpgInfo.ChangeToIdle();
++        if (SwSchiff::Reisen(bot, map, x, y, zz, "Fernhandel", true))
++            k.eigeneReise = true;
++        else if (bot->GetMapId() == map && bot->GetExactDist2d(x, y) < 300.0f)
++            bot->GetMotionMaster()->MovePoint(0, x, y, zz);
++        speichern();
++        return true;
++    }
++
++    // Test: „fernhandel <Name>“ = nächster Besuch am Heimat-Auktionshaus startet eine Fahrt (ohne Stufe/Zufall),
++    // „fernhandel <Name> los [Ziel 0–2]“ = sofort losreisen (ohne Ware), „fernhandel <Name> heim“, „fernhandel status“
++    bool KonsoleFernhandel(std::string const& args)
++    {
++        std::vector<std::string> teile;
++        {
++            std::string cur;
++            for (char ch : args + " ")
++                if (ch == ' ')
++                {
++                    if (!cur.empty())
++                        teile.push_back(cur);
++                    cur.clear();
++                }
++                else
++                    cur += ch;
++        }
++        if (teile.empty())
++            return false;
++        if (teile[0] == "status")
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            for (auto const& [g, k] : g_fern)
++            {
++                std::string name;
++                sCharacterCache->GetCharacterNameByGuid(ObjectGuid::Create<HighGuid::Player>(g), name);
++                LOG_INFO("playerbots", "SW 0069 Fernhandel: {} – {}, Ziel {}, Fracht {} Sorten, eingesetzt {}c, Versuche {}",
++                         name, FernZustandName(k.zustand), FernZiele()[k.ziel].name, k.fracht.size(), k.eingesetzt, k.versuche);
++            }
++            return true;
++        }
++        Player* bot = ObjectAccessor::FindPlayerByName(teile[0], true);
++        bool const los = teile.size() >= 2 && (teile[1] == "los" || teile[1] == "heim");
++        // „los“/„heim“ geht im Test mit jedem Zufallsbot (Heimat = Ort des Aufbruchs), der Einkauf zu Hause nur mit Händlern
++        if (!bot || !sRandomPlayerbotMgr.IsRandomBot(bot) || (!los && (!IsTraderBot(bot) || !TraderGuildFor(bot))))
++        {
++            LOG_INFO("playerbots", "SW 0069 Fernhandel: {} ist {} in der Welt", teile[0], los ? "kein Zufallsbot" : "kein Händler eines Handelshauses");
++            return false;
++        }
++        ObjectGuid::LowType const g = bot->GetGUID().GetCounter();
++        std::lock_guard<std::mutex> lock(g_fernMx);
++        if (los)
++        {
++            Karawane& k = g_fern[g];
++            if (teile[1] == "heim")
++            {
++                k.zustand = FERN_ZURUECK;
++                k.eigeneReise = false;
++                k.versuche = 0;
++                k.naechsterVersuch = 0;
++            }
++            else
++            {
++                uint32 const ziel = teile.size() >= 3 ? std::min<uint32>(uint32(std::strtoul(teile[2].c_str(), nullptr, 10)),
++                                                                         uint32(FernZiele().size()) - 1)
++                                                      : 0;
++                k = Karawane{};
++                k.team = bot->GetTeamId();
++                k.ziel = uint8(ziel);
++                k.test = true;
++                k.zustand = FERN_HIN;
++                k.seit = Now();
++                k.heim = true;
++                k.heimMap = bot->GetMapId();
++                k.heimX = bot->GetPositionX();
++                k.heimY = bot->GetPositionY();
++                k.heimZ = bot->GetPositionZ();
++                k.heimO = bot->GetOrientation();
++            }
++            LOG_INFO("playerbots", "SW 0069 Fernhandel: {} – {} nach {}", bot->GetName(), FernZustandName(k.zustand),
++                     FernZiele()[k.ziel].name);
++            return true;
++        }
++        g_fernErzwingen.insert(g);
++        LOG_INFO("playerbots", "SW 0069 Fernhandel: {} bricht beim nächsten Besuch am Heimat-Auktionshaus auf", bot->GetName());
++        return true;
++    }
++
++
+     // Test (rndbot verzaubern <Name>): Entzaubern, Zutaten beim Händler, Verzauberdienst für einen Bot sofort durchspielen
+     bool KonsoleVerzaubern(std::string const& args)
+     {
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+index 152eefb..f286095 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -50,6 +50,8 @@ namespace SwBotAuction
+     uint32 RestockBags(Player* bot, char const* anlass);
+     bool EnchantServiceOn();  // SW 0065: Verzauberungen als Dienst
+     bool KonsoleVerzaubern(std::string const& args);  // SW 0065: Test rndbot verzaubern <Name> [Eintrag:Anzahl …]
++    bool UpdateCaravan(Player* bot, PlayerbotAI* botAI);  // SW 0069 Fernhandel: true = Handelsfahrt läuft, RPG ruht
++    bool KonsoleFernhandel(std::string const& args);      // SW 0069 Test: rndbot fernhandel <Name> [los [Ziel]|heim] / status
+     uint32 RestockFood(Player* bot, char const* anlass);
+     bool EmergencyRation(Player* bot);
+     void CountEmergencyRation(Player* bot, bool drink);
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 00ea947..aa9e2f9 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -3296,6 +3296,10 @@ bool RandomPlayerbotMgr::HandlePlayerbotConsoleCommand(ChatHandler* /*handler*/,
+         return SwSchiff::Konsole(cmd.size() > 7 ? cmd.substr(7) : std::string());
+ 
+     // SW 0065: „verzaubern <Name>“ – Verzauberdienst für einen Bot sofort durchspielen (Test)
++    // SW 0069: „fernhandel <Name> [los [Ziel]|heim]“ / „fernhandel status“ – Handelsfahrt testen
++    if (cmd.rfind("fernhandel ", 0) == 0)
++        return SwBotAuction::KonsoleFernhandel(cmd.substr(11));
++
+     if (cmd.rfind("verzaubern ", 0) == 0)
+         return SwBotAuction::KonsoleVerzaubern(cmd.substr(11));
+ 

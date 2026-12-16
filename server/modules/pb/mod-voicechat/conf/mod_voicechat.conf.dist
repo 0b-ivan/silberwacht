@@ -1,0 +1,134 @@
+[worldserver]
+
+########################################
+# mod-voicechat
+#
+# Schaltet den eingebauten Voice-Chat des 3.3.5a-Clients frei (Gruppe, Schlachtzug, Schlachtfeld).
+# Die Sprachpakete laufen per UDP über den Worldserver, ein eigener Voice-Server ist nicht nötig.
+#
+# Im Client: Hauptmenü > Sprachchat > "Sprachchat aktivieren", Mikrofon wählen, Taste zum Sprechen belegen.
+# Im Spiel: .voice (Status)
+#
+# Eigene Chat-Kanäle (/join) mit Sprache werden nicht unterstützt, außer dem Kanal „Umgebung“ (Proximity).
+########################################
+
+#    VoiceChat.Enable
+#        Modul an/aus.
+#        Default: 0
+
+VoiceChat.Enable = 0
+
+#    VoiceChat.BindAddress
+#        Lokale Adresse für den UDP-Port. 0.0.0.0 = alle Netzwerkkarten.
+#        Default: "0.0.0.0"
+
+VoiceChat.BindAddress = "0.0.0.0"
+
+#    VoiceChat.Port
+#        UDP-Port für die Sprachpakete. Darf derselbe sein wie der TCP-Port des Authservers (3724).
+#        Default: 3724
+
+VoiceChat.Port = 3724
+
+#    VoiceChat.PublicAddress
+#        IPv4-Adresse, an die die Clients ihre Sprache schicken (wie die Realm-Adresse).
+#        Default: "127.0.0.1"
+
+VoiceChat.PublicAddress = "127.0.0.1"
+
+#    VoiceChat.ExternalAddress / VoiceChat.ExternalPeers
+#        Für Spieler von außen über einen Tunnel: Kommt die Spielverbindung von einer der Adressen in
+#        ExternalPeers (Komma-Liste, z. B. der WireGuard-Endpunkt "10.66.0.1"), bekommt der Client
+#        ExternalAddress (öffentliche IPv4 des Tunnel-Servers) statt PublicAddress. Leer = aus.
+#        Gilt sofort nach "reload config".
+#        Default: "" / ""
+
+VoiceChat.ExternalAddress = ""
+VoiceChat.ExternalPeers = ""
+
+#    VoiceChat.RosterIpReversed / VoiceChat.RosterPortBigEndian
+#        Byte-Reihenfolge von IP und Port in SMSG_VOICE_SESSION_ROSTER_UPDATE. Nicht dokumentiert:
+#        CMaNGOS dreht die IP um (1), WowPacketParser liest sie in Netzwerk-Reihenfolge (0).
+#        Gilt sofort nach "reload config".
+#        Default: 1 / 0
+
+VoiceChat.RosterIpReversed = 1
+VoiceChat.RosterPortBigEndian = 0
+
+#    VoiceChat.BotListeners
+#        Bots der Gruppe stehen als Zuhörer im Sprachkanal. Ohne Gegenüber im Kanal schickt der
+#        Client keine Sprachpakete.
+#        Default: 1
+
+VoiceChat.BotListeners = 1
+
+#    VoiceChat.Transcribe
+#        Spracherkennung: Was ein Spieler im Sprachkanal sagt, wird dekodiert, von whisper-server in Text
+#        umgewandelt und als Gruppen-Chat des Spielers eingespeist (Bots reagieren wie auf getippten Text).
+#        Braucht VoiceChat.WhisperUrl und Bot-Zuhörer (sonst sendet der Client allein nichts).
+#        Default: 0
+
+VoiceChat.Transcribe = 0
+
+#    VoiceChat.WhisperUrl
+#        Endpunkt von whisper-server (whisper.cpp), nur http. Aus Docker: http://host.docker.internal:8178/inference
+#        Default: ""
+
+VoiceChat.WhisperUrl = ""
+
+#    VoiceChat.WhisperLanguage / VoiceChat.WhisperPrompt
+#        Sprache für whisper und ein Hinweistext. Die Namen der Gruppenmitglieder kommen automatisch dazu,
+#        damit whisper sie richtig schreibt.
+#        Default: "de" / ""
+
+VoiceChat.WhisperLanguage = "de"
+VoiceChat.WhisperPrompt = "Gespräch in World of Warcraft mit Gruppenbefehlen wie folge mir, warte hier, greif an, heil mich."
+
+#    VoiceChat.UtteranceGapMs / VoiceChat.MinSpeechMs / VoiceChat.WhisperTimeoutSeconds
+#        Pause, die einen Satz beendet; kürzere Sätze werden ignoriert; Wartezeit auf whisper.
+#        Default: 700 / 400 / 20
+
+VoiceChat.UtteranceGapMs = 700
+VoiceChat.MinSpeechMs = 400
+VoiceChat.WhisperTimeoutSeconds = 20
+
+#    VoiceChat.Proximity.Enable / VoiceChat.Proximity.Channel
+#        SW-34 Nähe-Chat: Jeder mit eingeschaltetem Sprachchat kommt in den Chat-Kanal „Umgebung“ mit
+#        Sprache (eigener Sprachkanal, braucht Core-Patch 0009-channel-voice-flag). Im Spiel umschaltbar mit
+#        .voice umgebung [an|aus] (GM). Stufe 2a: alle der Fraktion hören sich, die Reichweite folgt.
+#        Default: 0 / "Umgebung"
+VoiceChat.Proximity.Enable = 0
+VoiceChat.Proximity.Channel = "Umgebung"
+
+#    VoiceChat.Reencode / VoiceChat.ReencodePitch
+#        SW-34 (Test): Sprachpakete dekodieren, Tonhöhe um ReencodePitch Halbtöne ändern und mit dem
+#        Encoder des Clients neu kodieren, statt sie unverändert weiterzuleiten. Im Spiel umschaltbar mit
+#        .voice reencode [halbtöne|aus] (GM). Echo-Probe für jeden: .voice probe [halbtöne].
+#        Default: 0 / 0
+VoiceChat.Reencode = 0
+VoiceChat.ReencodePitch = 0
+
+#    VoiceChat.ReencodePresence
+#        Anhebung um 2 kHz in dB beim Neu-Kodieren (Mikrofon-Ausgleich, 0 = aus). Mikrofone unter Wine
+#        kommen im Bereich 1–3 kHz rund 10 dB zu dunkel an.
+#        Default: 8
+VoiceChat.ReencodePresence = 8
+
+#    VoiceChat.CaptureFile
+#        Datei für einen Mitschnitt der ersten empfangenen UDP-Pakete (Codec-Analyse), leer = aus.
+#        Eine Zeile pro Paket: Millisekunden seit Start, Absender, Länge, Bytes in Hex.
+#        Default: ""
+
+VoiceChat.CaptureFile = ""
+
+#    VoiceChat.CaptureLimit
+#        So viele Pakete pro Serverstart mitschneiden.
+#        Default: 3000
+
+VoiceChat.CaptureLimit = 3000
+
+#    VoiceChat.Debug
+#        Kanal-Ereignisse ins Log schreiben.
+#        Default: 0
+
+VoiceChat.Debug = 0

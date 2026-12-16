@@ -1,0 +1,333 @@
+SW 0114 Kriminalität: Abführen in Haft, falsche Beschuldigung, Beschreibung statt Name (SW-422/423/424)
+
+Auf 0113. SW-422: Gefasste Diebe gehen zum Kerker (Krimi.KerkerNpc 1719, Verlies Sturmwind, im Krimi.KerkerUmkreis)
+oder zum nächsten befreundeten Wachposten (Spawn mit Wachen-Flag, Krimi.HaftUmkreis) und sitzen dort; wer nach
+Krimi.AbfuehrMinuten nicht da ist, wird hingebracht. Haft = ArrestMinuten × Festnahmen (höchstens Krimi.HaftMaxFaktor).
+Zähler haft_kerker, haft_wache, haft_hingebracht. Schalter Krimi.Abfuehren.
+SW-423: .stellen gegen einen Unschuldigen kostet Krimi.FalschKupfer × Fehlgriffe des Tages (an den Bot), sperrt .stellen
+für Krimi.FalschSperreMinuten, der Bot beschwert sich, ab dem zweiten Mal verwarnt eine Wache. Zähler stellen_falsch,
+Chronik „beschuldigt“.
+SW-424: Echte Opfer erfahren Volk, Klasse, Aufzug, ungefähre Stufe und Fluchtrichtung statt des Namens; mit
+Krimi.ZeugeProzent nennt ein Bot in 25 m den Namen (Zähler zeuge).
+
+diff --git a/src/Ai/World/Rpg/SwKriminalitaet.cpp b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+index c11a156..a1d788f 100644
+--- a/src/Ai/World/Rpg/SwKriminalitaet.cpp
++++ b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+@@ -17,6 +17,7 @@
+ #include "SwRetire.h"
+ #include "SwStadtgespraech.h"
+ #include "Log.h"
++#include "ObjectMgr.h"
+ #include "ObjectAccessor.h"
+ #include "Player.h"
+ #include "PlayerbotAI.h"
+@@ -26,6 +27,7 @@
+ #include "ScriptMgr.h"
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <initializer_list>
+ #include <iterator>
+ #include <list>
+@@ -133,6 +135,30 @@ namespace
+         float x, y;
+     };
+     std::unordered_map<uint32, OrtGang> g_ortGang;
++
++    // SW 0113 (SW-422): Haft am Haftort – Kerker-NPC (Krimi.KerkerNpc, Vorgabe 1719 Aufseher Thelwasser am Verlies
++    // in Sturmwind) oder der nächste befreundete Wachposten (Spawn mit Wachen-Flag). Unter g_mx.
++    struct HaftPunkt
++    {
++        uint32 map;
++        float x, y, z;
++        uint32 faction;
++        bool kerker;
++    };
++    std::vector<HaftPunkt> g_haftPunkte;
++    std::once_flag g_haftOnce;
++    struct Haft
++    {
++        uint32 map;
++        float x, y, z;
++        uint32 seit;
++        bool kerker;
++        bool da;
++    };
++    std::unordered_map<uint32, Haft> g_haft;
++    // SW 0113 (SW-423): falsche Beschuldigung – Sperre für .stellen und Zahl der Fehlgriffe heute (unter g_mx)
++    std::unordered_map<uint32, uint32> g_stellenSperre;
++    std::unordered_map<uint32, std::pair<uint32, uint32>> g_falsch;  // Spieler → (Tag, Anzahl)
+     bool g_geladen = false;
+ 
+     void AkteSchreiben(uint32 guid, Akte const& a)
+@@ -257,6 +283,125 @@ namespace
+         bot->SetStandState(UNIT_STAND_STATE_SIT);
+     }
+ 
++    // ---------------------------------------------------------------- 0113: Haftort, Beschreibung, Richtung
++    std::vector<HaftPunkt> const& HaftPunkte()
++    {
++        std::call_once(g_haftOnce, []()
++        {
++            uint32 const kerkerNpc = U("Krimi.KerkerNpc", 1719);
++            for (auto const& [spawnId, d] : sObjectMgr->GetAllCreatureData())
++            {
++                if (d.mapid != 0 && d.mapid != 1 && d.mapid != 530 && d.mapid != 571)
++                    continue;
++                CreatureTemplate const* t = sObjectMgr->GetCreatureTemplate(d.id);
++                if (!t)
++                    continue;
++                bool const kerker = kerkerNpc && d.id == kerkerNpc;
++                if (!kerker && !(t->flags_extra & CREATURE_FLAG_EXTRA_GUARD))
++                    continue;
++                g_haftPunkte.push_back({d.mapid, d.posX, d.posY, d.posZ, t->faction, kerker});
++            }
++            LOG_INFO("playerbots", "SW Kriminalität: {} Haftorte (Kerker und Wachposten).", g_haftPunkte.size());
++        });
++        return g_haftPunkte;
++    }
++
++    // Kerker in Krimi.KerkerUmkreis bevorzugt, sonst der nächste befreundete Wachposten in Krimi.HaftUmkreis
++    bool HaftortFinden(Player* dieb, Haft& h)
++    {
++        FactionTemplateEntry const* me = dieb->GetFactionTemplateEntry();
++        if (!me)
++            return false;
++        float const kMax = float(U("Krimi.KerkerUmkreis", 1000)), wMax = float(U("Krimi.HaftUmkreis", 300));
++        HaftPunkt const* bestK = nullptr;
++        HaftPunkt const* bestW = nullptr;
++        float dk = kMax * kMax, dw = wMax * wMax;
++        for (HaftPunkt const& p : HaftPunkte())
++        {
++            if (p.map != dieb->GetMapId())
++                continue;
++            float const dx = p.x - dieb->GetPositionX(), dy = p.y - dieb->GetPositionY();
++            float const d2 = dx * dx + dy * dy;
++            if (d2 >= (p.kerker ? dk : dw))
++                continue;
++            FactionTemplateEntry const* f = sFactionTemplateStore.LookupEntry(p.faction);
++            if (!f || f->IsHostileTo(*me))
++                continue;
++            (p.kerker ? bestK : bestW) = &p;
++            (p.kerker ? dk : dw) = d2;
++        }
++        HaftPunkt const* b = bestK ? bestK : bestW;
++        if (!b)
++            return false;
++        h = {b->map, b->x, b->y, b->z, 0, b->kerker, false};
++        return true;
++    }
++
++    // Haftdauer wächst mit jeder Festnahme bis Krimi.HaftMaxFaktor; abführen zum Haftort (unter g_mx)
++    void ArrestBeginnen(Player* dieb, Akte& a, uint32 now)
++    {
++        uint32 const faktor = std::clamp<uint32>(a.gefasst, 1, std::max<uint32>(1, U("Krimi.HaftMaxFaktor", 4)));
++        a.arrestBis = now + std::max<uint32>(1, U("Krimi.ArrestMinuten", 10)) * MINUTE * faktor;
++        uint32 const guid = dieb->GetGUID().GetCounter();
++        Haft h{};
++        if (U("Krimi.Abfuehren", 1) && HaftortFinden(dieb, h))
++        {
++            h.seit = now;
++            g_haft[guid] = h;
++        }
++        else
++            g_haft.erase(guid);
++    }
++
++    // SW-424: Beschreibung statt Name – „ein Zwerg, Schurke, in Lumpen, etwa Stufe 15“
++    std::string Beschreibung(Player* d)
++    {
++        static char const* const volkM[] = {"",        "Mensch", "Orc",   "Zwerg", "Nachtelf", "Untoter",
++                                            "Tauren",  "Gnom",   "Troll", "",      "Blutelf",  "Draenei"};
++        static char const* const volkW[] = {"",       "Menschenfrau", "Orcin",  "Zwergin", "Nachtelfe", "Untote",
++                                            "Taurin", "Gnomin",       "Trollin", "",       "Blutelfe",  "Draenei"};
++        static char const* const klasseM[] = {"",         "Krieger",     "Paladin", "Jäger",        "Schurke", "Priester",
++                                              "Todesritter", "Schamane", "Magier",  "Hexenmeister", "",        "Druide"};
++        static char const* const klasseW[] = {"",           "Kriegerin",     "Paladin", "Jägerin",        "Schurkin",
++                                              "Priesterin", "Todesritterin", "Schamanin", "Magierin", "Hexenmeisterin",
++                                              "",           "Druidin"};
++        bool const w = d->getGender() == GENDER_FEMALE;
++        uint8 const r = d->getRace(), k = d->getClass();
++        std::string s = w ? "eine " : "ein ";
++        s += (r < 12 && *volkM[r]) ? (w ? volkW[r] : volkM[r]) : (w ? "Fremde" : "Fremder");
++        if (k < 12 && *klasseM[k])
++            s += std::string(", ") + (w ? klasseW[k] : klasseM[k]);
++        uint8 const lage = SwLebensglut::LageVon(d);
++        if (lage == SwLebensglut::LAGE_GESINDEL)
++            s += ", kaum bekleidet";
++        else if (lage == SwLebensglut::LAGE_LANDSTREICHER)
++            s += ", in Lumpen";
++        s += ", etwa Stufe " + std::to_string(std::max<uint32>(5, (d->GetLevel() + 2) / 5 * 5));
++        return s;
++    }
++
++    // Himmelsrichtung von „von“ nach „zu“ (Ausrichtung 0 = +X = Norden, gegen den Uhrzeigersinn)
++    std::string Richtung(WorldObject const* von, WorldObject const* zu)
++    {
++        static char const* const r[] = {"Norden", "Nordwesten", "Westen", "Südwesten",
++                                        "Süden",  "Südosten",   "Osten",  "Nordosten"};
++        return r[uint32(std::lround(von->GetAngle(zu) / (float(M_PI) / 4.0f))) % 8];
++    }
++
++    // Augenzeuge: ein Bot in der Nähe des Opfers, der nicht der Dieb ist
++    Player* Zeuge(Player* opfer, Player* dieb)
++    {
++        std::list<Player*> nah;
++        Acore::AnyPlayerInObjectRangeCheck check(opfer, 25.0f, true, true);
++        Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> such(opfer, nah, check);
++        Cell::VisitObjects(opfer, such, 25.0f);
++        std::vector<Player*> z;
++        for (Player* p : nah)
++            if (p != opfer && p != dieb && p->IsAlive() && !p->IsInCombat() && GET_PLAYERBOT_AI(p))
++                z.push_back(p);
++        return z.empty() ? nullptr : z[urand(0, uint32(z.size()) - 1)];
++    }
++
+     void Wegrennen(Player* dieb, WorldObject const* von)
+     {
+         PlayerbotAI* ai = GET_PLAYERBOT_AI(dieb);
+@@ -312,8 +457,8 @@ namespace
+             dieb->ModifyMoney(-int32(zurueck));
+             a.taten.clear();
+             a.gesindelBis = 0;
+-            a.arrestBis = now + std::max<uint32>(1, U("Krimi.ArrestMinuten", 10)) * MINUTE;
+             ++a.gefasst;
++            ArrestBeginnen(dieb, a, now);  // 0113: Haftort, Dauer nach Zahl der Festnahmen
+             AkteSchreiben(guid, a);
+         }
+         CharacterDatabase.Execute("UPDATE sw_lg_tat SET zurueck = 1 WHERE dieb = {} AND zurueck = 0", guid);
+@@ -391,8 +536,8 @@ namespace
+                 std::lock_guard<std::mutex> lock(g_mx);
+                 Akte& a = g_akten[d->GetGUID().GetCounter()];
+                 a.name = d->GetName();
+-                a.arrestBis = now + std::max<uint32>(1, U("Krimi.ArrestMinuten", 10)) * MINUTE;
+                 ++a.gefasst;
++                ArrestBeginnen(d, a, now);  // 0113
+                 AkteSchreiben(d->GetGUID().GetCounter(), a);
+             }
+             Sitzen(d);
+@@ -434,8 +579,22 @@ namespace
+                                (bemerkt ? "wurde von " + d->GetName() + " bestohlen"
+                                         : std::string("wurde unbemerkt bestohlen")));
+         if (echt)
+-            Melden(o, "Taschendieb! " + d->GetName() + " hat dir " + Geld(b) +
+-                          " aus der Tasche gezogen und rennt davon. Hol ihn ein, nimm ihn ins Ziel und tippe .stellen");
++        {
++            // 0113 (SW-424): Beschreibung und Fluchtrichtung statt Name; manchmal nennt ein Augenzeuge den Namen
++            std::string b2 = Beschreibung(d);
++            b2[0] = char(std::toupper(static_cast<unsigned char>(b2[0])));
++            Melden(o, "Taschendieb! " + b2 + " – hat dir " + Geld(b) + " aus der Tasche gezogen und rennt nach " +
++                          Richtung(o, d) + " davon. Finde den Dieb, nimm ihn ins Ziel und tippe .stellen – aber "
++                          "beschuldige niemanden zu Unrecht.");
++            if (urand(0, 99) < U("Krimi.ZeugeProzent", 30))
++                if (Player* z = Zeuge(o, d))
++                {
++                    SwStadtgespraech::Sagen(z, Eins({"Ich hab's gesehen! Das war " + d->GetName() + "!",
++                                                      d->GetName() + " war's, ich hab's genau gesehen!",
++                                                      "Haltet " + d->GetName() + " fest, der hat gestohlen!"}));
++                    SwLebensglut::Zaehle("zeuge", 1, 0);
++                }
++        }
+         else if (bemerkt)
+         {
+             SwStadtgespraech::Sagen(o, Eins({"He! Mein Geldbeutel!", "Haltet den Dieb!", "Da! " + d->GetName() +
+@@ -645,10 +804,40 @@ namespace
+                 {
+                     if (now < it->second.arrestBis)
+                     {
++                        // 0113 (SW-422): erst zum Haftort gehen, wer trödelt, wird nach Krimi.AbfuehrMinuten hingebracht
++                        auto hf = g_haft.find(guid);
++                        if (hf != g_haft.end() && !hf->second.da)
++                        {
++                            Haft& h = hf->second;
++                            if (bot->GetMapId() != h.map)
++                                g_haft.erase(hf);
++                            else if (bot->GetExactDist2d(h.x, h.y) <= 6.0f)
++                            {
++                                h.da = true;
++                                SwLebensglut::Zaehle(h.kerker ? "haft_kerker" : "haft_wache", 1, 0);
++                            }
++                            else if (now > h.seit + std::max<uint32>(1, U("Krimi.AbfuehrMinuten", 5)) * MINUTE)
++                            {
++                                bot->NearTeleportTo(h.x, h.y, h.z, bot->GetOrientation());
++                                h.da = true;
++                                SwLebensglut::Zaehle("haft_hingebracht", 1, 0);
++                                continue;
++                            }
++                            else
++                            {
++                                if (bot->getStandState() != UNIT_STAND_STATE_STAND)
++                                    bot->SetStandState(UNIT_STAND_STATE_STAND);
++                                if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
++                                    if (!bot->isMoving() || ai->rpgInfo.GetStatus() != RPG_GO_CAMP)
++                                        ai->rpgInfo.ChangeToGoCamp(WorldPosition(h.map, h.x, h.y, h.z));
++                                continue;
++                            }
++                        }
+                         if (bot->getStandState() != UNIT_STAND_STATE_SIT || bot->isMoving())
+                             Sitzen(bot);
+                         continue;
+                     }
++                    g_haft.erase(guid);
+                     gesucht = !it->second.taten.empty();
+                 }
+             }
+@@ -795,6 +984,18 @@ namespace
+             handler->SendSysMessage("Diebe stellen geht gerade nicht.");
+             return true;
+         }
++        uint32 const now = Now();
++        uint32 const pguid = p->GetGUID().GetCounter();
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            auto sp = g_stellenSperre.find(pguid);
++            if (sp != g_stellenSperre.end() && now < sp->second)
++            {
++                handler->SendSysMessage("Nach deiner falschen Beschuldigung hört dir gerade niemand zu – versuch es in " +
++                                        std::to_string((sp->second - now + 59) / 60) + " Minute(n) wieder.");
++                return true;
++            }
++        }
+         Player* ziel = ObjectAccessor::GetPlayer(*p, p->GetTarget());
+         if (!ziel || ziel == p || !GET_PLAYERBOT_AI(ziel))
+         {
+@@ -814,7 +1015,37 @@ namespace
+         }
+         if (!gesucht)
+         {
+-            handler->SendSysMessage(ziel->GetName() + " wird nicht gesucht.");
++            // 0113 (SW-423): falsche Beschuldigung kostet – Entschädigung (steigt je Fehlgriff am Tag), Sperre,
++            // der Beschuldigte beschwert sich, ab dem zweiten Mal verwarnt eine Wache in der Nähe
++            uint32 n = 0;
++            uint32 const sperre = std::max<uint32>(1, U("Krimi.FalschSperreMinuten", 5));
++            {
++                std::lock_guard<std::mutex> lock(g_mx);
++                auto& f = g_falsch[pguid];
++                if (f.first != Heute())
++                    f = {Heute(), 0};
++                n = ++f.second;
++                g_stellenSperre[pguid] = now + sperre * MINUTE;
++            }
++            uint64 const ent = std::min<uint64>(p->GetMoney(), uint64(U("Krimi.FalschKupfer", 200)) * n);
++            if (ent)
++            {
++                p->ModifyMoney(-int32(ent));
++                ziel->ModifyMoney(int32(ent));
++            }
++            SwStadtgespraech::Sagen(ziel, Eins({"Was fällt dir ein? Ich hab nichts gestohlen!",
++                                                 "Unverschämtheit! Sehe ich aus wie ein Dieb?",
++                                                 "Lass mich in Ruhe, ich bin unschuldig!"}));
++            if (n >= 2)
++                if (Creature* w = Wache(p, 40.0f))
++                    w->Whisper("Lass die Leute in Ruhe, " + p->GetName() +
++                                   ". Wer andere zu Unrecht beschuldigt, zahlt jedes Mal mehr.",
++                               LANG_UNIVERSAL, p);
++            handler->SendSysMessage(ziel->GetName() + " wird nicht gesucht. Für die falsche Beschuldigung zahlst du " +
++                                    Geld(ent) + " Entschädigung, und " + std::to_string(sperre) +
++                                    " Minuten lang hört dir niemand zu.");
++            SwLebensglut::Chronik(ziel, "beschuldigt", ent, p, "wurde von " + p->GetName() + " zu Unrecht beschuldigt");
++            SwLebensglut::Zaehle("stellen_falsch", 1, ent);
+             return true;
+         }
+         auto const [beute, kopfgeld] = Fassen(ziel, p, nullptr);

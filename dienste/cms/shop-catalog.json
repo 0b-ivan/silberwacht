@@ -1,0 +1,4509 @@
+{
+ "_info": "Sortiment des Punkte-Shops. Gelesen von shop-catalog.php (legt fehlende Artikel bei jedem CMS-Start an, Preise/Texte danach im WP-Admin pflegen). Bilder in docker/cms/shop-images/<sku>.jpg: echte Spielmodelle (Wowhead-Webthumb der Kreatur, model.npc) bzw. echtes Spielsymbol (gi, Rahmen in Qualitätsfarbe q) – erzeugt mit der Render-Seite tools/shop_render (siehe README dort), keine KI-Bilder mehr. model.npc = Kreatur-Darstellung für 3D auf der Produktseite, model.wear = heutige Darstellungs-ID für Kleidung. zeitalter = classic|tbc|wotlk: ab welchem Zeitalter der Artikel im Shop steht (sw-shop.php blendet spätere aus); bestimmt aus den Erweiterungslisten lua_scripts/AHBot/Items*.lua (wie AHBot.lua und SW_Erweiterungssperre.lua: Eintrag unter 24284 und nicht in ItemsVanilla = Classic, unter 39657 und nicht in ItemsTBC = TBC, sonst WotLK), bei Bedarf hier von Hand ändern. Ohne zeitalter (Dienste) immer im Shop.",
+ "version": 3,
+ "categories": [
+  [
+   "haustiere",
+   "Haustiere"
+  ],
+  [
+   "spielzeug",
+   "Spielzeug & Spaß"
+  ],
+  [
+   "wappenroecke",
+   "Wappenröcke"
+  ],
+  [
+   "kleidung",
+   "Kleidung"
+  ],
+  [
+   "taschen",
+   "Taschen"
+  ],
+  [
+   "dienste",
+   "Dienste"
+  ]
+ ],
+ "products": [
+  {
+   "sku": "itemsend_8485",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Katzentransportkorb (Bombay)",
+   "price": 200,
+   "desc": "Eine schwarze Katze mit bernsteinfarbenen Augen, die dir überallhin folgt.",
+   "gi": "inv_box_petcarrier_01",
+   "q": 1,
+   "model": {
+    "npc": 5556
+   },
+   "en": "Cat Carrier (Bombay)"
+  },
+  {
+   "sku": "itemsend_8487",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Katzentransportkorb (Orangefarbene Tigerkatze)",
+   "price": 200,
+   "desc": "Ein verschmuster, orange getigerter Kater.",
+   "gi": "inv_box_petcarrier_01",
+   "q": 1,
+   "model": {
+    "npc": 5554
+   },
+   "en": "Cat Carrier (Orange Tabby)"
+  },
+  {
+   "sku": "itemsend_8489",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Katzentransportkorb (Weißes Kätzchen)",
+   "price": 250,
+   "desc": "Ein schneeweißes, verspieltes Kätzchen.",
+   "gi": "inv_box_petcarrier_01",
+   "q": 1,
+   "model": {
+    "npc": 9989
+   },
+   "en": "Cat Carrier (White Kitten)"
+  },
+  {
+   "sku": "itemsend_10360",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Schwarze Königsnatter",
+   "price": 200,
+   "desc": "Eine glänzende schwarze Schlange, die sich um deine Stiefel schlängelt.",
+   "gi": "spell_nature_guardianward",
+   "q": 1,
+   "model": {
+    "npc": 1206
+   },
+   "en": "Black Kingsnake"
+  },
+  {
+   "sku": "itemsend_11023",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Anconahuhn",
+   "price": 150,
+   "desc": "Ein gesprenkeltes Huhn, das fröhlich hinter dir herpickt.",
+   "gi": "inv_crate_02",
+   "q": 1,
+   "model": {
+    "npc": 5369
+   },
+   "en": "Ancona Chicken"
+  },
+  {
+   "sku": "itemsend_10394",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Präriehundepfeife",
+   "price": 150,
+   "desc": "Ein neugieriger Präriehund aus den Ebenen von Mulgore.",
+   "gi": "ability_hunter_beastcall",
+   "q": 1,
+   "model": {
+    "npc": 1072
+   },
+   "en": "Prairie Dog Whistle"
+  },
+  {
+   "sku": "itemsend_8492",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Papageienkäfig (Grünflügelara)",
+   "price": 250,
+   "desc": "Ein bunter Ara, aus den Händen der Defias-Piraten befreit.",
+   "gi": "spell_nature_forceofnature",
+   "q": 1,
+   "model": {
+    "npc": 5207
+   },
+   "en": "Parrot Cage (Green Wing Macaw)"
+  },
+  {
+   "sku": "itemsend_8496",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Papageienkäfig (Nymphensittich)",
+   "price": 200,
+   "desc": "Ein plappernder Nymphensittich mit gelber Haube.",
+   "gi": "spell_nature_forceofnature",
+   "q": 1,
+   "model": {
+    "npc": 6191
+   },
+   "en": "Parrot Cage (Cockatiel)"
+  },
+  {
+   "sku": "itemsend_8497",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Hasenkäfig (Schneehase)",
+   "price": 200,
+   "desc": "Ein weißer Schneehase aus den Bergen von Dun Morogh.",
+   "gi": "inv_crate_02",
+   "q": 1,
+   "model": {
+    "npc": 328
+   },
+   "en": "Rabbit Crate (Snowshoe)"
+  },
+  {
+   "sku": "itemsend_8498",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Winziger smaragdgrüner Welpling",
+   "price": 400,
+   "desc": "Ein Drachenjunges aus dem grünen Drachenschwarm.",
+   "gi": "inv_misc_head_dragon_green",
+   "q": 1,
+   "model": {
+    "npc": 6291
+   },
+   "en": "Tiny Emerald Whelpling"
+  },
+  {
+   "sku": "itemsend_8499",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Winziger purpurroter Welpling",
+   "price": 400,
+   "desc": "Ein feuerroter Drachenwelpling aus dem Sumpfland.",
+   "gi": "inv_misc_head_dragon_01",
+   "q": 1,
+   "model": {
+    "npc": 6290
+   },
+   "en": "Tiny Crimson Whelpling"
+  },
+  {
+   "sku": "itemsend_10822",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Dunkelwelpling",
+   "price": 400,
+   "desc": "Ein kleiner schwarzer Drache – frech, aber treu.",
+   "gi": "inv_misc_head_dragon_black",
+   "q": 1,
+   "model": {
+    "npc": 6288
+   },
+   "en": "Dark Whelpling"
+  },
+  {
+   "sku": "itemsend_11825",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Winzige wandelnde Bombe",
+   "price": 300,
+   "desc": "Ein gnomisches Spielzeug auf zwei Beinen – explodiert zum Glück fast nie.",
+   "gi": "inv_misc_bomb_04",
+   "q": 1,
+   "model": {
+    "npc": 8909
+   },
+   "en": "Pet Bombling"
+  },
+  {
+   "sku": "itemsend_12264",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Worgtransportkorb",
+   "price": 400,
+   "desc": "Ein junger Worg aus der Schwarzfelsspitze.",
+   "gi": "inv_box_petcarrier_01",
+   "q": 1,
+   "model": {
+    "npc": 9563
+   },
+   "en": "Worg Carrier"
+  },
+  {
+   "sku": "itemsend_29960",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Gefangenes Glühwürmchen",
+   "price": 300,
+   "desc": "Ein leuchtendes Glühwürmchen aus den Zangarmarschen.",
+   "gi": "inv_box_birdcage_01",
+   "q": 1,
+   "model": {
+    "npc": 20042
+   },
+   "en": "Captured Firefly"
+  },
+  {
+   "sku": "itemsend_33993",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Mojo",
+   "price": 400,
+   "desc": "Ein Frosch aus Zul'Aman – wer ihn küsst, erlebt eine Überraschung.",
+   "gi": "spell_shaman_hex",
+   "q": 3,
+   "model": {
+    "npc": 22459
+   },
+   "en": "Mojo"
+  },
+  {
+   "sku": "itemsend_34493",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Papierdrachen",
+   "price": 350,
+   "desc": "Ein Drachen aus Papier, der dir an der Schnur folgt.",
+   "gi": "inv_misc_dragonkite_02",
+   "q": 4,
+   "model": {
+    "npc": 22966
+   },
+   "en": "Dragon Kite"
+  },
+  {
+   "sku": "itemsend_20371",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Blaues Murlocei",
+   "price": 500,
+   "desc": "Ein winziges blaues Murlocjunges. Mrglglgl!",
+   "gi": "inv_egg_03",
+   "q": 3,
+   "model": {
+    "npc": 15369
+   },
+   "en": "Blue Murloc Egg"
+  },
+  {
+   "sku": "itemsend_49912",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Mopsiger Streuner",
+   "price": 300,
+   "desc": "Ein treuer, etwas verschlafener Mops.",
+   "gi": "inv_misc_bone_01",
+   "q": 3,
+   "model": {
+    "npc": 31174
+   },
+   "en": "Perky Pug"
+  },
+  {
+   "sku": "itemsend_49646",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Kernhundwelpe",
+   "price": 600,
+   "desc": "Ein zweiköpfiger Welpe der Kernhunde aus dem Geschmolzenen Kern.",
+   "gi": "ability_hunter_pet_corehound",
+   "q": 3,
+   "model": {
+    "npc": 30462
+   },
+   "en": "Core Hound Pup"
+  },
+  {
+   "sku": "itemsend_54436",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Blauer Aufziehraketenbot",
+   "price": 400,
+   "desc": "Ein blauer Aufziehroboter, der gegen andere Raketenbots antritt.",
+   "gi": "inv_gizmo_06",
+   "q": 3,
+   "model": {
+    "npc": 22778
+   },
+   "en": "Blue Clockwork Rocket Bot"
+  },
+  {
+   "sku": "itemsend_13582",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Zerglinglasso",
+   "price": 750,
+   "desc": "Ein kleines Krallenwesen aus einer fernen Welt – Sammlerstück.",
+   "gi": "spell_shadow_summonfelhunter",
+   "q": 3,
+   "model": {
+    "npc": 10993
+   },
+   "en": "Zergling Leash"
+  },
+  {
+   "sku": "itemsend_13584",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Diablostein",
+   "price": 750,
+   "desc": "Ein winziger roter Dämonenfürst mit großem Ego – Sammlerstück.",
+   "gi": "inv_diablostone",
+   "q": 3,
+   "model": {
+    "npc": 10992
+   },
+   "en": "Diablo Stone"
+  },
+  {
+   "sku": "itemsend_13583",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Pandahalsband",
+   "price": 750,
+   "desc": "Ein Pandajunges, einst nur in der Sammleredition zu haben.",
+   "gi": "inv_belt_05",
+   "q": 3,
+   "model": {
+    "npc": 10990
+   },
+   "en": "Panda Collar"
+  },
+  {
+   "sku": "itemsend_1973",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Täuschungskugel",
+   "price": 800,
+   "desc": "Lässt dich wie ein Mitglied der anderen Fraktion aussehen. Ab Stufe 54.",
+   "gi": "inv_misc_orb_02",
+   "q": 3,
+   "en": "Orb of Deception"
+  },
+  {
+   "sku": "itemsend_13379",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Pikkolo des Flammenfeuers",
+   "price": 500,
+   "desc": "Spiel ein Lied, und alle in der Nähe müssen tanzen. Ab Stufe 53.",
+   "gi": "inv_misc_flute_01",
+   "q": 3,
+   "en": "Piccolo of the Flaming Fire"
+  },
+  {
+   "sku": "itemsend_8529",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Noggenfoggers Elixier",
+   "price": 25,
+   "multi": true,
+   "desc": "Macht dich zufällig zum Skelett, lässt dich schweben oder schrumpfen. Ab Stufe 35. Preis pro Stück, Menge im Warenkorb wählbar.",
+   "gi": "inv_potion_83",
+   "q": 1,
+   "en": "Noggenfogger Elixir"
+  },
+  {
+   "sku": "itemsend_21540",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Elunes Laterne",
+   "price": 300,
+   "desc": "Eine Laterne des Mondfests, die ein sanftes Mondlicht beschwört. Ab Stufe 40.",
+   "gi": "inv_misc_lantern_01",
+   "q": 2,
+   "en": "Elune's Lantern"
+  },
+  {
+   "sku": "itemsend_33223",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Angelstuhl",
+   "price": 400,
+   "desc": "Ein bequemer Klappstuhl für lange Stunden am Wasser.",
+   "gi": "inv_fishingchair",
+   "q": 3,
+   "en": "Fishing Chair"
+  },
+  {
+   "sku": "itemsend_44606",
+   "cat": "spielzeug",
+   "zeitalter": "wotlk",
+   "name": "Spielzeugzugset",
+   "price": 500,
+   "desc": "Eine kleine Eisenbahn, die im Kreis fährt – zum Staunen und Tanzen.",
+   "gi": "inv_misc_toy_10",
+   "q": 3,
+   "en": "Toy Train Set"
+  },
+  {
+   "sku": "itemsend_33079",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Murlockostüm",
+   "price": 600,
+   "desc": "Verwandelt dich in einen Murloc. Mrrglll!",
+   "gi": "inv_misc_head_murloc_01",
+   "q": 3,
+   "en": "Murloc Costume"
+  },
+  {
+   "sku": "itemsend_43499",
+   "cat": "spielzeug",
+   "zeitalter": "wotlk",
+   "name": "Eiserner Flachmann",
+   "price": 400,
+   "desc": "Ein zwergischer Flachmann, der nie leer zu werden scheint. Prost!",
+   "gi": "inv_drink_01",
+   "q": 1,
+   "model": {
+    "npc": 26212
+   },
+   "en": "Iron Boot Flask"
+  },
+  {
+   "sku": "itemsend_34686",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Kohlenpfanne der tanzenden Flammen",
+   "price": 350,
+   "desc": "Stellt eine Kohlenpfanne auf – wer daneben steht, will tanzen.",
+   "gi": "inv_misc_firedancer_01",
+   "q": 3,
+   "en": "Brazier of Dancing Flames"
+  },
+  {
+   "sku": "itemsend_45063",
+   "cat": "spielzeug",
+   "zeitalter": "wotlk",
+   "name": "Schaumstoffschwertständer",
+   "price": 400,
+   "desc": "Schaumstoffschwerter für Duelle unter Freunden – niemand wird verletzt.",
+   "gi": "ability_warrior_challange",
+   "q": 3,
+   "en": "Foam Sword Rack"
+  },
+  {
+   "sku": "itemsend_38578",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Die Siegesflagge",
+   "price": 300,
+   "desc": "Pflanze die Flagge auf einen besiegten Gegner.",
+   "gi": "inv_banner_03",
+   "q": 3,
+   "en": "The Flag of Ownership"
+  },
+  {
+   "sku": "itemsend_18660",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Weltvergrößerer",
+   "price": 300,
+   "desc": "Eine gnomische Erfindung, die die Welt größer macht – also dich kleiner.",
+   "gi": "inv_misc_enggizmos_08",
+   "q": 2,
+   "en": "World Enlarger"
+  },
+  {
+   "sku": "itemsend_46780",
+   "cat": "spielzeug",
+   "zeitalter": "wotlk",
+   "name": "Ogerpinata",
+   "price": 250,
+   "desc": "Eine Piñata in Ogergestalt – schlag drauf, bis Süßes herausfällt.",
+   "gi": "inv_misc_ogrepinata",
+   "q": 3,
+   "en": "Ogre Pinata"
+  },
+  {
+   "sku": "itemsend_32566",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Picknickkorb",
+   "price": 250,
+   "desc": "Breite eine Decke aus und lade zum Picknick ein.",
+   "gi": "inv_box_01",
+   "q": 3,
+   "en": "Picnic Basket"
+  },
+  {
+   "sku": "itemsend_36862",
+   "cat": "spielzeug",
+   "zeitalter": "wotlk",
+   "name": "Abgenutzte Trollwürfel",
+   "price": 100,
+   "desc": "Würfel aus Knochen – für Wetten in der Taverne.",
+   "gi": "inv_misc_dice_02",
+   "q": 1,
+   "en": "Worn Troll Dice"
+  },
+  {
+   "sku": "itemsend_9312",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Blaues Feuerwerk",
+   "price": 10,
+   "multi": true,
+   "desc": "Feuerwerk für jede Feier. Preis pro Stück, Menge im Warenkorb wählbar.",
+   "gi": "spell_ice_magicdamage",
+   "q": 1,
+   "en": "Blue Firework"
+  },
+  {
+   "sku": "itemsend_23705",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Wappenrock der Flamme",
+   "price": 500,
+   "desc": "Ein Wappenrock aus lodernden Flammen – reine Zierde.",
+   "gi": "inv_misc_tabardpvp_02",
+   "q": 4,
+   "model": {
+    "wear": 37058,
+    "slot": 19
+   },
+   "en": "Tabard of Flame"
+  },
+  {
+   "sku": "itemsend_23709",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Wappenrock des Frosts",
+   "price": 500,
+   "desc": "Ein Wappenrock, über den eisige Frostschwaden ziehen – reine Zierde.",
+   "gi": "inv_misc_tabardpvp_01",
+   "q": 4,
+   "model": {
+    "wear": 37059,
+    "slot": 19
+   },
+   "en": "Tabard of Frost"
+  },
+  {
+   "sku": "itemsend_38312",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Wappenrock der Brillanz",
+   "price": 600,
+   "desc": "Ein schimmernder Wappenrock, der in allen Farben glitzert.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 4,
+   "model": {
+    "wear": 50686,
+    "slot": 19
+   },
+   "en": "Tabard of Brilliance"
+  },
+  {
+   "sku": "itemsend_38313",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Wappenrock des Furors",
+   "price": 600,
+   "desc": "Ein blutroter Wappenrock mit glühenden Rändern.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 4,
+   "model": {
+    "wear": 50859,
+    "slot": 19
+   },
+   "en": "Tabard of Fury"
+  },
+  {
+   "sku": "itemsend_38309",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Wappenrock der Natur",
+   "price": 400,
+   "desc": "Ein grüner Wappenrock, umrankt von leuchtenden Blättern.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 4,
+   "model": {
+    "wear": 50860,
+    "slot": 19
+   },
+   "en": "Tabard of Nature"
+  },
+  {
+   "sku": "itemsend_38310",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Wappenrock des Arkanen",
+   "price": 400,
+   "desc": "Ein violetter Wappenrock, in dem arkane Runen kreisen.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 4,
+   "model": {
+    "wear": 50690,
+    "slot": 19
+   },
+   "en": "Tabard of the Arcane"
+  },
+  {
+   "sku": "itemsend_38311",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Wappenrock der Leere",
+   "price": 400,
+   "desc": "Ein dunkler Wappenrock mit schattenhaftem Schimmer.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 4,
+   "model": {
+    "wear": 50692,
+    "slot": 19
+   },
+   "en": "Tabard of the Void"
+  },
+  {
+   "sku": "itemsend_35279",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Sommerlicher Himmelswappenrock",
+   "price": 350,
+   "desc": "Ein himmelblauer Wappenrock aus der Zeit des Sonnwendfests.",
+   "gi": "inv_misc_tabardsummer02",
+   "q": 3,
+   "model": {
+    "wear": 48709,
+    "slot": 19
+   },
+   "en": "Tabard of Summer Skies"
+  },
+  {
+   "sku": "itemsend_35280",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Sommerlicher Flammenwappenrock",
+   "price": 350,
+   "desc": "Ein feuerroter Wappenrock aus der Zeit des Sonnwendfests.",
+   "gi": "inv_misc_tabardsummer01",
+   "q": 3,
+   "model": {
+    "wear": 48710,
+    "slot": 19
+   },
+   "en": "Tabard of Summer Flames"
+  },
+  {
+   "sku": "itemsend_31404",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Grüner Trophäenwappenrock der Illidari",
+   "price": 450,
+   "desc": "Ein Trophäenwappenrock aus der Scherbenwelt, mit grünem Teufelsfeuer.",
+   "gi": "inv_shirt_15",
+   "q": 2,
+   "model": {
+    "wear": 43390,
+    "slot": 19
+   },
+   "en": "Green Trophy Tabard of the Illidari"
+  },
+  {
+   "sku": "itemsend_6833",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Weißes Smokinghemd",
+   "price": 100,
+   "desc": "Für den großen Auftritt in der Taverne.",
+   "gi": "inv_shirt_08",
+   "q": 1,
+   "model": {
+    "wear": 11307,
+    "slot": 4
+   },
+   "en": "White Tuxedo Shirt"
+  },
+  {
+   "sku": "itemsend_6835",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Schwarze Smokinghose",
+   "price": 100,
+   "desc": "Gehört zum Smoking – elegant bis zu den Stiefeln.",
+   "gi": "inv_pants_01",
+   "q": 1,
+   "model": {
+    "wear": 11308,
+    "slot": 7
+   },
+   "en": "Black Tuxedo Pants"
+  },
+  {
+   "sku": "itemsend_10036",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Smokingjacke",
+   "price": 150,
+   "desc": "Die Jacke zum Smoking – nun fehlt nur noch der Ball.",
+   "gi": "inv_shirt_black_01",
+   "q": 1,
+   "model": {
+    "wear": 11646,
+    "slot": 5
+   },
+   "en": "Tuxedo Jacket"
+  },
+  {
+   "sku": "itemsend_22276",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Reizendes rotes Kleid",
+   "price": 200,
+   "desc": "Ein festliches Kleid aus der Zeit des Liebesfests.",
+   "gi": "inv_chest_cloth_24",
+   "q": 1,
+   "model": {
+    "wear": 34726,
+    "slot": 20
+   },
+   "en": "Lovely Red Dress"
+  },
+  {
+   "sku": "itemsend_22279",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Reizendes schwarzes Kleid",
+   "price": 200,
+   "desc": "Elegant und geheimnisvoll – für jeden Anlass.",
+   "gi": "inv_chest_cloth_50",
+   "q": 1,
+   "model": {
+    "wear": 34727,
+    "slot": 20
+   },
+   "en": "Lovely Black Dress"
+  },
+  {
+   "sku": "itemsend_19028",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Elegantes Kleid",
+   "price": 250,
+   "desc": "Ein Ballkleid, wie es in Sturmwind getragen wird.",
+   "gi": "inv_chest_cloth_04",
+   "q": 1,
+   "model": {
+    "wear": 15966,
+    "slot": 20
+   },
+   "en": "Elegant Dress"
+  },
+  {
+   "sku": "itemsend_34085",
+   "cat": "kleidung",
+   "zeitalter": "tbc",
+   "name": "Rote Winterkleidung",
+   "price": 200,
+   "desc": "Warme Kleidung für das Winterhauchfest.",
+   "gi": "inv_chest_christmas02",
+   "q": 1,
+   "model": {
+    "wear": 48130,
+    "slot": 20
+   },
+   "en": "Red Winter Clothes"
+  },
+  {
+   "sku": "itemsend_21524",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Rote Wintermütze",
+   "price": 100,
+   "desc": "Eine Zipfelmütze mit Bommel.",
+   "gi": "inv_helmet_67",
+   "q": 2,
+   "model": {
+    "wear": 117574,
+    "slot": 1
+   },
+   "en": "Red Winter Hat"
+  },
+  {
+   "sku": "itemsend_34086",
+   "cat": "kleidung",
+   "zeitalter": "tbc",
+   "name": "Winterstiefel",
+   "price": 100,
+   "desc": "Fellbesetzte Stiefel für verschneite Wege.",
+   "gi": "inv_boots_christmas01",
+   "q": 1,
+   "model": {
+    "wear": 33886,
+    "slot": 8
+   },
+   "en": "Winter Boots"
+  },
+  {
+   "sku": "itemsend_38276",
+   "cat": "kleidung",
+   "zeitalter": "tbc",
+   "name": "Breitkrempiger Haliskanhut",
+   "price": 150,
+   "desc": "Ein Hut wie aus einem alten Abenteuerroman.",
+   "gi": "inv_helmet_50",
+   "q": 1,
+   "model": {
+    "wear": 50565,
+    "slot": 1
+   },
+   "en": "Haliscan Brimmed Hat"
+  },
+  {
+   "sku": "itemsend_38277",
+   "cat": "kleidung",
+   "zeitalter": "tbc",
+   "name": "Haliskanjackett",
+   "price": 150,
+   "desc": "Das Jackett zum Hut – Abenteuer inklusive.",
+   "gi": "inv_shirt_black_01",
+   "q": 1,
+   "model": {
+    "wear": 50175,
+    "slot": 5
+   },
+   "en": "Haliscan Jacket"
+  },
+  {
+   "sku": "itemsend_33047",
+   "cat": "kleidung",
+   "zeitalter": "tbc",
+   "name": "Belbis sichtverbessernde Romantikbrille",
+   "price": 300,
+   "desc": "Lässt alles in rosigem Licht erscheinen.",
+   "gi": "inv_gizmo_newgoggles",
+   "q": 1,
+   "model": {
+    "wear": 31494,
+    "slot": 1
+   },
+   "en": "Belbi's Eyesight Enhancing Romance Goggles"
+  },
+  {
+   "sku": "itemsend_14046",
+   "cat": "taschen",
+   "zeitalter": "classic",
+   "name": "Runenstofftasche",
+   "price": 150,
+   "desc": "Tasche mit 14 Plätzen.",
+   "gi": "inv_misc_bag_19",
+   "q": 1,
+   "en": "Runecloth Bag"
+  },
+  {
+   "sku": "itemsend_4500",
+   "cat": "taschen",
+   "zeitalter": "classic",
+   "name": "Reiserucksack",
+   "price": 300,
+   "desc": "Tasche mit 16 Plätzen.",
+   "gi": "inv_misc_bag_08",
+   "q": 2,
+   "en": "Traveler's Backpack"
+  },
+  {
+   "sku": "itemsend_21841",
+   "cat": "taschen",
+   "zeitalter": "tbc",
+   "name": "Netherstofftasche",
+   "price": 450,
+   "desc": "Tasche mit 16 Plätzen, gewebt aus Netherstoff.",
+   "gi": "inv_misc_bag_23_netherweave",
+   "q": 2,
+   "en": "Netherweave Bag"
+  },
+  {
+   "sku": "itemsend_41599",
+   "cat": "taschen",
+   "zeitalter": "wotlk",
+   "name": "Froststofftasche",
+   "price": 800,
+   "desc": "Tasche mit 20 Plätzen, gewebt aus Froststoff.",
+   "gi": "inv_misc_bag_enchantedmageweave",
+   "q": 2,
+   "en": "Frostweave Bag"
+  },
+  {
+   "sku": "char-change-name",
+   "cat": "dienste",
+   "name": "Charakter umbenennen",
+   "price": 300,
+   "service": true,
+   "desc": "Beim nächsten Einloggen darfst du deinem Charakter einen neuen Namen geben.",
+   "icon": "INV_Scroll_11,INV_Misc_Note_01",
+   "gi": "inv_scroll_11",
+   "q": 1,
+   "art": "a feather quill writing on an old parchment scroll next to a red wax seal and an inkwell, candlelight"
+  },
+  {
+   "sku": "char-change-customize",
+   "cat": "dienste",
+   "name": "Aussehen ändern",
+   "price": 500,
+   "service": true,
+   "desc": "Beim nächsten Einloggen kannst du Aussehen, Geschlecht und Namen deines Charakters neu wählen.",
+   "icon": "INV_Misc_Comb_02,INV_Misc_Comb_01",
+   "gi": "inv_misc_comb_02",
+   "q": 1,
+   "art": "a fantasy barbershop corner with an ornate standing mirror, a comb, scissors and a barber chair"
+  },
+  {
+   "sku": "char-change-race",
+   "cat": "dienste",
+   "name": "Volk wechseln",
+   "price": 1000,
+   "service": true,
+   "desc": "Beim nächsten Einloggen wählst du ein neues Volk deiner Fraktion. Ausrüstung und Fortschritt bleiben.",
+   "icon": "Spell_Shadow_Charm,INV_Misc_Mirror_01",
+   "gi": "spell_shadow_charm",
+   "q": 1,
+   "art": "a magical swirl of light in a mirror reflecting the silhouettes of different fantasy races: dwarf, elf, gnome and human"
+  },
+  {
+   "sku": "char-change-faction",
+   "cat": "dienste",
+   "name": "Fraktion wechseln",
+   "price": 1500,
+   "service": true,
+   "desc": "Beim nächsten Einloggen wechselst du zur anderen Fraktion und wählst ein neues Volk.",
+   "icon": "Ability_Rogue_Disguise,INV_Misc_Bandana_03",
+   "gi": "ability_rogue_disguise",
+   "q": 1,
+   "art": "two crossed war banners, one blue with a golden lion, one red with a black axe emblem, a magical swirl between them"
+  },
+  {
+   "sku": "guild-rename",
+   "cat": "dienste",
+   "name": "Gilde umbenennen",
+   "price": 800,
+   "service": true,
+   "desc": "Gib deiner Gilde einen neuen Namen. Nur für Gildenmeister.",
+   "icon": "INV_Shirt_GuildTabard_01,INV_Misc_TabardSummer01",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 1,
+   "art": "a guild banner hanging in a great hall, a seamstress needle embroidering new golden letters (no readable text)"
+  },
+  {
+   "sku": "itemsend_4401",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Kasten mit mechanischem Eichhörnchen",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_crate_01",
+   "q": 1,
+   "model": {
+    "npc": 7937
+   },
+   "en": "Mechanical Squirrel Box"
+  },
+  {
+   "sku": "itemsend_8486",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Katzentransportkorb (Cornish Rex)",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_box_petcarrier_01",
+   "q": 1,
+   "model": {
+    "npc": 5586
+   },
+   "en": "Cat Carrier (Cornish Rex)"
+  },
+  {
+   "sku": "itemsend_8488",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Katzentransportkorb (Silberne Tigerkatze)",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_box_petcarrier_01",
+   "q": 1,
+   "model": {
+    "npc": 5555
+   },
+   "en": "Cat Carrier (Silver Tabby)"
+  },
+  {
+   "sku": "itemsend_8490",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Katzentransportkorb (Siamkatze)",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_box_petcarrier_01",
+   "q": 1,
+   "model": {
+    "npc": 5585
+   },
+   "en": "Cat Carrier (Siamese)"
+  },
+  {
+   "sku": "itemsend_8491",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Katzentransportkorb (Schwarze Tigerkatze)",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_box_petcarrier_01",
+   "q": 1,
+   "model": {
+    "npc": 5448
+   },
+   "en": "Cat Carrier (Black Tabby)"
+  },
+  {
+   "sku": "itemsend_8494",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Papageienkäfig (Hyazinthara)",
+   "price": 600,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "spell_nature_forceofnature",
+   "q": 4,
+   "model": {
+    "npc": 6192
+   },
+   "en": "Parrot Cage (Hyacinth Macaw)"
+  },
+  {
+   "sku": "itemsend_8495",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Papageienkäfig (Senegal)",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "spell_nature_forceofnature",
+   "q": 1,
+   "model": {
+    "npc": 6190
+   },
+   "en": "Parrot Cage (Senegal)"
+  },
+  {
+   "sku": "itemsend_8500",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Großer Uhu",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_eyeoftheowl",
+   "q": 1,
+   "model": {
+    "npc": 4615
+   },
+   "en": "Great Horned Owl"
+  },
+  {
+   "sku": "itemsend_8501",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Sperbereule",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_eyeoftheowl",
+   "q": 1,
+   "model": {
+    "npc": 6299
+   },
+   "en": "Hawk Owl"
+  },
+  {
+   "sku": "itemsend_10361",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Braune Natter",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "spell_nature_guardianward",
+   "q": 1,
+   "model": {
+    "npc": 2957
+   },
+   "en": "Brown Snake"
+  },
+  {
+   "sku": "itemsend_10392",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Purpurrote Natter",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "spell_nature_guardianward",
+   "q": 1,
+   "model": {
+    "npc": 6303
+   },
+   "en": "Crimson Snake"
+  },
+  {
+   "sku": "itemsend_10393",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Kakerlake",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_pet_cockroach",
+   "q": 1,
+   "model": {
+    "npc": 2177
+   },
+   "en": "Cockroach"
+  },
+  {
+   "sku": "itemsend_10398",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Mechanisches Huhn",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "spell_magic_polymorphchicken",
+   "q": 1,
+   "model": {
+    "npc": 7920
+   },
+   "en": "Mechanical Chicken"
+  },
+  {
+   "sku": "itemsend_11026",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Baumfroschkasten",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_crate_02",
+   "q": 1,
+   "model": {
+    "npc": 6295
+   },
+   "en": "Tree Frog Box"
+  },
+  {
+   "sku": "itemsend_11027",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Waldfroschkasten",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_crate_02",
+   "q": 1,
+   "model": {
+    "npc": 901
+   },
+   "en": "Wood Frog Box"
+  },
+  {
+   "sku": "itemsend_11110",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Hühnerei",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_egg_02",
+   "q": 1,
+   "model": {
+    "npc": 304
+   },
+   "en": "Chicken Egg"
+  },
+  {
+   "sku": "itemsend_11474",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Grimmlingflitzerei",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_egg_02",
+   "q": 1,
+   "model": {
+    "npc": 6294
+   },
+   "en": "Sprite Darter Egg"
+  },
+  {
+   "sku": "itemsend_11826",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Lil’ Smoky",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_pet_lilsmoky",
+   "q": 1,
+   "model": {
+    "npc": 8910
+   },
+   "en": "Lil' Smoky"
+  },
+  {
+   "sku": "itemsend_11903",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Katzentransportkorb (Verderbtes Kätzchen)",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_box_petcarrier_01",
+   "q": 1,
+   "model": {
+    "npc": 9209
+   },
+   "en": "Cat Carrier (Corrupted Kitten)"
+  },
+  {
+   "sku": "itemsend_15996",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Lebensechte mechanische Kröte",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_monsterhead_03",
+   "q": 1,
+   "model": {
+    "npc": 901
+   },
+   "en": "Lifelike Mechanical Toad"
+  },
+  {
+   "sku": "itemsend_18964",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Schildkrötenei (Flachkopf)",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_egg_02",
+   "q": 1,
+   "model": {
+    "npc": 14657
+   },
+   "en": "Turtle Egg (Loggerhead)"
+  },
+  {
+   "sku": "itemsend_19054",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Rote Großdrachenkugel",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_orb_05",
+   "q": 1,
+   "model": {
+    "npc": 14779
+   },
+   "en": "Red Dragon Orb"
+  },
+  {
+   "sku": "itemsend_19055",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Grüne Großdrachenkugel",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_orb_01",
+   "q": 1,
+   "model": {
+    "npc": 14778
+   },
+   "en": "Green Dragon Orb"
+  },
+  {
+   "sku": "itemsend_19450",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Das kleine Zuhause eines Jublings",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_egg_04",
+   "q": 1,
+   "model": {
+    "npc": 14938
+   },
+   "en": "A Jubling's Tiny Home"
+  },
+  {
+   "sku": "itemsend_20651",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Orangefarbenes Murlocei",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_egg_03",
+   "q": 3,
+   "model": {
+    "npc": 15395
+   },
+   "en": "Orange Murloc Egg"
+  },
+  {
+   "sku": "itemsend_20769",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Ekelhafter Schlammling",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_creature_poison_05",
+   "q": 1,
+   "model": {
+    "npc": 15436
+   },
+   "en": "Disgusting Oozeling"
+  },
+  {
+   "sku": "itemsend_21168",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Babyhai",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_pet_babyshark",
+   "q": 1,
+   "model": {
+    "npc": 15595
+   },
+   "en": "Baby Shark"
+  },
+  {
+   "sku": "itemsend_21277",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Ruhiger mechanischer Yeti",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_gorilla",
+   "q": 1,
+   "model": {
+    "npc": 10269
+   },
+   "en": "Tranquil Mechanical Yeti"
+  },
+  {
+   "sku": "itemsend_22114",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Rosa Murlocei",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_pet_pinkmurlocegg",
+   "q": 3,
+   "model": {
+    "npc": 15984
+   },
+   "en": "Pink Murloc Egg"
+  },
+  {
+   "sku": "itemsend_22235",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Echtsilberschaftpfeil",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_ammo_arrow_02",
+   "q": 1,
+   "model": {
+    "npc": 15992
+   },
+   "en": "Truesilver Shafted Arrow"
+  },
+  {
+   "sku": "itemsend_22780",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Weißes Murlocei",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_egg_03",
+   "q": 3,
+   "model": {
+    "npc": 15398
+   },
+   "en": "White Murloc Egg"
+  },
+  {
+   "sku": "itemsend_22781",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Eisbärenhalsband",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_belt_09",
+   "q": 1,
+   "model": {
+    "npc": 16189
+   },
+   "en": "Polar Bear Collar"
+  },
+  {
+   "sku": "itemsend_23002",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Schildkrötenkiste",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_crate_03",
+   "q": 1,
+   "model": {
+    "npc": 16259
+   },
+   "en": "Turtle Box"
+  },
+  {
+   "sku": "itemsend_23007",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Schweinehalsband",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_belt_25",
+   "q": 1,
+   "model": {
+    "npc": 16257
+   },
+   "en": "Piglet's Collar"
+  },
+  {
+   "sku": "itemsend_23015",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Rattenkäfig",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_pet_ratcage",
+   "q": 1,
+   "model": {
+    "npc": 2176
+   },
+   "en": "Rat Cage"
+  },
+  {
+   "sku": "itemsend_23083",
+   "cat": "haustiere",
+   "zeitalter": "classic",
+   "name": "Eingefangene Flamme",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_potion_33",
+   "q": 3,
+   "model": {
+    "npc": 16587
+   },
+   "en": "Captured Flame"
+  },
+  {
+   "sku": "itemsend_23712",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Weißes Tigerbaby",
+   "price": 600,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_head_tiger_01",
+   "q": 4,
+   "model": {
+    "npc": 16942
+   },
+   "en": "White Tiger Cub"
+  },
+  {
+   "sku": "itemsend_23713",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Hippogryphenjunges",
+   "price": 600,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_egg_02",
+   "q": 4,
+   "model": {
+    "npc": 16943
+   },
+   "en": "Hippogryph Hatchling"
+  },
+  {
+   "sku": "itemsend_25535",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Netherwelpenhalsband",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_netherwhelp",
+   "q": 3,
+   "model": {
+    "npc": 17723
+   },
+   "en": "Netherwhelp's Collar"
+  },
+  {
+   "sku": "itemsend_27445",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Kasten mit magischem Flusskrebs",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_pet_magicalcradadbox",
+   "q": 1,
+   "model": {
+    "npc": 18269
+   },
+   "en": "Magical Crawdad Box"
+  },
+  {
+   "sku": "itemsend_29363",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Manawyrmling",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "spell_nature_abolishmagic",
+   "q": 1,
+   "model": {
+    "npc": 19600
+   },
+   "en": "Mana Wyrmling"
+  },
+  {
+   "sku": "itemsend_29364",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Hasenkäfig (Braun)",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_crate_02",
+   "q": 1,
+   "model": {
+    "npc": 4626
+   },
+   "en": "Brown Rabbit Crate"
+  },
+  {
+   "sku": "itemsend_29901",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Blaues Mottenei",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_moth",
+   "q": 1,
+   "model": {
+    "npc": 19987
+   },
+   "en": "Blue Moth Egg"
+  },
+  {
+   "sku": "itemsend_29902",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Rotes Mottenei",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_moth",
+   "q": 1,
+   "model": {
+    "npc": 19986
+   },
+   "en": "Red Moth Egg"
+  },
+  {
+   "sku": "itemsend_29903",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Gelbes Mottenei",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_moth",
+   "q": 1,
+   "model": {
+    "npc": 19985
+   },
+   "en": "Yellow Moth Egg"
+  },
+  {
+   "sku": "itemsend_29904",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Weißes Mottenei",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_moth",
+   "q": 1,
+   "model": {
+    "npc": 19999
+   },
+   "en": "White Moth Egg"
+  },
+  {
+   "sku": "itemsend_29953",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Goldenes Drachenfalkenjunges",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_dragonhawk",
+   "q": 1,
+   "model": {
+    "npc": 20026
+   },
+   "en": "Golden Dragonhawk Hatchling"
+  },
+  {
+   "sku": "itemsend_29956",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Rotes Drachenfalkenjunges",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_dragonhawk",
+   "q": 1,
+   "model": {
+    "npc": 20027
+   },
+   "en": "Red Dragonhawk Hatchling"
+  },
+  {
+   "sku": "itemsend_29957",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Silbernes Drachenfalkenjunges",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_dragonhawk",
+   "q": 1,
+   "model": {
+    "npc": 20037
+   },
+   "en": "Silver Dragonhawk Hatchling"
+  },
+  {
+   "sku": "itemsend_29958",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Blaues Drachenfalkenjunges",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_dragonhawk",
+   "q": 1,
+   "model": {
+    "npc": 20029
+   },
+   "en": "Blue Dragonhawk Hatchling"
+  },
+  {
+   "sku": "itemsend_32233",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Wolpertingerhumpen",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_drink_13",
+   "q": 3,
+   "model": {
+    "npc": 22349
+   },
+   "en": "Wolpertinger's Tankard"
+  },
+  {
+   "sku": "itemsend_32465",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Glückstaler",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_elvencoins",
+   "q": 3,
+   "model": {
+    "npc": 21304
+   },
+   "en": "Fortune Coin"
+  },
+  {
+   "sku": "itemsend_32588",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Glücksbanane",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_food_24",
+   "q": 3,
+   "model": {
+    "npc": 21362
+   },
+   "en": "Banana Charm"
+  },
+  {
+   "sku": "itemsend_33154",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Gruselkürbis",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_food_59",
+   "q": 3,
+   "model": {
+    "npc": 21900
+   },
+   "en": "Sinister Squashling"
+  },
+  {
+   "sku": "itemsend_33816",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Zähnchens Eimer",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_drink_19",
+   "q": 3,
+   "model": {
+    "npc": 22388
+   },
+   "en": "Toothy's Bucket"
+  },
+  {
+   "sku": "itemsend_33818",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Matschbrabbels Eimer",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_drink_19",
+   "q": 3,
+   "model": {
+    "npc": 22389
+   },
+   "en": "Muckbreath's Bucket"
+  },
+  {
+   "sku": "itemsend_34425",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Aufziehraketenbot",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_gizmo_06",
+   "q": 3,
+   "model": {
+    "npc": 22776
+   },
+   "en": "Clockwork Rocket Bot"
+  },
+  {
+   "sku": "itemsend_34478",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Winziger Sporensegler",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_sporebat",
+   "q": 3,
+   "model": {
+    "npc": 22855
+   },
+   "en": "Tiny Sporebat"
+  },
+  {
+   "sku": "itemsend_34492",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Raketenhühnchen",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_enggizmos_rocketchicken",
+   "q": 3,
+   "model": {
+    "npc": 22903
+   },
+   "en": "Rocket Chicken"
+  },
+  {
+   "sku": "itemsend_34518",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Münze des goldenen Schweins",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_coin_01",
+   "q": 3,
+   "model": {
+    "npc": 21304
+   },
+   "en": "Golden Pig Coin"
+  },
+  {
+   "sku": "itemsend_34519",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Münze des silbernen Schweins",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_coin_03",
+   "q": 3,
+   "model": {
+    "npc": 22938
+   },
+   "en": "Silver Pig Coin"
+  },
+  {
+   "sku": "itemsend_34535",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Azurblauer Welpling",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_head_dragon_blue",
+   "q": 1,
+   "model": {
+    "npc": 6293
+   },
+   "en": "Azure Whelpling"
+  },
+  {
+   "sku": "itemsend_35349",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Knurris Eimer",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_drink_19",
+   "q": 3,
+   "model": {
+    "npc": 23507
+   },
+   "en": "Snarly's Bucket"
+  },
+  {
+   "sku": "itemsend_35350",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Schnapps Eimer",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_drink_19",
+   "q": 3,
+   "model": {
+    "npc": 23506
+   },
+   "en": "Chuck's Bucket"
+  },
+  {
+   "sku": "itemsend_35504",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Phönixküken",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_pheonixpet_01",
+   "q": 3,
+   "model": {
+    "npc": 23574
+   },
+   "en": "Phoenix Hatchling"
+  },
+  {
+   "sku": "itemsend_37297",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Goldmedaille",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_jewelry_amulet_03",
+   "q": 3,
+   "model": {
+    "npc": 24393
+   },
+   "en": "Gold Medallion"
+  },
+  {
+   "sku": "itemsend_37298",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Wettkämpfersouvenir",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_jewelry_talisman_10",
+   "q": 3,
+   "model": {
+    "npc": 24620
+   },
+   "en": "Competitor's Souvenir"
+  },
+  {
+   "sku": "itemsend_38050",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Leuchtsignal des Seelenhändlers",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "spell_nature_groundingtotem",
+   "q": 3,
+   "model": {
+    "npc": 25002
+   },
+   "en": "Soul-Trader Beacon"
+  },
+  {
+   "sku": "itemsend_38628",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Netherrochenlarve",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_netherray",
+   "q": 3,
+   "model": {
+    "npc": 25457
+   },
+   "en": "Nether Ray Fry"
+  },
+  {
+   "sku": "itemsend_38658",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Vampirfledermäuschen",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_bat",
+   "q": 3,
+   "model": {
+    "npc": 4185
+   },
+   "en": "Vampiric Batling"
+  },
+  {
+   "sku": "itemsend_39286",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Frostis Halsband",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_pet_frostwyrm",
+   "q": 3,
+   "model": {
+    "npc": 28456
+   },
+   "en": "Frosty's Collar"
+  },
+  {
+   "sku": "itemsend_39656",
+   "cat": "haustiere",
+   "zeitalter": "tbc",
+   "name": "Tyraels Schwertgriff",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_sword_07",
+   "q": 3,
+   "model": {
+    "npc": 25900
+   },
+   "en": "Tyrael's Hilt"
+  },
+  {
+   "sku": "itemsend_39896",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Madenhackerjunges",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_owl",
+   "q": 1,
+   "model": {
+    "npc": 28214
+   },
+   "en": "Tickbird Hatchling"
+  },
+  {
+   "sku": "itemsend_39898",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Kobrajunges",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_cobrastrikes",
+   "q": 1,
+   "model": {
+    "npc": 28084
+   },
+   "en": "Cobra Hatchling"
+  },
+  {
+   "sku": "itemsend_39899",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Weißes Madenhackerjunges",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_owl",
+   "q": 1,
+   "model": {
+    "npc": 28215
+   },
+   "en": "White Tickbird Hatchling"
+  },
+  {
+   "sku": "itemsend_39973",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Geisterhafter Schädel",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_bone_humanskull_01",
+   "q": 3,
+   "model": {
+    "npc": 28089
+   },
+   "en": "Ghostly Skull"
+  },
+  {
+   "sku": "itemsend_40653",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Miefende Haustiertragevorrichtung",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_box_petcarrier_01",
+   "q": 3,
+   "model": {
+    "npc": 16633
+   },
+   "en": "Reeking Pet Carrier"
+  },
+  {
+   "sku": "itemsend_41133",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Ungeschlüpfter Herr Fröstelich",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_penguinpet",
+   "q": 3,
+   "model": {
+    "npc": 26452
+   },
+   "en": "Unhatched Mr. Chilly"
+  },
+  {
+   "sku": "itemsend_43517",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Pinguin-Ei",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_penguinpet",
+   "q": 3,
+   "model": {
+    "npc": 28216
+   },
+   "en": "Penguin Egg"
+  },
+  {
+   "sku": "itemsend_43698",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Riesige Kanalratte",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_monstertail_03",
+   "q": 3,
+   "model": {
+    "npc": 27627
+   },
+   "en": "Giant Sewer Rat"
+  },
+  {
+   "sku": "itemsend_44721",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Protodrachenwelpe",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_mount_drake_proto",
+   "q": 1,
+   "model": {
+    "npc": 28217
+   },
+   "en": "Proto-Drake Whelp"
+  },
+  {
+   "sku": "itemsend_44738",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Familiar der Kirin Tor",
+   "price": 400,
+   "desc": "Wer hätte gedacht, dass er so auf Bücher steht?",
+   "gi": "ability_creature_disease_05",
+   "q": 3,
+   "model": {
+    "npc": 14273
+   },
+   "en": "Kirin Tor Familiar"
+  },
+  {
+   "sku": "itemsend_44819",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Blizzardbärenbaby",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_pet_babyblizzardbear",
+   "q": 1,
+   "model": {
+    "npc": 16189
+   },
+   "en": "Baby Blizzard Bear"
+  },
+  {
+   "sku": "itemsend_44822",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Albinonatter",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "spell_nature_guardianward",
+   "q": 1,
+   "model": {
+    "npc": 2955
+   },
+   "en": "Albino Snake"
+  },
+  {
+   "sku": "itemsend_44841",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Leckstein des kleinen Rehkitzes",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_gem_flamespessarite_03",
+   "q": 3,
+   "model": {
+    "npc": 28397
+   },
+   "en": "Little Fawn's Salt Lick"
+  },
+  {
+   "sku": "itemsend_44965",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Schössling von Teldrassil",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_herb_03",
+   "q": 3,
+   "model": {
+    "npc": 28482
+   },
+   "en": "Teldrassil Sproutling"
+  },
+  {
+   "sku": "itemsend_44970",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Welpe aus Dun Morogh",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_mount_polarbear_black",
+   "q": 3,
+   "model": {
+    "npc": 28489
+   },
+   "en": "Dun Morogh Cub"
+  },
+  {
+   "sku": "itemsend_44971",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Fledermäuschen aus Tirisfal",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_bat",
+   "q": 3,
+   "model": {
+    "npc": 4732
+   },
+   "en": "Tirisfal Batling"
+  },
+  {
+   "sku": "itemsend_44972",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Alarmierender Aufziehroboter",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_enggizmos_13",
+   "q": 3,
+   "model": {
+    "npc": 14473
+   },
+   "en": "Alarming Clockbot (NOT IN USE)"
+  },
+  {
+   "sku": "itemsend_44973",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Skorpion aus Durotar",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_scorpid",
+   "q": 3,
+   "model": {
+    "npc": 15470
+   },
+   "en": "Durotar Scorpion"
+  },
+  {
+   "sku": "itemsend_44974",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Lamm aus Elwynn",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "spell_nature_polymorph",
+   "q": 3,
+   "model": {
+    "npc": 16205
+   },
+   "en": "Elwynn Lamb"
+  },
+  {
+   "sku": "itemsend_44980",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Küken aus Mulgore",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_tallstrider",
+   "q": 3,
+   "model": {
+    "npc": 28502
+   },
+   "en": "Mulgore Hatchling"
+  },
+  {
+   "sku": "itemsend_44982",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Verzauberter Besen",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_staff_10",
+   "q": 3,
+   "model": {
+    "npc": 16910
+   },
+   "en": "Enchanted Broom"
+  },
+  {
+   "sku": "itemsend_44983",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Strandkriecher",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_crab",
+   "q": 3,
+   "model": {
+    "npc": 28507
+   },
+   "en": "Strand Crawler"
+  },
+  {
+   "sku": "itemsend_44984",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Peitschling aus dem Am'mental",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_flower_04",
+   "q": 3,
+   "model": {
+    "npc": 28493
+   },
+   "en": "Ammen Vale Lashling"
+  },
+  {
+   "sku": "itemsend_44998",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Argentumknappe",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "achievement_reputation_argentchampion",
+   "q": 3,
+   "model": {
+    "npc": 28946
+   },
+   "en": "Argent Squire"
+  },
+  {
+   "sku": "itemsend_45002",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Robopieps",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_mount_mechastrider",
+   "q": 3,
+   "model": {
+    "npc": 28539
+   },
+   "en": "Mechanopeep"
+  },
+  {
+   "sku": "itemsend_45022",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Argentumgrunzling",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "achievement_reputation_argentchampion",
+   "q": 3,
+   "model": {
+    "npc": 28948
+   },
+   "en": "Argent Gruntling"
+  },
+  {
+   "sku": "itemsend_45180",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Murkimus' kleiner Speer",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_spear_05",
+   "q": 3,
+   "model": {
+    "npc": 28734
+   },
+   "en": "Murkimus' Little Spear"
+  },
+  {
+   "sku": "itemsend_45606",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Fetisch aus Sen'jin",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_coin_15",
+   "q": 3,
+   "model": {
+    "npc": 29189
+   },
+   "en": "Sen'jin Fetish"
+  },
+  {
+   "sku": "itemsend_45942",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "XS-001 Konstruktionsbot",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "achievement_boss_xt002deconstructor_01",
+   "q": 1,
+   "model": {
+    "npc": 29060
+   },
+   "en": "XS-001 Constructor Bot"
+  },
+  {
+   "sku": "itemsend_46398",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Dreifarbige Katze",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_box_petcarrier_01",
+   "q": 1,
+   "model": {
+    "npc": 11709
+   },
+   "en": "Calico Cat"
+  },
+  {
+   "sku": "itemsend_46544",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Neugieriger Wolvarwelpe",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "achievement_reputation_wolvar",
+   "q": 3,
+   "model": {
+    "npc": 25384
+   },
+   "en": "Curious Wolvar Pup"
+  },
+  {
+   "sku": "itemsend_46545",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Neugieriges Orakeljunges",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "achievement_reputation_murlocoracle",
+   "q": 3,
+   "model": {
+    "npc": 25173
+   },
+   "en": "Curious Oracle Hatchling"
+  },
+  {
+   "sku": "itemsend_46707",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Kleiner rosafarbener Dickhäuter",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_mount_ridingelekk_purple",
+   "q": 3,
+   "model": {
+    "npc": 22629
+   },
+   "en": "Pint-Sized Pink Pachyderm"
+  },
+  {
+   "sku": "itemsend_46767",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Zündschlüssel für den Kriegsbot",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_key_05",
+   "q": 3,
+   "model": {
+    "npc": 29279
+   },
+   "en": "Warbot Ignition Key"
+  },
+  {
+   "sku": "itemsend_46802",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Schweres Murlocei",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_egg_03",
+   "q": 3,
+   "model": {
+    "npc": 29348
+   },
+   "en": "Heavy Murloc Egg"
+  },
+  {
+   "sku": "itemsend_46820",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Schimmernder Wyrmling",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_elemental_primal_mana",
+   "q": 3,
+   "model": {
+    "npc": 29372
+   },
+   "en": "Shimmering Wyrmling"
+  },
+  {
+   "sku": "itemsend_46831",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Makabre Marionette",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_bone_humanskull_02",
+   "q": 1,
+   "model": {
+    "npc": 29404
+   },
+   "en": "Macabre Marionette"
+  },
+  {
+   "sku": "itemsend_48112",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Pfeilschnelles Jungtier",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_raptor",
+   "q": 1,
+   "model": {
+    "npc": 29805
+   },
+   "en": "Darting Hatchling"
+  },
+  {
+   "sku": "itemsend_48114",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Deviatjungtier",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_raptor",
+   "q": 1,
+   "model": {
+    "npc": 29807
+   },
+   "en": "Deviate Hatchling"
+  },
+  {
+   "sku": "itemsend_48116",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Jungtier aus Gundrak",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_mount_raptor",
+   "q": 1,
+   "model": {
+    "npc": 29803
+   },
+   "en": "Gundrak Hatchling"
+  },
+  {
+   "sku": "itemsend_48118",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Springendes Jungtier",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_mount_raptor",
+   "q": 1,
+   "model": {
+    "npc": 29802
+   },
+   "en": "Leaping Hatchling"
+  },
+  {
+   "sku": "itemsend_48120",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Obsidianjungtier",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_mount_raptor",
+   "q": 1,
+   "model": {
+    "npc": 29809
+   },
+   "en": "Obsidian Hatchling"
+  },
+  {
+   "sku": "itemsend_48122",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Ravasaurusjungtier",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_mount_raptor",
+   "q": 1,
+   "model": {
+    "npc": 29810
+   },
+   "en": "Ravasaur Hatchling"
+  },
+  {
+   "sku": "itemsend_48124",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Scharfzähniges Jungtier",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_raptor",
+   "q": 1,
+   "model": {
+    "npc": 29808
+   },
+   "en": "Razormaw Hatchling"
+  },
+  {
+   "sku": "itemsend_48126",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Razzashijungtier",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_hunter_pet_raptor",
+   "q": 1,
+   "model": {
+    "npc": 29806
+   },
+   "en": "Razzashi Hatchling"
+  },
+  {
+   "sku": "itemsend_48527",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Verzauberter Onyx",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_qirajicrystal_05",
+   "q": 3,
+   "model": {
+    "npc": 29819
+   },
+   "en": "Enchanted Onyx"
+  },
+  {
+   "sku": "itemsend_49287",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Tuskarrdrachen",
+   "price": 600,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_pet_01",
+   "q": 4,
+   "model": {
+    "npc": 30157
+   },
+   "en": "Tuskarr Kite"
+  },
+  {
+   "sku": "itemsend_49343",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Spektraltigerjunges",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "ability_mount_spectraltiger",
+   "q": 3,
+   "model": {
+    "npc": 30409
+   },
+   "en": "Spectral Tiger Cub"
+  },
+  {
+   "sku": "itemsend_49362",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Welpling von Onyxia",
+   "price": 200,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_head_dragon_black",
+   "q": 1,
+   "model": {
+    "npc": 30356
+   },
+   "en": "Onyxian Whelpling"
+  },
+  {
+   "sku": "itemsend_49662",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Greifenküken",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_pet_02",
+   "q": 3,
+   "model": {
+    "npc": 30412
+   },
+   "en": "Gryphon Hatchling"
+  },
+  {
+   "sku": "itemsend_49663",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Windreiterjunges",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_pet_04",
+   "q": 3,
+   "model": {
+    "npc": 30413
+   },
+   "en": "Wind Rider Cub"
+  },
+  {
+   "sku": "itemsend_49665",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Pandarenmönch",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_pet_03",
+   "q": 3,
+   "model": {
+    "npc": 30414
+   },
+   "en": "Pandaren Monk"
+  },
+  {
+   "sku": "itemsend_49693",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Kleines Phylakterium",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_urn_01",
+   "q": 3,
+   "model": {
+    "npc": 30507
+   },
+   "en": "Lil' Phylactery"
+  },
+  {
+   "sku": "itemsend_50446",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Giftmüllschleimling",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_misc_slime_01",
+   "q": 3,
+   "model": {
+    "npc": 31073
+   },
+   "en": "Toxic Wasteling"
+  },
+  {
+   "sku": "itemsend_54810",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Himmelsdrache",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "inv_pet_celestialdragon",
+   "q": 3,
+   "model": {
+    "npc": 31956
+   },
+   "en": "Celestial Dragon"
+  },
+  {
+   "sku": "itemsend_54847",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "XT der Kleine",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "achievement_boss_xt002deconstructor_01",
+   "q": 3,
+   "model": {
+    "npc": 32031
+   },
+   "en": "Lil' XT"
+  },
+  {
+   "sku": "itemsend_56806",
+   "cat": "haustiere",
+   "zeitalter": "wotlk",
+   "name": "Mini-Thor",
+   "price": 400,
+   "desc": "Ein kleiner Begleiter, der dir überallhin folgt.",
+   "gi": "t_roboticon",
+   "q": 3,
+   "model": {
+    "npc": 32670
+   },
+   "en": "Mini Thor"
+  },
+  {
+   "sku": "itemsend_11364",
+   "cat": "wappenroecke",
+   "zeitalter": "classic",
+   "name": "Wams von Sturmwind",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 1,
+   "en": "Tabard of Stormwind"
+  },
+  {
+   "sku": "itemsend_19031",
+   "cat": "wappenroecke",
+   "zeitalter": "classic",
+   "name": "Wappenrock der Frostwölfe",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 1,
+   "model": {
+    "wear": 31527,
+    "slot": 19
+   },
+   "en": "Frostwolf Battle Tabard"
+  },
+  {
+   "sku": "itemsend_19032",
+   "cat": "wappenroecke",
+   "zeitalter": "classic",
+   "name": "Wappenrock der Sturmlanzen",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 1,
+   "model": {
+    "wear": 31528,
+    "slot": 19
+   },
+   "en": "Stormpike Battle Tabard"
+  },
+  {
+   "sku": "itemsend_19505",
+   "cat": "wappenroecke",
+   "zeitalter": "classic",
+   "name": "Wappenrock des Kriegshymnenklans",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 1,
+   "model": {
+    "wear": 32031,
+    "slot": 19
+   },
+   "en": "Warsong Battle Tabard"
+  },
+  {
+   "sku": "itemsend_19506",
+   "cat": "wappenroecke",
+   "zeitalter": "classic",
+   "name": "Wappenrock der Silberschwingen",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 1,
+   "model": {
+    "wear": 32026,
+    "slot": 19
+   },
+   "en": "Silverwing Battle Tabard"
+  },
+  {
+   "sku": "itemsend_20131",
+   "cat": "wappenroecke",
+   "zeitalter": "classic",
+   "name": "Wappenrock der Entweihten",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 1,
+   "model": {
+    "wear": 32524,
+    "slot": 19
+   },
+   "en": "Battle Tabard of the Defilers"
+  },
+  {
+   "sku": "itemsend_20132",
+   "cat": "wappenroecke",
+   "zeitalter": "classic",
+   "name": "Wappenrock der Arathor",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 1,
+   "model": {
+    "wear": 32525,
+    "slot": 19
+   },
+   "en": "Arathor Battle Tabard"
+  },
+  {
+   "sku": "itemsend_22999",
+   "cat": "wappenroecke",
+   "zeitalter": "classic",
+   "name": "Wappenrock der Argentumdämmerung",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 1,
+   "model": {
+    "wear": 13909,
+    "slot": 19
+   },
+   "en": "Tabard of the Argent Dawn"
+  },
+  {
+   "sku": "itemsend_23192",
+   "cat": "wappenroecke",
+   "zeitalter": "classic",
+   "name": "Wams des Scharlachroten Kreuzzugs",
+   "price": 350,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_misc_cape_18",
+   "q": 2,
+   "model": {
+    "wear": 141459,
+    "slot": 19
+   },
+   "en": "Tabard of the Scarlet Crusade"
+  },
+  {
+   "sku": "itemsend_24344",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Wappenrock der Hand",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_shirt_12",
+   "q": 1,
+   "model": {
+    "wear": 37080,
+    "slot": 19
+   },
+   "en": "Tabard of the Hand"
+  },
+  {
+   "sku": "itemsend_25549",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Wappenrock der Blutritter",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 1,
+   "model": {
+    "wear": 37419,
+    "slot": 19
+   },
+   "en": "Blood Knight Tabard"
+  },
+  {
+   "sku": "itemsend_28788",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Wappenrock des Beschützers",
+   "price": 250,
+   "desc": "Für Heldentum in der Schlacht um das Dunkle Portal.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 1,
+   "model": {
+    "wear": 13909,
+    "slot": 19
+   },
+   "en": "Tabard of the Protector"
+  },
+  {
+   "sku": "itemsend_31279",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Verzauberter Wappenrock der Illidari",
+   "price": 250,
+   "desc": "Die Verzauberung dieses Gegenstandes wird nur auf den Feldern der Mondfinsternis wirksam.",
+   "gi": "inv_shirt_15",
+   "q": 1,
+   "model": {
+    "wear": 43390,
+    "slot": 19
+   },
+   "en": "Enchanted Illidari Tabard"
+  },
+  {
+   "sku": "itemsend_31405",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Lila Trophäenwappenrock der Illidari",
+   "price": 350,
+   "desc": "Eine Trophäe zum Gedenken an einen Sieg über Illidan Sturmgrimm.",
+   "gi": "inv_shirt_15",
+   "q": 2,
+   "model": {
+    "wear": 43391,
+    "slot": 19
+   },
+   "en": "Purple Trophy Tabard of the Illidari"
+  },
+  {
+   "sku": "itemsend_36941",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Wappenrock der Wettkämpfer",
+   "price": 400,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 3,
+   "model": {
+    "wear": 49624,
+    "slot": 19
+   },
+   "en": "Competitor's Tabard"
+  },
+  {
+   "sku": "itemsend_38314",
+   "cat": "wappenroecke",
+   "zeitalter": "tbc",
+   "name": "Wappenrock des Verteidigers",
+   "price": 500,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 4,
+   "model": {
+    "wear": 50862,
+    "slot": 19
+   },
+   "en": "Tabard of the Defender"
+  },
+  {
+   "sku": "itemsend_46874",
+   "cat": "wappenroecke",
+   "zeitalter": "wotlk",
+   "name": "Wappenrock des Argentumkreuzfahrers",
+   "price": 400,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_shirt_guildtabard_01",
+   "q": 3,
+   "model": {
+    "wear": 60361,
+    "slot": 19
+   },
+   "en": "Argent Crusader's Tabard"
+  },
+  {
+   "sku": "itemsend_45574",
+   "cat": "wappenroecke",
+   "zeitalter": "wotlk",
+   "name": "Wappenrock von Sturmwind",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_misc_tournaments_tabard_human",
+   "q": 1,
+   "model": {
+    "wear": 59973,
+    "slot": 19
+   },
+   "en": "Stormwind Tabard"
+  },
+  {
+   "sku": "itemsend_45577",
+   "cat": "wappenroecke",
+   "zeitalter": "wotlk",
+   "name": "Wappenrock von Eisenschmiede",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_misc_tournaments_tabard_dwarf",
+   "q": 1,
+   "model": {
+    "wear": 59977,
+    "slot": 19
+   },
+   "en": "Ironforge Tabard"
+  },
+  {
+   "sku": "itemsend_45578",
+   "cat": "wappenroecke",
+   "zeitalter": "wotlk",
+   "name": "Wappenrock von Gnomeregan",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_misc_tournaments_tabard_gnome",
+   "q": 1,
+   "model": {
+    "wear": 59976,
+    "slot": 19
+   },
+   "en": "Gnomeregan Tabard"
+  },
+  {
+   "sku": "itemsend_45579",
+   "cat": "wappenroecke",
+   "zeitalter": "wotlk",
+   "name": "Wappenrock von Darnassus",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_misc_tournaments_tabard_nightelf",
+   "q": 1,
+   "model": {
+    "wear": 59974,
+    "slot": 19
+   },
+   "en": "Darnassus Tabard"
+  },
+  {
+   "sku": "itemsend_45580",
+   "cat": "wappenroecke",
+   "zeitalter": "wotlk",
+   "name": "Wappenrock der Exodar",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_misc_tournaments_tabard_draenei",
+   "q": 1,
+   "model": {
+    "wear": 59975,
+    "slot": 19
+   },
+   "en": "Exodar Tabard"
+  },
+  {
+   "sku": "itemsend_45581",
+   "cat": "wappenroecke",
+   "zeitalter": "wotlk",
+   "name": "Wappenrock von Orgrimmar",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_misc_tournaments_tabard_orc",
+   "q": 1,
+   "model": {
+    "wear": 59978,
+    "slot": 19
+   },
+   "en": "Orgrimmar Tabard"
+  },
+  {
+   "sku": "itemsend_45582",
+   "cat": "wappenroecke",
+   "zeitalter": "wotlk",
+   "name": "Wappenrock von Sen'jin",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_misc_tournaments_tabard_troll",
+   "q": 1,
+   "model": {
+    "wear": 59979,
+    "slot": 19
+   },
+   "en": "Sen'jin Tabard"
+  },
+  {
+   "sku": "itemsend_45583",
+   "cat": "wappenroecke",
+   "zeitalter": "wotlk",
+   "name": "Wappenrock von Unterstadt",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_misc_tournaments_tabard_scourge",
+   "q": 1,
+   "model": {
+    "wear": 58388,
+    "slot": 19
+   },
+   "en": "Undercity Tabard"
+  },
+  {
+   "sku": "itemsend_45584",
+   "cat": "wappenroecke",
+   "zeitalter": "wotlk",
+   "name": "Wappenrock von Donnerfels",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_misc_tournaments_tabard_tauren",
+   "q": 1,
+   "model": {
+    "wear": 58386,
+    "slot": 19
+   },
+   "en": "Thunder Bluff Tabard"
+  },
+  {
+   "sku": "itemsend_45585",
+   "cat": "wappenroecke",
+   "zeitalter": "wotlk",
+   "name": "Wappenrock von Silbermond",
+   "price": 250,
+   "desc": "Ein Wappenrock – reine Zierde.",
+   "gi": "inv_misc_tournaments_tabard_bloodelf",
+   "q": 1,
+   "model": {
+    "wear": 59980,
+    "slot": 19
+   },
+   "en": "Silvermoon City Tabard"
+  },
+  {
+   "sku": "itemsend_2575",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Rotes Leinenhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_red_01",
+   "q": 1,
+   "model": {
+    "wear": 10840,
+    "slot": 4
+   },
+   "en": "Red Linen Shirt"
+  },
+  {
+   "sku": "itemsend_2576",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Weißes Leinenhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_white_01",
+   "q": 1,
+   "model": {
+    "wear": 10705,
+    "slot": 4
+   },
+   "en": "White Linen Shirt"
+  },
+  {
+   "sku": "itemsend_2577",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Blaues Leinenhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_blue_01",
+   "q": 1,
+   "model": {
+    "wear": 10667,
+    "slot": 4
+   },
+   "en": "Blue Linen Shirt"
+  },
+  {
+   "sku": "itemsend_2579",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Grünes Leinenhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_green_01",
+   "q": 1,
+   "model": {
+    "wear": 10861,
+    "slot": 4
+   },
+   "en": "Green Linen Shirt"
+  },
+  {
+   "sku": "itemsend_2587",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Graues Wollhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_grey_01",
+   "q": 1,
+   "model": {
+    "wear": 10798,
+    "slot": 4
+   },
+   "en": "Gray Woolen Shirt"
+  },
+  {
+   "sku": "itemsend_3342",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Käpt'n Sanders Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_14",
+   "q": 1,
+   "model": {
+    "wear": 3552,
+    "slot": 4
+   },
+   "en": "Captain Sanders' Shirt"
+  },
+  {
+   "sku": "itemsend_3426",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Knallgelbes Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_yellow_01",
+   "q": 1,
+   "model": {
+    "wear": 16610,
+    "slot": 4
+   },
+   "en": "Bold Yellow Shirt"
+  },
+  {
+   "sku": "itemsend_3427",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Modisches schwarzes Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_black_01",
+   "q": 1,
+   "model": {
+    "wear": 3686,
+    "slot": 4
+   },
+   "en": "Stylish Black Shirt"
+  },
+  {
+   "sku": "itemsend_3428",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Gewöhnliches graues Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_grey_01",
+   "q": 1,
+   "model": {
+    "wear": 10798,
+    "slot": 4
+   },
+   "en": "Common Gray Shirt"
+  },
+  {
+   "sku": "itemsend_4330",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Modisches rotes Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_red_01",
+   "q": 1,
+   "model": {
+    "wear": 4635,
+    "slot": 4
+   },
+   "en": "Stylish Red Shirt"
+  },
+  {
+   "sku": "itemsend_4332",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Hellgelbes Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_yellow_01",
+   "q": 1,
+   "model": {
+    "wear": 3685,
+    "slot": 4
+   },
+   "en": "Bright Yellow Shirt"
+  },
+  {
+   "sku": "itemsend_4333",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Dunkles Seidenhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_black_01",
+   "q": 1,
+   "model": {
+    "wear": 4637,
+    "slot": 4
+   },
+   "en": "Dark Silk Shirt"
+  },
+  {
+   "sku": "itemsend_4334",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Formelles weißes Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_08",
+   "q": 1,
+   "model": {
+    "wear": 4638,
+    "slot": 4
+   },
+   "en": "Formal White Shirt"
+  },
+  {
+   "sku": "itemsend_4335",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Dunkellila Seidenhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_16",
+   "q": 1,
+   "model": {
+    "wear": 4639,
+    "slot": 4
+   },
+   "en": "Rich Purple Silk Shirt"
+  },
+  {
+   "sku": "itemsend_4336",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Schwarzes Schwadroneurshemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_black_01",
+   "q": 1,
+   "model": {
+    "wear": 12969,
+    "slot": 4
+   },
+   "en": "Black Swashbuckler's Shirt"
+  },
+  {
+   "sku": "itemsend_4344",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Braunes Leinenhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_02",
+   "q": 1,
+   "model": {
+    "wear": 10837,
+    "slot": 4
+   },
+   "en": "Brown Linen Shirt"
+  },
+  {
+   "sku": "itemsend_5107",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Deckmatrosenhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_12",
+   "q": 1,
+   "model": {
+    "wear": 5345,
+    "slot": 4
+   },
+   "en": "Deckhand's Shirt"
+  },
+  {
+   "sku": "itemsend_6384",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Modisches blaues Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_blue_01",
+   "q": 1,
+   "model": {
+    "wear": 11518,
+    "slot": 4
+   },
+   "en": "Stylish Blue Shirt"
+  },
+  {
+   "sku": "itemsend_6385",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Modisches grünes Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_green_01",
+   "q": 1,
+   "model": {
+    "wear": 5781,
+    "slot": 4
+   },
+   "en": "Stylish Green Shirt"
+  },
+  {
+   "sku": "itemsend_6795",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Weißes Schwadroneurshemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_white_01",
+   "q": 1,
+   "model": {
+    "wear": 4640,
+    "slot": 4
+   },
+   "en": "White Swashbuckler's Shirt"
+  },
+  {
+   "sku": "itemsend_6796",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Rotes Schwadroneurshemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_red_01",
+   "q": 1,
+   "model": {
+    "wear": 12786,
+    "slot": 4
+   },
+   "en": "Red Swashbuckler's Shirt"
+  },
+  {
+   "sku": "itemsend_10034",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Smokinghemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_08",
+   "q": 1,
+   "model": {
+    "wear": 11307,
+    "slot": 4
+   },
+   "en": "Tuxedo Shirt"
+  },
+  {
+   "sku": "itemsend_10052",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Orangefarbenes Kampfhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_orange_01",
+   "q": 1,
+   "model": {
+    "wear": 18916,
+    "slot": 4
+   },
+   "en": "Orange Martial Shirt"
+  },
+  {
+   "sku": "itemsend_10054",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Lavendelfarbenes Magiestoffhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_purple_01",
+   "q": 1,
+   "model": {
+    "wear": 11977,
+    "slot": 4
+   },
+   "en": "Lavender Mageweave Shirt"
+  },
+  {
+   "sku": "itemsend_10055",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Rosa Magiestoffhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_red_01",
+   "q": 1,
+   "model": {
+    "wear": 18923,
+    "slot": 4
+   },
+   "en": "Pink Mageweave Shirt"
+  },
+  {
+   "sku": "itemsend_10056",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Orangefarbenes Magiestoffhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_orange_01",
+   "q": 1,
+   "model": {
+    "wear": 18348,
+    "slot": 4
+   },
+   "en": "Orange Mageweave Shirt"
+  },
+  {
+   "sku": "itemsend_11840",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Meistererbauerhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_black_01",
+   "q": 1,
+   "model": {
+    "wear": 21841,
+    "slot": 4
+   },
+   "en": "Master Builder's Shirt"
+  },
+  {
+   "sku": "itemsend_14617",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Sägeknochens Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_red_01",
+   "q": 1,
+   "model": {
+    "wear": 13072,
+    "slot": 4
+   },
+   "en": "Sawbones Shirt"
+  },
+  {
+   "sku": "itemsend_16059",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Gewöhnliches braunes Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_orange_01",
+   "q": 1,
+   "model": {
+    "wear": 10837,
+    "slot": 4
+   },
+   "en": "Common Brown Shirt"
+  },
+  {
+   "sku": "itemsend_16060",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Gewöhnliches weißes Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_white_01",
+   "q": 1,
+   "model": {
+    "wear": 10705,
+    "slot": 4
+   },
+   "en": "Common White Shirt"
+  },
+  {
+   "sku": "itemsend_17723",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Grünes Festtagshemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_green_01",
+   "q": 1,
+   "model": {
+    "wear": 18123,
+    "slot": 4
+   },
+   "en": "Green Holiday Shirt"
+  },
+  {
+   "sku": "itemsend_18231",
+   "cat": "kleidung",
+   "zeitalter": "classic",
+   "name": "Ärmelloses T-Shirt",
+   "price": 80,
+   "desc": "Auf dem eingenähten Etikett steht 'Geprüft durch Earl Z. Moade.'.",
+   "gi": "inv_shirt_12",
+   "q": 1,
+   "model": {
+    "wear": 12028,
+    "slot": 4
+   },
+   "en": "Sleeveless T-Shirt"
+  },
+  {
+   "sku": "itemsend_41248",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Rotes Holzfällerhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_red_01",
+   "q": 1,
+   "model": {
+    "wear": 49068,
+    "slot": 4
+   },
+   "en": "Red Lumberjack Shirt"
+  },
+  {
+   "sku": "itemsend_41249",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Blaues Holzfällerhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_blue_01",
+   "q": 1,
+   "model": {
+    "wear": 47475,
+    "slot": 4
+   },
+   "en": "Blue Lumberjack Shirt"
+  },
+  {
+   "sku": "itemsend_41250",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Grünes Holzfällerhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_green_01",
+   "q": 1,
+   "model": {
+    "wear": 49008,
+    "slot": 4
+   },
+   "en": "Green Lumberjack Shirt"
+  },
+  {
+   "sku": "itemsend_41251",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Gelbes Holzfällerhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_yellow_01",
+   "q": 1,
+   "model": {
+    "wear": 47476,
+    "slot": 4
+   },
+   "en": "Yellow Lumberjack Shirt"
+  },
+  {
+   "sku": "itemsend_41252",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Rotes Arbeiterhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_red_01",
+   "q": 1,
+   "model": {
+    "wear": 47429,
+    "slot": 4
+   },
+   "en": "Red Workman's Shirt"
+  },
+  {
+   "sku": "itemsend_41253",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Blaues Arbeiterhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_13",
+   "q": 1,
+   "model": {
+    "wear": 48415,
+    "slot": 4
+   },
+   "en": "Blue Workman's Shirt"
+  },
+  {
+   "sku": "itemsend_41254",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Rustikales Arbeiterhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_14",
+   "q": 1,
+   "model": {
+    "wear": 47442,
+    "slot": 4
+   },
+   "en": "Rustic Workman's Shirt"
+  },
+  {
+   "sku": "itemsend_41255",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Grünes Arbeiterhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_green_01",
+   "q": 1,
+   "model": {
+    "wear": 49175,
+    "slot": 4
+   },
+   "en": "Green Workman's Shirt"
+  },
+  {
+   "sku": "itemsend_42360",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Filigranes schwarzes Wams",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_black_01",
+   "q": 1,
+   "model": {
+    "wear": 46842,
+    "slot": 4
+   },
+   "en": "Ebon Filigreed Doublet"
+  },
+  {
+   "sku": "itemsend_42361",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Filigranes himmelblaues Wams",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_blue_01",
+   "q": 1,
+   "model": {
+    "wear": 53412,
+    "slot": 4
+   },
+   "en": "Cerulean Filigreed Doublet"
+  },
+  {
+   "sku": "itemsend_42363",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Filigranes goldenes Wams",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_yellow_01",
+   "q": 1,
+   "model": {
+    "wear": 36700,
+    "slot": 4
+   },
+   "en": "Golden Filigreed Doublet"
+  },
+  {
+   "sku": "itemsend_42365",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Filigranes bernsteinfarbenes Wams",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_orange_01",
+   "q": 1,
+   "model": {
+    "wear": 53972,
+    "slot": 4
+   },
+   "en": "Amber Filigreed Doublet"
+  },
+  {
+   "sku": "itemsend_42368",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Filigranes scharlachrotes Wams",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_red_01",
+   "q": 1,
+   "model": {
+    "wear": 53414,
+    "slot": 4
+   },
+   "en": "Scarlet Filigreed Doublet"
+  },
+  {
+   "sku": "itemsend_42369",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Filigranes schwarzes Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_black_01",
+   "q": 1,
+   "model": {
+    "wear": 38162,
+    "slot": 4
+   },
+   "en": "Ebon Filigreed Shirt"
+  },
+  {
+   "sku": "itemsend_42370",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Filigranes himmelblaues Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_blue_01",
+   "q": 1,
+   "model": {
+    "wear": 36856,
+    "slot": 4
+   },
+   "en": "Cerulean Filigreed Shirt"
+  },
+  {
+   "sku": "itemsend_42371",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Filigranes bernsteinfarbenes Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_orange_01",
+   "q": 1,
+   "model": {
+    "wear": 53418,
+    "slot": 4
+   },
+   "en": "Amber Filigreed Shirt"
+  },
+  {
+   "sku": "itemsend_42372",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Filigranes scharlachrotes Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_red_01",
+   "q": 1,
+   "model": {
+    "wear": 53419,
+    "slot": 4
+   },
+   "en": "Scarlet Filigreed Shirt"
+  },
+  {
+   "sku": "itemsend_42373",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Filigranes goldenes Hemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_yellow_01",
+   "q": 1,
+   "model": {
+    "wear": 53420,
+    "slot": 4
+   },
+   "en": "Golden Filigreed Shirt"
+  },
+  {
+   "sku": "itemsend_42374",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Blaues Kampfhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_blue_01",
+   "q": 1,
+   "model": {
+    "wear": 16486,
+    "slot": 4
+   },
+   "en": "Blue Martial Shirt"
+  },
+  {
+   "sku": "itemsend_42375",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Grünes Kampfhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_green_01",
+   "q": 1,
+   "model": {
+    "wear": 24222,
+    "slot": 4
+   },
+   "en": "Green Martial Shirt"
+  },
+  {
+   "sku": "itemsend_42376",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Gelbes Kampfhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_yellow_01",
+   "q": 1,
+   "model": {
+    "wear": 53424,
+    "slot": 4
+   },
+   "en": "Yellow Martial Shirt"
+  },
+  {
+   "sku": "itemsend_42377",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Purpurnes Kampfhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_purple_01",
+   "q": 1,
+   "model": {
+    "wear": 21270,
+    "slot": 4
+   },
+   "en": "Purple Martial Shirt"
+  },
+  {
+   "sku": "itemsend_42378",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Rotes Kampfhemd",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde.",
+   "gi": "inv_shirt_red_01",
+   "q": 1,
+   "model": {
+    "wear": 53426,
+    "slot": 4
+   },
+   "en": "Red Martial Shirt"
+  },
+  {
+   "sku": "itemsend_45664",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Wams von Silbermond",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde. Nur für Horde-Charaktere.",
+   "gi": "inv_shirt_red_01",
+   "q": 1,
+   "model": {
+    "wear": 58541,
+    "slot": 4
+   },
+   "en": "Silvermoon Doublet"
+  },
+  {
+   "sku": "itemsend_45666",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Wams von Eisenschmiede",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde. Nur für Allianz-Charaktere.",
+   "gi": "inv_shirt_orange_01",
+   "q": 1,
+   "model": {
+    "wear": 58538,
+    "slot": 4
+   },
+   "en": "Ironforge Doublet"
+  },
+  {
+   "sku": "itemsend_45667",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Wams von Sturmwind",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde. Nur für Allianz-Charaktere.",
+   "gi": "inv_shirt_blue_01",
+   "q": 1,
+   "model": {
+    "wear": 58542,
+    "slot": 4
+   },
+   "en": "Stormwind Doublet"
+  },
+  {
+   "sku": "itemsend_45668",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Wams der Exodar",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde. Nur für Allianz-Charaktere.",
+   "gi": "inv_shirt_purple_01",
+   "q": 1,
+   "model": {
+    "wear": 58536,
+    "slot": 4
+   },
+   "en": "Exodar Doublet"
+  },
+  {
+   "sku": "itemsend_45669",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Wams von Sen'jin",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde. Nur für Horde-Charaktere.",
+   "gi": "inv_shirt_grey_01",
+   "q": 1,
+   "model": {
+    "wear": 58540,
+    "slot": 4
+   },
+   "en": "Sen'jin Doublet"
+  },
+  {
+   "sku": "itemsend_45670",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Wams von Darnassus",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde. Nur für Allianz-Charaktere.",
+   "gi": "inv_shirt_purple_01",
+   "q": 1,
+   "model": {
+    "wear": 58535,
+    "slot": 4
+   },
+   "en": "Darnassus Doublet"
+  },
+  {
+   "sku": "itemsend_45671",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Wams von Gnomeregan",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde. Nur für Allianz-Charaktere.",
+   "gi": "inv_shirt_yellow_01",
+   "q": 1,
+   "model": {
+    "wear": 58537,
+    "slot": 4
+   },
+   "en": "Gnomeregan Doublet"
+  },
+  {
+   "sku": "itemsend_45672",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Wams von Orgrimmar",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde. Nur für Horde-Charaktere.",
+   "gi": "inv_shirt_grey_01",
+   "q": 1,
+   "model": {
+    "wear": 58539,
+    "slot": 4
+   },
+   "en": "Orgrimmar Doublet"
+  },
+  {
+   "sku": "itemsend_45673",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Wams von Donnerfels",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde. Nur für Horde-Charaktere.",
+   "gi": "inv_shirt_grey_01",
+   "q": 1,
+   "model": {
+    "wear": 58543,
+    "slot": 4
+   },
+   "en": "Thunder Bluff Doublet"
+  },
+  {
+   "sku": "itemsend_45674",
+   "cat": "kleidung",
+   "zeitalter": "wotlk",
+   "name": "Wams von Unterstadt",
+   "price": 80,
+   "desc": "Ein Hemd – reine Zierde. Nur für Horde-Charaktere.",
+   "gi": "inv_shirt_black_01",
+   "q": 1,
+   "model": {
+    "wear": 58544,
+    "slot": 4
+   },
+   "en": "Undercity Doublet"
+  },
+  {
+   "sku": "itemsend_54452",
+   "cat": "spielzeug",
+   "zeitalter": "wotlk",
+   "name": "Durchscheinendes Portal",
+   "price": 400,
+   "desc": "Die Technomagie von K'aresh steht Euch nun zur Verfügung.",
+   "gi": "ability_mage_netherwindpresence",
+   "q": 3,
+   "en": "Ethereal Portal"
+  },
+  {
+   "sku": "itemsend_34499",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Papierflugmaschinenset",
+   "price": 400,
+   "desc": "Mit Rechtsklick einen Papiergyrokopter bauen. (30 Sek. Abklingzeit).",
+   "gi": "inv_misc_toy_06",
+   "q": 3,
+   "en": "Paper Flying Machine Kit"
+  },
+  {
+   "sku": "itemsend_34498",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Papierzeppelinset",
+   "price": 200,
+   "desc": "Ein Spielzeug für zwischendurch.",
+   "gi": "inv_misc_toy_05",
+   "q": 1,
+   "en": "Paper Zeppelin Kit"
+  },
+  {
+   "sku": "itemsend_34480",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Picknickkorb für Verliebte",
+   "price": 400,
+   "desc": "Mit Rechtsklick ein romantisches Picknick vorbereiten. (3 Min Abklingzeit).",
+   "gi": "inv_misc_basket_01",
+   "q": 3,
+   "en": "Romantic Picnic Basket"
+  },
+  {
+   "sku": "itemsend_38233",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Illidans Pfad",
+   "price": 15,
+   "desc": "Hinterlässt 5 min lang eine Spur flackernden Höllenfeuers auf Eurem Weg. (15 Min Abklingzeit). Preis pro Stück, Menge im Warenkorb wählbar.",
+   "multi": true,
+   "gi": "spell_fire_felfire",
+   "q": 1,
+   "en": "Path of Illidan"
+  },
+  {
+   "sku": "itemsend_46779",
+   "cat": "spielzeug",
+   "zeitalter": "wotlk",
+   "name": "Pfad des Cenarius",
+   "price": 15,
+   "desc": "Ein Spielzeug für zwischendurch. Preis pro Stück, Menge im Warenkorb wählbar.",
+   "multi": true,
+   "gi": "inv_misc_trailofflowers",
+   "q": 1,
+   "en": "Path of Cenarius"
+  },
+  {
+   "sku": "itemsend_5462",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Dartols Rute der Transformation",
+   "price": 200,
+   "desc": "Ein Spielzeug für zwischendurch.",
+   "gi": "inv_wand_01",
+   "q": 1,
+   "model": {
+    "npc": 6823
+   },
+   "en": "Dartol's Rod of Transformation"
+  },
+  {
+   "sku": "itemsend_21747",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Festtagsknallfrosch",
+   "price": 15,
+   "desc": "Ein Spielzeug für zwischendurch. Preis pro Stück, Menge im Warenkorb wählbar.",
+   "multi": true,
+   "gi": "inv_misc_bomb_05",
+   "q": 1,
+   "en": "Festival Firecracker"
+  },
+  {
+   "sku": "itemsend_37431",
+   "cat": "spielzeug",
+   "zeitalter": "wotlk",
+   "name": "Apportierball",
+   "price": 15,
+   "desc": "Ein Spielzeug für zwischendurch. Preis pro Stück, Menge im Warenkorb wählbar.",
+   "multi": true,
+   "gi": "inv_fabric_wool_02",
+   "q": 2,
+   "en": "Fetch Ball"
+  },
+  {
+   "sku": "itemsend_21714",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Großes blaues Raketenbündel",
+   "price": 15,
+   "desc": "Ein Spielzeug für zwischendurch. Preis pro Stück, Menge im Warenkorb wählbar.",
+   "multi": true,
+   "gi": "inv_misc_missilelargecluster_blue",
+   "q": 1,
+   "en": "Large Blue Rocket Cluster"
+  },
+  {
+   "sku": "itemsend_21576",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Rotes Raketenbündel",
+   "price": 15,
+   "desc": "Ein Spielzeug für zwischendurch. Preis pro Stück, Menge im Warenkorb wählbar.",
+   "multi": true,
+   "gi": "inv_misc_missilesmallcluster_red",
+   "q": 1,
+   "en": "Red Rocket Cluster"
+  },
+  {
+   "sku": "itemsend_21325",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Mechanischer Griesgram",
+   "price": 300,
+   "desc": "Ein Spielzeug für zwischendurch.",
+   "gi": "ability_hunter_pet_gorilla",
+   "q": 2,
+   "en": "Mechanical Greench"
+  },
+  {
+   "sku": "itemsend_27388",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Dr. Zwicky",
+   "price": 400,
+   "desc": "Ein Spielzeug für zwischendurch. Ab Stufe 55.",
+   "gi": "inv_misc_fish_14",
+   "q": 3,
+   "en": "Mr. Pinchy"
+  },
+  {
+   "sku": "itemsend_38577",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Party-\"G.R.A.N.A.T.E.\"",
+   "price": 15,
+   "desc": "Goblinischer, resonanter, abgefahrener Neuralautomatiktanzemitter. Preis pro Stück, Menge im Warenkorb wählbar.",
+   "multi": true,
+   "gi": "inv_misc_bomb_04",
+   "q": 1,
+   "en": "Party G.R.E.N.A.D.E."
+  },
+  {
+   "sku": "itemsend_17202",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Schneeball",
+   "price": 15,
+   "desc": "Ein Spielzeug für zwischendurch. Preis pro Stück, Menge im Warenkorb wählbar.",
+   "multi": true,
+   "gi": "inv_ammo_snowball",
+   "q": 1,
+   "en": "Snowball"
+  },
+  {
+   "sku": "itemsend_17712",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Winterhauchverkleidungsset",
+   "price": 200,
+   "desc": "Verwandelt Euch selbst in etwas, das der Wintersaison etwas angemessener ist. Verwendung erfordert einen Schneeball.",
+   "gi": "spell_frost_frostward",
+   "q": 1,
+   "model": {
+    "npc": 13730
+   },
+   "en": "Winter Veil Disguise Kit"
+  },
+  {
+   "sku": "itemsend_20413",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Stab der Verwandlung - zufällig",
+   "price": 200,
+   "desc": "Ein Spielzeug für zwischendurch.",
+   "gi": "inv_wand_12",
+   "q": 1,
+   "en": "Hallowed Wand - Random"
+  },
+  {
+   "sku": "itemsend_20397",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Stab der Verwandlung - Pirat",
+   "price": 200,
+   "desc": "Ein Spielzeug für zwischendurch.",
+   "gi": "inv_wand_12",
+   "q": 1,
+   "en": "Hallowed Wand - Pirate"
+  },
+  {
+   "sku": "itemsend_20398",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Stab der Verwandlung - Ninja",
+   "price": 200,
+   "desc": "Ein Spielzeug für zwischendurch.",
+   "gi": "inv_wand_12",
+   "q": 1,
+   "en": "Hallowed Wand - Ninja"
+  },
+  {
+   "sku": "itemsend_20411",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Stab der Verwandlung - Skelett",
+   "price": 200,
+   "desc": "Ein Spielzeug für zwischendurch.",
+   "gi": "inv_wand_12",
+   "q": 1,
+   "en": "Hallowed Wand - Skeleton"
+  },
+  {
+   "sku": "itemsend_37710",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Steuerung für Krachbummflitzer",
+   "price": 300,
+   "desc": "Beschwört und kontrolliert Euren Krachbummflitzer. (5 Sek. Abklingzeit).",
+   "gi": "inv_gizmo_goblingtonkcontroller",
+   "q": 2,
+   "model": {
+    "npc": 25332
+   },
+   "en": "Crashin' Thrashin' Racer Controller"
+  },
+  {
+   "sku": "itemsend_23767",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Krachbummroboter",
+   "price": 300,
+   "desc": "Rechtsklicken, um einen robotischen Begleiter zu beschwören, der gegen andere Roboter kämpfen wird. (3 Min Abklingzeit).",
+   "gi": "inv_misc_idol_02",
+   "q": 2,
+   "model": {
+    "npc": 16970
+   },
+   "en": "Crashin' Thrashin' Robot"
+  },
+  {
+   "sku": "itemsend_18258",
+   "cat": "spielzeug",
+   "zeitalter": "classic",
+   "name": "Ogeranzug der Gordok",
+   "price": 300,
+   "desc": "Macht groß UND stark! Ab Stufe 55.",
+   "gi": "inv_chest_chain_14",
+   "q": 2,
+   "model": {
+    "npc": 14406
+   },
+   "en": "Gordok Ogre Suit"
+  },
+  {
+   "sku": "itemsend_45057",
+   "cat": "spielzeug",
+   "zeitalter": "wotlk",
+   "name": "Aufziehbarer Zugzerstörer",
+   "price": 400,
+   "desc": "Mit Rechtsklick einen aufziehbaren Zugzerstörer aufstellen. (30 Min Abklingzeit).",
+   "gi": "inv_misc_head_clockworkgnome_01",
+   "q": 3,
+   "en": "Wind-Up Train Wrecker"
+  },
+  {
+   "sku": "itemsend_23716",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Geschnitzter Ogergötze",
+   "price": 600,
+   "desc": "Ein Spielzeug für zwischendurch.",
+   "gi": "inv_misc_idol_01",
+   "q": 4,
+   "en": "Carved Ogre Idol"
+  },
+  {
+   "sku": "itemsend_23714",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Unerschöpfliches lila Feuerwerk",
+   "price": 600,
+   "desc": "Ein Spielzeug für zwischendurch.",
+   "gi": "inv_misc_missilesmall_purple",
+   "q": 4,
+   "en": "Perpetual Purple Firework"
+  },
+  {
+   "sku": "itemsend_35227",
+   "cat": "spielzeug",
+   "zeitalter": "tbc",
+   "name": "Wunschwettermaschine - Prototyp 01-B",
+   "price": 600,
+   "desc": "Mit Rechtsklick Eure Wunschwettermaschine aktivieren. (30 Sek. Abklingzeit).",
+   "gi": "inv_misc_weathermachine_01",
+   "q": 4,
+   "en": "Goblin Weather Machine - Prototype 01-B"
+  },
+  {
+   "sku": "char-restore-delete",
+   "cat": "dienste",
+   "name": "Gelöschten Charakter zurückholen",
+   "price": 600,
+   "service": true,
+   "desc": "Holt einen Charakter zurück, den du gelöscht hast – mit Stufe, Ausrüstung und Fortschritt. Du wählst ihn beim Kauf aus der Liste deiner gelöschten Charaktere.",
+   "icon": "Spell_Holy_Resurrection",
+   "gi": "spell_holy_resurrection",
+   "q": 1,
+   "art": "a glowing spirit healer light raising a fallen hero silhouette from a graveyard mist"
+  },
+  {
+   "sku": "item-restoration",
+   "cat": "dienste",
+   "name": "Gegenstand zurückholen",
+   "price": 150,
+   "service": true,
+   "desc": "Einen guten Gegenstand versehentlich verkauft oder zerstört? Der Dienst schickt ihn per Post an deinen Charakter zurück. Wählbar sind seltene (blaue) und bessere Gegenstände der letzten 30 Tage.",
+   "icon": "INV_Misc_Bag_10",
+   "gi": "inv_misc_bag_10",
+   "q": 1,
+   "art": "a gnomish item-recovery contraption returning a shining lost sword and a satchel through a magical portal"
+  }
+ ]
+}

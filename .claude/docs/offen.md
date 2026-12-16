@@ -1,0 +1,27 @@
+# Offene Punkte und Entscheidungen
+
+## Entschieden (15.12.2026)
+- Struktur: `server/ dienste/ client/ werkzeuge/ daten/`, deutsche Namen. Projekt bleibt clean bis GitHub läuft; Board dort, Tickets dann aufnehmen.
+- SOAP-Wrapper in Python, REST/JSON (kein GraphQL), Aufrufer schrittweise.
+- `guc` → `sw` überall (Ausnahme Cache-IDs). Eine Namenskollision aufgelöst: `guc_gv_ctx` → `sw_gv_kontext`.
+- Keine Blizzard-Inhalte; Welt-Daten kommen in Phase 3.
+- Bilder (Betreiber, 16.12.): alles ins Git, also `client/**/*.tga` (Kapitel in morpheus.ttf, Glut, Wissensdatenbank), `dienste/cms/shop-images`
+  (KI-Bild + MPQ-Symbol als Plakette, `tools/shop_art.py`), Kartensymbole der Livemap, `theme-sw/assets` samt Wappen „WoW“ und Fraktionsbannern.
+  Der Scan vor dem Commit darf diese Dateien nicht als Blizzard-Inhalt melden. Schriften Fira/Vollkorn (OFL): Lizenzdatei beilegen.
+- `daten/wowhead` (1,5 GB, 64k Dateien) nicht ins Git, sondern als Release-Paket (tar.zst, GitHub-Release); der Verwalter lädt es vor dem ersten
+  Almanach-Lauf (offen, Phase 2). `wdb-lore`/`wdb-wiki` (8 MB) bleiben im Git.
+
+## Offen
+- Ergebnis des Server-Baus nach der Umbenennung (Patches anwendbar? Kompiliert?).
+- SOAP-Umstellung Schritt 1 testen, dann Schritte 2–6.
+- Einrichtung (init, willkommen, Verwalter-Container), Host-Skripte umstellen.
+- Client: passt die Client-DLL zu `SW_Editor` und Co.? Lore-/Wissenstexte auf Blizzard-Inhalt prüfen. Staging-Dumps passen nicht mehr (Tabellen `sw_*`).
+
+## Zeitalterwechsel (Verwalter-Aufgabe `erweiterung`, gebaut und getestet 16.12.)
+- Ablauf in `dienste/verwalter/erweiterung.py`: Aufträge `erweiterung-pruefen/-sichern/-wechseln/-zurueck` der Seite Erweiterungswechsel, ohne docker.sock.
+  Phase in `daten/einstellungen/env` (`SW_PHASE`), Neustart über `soap-api` `/neustart`, Rücksprung: `/auftraege/welt.halt` hält die Welt im Entrypoint, `/halt`, Einspielen, Redis `cms:*` leeren.
+- Website/Client lesen die Phase aus `daten/einstellungen/{phase.txt,bracket.txt,phase.json}` (schreibt `einrichtung.phase_dateien`, Caddy liefert aus). `SW_PHASE` in `.env` gilt nicht mehr.
+- Sicherungen des Wechsels: `daten/nullpunkt/vor-<ziel>-<zeit>/` (alle DBs mit ganzer `acore_world`, ~105 MB, „heiß“ mit saveall statt kalt) + `erweiterung.vorher`.
+- Offen: `Playerbots.RandomBotAccountCount` beim Wechsel nach TBC (Override liegt in `server/`, der Verwalter schreibt dort nicht); `portal_datei`/`manifest.txt` des Streaming-Clients;
+  Wartungsseite `stand.json` während Wechsel/Rücksprung; ein Wechsel mit Countdown hält die Zeitplan-Sperre (andere Aufgaben warten); Redis-Passwort → `cms_cache_leeren` braucht dann AUTH.
+

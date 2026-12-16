@@ -1,0 +1,615 @@
+diff --git a/conf/mod_aq_war_effort.conf.dist b/conf/mod_aq_war_effort.conf.dist
+index ebe04b2..e58c1ad 100644
+--- a/conf/mod_aq_war_effort.conf.dist
++++ b/conf/mod_aq_war_effort.conf.dist
+@@ -79,4 +79,60 @@ ModWarEffort.Goal.Alliance.Leather.01 = 5
+ ModWarEffort.Goal.Alliance.Leather.02 = 10
+ ModWarEffort.Goal.Alliance.Leather.03 = 15
+ ModWarEffort.Goal.Alliance.Leather.04 = 20
+-ModWarEffort.Goal.Alliance.Leather.05 = 25
+\ No newline at end of file
++ModWarEffort.Goal.Alliance.Leather.05 = 25
++
++#
++#    ModWarEffort.Goal.*.01 bis .03 (SW)
++#        Description: Goal counts items. One turn-in counts the quest's RequiredItemCount
++#                     (20, leather 10), so Goal = 50 turn-ins x 20 = 1000 (leather 500).
++#                     Stages .04/.05 are not read.
++#
++#    ModWarEffort.Bots.Enable (SW)
++#        Description: Playerbots turn in war effort goods on a timer (no AI calls).
++#        Default:     0 - Disabled
++#                     1 - Enabled
++#
++
++ModWarEffort.Bots.Enable = 0
++
++#
++#    ModWarEffort.Bots.TurnInsPerDay (SW)
++#        Description: Expected bot turn-ins per day and faction (with at least FullRateBots
++#                     eligible bots online, fewer bots -> proportionally fewer).
++#        Default:     40
++#
++
++ModWarEffort.Bots.TurnInsPerDay = 40
++
++#
++#    ModWarEffort.Bots.IntervalMinutes (SW)
++#        Description: Timer in minutes (needs a restart to change, the rest is read every tick).
++#        Default:     10
++#
++
++ModWarEffort.Bots.IntervalMinutes = 10
++
++#
++#    ModWarEffort.Bots.FullRateBots (SW)
++#        Description: Eligible online bots per faction needed for the full rate.
++#        Default:     20
++#
++
++ModWarEffort.Bots.FullRateBots = 20
++
++#
++#    ModWarEffort.Bots.CooldownHours (SW)
++#        Description: A bot turns in at most once in this many hours.
++#        Default:     6
++#
++
++ModWarEffort.Bots.CooldownHours = 6
++
++#
++#    ModWarEffort.Bots.FeedMinutes (SW)
++#        Description: At most one bot turn-in per faction in this many minutes goes to the event
++#                     feed (sw_livemap_feed, website ticker, newspaper). 0 = never.
++#        Default:     90
++#
++
++ModWarEffort.Bots.FeedMinutes = 90
+diff --git a/src/WarEffort.h b/src/WarEffort.h
+index 7d80881..a193402 100644
+--- a/src/WarEffort.h
++++ b/src/WarEffort.h
+@@ -257,7 +257,7 @@ public:
+         { MATERIAL_WOLF,            QUEST_WOLF_STEAKS,          MATERIAL_CAT_FOOD,     sConfigMgr->GetOption<uint32>("ModWarEffort.Goal.Horde.Food.01", 30000), 20  },
+         { MATERIAL_SALMON,          QUEST_SALMON,               MATERIAL_CAT_FOOD,     sConfigMgr->GetOption<uint32>("ModWarEffort.Goal.Horde.Food.02", 30000), 20  },
+         { MATERIAL_YELLOWTAIL_H,    QUEST_YELLOWTAIL_H,         MATERIAL_CAT_FOOD,     sConfigMgr->GetOption<uint32>("ModWarEffort.Goal.Horde.Food.03", 30000), 20  },
+-        { MATERIAL_PEACEBLOOM,      QUEST_PEACEBLOOM,           MATERIAL_CAT_FOOD,     sConfigMgr->GetOption<uint32>("ModWarEffort.Goal.Horde.Herbs.01", 30000), 20  },
++        { MATERIAL_PEACEBLOOM,      QUEST_PEACEBLOOM,           MATERIAL_CAT_HERBS,    sConfigMgr->GetOption<uint32>("ModWarEffort.Goal.Horde.Herbs.01", 30000), 20  },
+         { MATERIAL_FIREBLOOM,       QUEST_FIREBLOOM,            MATERIAL_CAT_HERBS,    sConfigMgr->GetOption<uint32>("ModWarEffort.Goal.Horde.Herbs.02", 30000), 20  },
+         { MATERIAL_PURPLE_LOTUS_H,  QUEST_PURPLE_LOTUS_H,       MATERIAL_CAT_HERBS,    sConfigMgr->GetOption<uint32>("ModWarEffort.Goal.Horde.Herbs.03", 30000), 20  },
+         { MATERIAL_TIN,             QUEST_TIN,                  MATERIAL_CAT_METAL,    sConfigMgr->GetOption<uint32>("ModWarEffort.Goal.Horde.Metal.01", 30000), 20  },
+@@ -281,6 +281,20 @@ public:
+ 
+     uint32 lastSave{0};
+ 
++    // SW: Bots geben Waren ab (ohne KI). Ein Takt im WorldScript wählt online Bots der Fraktion mit passender
++    // Stufe (in der Hauptstadt bevorzugt) und zählt für sie eine Abgabe – siehe BotTick() und ModWarEffort.Bots.*
++    // Mindeststufe je Ware (Reihenfolge wie WarEffortMaterialsAlliance/-Horde): wer so weit ist, kommt an die Ware.
++    uint8 const BotMinLevelAlliance[MAX_WAREFFORT_MATERIALS] = { 10, 25, 50, 15, 30, 40, 20, 40, 40, 30, 50, 10, 10, 20, 40 };
++    uint8 const BotMinLevelHorde[MAX_WAREFFORT_MATERIALS]    = { 15, 35, 50, 20, 45, 40, 10, 40, 40, 20, 40, 10, 30, 45, 40 };
++    std::unordered_map<uint32, uint32> botCooldown;   // Charakter-GUID → Zeitpunkt (Sekunden), ab dem er wieder abgibt
++    uint32 lastFeed[2]{ 0, 0 };                        // letzter Eintrag im Ereignis-Feed je Fraktion
++    int8 feedTable{ -1 };                              // sw_livemap_feed vorhanden? (-1 = noch nicht geprüft)
++
++    void BotTick(uint32 intervalMinutes, uint32 forced = 0);
++    bool BotTurnIn(uint8 team, std::vector<Player*> const& bots, uint32 now);
++    void BotFeed(Player* bot, uint8 team, uint32 questId, uint32 items, uint32 now);
++    [[nodiscard]] std::string BotStatus();
++
+     [[nodiscard]] bool IsSaveNeeded() { return saveNeeded; }
+     void SetSaveStatus(bool needed) { saveNeeded = needed; }
+     [[nodiscard]] bool IsEnabled() { return sConfigMgr->GetOption<bool>("ModWarEffort.Enable", false);  }
+diff --git a/src/mod_aq_war_effort_scripts.cpp b/src/mod_aq_war_effort_scripts.cpp
+index a0e473a..9fdc1cf 100644
+--- a/src/mod_aq_war_effort_scripts.cpp
++++ b/src/mod_aq_war_effort_scripts.cpp
+@@ -10,6 +10,15 @@
+ #include "ScriptMgr.h"
+ #include "TaskScheduler.h"
+ #include "WarEffort.h"
++#include "GameTime.h"
++#include "Log.h"
++#include "ObjectAccessor.h"
++#include "ObjectMgr.h"
++#include "Random.h"
++#include "WorldSession.h"
++#include <algorithm>
++#include <mutex>
++#include <shared_mutex>
+ 
+ WarEffort* WarEffort::instance()
+ {
+@@ -101,101 +110,15 @@ void WarEffort::LoadData()
+ 
+ bool WarEffort::IsBellowPercentGathered(uint8 material, uint8 team, float pct)
+ {
+-    switch (material)
+-    {
+-        case MATERIAL_CAT_BANDAGES:
+-            if (team == TEAM_ALLIANCE)
+-            {
+-                if ((sWarEffort->materialsAlliance[MATERIAL_LINEN] * pct) < (WarEffortMaterialsAlliance[MATERIAL_LINEN].Goal * pct))
+-                    return true;
+-
+-                if ((sWarEffort->materialsAlliance[MATERIAL_SILK] * pct) < (WarEffortMaterialsAlliance[MATERIAL_SILK].Goal * pct))
+-                    return true;
++    // SW: Goal zählt Waren, gespeichert werden Abgaben (je Abgabe Multiplier Waren, wie RequiredItemCount der Quest).
++    // Vorher wurden Abgaben gegen Waren verglichen und pct auf beiden Seiten multipliziert (Stufen griffen nie),
++    // bei Metall und Leder zählte nur die erste Ware und Friedensblumen standen unter Essen.
++    WarEffortData const* list = team == TEAM_ALLIANCE ? WarEffortMaterialsAlliance : WarEffortMaterialsHorde;
++    uint32 const* count = team == TEAM_ALLIANCE ? sWarEffort->materialsAlliance : sWarEffort->materialsHorde;
+ 
+-                if ((sWarEffort->materialsAlliance[MATERIAL_RUNECLOTH_A] * pct) < (WarEffortMaterialsAlliance[MATERIAL_RUNECLOTH_A].Goal * pct))
+-                    return true;
+-            }
+-            else
+-            {
+-                if ((sWarEffort->materialsHorde[MATERIAL_WOOL] * pct) < (WarEffortMaterialsHorde[MATERIAL_WOOL].Goal * pct))
+-                    return true;
+-
+-                if ((sWarEffort->materialsHorde[MATERIAL_MAGEWEAVE] * pct) < (WarEffortMaterialsHorde[MATERIAL_MAGEWEAVE].Goal * pct))
+-                    return true;
+-
+-                if ((sWarEffort->materialsHorde[MATERIAL_RUNECLOTH_B] * pct) < (WarEffortMaterialsHorde[MATERIAL_RUNECLOTH_B].Goal * pct))
+-                    return true;
+-            }
+-            break;
+-        case MATERIAL_CAT_FOOD:
+-            if (team == TEAM_ALLIANCE)
+-            {
+-                if ((sWarEffort->materialsAlliance[MATERIAL_ALBACORE] * pct) < (WarEffortMaterialsAlliance[MATERIAL_ALBACORE].Goal * pct))
+-                    return true;
+-
+-                if ((sWarEffort->materialsAlliance[MATERIAL_RAPTOR] * pct) < (WarEffortMaterialsAlliance[MATERIAL_RAPTOR].Goal * pct))
+-                    return true;
+-
+-                if ((sWarEffort->materialsAlliance[MATERIAL_YELLOWTAIL_A] * pct) < (WarEffortMaterialsAlliance[MATERIAL_YELLOWTAIL_A].Goal * pct))
+-                    return true;
+-            }
+-            else
+-            {
+-                if ((sWarEffort->materialsHorde[MATERIAL_WOLF] * pct) < (WarEffortMaterialsHorde[MATERIAL_WOLF].Goal * pct))
+-                    return true;
+-
+-                if ((sWarEffort->materialsHorde[MATERIAL_SALMON] * pct) < (WarEffortMaterialsHorde[MATERIAL_SALMON].Goal * pct))
+-                    return true;
+-
+-                if ((sWarEffort->materialsHorde[MATERIAL_YELLOWTAIL_H] * pct) < (WarEffortMaterialsHorde[MATERIAL_YELLOWTAIL_H].Goal * pct))
+-                    return true;
+-            }
+-            break;
+-        case MATERIAL_CAT_HERBS:
+-            if (team == TEAM_ALLIANCE)
+-            {
+-                if ((sWarEffort->materialsAlliance[MATERIAL_STRANGLEKELP] * pct) < (WarEffortMaterialsAlliance[MATERIAL_STRANGLEKELP].Goal * pct))
+-                    return true;
+-
+-                if ((sWarEffort->materialsAlliance[MATERIAL_ARTHAS_TEARS] * pct) < (WarEffortMaterialsAlliance[MATERIAL_ARTHAS_TEARS].Goal * pct))
+-                    return true;
+- 
+-                if ((sWarEffort->materialsAlliance[MATERIAL_PURPLE_LOTUS_A] * pct) < (WarEffortMaterialsAlliance[MATERIAL_PURPLE_LOTUS_A].Goal * pct))
+-                    return true;
+-            }
+-            else
+-            {
+-                if ((sWarEffort->materialsHorde[MATERIAL_PEACEBLOOM] * pct) < (WarEffortMaterialsHorde[MATERIAL_PEACEBLOOM].Goal * pct))
+-                    return true;
+- 
+-                if ((sWarEffort->materialsHorde[MATERIAL_FIREBLOOM] * pct) < (WarEffortMaterialsHorde[MATERIAL_FIREBLOOM].Goal * pct))
+-                    return true;
+-
+-                if ((sWarEffort->materialsHorde[MATERIAL_PURPLE_LOTUS_H] * pct) < (WarEffortMaterialsHorde[MATERIAL_PURPLE_LOTUS_H].Goal * pct))
+-                    return true;
+-            }
+-            break;
+-        case MATERIAL_CAT_METAL:
+-                if (team == TEAM_ALLIANCE)
+-                {
+-                    if ((sWarEffort->materialsAlliance[MATERIAL_IRON] * pct) < (WarEffortMaterialsAlliance[MATERIAL_IRON].Goal * pct))
+-                        return true;
+-                }
+-                else if ((sWarEffort->materialsHorde[MATERIAL_TIN] * pct) < (WarEffortMaterialsHorde[MATERIAL_TIN].Goal * pct))
+-                    return true;
+-            break;
+-        case MATERIAL_CAT_LEATHER:
+-                if (team == TEAM_ALLIANCE)
+-                {
+-                    if ((sWarEffort->materialsAlliance[MATERIAL_LIGHT_LEATHER] * pct) < (WarEffortMaterialsAlliance[MATERIAL_LIGHT_LEATHER].Goal * pct))
+-                        return true;
+-                }
+-                else if ((sWarEffort->materialsHorde[MATERIAL_HEAVY_LEATHER] * pct) < (WarEffortMaterialsHorde[MATERIAL_HEAVY_LEATHER].Goal * pct))
+-                    return true;
+-            break;
+-        default:
+-            break;
+-    }
++    for (uint8 i = 0; i < MAX_WAREFFORT_MATERIALS; ++i)
++        if (list[i].MaterialCategory == material && float(count[list[i].Material]) * list[i].Multiplier < float(list[i].Goal) * pct)
++            return true;
+ 
+     return false;
+ }
+@@ -207,20 +130,20 @@ bool WarEffort::IsWarEffortComplete(uint8 team)
+     {
+         if (team == TEAM_ALLIANCE)
+         {
+-            if (IsBellowPercentGathered(cat, TEAM_ALLIANCE, 100.0f))
++            if (IsBellowPercentGathered(cat, TEAM_ALLIANCE, 1.0f))
+                 return false;
+ 
+         } else if (team == TEAM_HORDE)
+         {
+-            if (IsBellowPercentGathered(cat, TEAM_HORDE, 100.0f))
++            if (IsBellowPercentGathered(cat, TEAM_HORDE, 1.0f))
+                 return false;
+         }
+         else
+         {
+-            if (IsBellowPercentGathered(cat, TEAM_ALLIANCE, 100.0f))
++            if (IsBellowPercentGathered(cat, TEAM_ALLIANCE, 1.0f))
+                 return false;
+ 
+-            if (IsBellowPercentGathered(cat, TEAM_HORDE, 100.0f))
++            if (IsBellowPercentGathered(cat, TEAM_HORDE, 1.0f))
+                 return false;
+         }
+     }
+@@ -649,7 +572,7 @@ void WarEffort::CheckGoal(Unit* unit, uint8 material, uint8 team)
+ 
+                 if (!sWarEffort->IsBellowPercentGathered(material, team, 0.20f) && sWarEffort->IsBellowPercentGathered(material, team, 0.40f))
+                 {
+-                    sWarEffort->RemoveNearbyObject(GO_METAL_HORDE_INITIAL, unit);
++                    // SW: nicht abräumen – die nächste Stufe wird nicht gesetzt (auskommentiert), sonst stünde nichts da
+ 
+                     if (!unit->FindNearestGameObject(GO_METAL_HORDE_TIER_1, 50.0f))
+                     {
+@@ -766,7 +689,7 @@ void WarEffort::CheckGoal(Unit* unit, uint8 material, uint8 team)
+ 
+                 if (!sWarEffort->IsBellowPercentGathered(material, team, 0.20f) && sWarEffort->IsBellowPercentGathered(material, team, 0.40f))
+                 {
+-                    sWarEffort->RemoveNearbyObject(GO_METAL_HORDE_INITIAL, unit);
++                    // SW: hier stand RemoveNearbyObject(GO_METAL_HORDE_INITIAL) – räumte beim Leder den Metallhaufen ab
+ 
+                     if (!unit->FindNearestGameObject(GO_LEATHER_HORDE_TIER_1, 50.0f))
+                     {
+@@ -776,7 +699,7 @@ void WarEffort::CheckGoal(Unit* unit, uint8 material, uint8 team)
+                 }
+                 else if (!sWarEffort->IsBellowPercentGathered(material, team, 0.40f) && sWarEffort->IsBellowPercentGathered(material, team, 0.60f))
+                 {
+-                    sWarEffort->RemoveNearbyObject(GO_METAL_HORDE_INITIAL, unit);
++                    // SW: hier stand RemoveNearbyObject(GO_METAL_HORDE_INITIAL) – räumte beim Leder den Metallhaufen ab
+ 
+                     if (!unit->FindNearestGameObject(GO_LEATHER_HORDE_TIER_2, 50.0f))
+                     {
+@@ -841,19 +764,234 @@ std::string WarEffort::PrintOutMaterialCount(uint8 team)
+         for (WarEffortData data : WarEffortMaterialsAlliance)
+             if (Quest const* quest = sObjectMgr->GetQuestTemplate(data.QuestId))
+                 if (ItemTemplate const* item = sObjectMgr->GetItemTemplate(quest->RequiredItemId[0]))
+-                    output.append(item->Name1 + " (" + Acore::ToString(materialsAlliance[data.Material] * data.Multiplier) + ") Goal:" + Acore::ToString(data.Goal) + "\n");
++                    output.append(item->Name1 + " (" + Acore::ToString(materialsAlliance[data.Material] * data.Multiplier) + ") Goal:" + Acore::ToString(data.Goal)
++                        + " [" + Acore::ToString(materialsAlliance[data.Material]) + "/" + Acore::ToString((data.Goal + data.Multiplier - 1) / data.Multiplier) + "]\n");
+     }
+     else
+     {
+         for (WarEffortData data : WarEffortMaterialsHorde)
+             if (Quest const* quest = sObjectMgr->GetQuestTemplate(data.QuestId))
+                 if (ItemTemplate const* item = sObjectMgr->GetItemTemplate(quest->RequiredItemId[0]))
+-                    output.append(item->Name1 + " (" + Acore::ToString(materialsHorde[data.Material] * data.Multiplier) + ") Goal:" + Acore::ToString(data.Goal) + "\n");
++                    output.append(item->Name1 + " (" + Acore::ToString(materialsHorde[data.Material] * data.Multiplier) + ") Goal:" + Acore::ToString(data.Goal)
++                        + " [" + Acore::ToString(materialsHorde[data.Material]) + "/" + Acore::ToString((data.Goal + data.Multiplier - 1) / data.Multiplier) + "]\n");
+     }
+ 
+     return output;
+ };
+ 
++// ── SW: Abgaben der Bots ───────────────────────────────────────────────────────────────────────────────────
++// Ohne KI: alle ModWarEffort.Bots.IntervalMinutes ein Takt je Fraktion. Erwartet werden TurnInsPerDay Abgaben
++// am Tag, anteilig weniger, wenn weniger als FullRateBots passende Bots online sind. Die Ware wird nach dem
++// Fehlbestand gewichtet gewählt (was am meisten fehlt, kommt am ehesten), der Bot unter denen mit passender Stufe –
++// wer gerade in einer Hauptstadt seiner Fraktion steht, vierfach. Danach hat der Bot CooldownHours Pause.
++// Gezählt wird wie bei einer echten Abgabe (Stand, Speichern), Quest und Waren des Bots bleiben unberührt.
++// Jede Abgabe landet in wareffort_bot (Charakter-DB); im Ereignis-Feed (sw_livemap_feed, Website-Ticker,
++// Zeitung) höchstens eine je Fraktion und FeedMinutes, verortet an der Sammelstelle.
++
++namespace
++{
++    bool IsWarEffortBot(Player* p)
++    {
++        // Playerbots laufen in Sitzungen ohne Verbindung (wie patches/pb/mod-lore-codex/0001)
++        WorldSession* s = p ? p->GetSession() : nullptr;
++        return s && s->IsSocketClosed() && !s->PlayerLoading();
++    }
++
++    bool InCapital(Player* p)
++    {
++        switch (p->GetZoneId())
++        {
++            case 1519: case 1537: case 1657: case 3557:   // Sturmwind, Eisenschmiede, Darnassus, Exodar
++            case 1637: case 1497: case 1638: case 3487:   // Orgrimmar, Unterstadt, Donnerfels, Silbermond
++                return true;
++            default:
++                return false;
++        }
++    }
++
++    // Sammelstellen (Eisenschmiede, Orgrimmar): map, zone, x, y für den Feed
++    struct Sammelstelle { uint32 map, zone; float x, y; };
++    Sammelstelle const SAMMELSTELLE[2] = { { 0, 1537, -4945.0f, -1210.0f }, { 1, 1637, 1630.0f, -4110.0f } };
++}
++
++bool WarEffort::BotTurnIn(uint8 team, std::vector<Player*> const& bots, uint32 now)
++{
++    WarEffortData const* list = team == TEAM_ALLIANCE ? WarEffortMaterialsAlliance : WarEffortMaterialsHorde;
++    uint32* count = team == TEAM_ALLIANCE ? materialsAlliance : materialsHorde;
++    uint8 const* minLevel = team == TEAM_ALLIANCE ? BotMinLevelAlliance : BotMinLevelHorde;
++
++    uint8 maxLevel = 0;
++    for (Player* b : bots)
++        maxLevel = std::max<uint8>(maxLevel, b->GetLevel());
++
++    // Ware nach Fehlbestand (in Abgaben) gewichtet, nur was noch fehlt und wofür ein Bot die Stufe hat
++    uint32 fehlt[MAX_WAREFFORT_MATERIALS] = {};
++    uint32 summe = 0;
++    for (uint8 i = 0; i < MAX_WAREFFORT_MATERIALS; ++i)
++    {
++        uint32 const noetig = (list[i].Goal + list[i].Multiplier - 1) / list[i].Multiplier;
++        if (count[list[i].Material] < noetig && minLevel[i] <= maxLevel)
++            fehlt[i] = noetig - count[list[i].Material];
++        summe += fehlt[i];
++    }
++    if (!summe)
++        return false;
++
++    uint32 r = urand(0, summe - 1);
++    uint8 m = 0;
++    for (; m < MAX_WAREFFORT_MATERIALS; ++m)
++    {
++        if (r < fehlt[m])
++            break;
++        r -= fehlt[m];
++    }
++    if (m >= MAX_WAREFFORT_MATERIALS)
++        return false;
++
++    // Bot mit passender Stufe; Hauptstadt zählt vierfach
++    std::vector<Player*> wahl;
++    uint32 gewicht = 0;
++    for (Player* b : bots)
++        if (b->GetLevel() >= minLevel[m])
++        {
++            wahl.push_back(b);
++            gewicht += InCapital(b) ? 4 : 1;
++        }
++    if (wahl.empty())
++        return false;
++
++    Player* bot = wahl.front();
++    uint32 g = urand(0, gewicht - 1);
++    for (Player* b : wahl)
++    {
++        uint32 const w = InCapital(b) ? 4 : 1;
++        if (g < w) { bot = b; break; }
++        g -= w;
++    }
++
++    WarEffortData const& data = list[m];
++    ++count[data.Material];
++    SetSaveStatus(true);
++    botCooldown[bot->GetGUID().GetCounter()] = now + sConfigMgr->GetOption<uint32>("ModWarEffort.Bots.CooldownHours", 6) * HOUR;
++
++    // erste Abgabe einer Ware ist die einmalige Quest, danach die wiederholbare („mehr …“)
++    uint32 const questId = count[data.Material] > 1 ? data.QuestId + 1 : data.QuestId;
++    CharacterDatabase.Execute("INSERT INTO wareffort_bot (ts, event_id, faction, guid, name, level, zone, in_capital, quest, items) "
++        "VALUES ({}, {}, {}, {}, '{}', {}, {}, {}, {}, {})",
++        now, GetActiveEventId(), team, bot->GetGUID().GetCounter(), bot->GetName(), bot->GetLevel(), bot->GetZoneId(),
++        InCapital(bot) ? 1 : 0, questId, data.Multiplier);
++    LOG_INFO("module", "WarEffort: Bot {} (Stufe {}, Zone {}) gibt für die {} {} Waren ab (Quest {}), Stand {}/{} Abgaben",
++        bot->GetName(), bot->GetLevel(), bot->GetZoneId(), team == TEAM_ALLIANCE ? "Allianz" : "Horde", data.Multiplier, questId,
++        count[data.Material], (data.Goal + data.Multiplier - 1) / data.Multiplier);
++
++    BotFeed(bot, team, questId, data.Multiplier, now);
++
++    if (!isComplete && IsWarEffortComplete(TEAM_NEUTRAL))
++    {
++        isComplete = true;
++        LOG_INFO("module", "WarEffort: Alle Waren beider Fraktionen sind beisammen.");
++    }
++    return true;
++}
++
++void WarEffort::BotFeed(Player* bot, uint8 team, uint32 questId, uint32 items, uint32 now)
++{
++    uint32 const abstand = sConfigMgr->GetOption<uint32>("ModWarEffort.Bots.FeedMinutes", 90) * MINUTE;
++    if (!abstand || now < lastFeed[team] + abstand)
++        return;
++
++    if (feedTable < 0)
++        feedTable = CharacterDatabase.Query("SHOW TABLES LIKE 'sw_livemap_feed'") ? 1 : 0;
++    if (!feedTable)
++        return;
++
++    std::string titel;
++    if (Quest const* quest = sObjectMgr->GetQuestTemplate(questId))
++        titel = quest->GetTitle();
++    if (QuestLocale const* ql = sObjectMgr->GetQuestLocale(questId))
++        ObjectMgr::GetLocaleString(ql->Title, LOCALE_deDE, titel);
++    if (titel.size() > 80)
++        titel.resize(80);
++    std::string name = bot->GetName();
++    CharacterDatabase.EscapeString(titel);
++    CharacterDatabase.EscapeString(name);
++
++    Sammelstelle const& s = SAMMELSTELLE[team == TEAM_ALLIANCE ? 0 : 1];
++    CharacterDatabase.Execute("INSERT INTO sw_livemap_feed (ts, type, guid, name, is_bot, class, level, map, zone, x, y, "
++        "target_entry, target_guid, target_name, target_bot, value) VALUES ({}, 'quest', {}, '{}', 1, {}, {}, {}, {}, {:.1f}, {:.1f}, {}, 0, '{}', 0, {})",
++        now, bot->GetGUID().GetCounter(), name, bot->getClass(), bot->GetLevel(), s.map, s.zone, s.x, s.y, questId, titel, items);
++    lastFeed[team] = now;
++}
++
++void WarEffort::BotTick(uint32 intervalMinutes, uint32 forced)
++{
++    if (!IsEnabled() || (!forced && !sConfigMgr->GetOption<bool>("ModWarEffort.Bots.Enable", false)))
++        return;
++
++    uint32 const now = uint32(GameTime::GetGameTime().count());
++    std::vector<Player*> bots[2];
++    {
++        std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
++        for (auto const& [guid, p] : ObjectAccessor::GetPlayers())
++        {
++            if (!p || !p->IsInWorld() || !IsWarEffortBot(p) || !p->IsAlive() || p->IsInCombat() || p->IsInFlight())
++                continue;
++            if (p->GetMap()->IsDungeon() || p->GetMap()->IsBattlegroundOrArena() || p->GetLevel() < 10)
++                continue;
++            auto cd = botCooldown.find(p->GetGUID().GetCounter());
++            if (cd != botCooldown.end() && cd->second > now)
++                continue;
++            bots[p->GetTeamId() == TEAM_ALLIANCE ? 0 : 1].push_back(p);
++        }
++    }
++
++    uint32 const proTag = sConfigMgr->GetOption<uint32>("ModWarEffort.Bots.TurnInsPerDay", 40);
++    uint32 const voll = std::max<uint32>(1, sConfigMgr->GetOption<uint32>("ModWarEffort.Bots.FullRateBots", 20));
++    for (uint8 t = 0; t < 2; ++t)
++    {
++        uint8 const team = t == 0 ? TEAM_ALLIANCE : TEAM_HORDE;
++        uint32 n = forced;
++        if (!forced)
++        {
++            double const erwartet = double(proTag) * intervalMinutes / 1440.0 * std::min(1.0, double(bots[t].size()) / voll);
++            n = uint32(erwartet) + (rand_norm() < erwartet - uint32(erwartet) ? 1 : 0);
++        }
++        for (uint32 i = 0; i < n && !bots[t].empty(); ++i)
++        {
++            if (!BotTurnIn(team, bots[t], now))
++                break;
++            // derselbe Bot nicht zweimal im selben Takt
++            bots[t].erase(std::remove_if(bots[t].begin(), bots[t].end(), [&](Player* b)
++                { return botCooldown.count(b->GetGUID().GetCounter()) && botCooldown[b->GetGUID().GetCounter()] > now; }), bots[t].end());
++        }
++    }
++
++    // abgelaufene Pausen vergessen
++    for (auto it = botCooldown.begin(); it != botCooldown.end();)
++        it = it->second <= now ? botCooldown.erase(it) : std::next(it);
++}
++
++std::string WarEffort::BotStatus()
++{
++    // Zeile für .wareffort scores (Verwaltung, Seite Weltereignisse, liest sie mit)
++    uint32 a = 0, h = 0, a24 = 0, h24 = 0;
++    if (QueryResult r = CharacterDatabase.Query("SELECT faction, COUNT(*), CAST(SUM(ts >= UNIX_TIMESTAMP() - 86400) AS UNSIGNED) FROM wareffort_bot "
++        "WHERE event_id = {} GROUP BY faction", GetActiveEventId()))
++    {
++        do
++        {
++            Field* f = r->Fetch();
++            (f[0].Get<uint8>() == TEAM_ALLIANCE ? a : h) = uint32(f[1].Get<uint64>());
++            (f[0].Get<uint8>() == TEAM_ALLIANCE ? a24 : h24) = uint32(f[2].Get<uint64>());
++        } while (r->NextRow());
++    }
++    return Acore::StringFormat("Bots: {} per_day:{} interval:{} full_rate_bots:{} cooldown_h:{} total_alliance:{} total_horde:{} last24h_alliance:{} last24h_horde:{}",
++        sConfigMgr->GetOption<bool>("ModWarEffort.Bots.Enable", false) ? "on" : "off",
++        sConfigMgr->GetOption<uint32>("ModWarEffort.Bots.TurnInsPerDay", 40), sConfigMgr->GetOption<uint32>("ModWarEffort.Bots.IntervalMinutes", 10),
++        sConfigMgr->GetOption<uint32>("ModWarEffort.Bots.FullRateBots", 20), sConfigMgr->GetOption<uint32>("ModWarEffort.Bots.CooldownHours", 6),
++        a, h, a24, h24);
++}
++
+ // Add player scripts
+ class ModAQWarEffortPlayerScript : public PlayerScript
+ {
+@@ -963,6 +1101,12 @@ public:
+ 
+     void OnStartup() override
+     {
++        // SW: Protokoll der Bot-Abgaben (eine Zeile je Abgabe, höchstens ein paar hundert je Durchlauf)
++        CharacterDatabase.DirectExecute("CREATE TABLE IF NOT EXISTS wareffort_bot ("
++            "id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, ts INT UNSIGNED NOT NULL, event_id INT UNSIGNED NOT NULL, "
++            "faction TINYINT UNSIGNED NOT NULL, guid INT UNSIGNED NOT NULL, name VARCHAR(12) NOT NULL, level TINYINT UNSIGNED NOT NULL, "
++            "zone INT UNSIGNED NOT NULL, in_capital TINYINT UNSIGNED NOT NULL, quest INT UNSIGNED NOT NULL, items SMALLINT UNSIGNED NOT NULL, "
++            "KEY ts (ts)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+         ScheduleTasks();
+         sWarEffort->LoadData();
+     }
+@@ -990,6 +1134,14 @@ public:
+                 if (sWarEffort->IsEnabled())
+                     context.Repeat();
+             });
++
++            // SW: Abgaben der Bots (Schalter und Rate werden bei jedem Takt neu gelesen, .reload config genügt)
++            uint32 const takt = std::max<uint32>(1, sConfigMgr->GetOption<uint32>("ModWarEffort.Bots.IntervalMinutes", 10));
++            _scheduler.Schedule(Minutes(takt), [takt](TaskContext context)
++            {
++                sWarEffort->BotTick(takt);
++                context.Repeat();
++            });
+         }
+     }
+ 
+@@ -1026,27 +1178,28 @@ struct WhisperData
+     std::string TextH;
+ };
+ 
++// SW: Platzhalter {} statt %u (Acore::StringFormat ist fmt, %u blieb sonst wörtlich stehen)
+ WhisperData const whisperData[MAX_MATERIAL_CATS] =
+ {
+     {
+-        "Good question, $C. Last I was informed; we have managed to collect %u copper bars out of %u needed. Additionally, I am told that we have %u iron bars out %u, and %u out of %u thorium bars requested.",
+-        "Of the %u copper bars that we'll need, we have %u. The number for tin bar collection sits at %u out of %u needed. And, there have been %u of %u mithril bars smelted for the cause."
++        "Good question, $C. Last I was informed; we have managed to collect {} copper bars out of {} needed. Additionally, I am told that we have {} iron bars out {}, and {} out of {} thorium bars requested.",
++        "Of the {} copper bars that we'll need, we have {}. The number for tin bar collection sits at {} out of {} needed. And, there have been {} of {} mithril bars smelted for the cause."
+     },
+     {
+-        "Herbs, herbs, hmmm, let me see here. Ah yes, here it is. To date we have accumulated %u out of %u stranglekelp, %u out of %u purple lotuses, and %u out of %u arthas' tears needed.",
+-        "I just received word on that. We currently have %u out of %u peacebloom, %u of %u firebloom, and %u out of %u purple lotus herbs requested."
++        "Herbs, herbs, hmmm, let me see here. Ah yes, here it is. To date we have accumulated {} out of {} stranglekelp, {} out of {} purple lotuses, and {} out of {} arthas' tears needed.",
++        "I just received word on that. We currently have {} out of {} peacebloom, {} of {} firebloom, and {} out of {} purple lotus herbs requested."
+     },
+     {
+-        "I received an update on that just a moment ago. It looks like out of %u light leather needed, we have %u. As for the others, the report indicates that we've gathered %u out of %u medium leather, and %u out of our %u thick leather quota.",
+-        "Give me a moment; there are a lot of numbers to remember here. It looks like we have %u of %u heavy leather skins collected. As well, we have %u out of %u thick leather, and %u of %u rugged leather stockpiled."
++        "I received an update on that just a moment ago. It looks like out of {} light leather needed, we have {}. As for the others, the report indicates that we've gathered {} out of {} medium leather, and {} out of our {} thick leather quota.",
++        "Give me a moment; there are a lot of numbers to remember here. It looks like we have {} of {} heavy leather skins collected. As well, we have {} out of {} thick leather, and {} of {} rugged leather stockpiled."
+     },
+     {
+-        "Collection of bandages is proceeding according to schedule. As far as linen bandages are concerned, we've gathered %u of %u. Silk bandages have been tallied at %u out of %u, and we have %u out of %u runecloth bandages needed.",
+-        "Bandages? Why, do you intend to survive long enough to need them? Har! Very well, $R, I will tell you. Of the %u wool bandages needed, we have collected %u. Also to date, we have taken in %u out of %u mageweave bandages, and %u of %u runecloth bandages asked for."
++        "Collection of bandages is proceeding according to schedule. As far as linen bandages are concerned, we've gathered {} of {}. Silk bandages have been tallied at {} out of {}, and we have {} out of {} runecloth bandages needed.",
++        "Bandages? Why, do you intend to survive long enough to need them? Har! Very well, $R, I will tell you. Of the {} wool bandages needed, we have collected {}. Also to date, we have taken in {} out of {} mageweave bandages, and {} of {} runecloth bandages asked for."
+     },
+     {
+-        "On the cooked goods front it would appear that we've managed to collect and store away %u rainbow fin albacore, out of %u requested. Additionally, right now we have in %u of %u roast raptor and %u out of %u spotted yellowtail in cold storage.",
+-        "Food, now there's a subject I can sink my fangs into! I am told that we have %u of %u lean wolf steaks, %u out of %u spotted yellowtail, and %u of %u baked salmon on ice and stored away."
++        "On the cooked goods front it would appear that we've managed to collect and store away {} rainbow fin albacore, out of {} requested. Additionally, right now we have in {} of {} roast raptor and {} out of {} spotted yellowtail in cold storage.",
++        "Food, now there's a subject I can sink my fangs into! I am told that we have {} of {} lean wolf steaks, {} out of {} spotted yellowtail, and {} of {} baked salmon on ice and stored away."
+     }
+ };
+ 
+@@ -1186,6 +1339,7 @@ public:
+         static ChatCommandTable wareffortTable =
+         {
+             { "scores", HandleWareffortShowScores, SEC_MODERATOR, Console::Yes },
++            { "bots",   HandleWareffortBots,       SEC_ADMINISTRATOR, Console::Yes },
+         };
+ 
+         static ChatCommandTable commandTable =
+@@ -1213,6 +1367,19 @@ public:
+         if (sWarEffort->IsWarEffortComplete(TEAM_NEUTRAL))
+             handler->SendSysMessage("All the required War Effort resources have been gathered. The expedition presses on to Silithus!");
+ 
++        handler->SendSysMessage(sWarEffort->BotStatus());
++        return true;
++    }
++
++    // SW: .wareffort bots [anzahl] – ohne Zahl der Stand der Bot-Abgaben, mit Zahl sofort so viele Abgaben je Fraktion
++    static bool HandleWareffortBots(ChatHandler* handler, Optional<uint32> anzahl)
++    {
++        if (anzahl && *anzahl > 0)
++        {
++            sWarEffort->BotTick(0, std::min<uint32>(*anzahl, 20));
++            handler->PSendSysMessage("WarEffort: {} Bot-Abgabe(n) je Fraktion ausgelöst (sofern passende Bots online).", std::min<uint32>(*anzahl, 20));
++        }
++        handler->SendSysMessage(sWarEffort->BotStatus());
+         return true;
+     }
+ };

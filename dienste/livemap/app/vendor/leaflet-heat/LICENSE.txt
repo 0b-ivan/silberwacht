@@ -1,0 +1,2 @@
+Leaflet.heat 0.2.0, (c) 2014 Vladimir Agafonkin, BSD-2-Clause; enthält simpleheat (c) 2014 Vladimir Agafonkin, BSD-2-Clause.
+https://github.com/Leaflet/Leaflet.heat

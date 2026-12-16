@@ -1,0 +1,46 @@
+SW 0146 Kriminalität: Coup-Abbrüche zählen, Zeitlimit 90 s (SW-487)
+
+Auf 0136. Messung 6.12.: 53 Coups (34 % der Versuche dank Tatvorsatz), aber nur 19 Diebstähle + 5 ertappt –
+29 Coups endeten still in Schritt() (Zeitlimit 45 s, Dieb unfrei, Opfer weg) oder in Zugreifen() (zu wenig Geld).
+- Zeitlimit des Coups Krimi.CoupSekunden (90, 20–300) statt fest 45 s – der größere Umkreis aus 0136 (45 m)
+  braucht längere Wege.
+- Zähler je Abbruchgrund in sw_lg_tag: krimi_abbruch_dieb (Dieb nicht mehr frei), krimi_abbruch_opfer_weg,
+  krimi_abbruch_zeit_fern (> 30 m beim Zeitende), krimi_abbruch_zeit_nah, krimi_abbruch_zu_wenig.
+
+diff --git a/src/Ai/World/Rpg/SwKriminalitaet.cpp b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+index a8bbe5d..698c41b 100644
+--- a/src/Ai/World/Rpg/SwKriminalitaet.cpp
++++ b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+@@ -597,7 +597,10 @@ namespace
+             b = std::min<uint64>(gold * urand(3, 8) / 100, SwLebensglut::TagesbedarfVon(d) * 5);
+         b = uint64(b * frand(0.3f, 1.0f));
+         if (b < 10 || gold < b)
++        {
++            SwLebensglut::Zaehle("krimi_abbruch_zu_wenig", 1, 0);  // SW 0146: Opfer hat zu wenig dabei
+             return;
++        }
+         o->ModifyMoney(-int32(b));
+         d->ModifyMoney(int32(b));
+         if (echt)
+@@ -739,9 +742,19 @@ namespace
+     {
+         Player* d = ObjectAccessor::FindConnectedPlayer(c.dieb);
+         Player* o = ObjectAccessor::FindConnectedPlayer(c.opfer);
+-        if (!Frei(d) || !o || !o->IsInWorld() || !o->IsAlive() || o->GetMapId() != d->GetMapId() ||
+-            now > c.start + 45)
++        // SW 0146 (SW-487): Abbrüche zählen (6.12.: 29 von 53 Coups endeten still), Zeitlimit Krimi.CoupSekunden
++        char const* abbruch = nullptr;
++        if (!Frei(d))
++            abbruch = "krimi_abbruch_dieb";        // Kampf, Gruppe, Flug, offline …
++        else if (!o || !o->IsInWorld() || !o->IsAlive() || o->GetMapId() != d->GetMapId())
++            abbruch = "krimi_abbruch_opfer_weg";
++        else if (now > c.start + std::clamp<uint32>(U("Krimi.CoupSekunden", 90), 20, 300))
++            abbruch = d->GetDistance(o) > 30.0f ? "krimi_abbruch_zeit_fern" : "krimi_abbruch_zeit_nah";
++        if (abbruch)
++        {
++            SwLebensglut::Zaehle(abbruch, 1, 0);
+             return true;
++        }
+         if (c.schritt == 0)
+         {
+             if (d->GetDistance(o) > (c.art ? 4.0f : 2.5f))

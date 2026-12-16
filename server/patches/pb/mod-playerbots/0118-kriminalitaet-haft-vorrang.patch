@@ -1,0 +1,53 @@
+SW 0118 Kriminalität: Haft geht vor Gruppe, Kampf und Diebeszug (SW-426)
+
+Auf 0117. Die Kriminalitätsrunde bearbeitete nur „freie“ Bots (keine Gruppe, kein Kampf, kein laufender Diebeszug).
+Ein gefasster Dieb in einer Gruppe blieb deshalb mit seinen beiden Wachen stehen, ohne Abführen und ohne
+Gefangenentransport (Test 5.12. Saflethenk in Goldhain), und auch der alte Arrest griff draußen nicht (Nelando).
+Neu: Wer in Haft ist (arrestBis), verlässt seine Gruppe (Zähler haft_gruppe_verlassen), beendet den Kampf und seine
+offenen Diebeszüge werden verworfen – dann greift der Haft-Block wie vorgesehen.
+
+diff --git a/src/Ai/World/Rpg/SwKriminalitaet.cpp b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+index 5af9acb..3c188da 100644
+--- a/src/Ai/World/Rpg/SwKriminalitaet.cpp
++++ b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+@@ -517,6 +517,13 @@ namespace
+     std::vector<Coup> g_coups;
+     uint32 g_naechsterSchritt = 0, g_naechsteRunde = 0;
+ 
++    bool InHaft(uint32 guid, uint32 now)
++    {
++        std::lock_guard<std::mutex> lock(g_mx);
++        auto it = g_akten.find(guid);
++        return it != g_akten.end() && now < it->second.arrestBis;
++    }
++
+     bool Beschaeftigt(ObjectGuid g)
+     {
+         for (Coup const& c : g_coups)
+@@ -806,6 +813,26 @@ namespace
+         {
+             if (!bot || !SwLebensglut::Betrifft(bot))
+                 continue;
++            // 0118 (SW-426): Haft geht vor – wer in Haft ist, verlässt seine Gruppe, hört auf zu kämpfen und lässt
++            // laufende Diebeszüge fallen; sonst gälte er als „nicht frei“ und weder Arrest noch Eskorte griffen
++            if (InHaft(bot->GetGUID().GetCounter(), now) && bot->IsInWorld() && bot->IsAlive() &&
++                !bot->IsBeingTeleported() && !bot->IsInFlight() && bot->GetMap() && !bot->GetMap()->Instanceable() &&
++                !bot->InBattleground())
++            {
++                if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot); ai && !ai->HasGameClientMaster())
++                {
++                    if (bot->GetGroup())
++                    {
++                        bot->RemoveFromGroup();
++                        SwLebensglut::Zaehle("haft_gruppe_verlassen", 1, 0);
++                    }
++                    if (bot->IsInCombat())
++                        bot->CombatStop(true);
++                    g_coups.erase(std::remove_if(g_coups.begin(), g_coups.end(),
++                                                 [&](Coup const& c) { return c.dieb == bot->GetGUID(); }),
++                                  g_coups.end());
++                }
++            }
+             if (!Frei(bot) || Beschaeftigt(bot->GetGUID()))
+             {
+                 // SW-411: Bots in Not, die bei der Prüfung nie frei sind (Kampf, Tagwerk, Reise …)

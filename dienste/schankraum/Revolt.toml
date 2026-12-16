@@ -1,0 +1,48 @@
+# Schankraum (SW-698) – Konfiguration des Stoat-Backends. Adressen und Geheimnisse kommen aus der Umgebung
+# (REVOLT__…, gesetzt in compose.schankraum.yaml aus .env), hier steht nur, was für Staging und Live gleich ist.
+# Vorlage: stoatchat/stoatchat crates/core/config/Revolt.toml (v0.16.5).
+
+[database]
+mongodb = "mongodb://schankraum-db"
+redis = "redis://schankraum-valkey/"
+
+[rabbit]
+host = "schankraum-rabbit"
+port = 5672
+username = "schankraum"
+
+[api.registration]
+# Bis C1 (Anmeldung über die Website) nur mit Einladung: db.account_invites.insertOne({ _id: "…" })
+invite_only = true
+
+[api.livekit.nodes.worldwide]
+url = "http://schankraum-livekit:7880"
+lat = 0.0
+lon = 0.0
+key = "schankraum"
+
+[files]
+# C9 (SW-709): Virenscan über ClamAV (Dienst schankraum-clamav). Ohne laufendes clamd wartet der Dateidienst beim Start.
+# Leere Liste = alle Dateiarten prüfen (Bilder prüft autumn nur auf Format/Größe, nicht per ClamAV).
+clamd_host = "schankraum-clamav:3310"
+scan_mime_types = []
+
+[files.s3]
+endpoint = "http://schankraum-s3:9000"
+path_style_buckets = true
+region = "minio"
+access_key_id = "schankraum"
+default_bucket = "revolt-uploads"
+
+[features.limits.global]
+body_limit_size = 20_000_000      # 20 MB je Upload (Entscheidung 11.12.)
+
+[features.limits.new_user]
+bots = 1000                       # C6 (SW-705): Hüter-KIs sind Bots des Systemnutzers (ein Bot je Hüter)
+video_resolution = [1280, 720]    # Vorgabe 720p (Konzept 12.1), später in der Verwaltung
+video_aspect_ratio = [0.3, 10]
+
+[features.limits.default]
+bots = 1000
+video_resolution = [1280, 720]
+video_aspect_ratio = [0.3, 10]

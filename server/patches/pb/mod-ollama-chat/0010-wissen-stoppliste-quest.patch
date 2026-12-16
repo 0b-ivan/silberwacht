@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sun, 29 Nov 2026 12:48:18 +0100
+Subject: [PATCH] Wissenssuche: Stoppliste, Kürzel-Stoppwörter, Quest der Zone (SW-60)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Silberwacht SW-60: Nachtrag zur Wissenssuche (SW-8/18/21).
+- Stoppwörter ergänzt: später, spät, läuft, meinst, meint, glaubst, glaube („später“ fand über spät* „Ikaneba Spätsommer“).
+- Alltagswörter mit 2–3 Buchstaben (wer, die, ich, und …) werden nicht mehr zu Kürzel-Suchen kz<wort>.
+Gleiche Listen wie tools/wissen_rag.py.
+- Eigene Quest nur aus der Zone des Bots oder passend zur Nachricht, bei Gleichstand die neueste statt der
+  kleinsten Quest-ID (wie mod-pbc 0012; Bots tragen alte Startquests mit).
+---
+diff --git a/src/mod-ollama-chat_wissen.cpp b/src/mod-ollama-chat_wissen.cpp
+--- a/src/mod-ollama-chat_wissen.cpp
++++ b/src/mod-ollama-chat_wissen.cpp
+@@ -50,7 +50,7 @@
+         "einen einer eine einem eines lerne lernen lernt bekomme bekommen kriege kriegen brauche brauchen "
+         "denen reden redet redest steckt stecken steckst wissen wisst sieht sehen siehst gehört hören hört weiss frage fragen fragt sagen sagst gesagt einfach wohl ziemlich irgendwie "
+         "abenteuer abenteuern abenteurer abenteurerin abenteurern erlebt erlebnis erlebnisse nächste nächsten nächster "
+-        "nächstes wieso weshalb schön toll";
++        "nächstes wieso weshalb schön toll " "später spät läuft meinst meint glaubst glaube";
+ 
+     const char* const ENDUNGEN[] = { "ern", "en", "er", "es", "em", "e", "s", "n" };
+ 
+@@ -138,7 +138,9 @@
+         for (char c : w)
+             if (c < 'a' || c > 'z')
+                 return false;
+-        return true;
++        // SW-60: short everyday words are no Kürzel (kzwer, kzdie only cost search terms)
++        static const std::unordered_set<std::string> kurzStopp = { "ab", "ach", "am", "an", "auf", "aus", "bei", "bin", "bis", "da", "das", "dem", "den", "der", "des", "die", "du", "ein", "er", "es", "gar", "gg", "gut", "gz", "hab", "hat", "hey", "hm", "ich", "ihm", "ihn", "ihr", "im", "in", "ist", "ja", "je", "jo", "lol", "man", "mal", "mir", "mit", "na", "nah", "nen", "nie", "nix", "nu", "nun", "nur", "ob", "oh", "ok", "so", "um", "und", "uns", "vom", "von", "vor", "war", "was", "weg", "wem", "wen", "wer", "wie", "wir", "wo", "xd", "zu", "zum", "zur" };
++        return !kurzStopp.count(w);
+     }
+ 
+     std::vector<std::string> Suchwoerter(const std::string& text)
+@@ -385,9 +387,12 @@
+             ids += (ids.empty() ? "" : ",") + std::to_string(id);
+         const std::string sc = q.empty() ? std::string("0")
+             : fmt::format("CAST(ROUND(MATCH(titel, namen, text) AGAINST('{}' IN BOOLEAN MODE) * 1000) AS SIGNED)", q);
++        // SW-60 (as mod-pbc 0012): only a quest of the zone the bot is in, or one the message is about - bots
++        // carry old starter quests around; on a tie the newest (highest level) first, not the lowest ID.
+         if (QueryResult r = WorldDatabase.Query(fmt::format(
+-                "SELECT quelle, ref, titel, text, {} FROM sw_wissen WHERE quelle = 3 AND ref IN ({}) AND {} ORDER BY 5 DESC, ref LIMIT 1",
+-                sc, ids, filter)))
++                "SELECT quelle, ref, titel, text, {0} AS s, zone FROM sw_wissen WHERE quelle = 3 AND ref IN ({1}) AND {2} "
++                "HAVING s > 0 OR zone = {3} ORDER BY 5 DESC, zone = {3} DESC, min_stufe DESC, ref LIMIT 1",
++                sc, ids, filter, fr.zone)))
+         {
+             Field* f = r->Fetch();
+             quest.push_back({ f[0].Get<uint8>(), f[1].Get<uint32>(), f[2].Get<std::string>(), f[3].Get<std::string>(),
+-- 
+2.0
+

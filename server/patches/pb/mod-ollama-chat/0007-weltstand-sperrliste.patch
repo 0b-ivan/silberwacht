@@ -1,0 +1,207 @@
+diff --git a/conf/mod_ollama_chat.conf.dist b/conf/mod_ollama_chat.conf.dist
+index 094bbcd..9617f68 100644
+--- a/conf/mod_ollama_chat.conf.dist
++++ b/conf/mod_ollama_chat.conf.dist
+@@ -1516,6 +1516,16 @@ OllamaChat.Roleplay.BlockMetaTerms = 1
+ #        Pipe-separated, matched as whole words, case-insensitive.
+ OllamaChat.Roleplay.MetaTermList = "dps|nerf|proc|patch|server|realm|respec|mmo|npc|toon|irl|lfg|afk|noob|meta|aggro|dot|hot|aoe|wipe|hitbox|hotfix|expansion"
+ 
++#    OllamaChat.WorldState.BlockedTerms
++#        Silberwacht (SW-1): '|'-separated names of content that is not open
++#        yet in the current chapter (raids, bosses, zones of later phases).
++#        A reply naming one is dropped (logged at info level). Case and
++#        German umlauts do not matter, apostrophes are ignored, a term must
++#        start at a word boundary. Written by sw (setup_weltwissen) from
++#        i18n/deDE/weltwissen.tsv. Empty = no filter.
++#        Default: ""
++OllamaChat.WorldState.BlockedTerms = ""
++
+ #    OllamaChat.Roleplay.CrossFactionGibberish
+ #        Do not generate say/yell replies across factions. The client renders
+ #        Orcish and Common as gibberish anyway, so a fluent cross-faction reply
+diff --git a/src/mod-ollama-chat_config.cpp b/src/mod-ollama-chat_config.cpp
+index 0e312cd..9d2962e 100644
+--- a/src/mod-ollama-chat_config.cpp
++++ b/src/mod-ollama-chat_config.cpp
+@@ -892,6 +892,7 @@ void LoadOllamaChatConfig()
+     g_RoleplayMetaTermList            = sConfigMgr->GetOption<std::string>("OllamaChat.Roleplay.MetaTermList",
+         "dps|nerf|proc|patch|server|realm|respec|mmo|npc|toon|irl|lfg|afk|noob|meta|aggro|dot|hot|aoe|wipe|hitbox|hotfix|expansion");
+     g_RoleplayCrossFactionGibberish   = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.CrossFactionGibberish", true);
++    WorldState_SetBlockedTerms(sConfigMgr->GetOption<std::string>("OllamaChat.WorldState.BlockedTerms", ""));
+ 
+     // --- Embodiment ------------------------------------------------------
+     g_EnableBotFacing                 = sConfigMgr->GetOption<bool>("OllamaChat.EnableBotFacing", true);
+diff --git a/src/mod-ollama-chat_dispatch.cpp b/src/mod-ollama-chat_dispatch.cpp
+index d7ec0f1..fc26bed 100644
+--- a/src/mod-ollama-chat_dispatch.cpp
++++ b/src/mod-ollama-chat_dispatch.cpp
+@@ -32,6 +32,123 @@
+ #include <mutex>
+ #include <thread>
+ #include <vector>
++#include <cctype>
++
++// --------------------------------------------------------------------------
++// Weltstand (Silberwacht SW-1): names of content that is not open yet in the
++// current chapter (a raid of a later phase, a zone of a later expansion).
++// A reply naming one is dropped -- the bot stays silent instead of talking
++// about the Molten Core while the world is at level 19.
++// Matching: case-insensitive (ASCII + German umlauts), apostrophes ignored,
++// whitespace collapsed, the term must start at a word boundary.
++// --------------------------------------------------------------------------
++namespace
++{
++    std::mutex               g_worldStateMutex;
++    std::vector<std::string> g_worldStateTerms;
++
++    std::string WorldStateNormalize(const std::string& in)
++    {
++        std::string out;
++        out.reserve(in.size());
++        bool space = false;
++        for (size_t i = 0; i < in.size(); ++i)
++        {
++            unsigned char c = static_cast<unsigned char>(in[i]);
++            // apostrophes: ' ` and U+00B4, U+2018, U+2019
++            if (c == '\'' || c == '`')
++                continue;
++            if (c == 0xC2 && i + 1 < in.size() && static_cast<unsigned char>(in[i + 1]) == 0xB4)
++            {
++                ++i;
++                continue;
++            }
++            if (c == 0xE2 && i + 2 < in.size() && static_cast<unsigned char>(in[i + 1]) == 0x80 &&
++                (static_cast<unsigned char>(in[i + 2]) == 0x98 || static_cast<unsigned char>(in[i + 2]) == 0x99))
++            {
++                i += 2;
++                continue;
++            }
++            if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
++            {
++                space = true;
++                continue;
++            }
++            if (space && !out.empty())
++                out += ' ';
++            space = false;
++            // Ä Ö Ü -> ä ö ü (UTF-8 C3 84/96/9C -> C3 A4/B6/BC)
++            if (c == 0xC3 && i + 1 < in.size())
++            {
++                unsigned char d = static_cast<unsigned char>(in[i + 1]);
++                if (d == 0x84 || d == 0x96 || d == 0x9C)
++                    d = static_cast<unsigned char>(d + 0x20);
++                out += static_cast<char>(c);
++                out += static_cast<char>(d);
++                ++i;
++                continue;
++            }
++            out += (c < 0x80) ? static_cast<char>(std::tolower(c)) : static_cast<char>(c);
++        }
++        return out;
++    }
++}
++
++void WorldState_SetBlockedTerms(const std::string& list)
++{
++    std::vector<std::string> terms;
++    size_t start = 0;
++    while (start <= list.size())
++    {
++        size_t end = list.find('|', start);
++        if (end == std::string::npos)
++            end = list.size();
++        std::string t = WorldStateNormalize(list.substr(start, end - start));
++        if (!t.empty())
++            terms.push_back(std::move(t));
++        start = end + 1;
++    }
++    std::lock_guard<std::mutex> lock(g_worldStateMutex);
++    g_worldStateTerms = std::move(terms);
++    LOG_INFO("module.ollamachat", "[Ollama Chat] Weltstand: {} blocked names.", g_worldStateTerms.size());
++}
++
++std::string WorldState_FindBlockedTerm(const std::string& text)
++{
++    std::vector<std::string> terms;
++    {
++        std::lock_guard<std::mutex> lock(g_worldStateMutex);
++        if (g_worldStateTerms.empty())
++            return std::string();
++        terms = g_worldStateTerms;
++    }
++    const std::string t = WorldStateNormalize(text);
++    for (const std::string& term : terms)
++    {
++        size_t pos = t.find(term);
++        while (pos != std::string::npos)
++        {
++            // word boundary: no ASCII letter/digit and no Latin letter (UTF-8 lead C3..C5) right before;
++            // other multi-byte characters (quotes „ “ » «, dashes) count as punctuation
++            bool boundary = true;
++            if (pos > 0)
++            {
++                unsigned char prev = static_cast<unsigned char>(t[pos - 1]);
++                if (prev < 0x80)
++                    boundary = !std::isalnum(prev);
++                else
++                {
++                    unsigned char lead = pos > 1 ? static_cast<unsigned char>(t[pos - 2]) : 0;
++                    boundary = !(lead >= 0xC3 && lead <= 0xC5);
++                }
++            }
++            if (boundary)
++                return term;
++            pos = t.find(term, pos + 1);
++        }
++    }
++    return std::string();
++}
+ 
+ namespace
+ {
+@@ -83,6 +200,7 @@ namespace
+     std::atomic<uint64_t> g_droppedQueueFull{ 0 };
+     std::atomic<uint64_t> g_droppedEmpty{ 0 };
+     std::atomic<uint64_t> g_droppedGovernor{ 0 };
++    std::atomic<uint64_t> g_droppedWorldState{ 0 };
+     std::atomic<uint64_t> g_totalFailed{ 0 };
+ 
+     std::mutex  g_errorMutex;
+@@ -124,6 +242,20 @@ namespace
+             text = std::move(filtered);
+         }
+ 
++        // Weltstand (SW-1): no talk about content of later chapters.
++        if (!text.empty())
++        {
++            const std::string blocked = WorldState_FindBlockedTerm(text);
++            if (!blocked.empty())
++            {
++                ++g_droppedWorldState;
++                LOG_INFO("module.ollamachat",
++                         "[Ollama Chat] Bot {} reply dropped (Weltstand, '{}'): '{}'",
++                         task.request.botName, blocked, text);
++                return;
++            }
++        }
++
+         if (text.empty())
+         {
+             ++g_droppedEmpty;
+diff --git a/src/mod-ollama-chat_dispatch.h b/src/mod-ollama-chat_dispatch.h
+index 4866752..c0a8e71 100644
+--- a/src/mod-ollama-chat_dispatch.h
++++ b/src/mod-ollama-chat_dispatch.h
+@@ -40,6 +40,12 @@ class Channel;
+ // World thread only.
+ Channel* OllamaResolveZoneChannel(Player* bot, uint32_t chatChannelId);
+ 
++// Weltstand (Silberwacht SW-1): '|'-separated names of content not open yet
++// (OllamaChat.WorldState.BlockedTerms). Replies naming one are dropped.
++void        WorldState_SetBlockedTerms(const std::string& list);
++// The matched (normalized) term, or empty if the text is fine.
++std::string WorldState_FindBlockedTerm(const std::string& text);
++
+ // Is this guid a member of this exact channel instance?
+ //
+ // The playerbots fork dropped Player::IsInChannel, and the core keeps

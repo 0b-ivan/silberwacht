@@ -1,0 +1,688 @@
+diff --git a/src/Ai/Base/Actions/EmoteAction.cpp b/src/Ai/Base/Actions/EmoteAction.cpp
+index 915179f..d62c9e8 100644
+--- a/src/Ai/Base/Actions/EmoteAction.cpp
++++ b/src/Ai/Base/Actions/EmoteAction.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "EmoteAction.h"
++#include "PlayerbotI18n.h"
+ #include "Event.h"
+ #include "Playerbots.h"
+ #include "ServerFacade.h"
+@@ -579,36 +580,36 @@ bool EmoteActionBase::ReceiveEmote(Player* source, uint32 emote, bool verbal)
+             break;
+         /*case TEXT_EMOTE_BADFEELING:
+             bot->HandleEmoteCommand(EMOTE_ONESHOT_QUESTION);
+-            bot->Say("I'm just waiting for the ominous music now...", LANG_UNIVERSAL);
++            bot->Say(PlayerbotI18n::Translate("I'm just waiting for the ominous music now..."), LANG_UNIVERSAL);
+             break;
+         case TEXT_EMOTE_MAP:
+             bot->HandleEmoteCommand(EMOTE_ONESHOT_NO);
+-            bot->Say("Noooooooo.. you just couldn't ask for directions, huh?", LANG_UNIVERSAL);
++            bot->Say(PlayerbotI18n::Translate("Noooooooo.. you just couldn't ask for directions, huh?"), LANG_UNIVERSAL);
+             break;
+         case TEXT_EMOTE_IDEA:
+         case TEXT_EMOTE_THINK:
+             bot->HandleEmoteCommand(EMOTE_ONESHOT_NO);
+-            bot->Say("Oh boy.. another genius idea...", LANG_UNIVERSAL);
++            bot->Say(PlayerbotI18n::Translate("Oh boy.. another genius idea..."), LANG_UNIVERSAL);
+             break;
+         case TEXT_EMOTE_OFFER:
+             bot->HandleEmoteCommand(EMOTE_ONESHOT_NO);
+-            bot->Say("No thanks.. I had some back at the last village", LANG_UNIVERSAL);
++            bot->Say(PlayerbotI18n::Translate("No thanks.. I had some back at the last village"), LANG_UNIVERSAL);
+             break;
+         case TEXT_EMOTE_PET:
+             bot->HandleEmoteCommand(EMOTE_ONESHOT_ROAR);
+-            bot->Say("Do I look like a dog to you?!", LANG_UNIVERSAL);
++            bot->Say(PlayerbotI18n::Translate("Do I look like a dog to you?!"), LANG_UNIVERSAL);
+             break;
+         case TEXT_EMOTE_ROLLEYES:
+             bot->HandleEmoteCommand(EMOTE_ONESHOT_POINT);
+-            bot->Say("Keep doing that and I'll roll those eyes right out of your head..", LANG_UNIVERSAL);
++            bot->Say(PlayerbotI18n::Translate("Keep doing that and I'll roll those eyes right out of your head.."), LANG_UNIVERSAL);
+             break;
+         case TEXT_EMOTE_SING:
+             bot->HandleEmoteCommand(EMOTE_ONESHOT_APPLAUD);
+-            bot->Say("Lovely... just lovely..", LANG_UNIVERSAL);
++            bot->Say(PlayerbotI18n::Translate("Lovely... just lovely.."), LANG_UNIVERSAL);
+             break;
+         case TEXT_EMOTE_COVEREARS:
+             bot->HandleEmoteCommand(EMOTE_ONESHOT_EXCLAMATION);
+-            bot->Yell("You think that's going to help you?!", LANG_UNIVERSAL);
++            bot->Yell(PlayerbotI18n::Translate("You think that's going to help you?!"), LANG_UNIVERSAL);
+             break;*/
+         default:
+             // return false;
+diff --git a/src/Ai/Base/Actions/PetitionSignAction.cpp b/src/Ai/Base/Actions/PetitionSignAction.cpp
+index f2d229e..5d4d5f0 100644
+--- a/src/Ai/Base/Actions/PetitionSignAction.cpp
++++ b/src/Ai/Base/Actions/PetitionSignAction.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "PetitionSignAction.h"
++#include "PlayerbotI18n.h"
+ #include "ArenaTeam.h"
+ #include "Event.h"
+ #include "Playerbots.h"
+@@ -88,7 +89,7 @@ bool PetitionSignAction::Execute(Event event)
+         WorldPacket data(CMSG_PETITION_SIGN, 20);
+         data << petitionGuid << unk;
+         bot->GetSession()->HandlePetitionSignOpcode(data);
+-        bot->Say("Thanks for the invite!", LANG_UNIVERSAL);
++        bot->Say(PlayerbotI18n::Translate("Thanks for the invite!"), LANG_UNIVERSAL);
+         LOG_INFO("playerbots", "Bot {} <{}> accepts {} invite", bot->GetGUID().ToString().c_str(),
+                  bot->GetName().c_str(), isArena ? "Arena" : "Guild");
+         return true;
+diff --git a/src/Ai/Base/Actions/QuestAction.cpp b/src/Ai/Base/Actions/QuestAction.cpp
+index 0ba4118..476c2cf 100644
+--- a/src/Ai/Base/Actions/QuestAction.cpp
++++ b/src/Ai/Base/Actions/QuestAction.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "QuestAction.h"
++#include "PlayerbotI18n.h"
+ #include "BroadcastHelper.h"
+ #include "Chat.h"
+ #include "ChatHelper.h"
+@@ -158,7 +159,7 @@ bool QuestAction::CompleteQuest(Player* player, uint32 entry)
+     if (botAI->HasStrategy("debug quest", BotState::BOT_STATE_NON_COMBAT) || botAI->HasStrategy("debug rpg", BotState::BOT_STATE_COMBAT))
+     {
+         LOG_INFO("playerbots", "{} => Quest [ {} ] completed", bot->GetName(), pQuest->GetTitle());
+-        bot->Say("Quest [ " + text_quest + " ] completed", LANG_UNIVERSAL);
++        bot->Say(PlayerbotI18n::Translate("Quest [ " + text_quest + " ] completed"), LANG_UNIVERSAL);
+     }
+     botAI->TellMasterNoFacing("Quest completed " + text_quest);
+ 
+diff --git a/src/Ai/Base/Actions/TalkToQuestGiverAction.cpp b/src/Ai/Base/Actions/TalkToQuestGiverAction.cpp
+index 46b7878..4e201a9 100644
+--- a/src/Ai/Base/Actions/TalkToQuestGiverAction.cpp
++++ b/src/Ai/Base/Actions/TalkToQuestGiverAction.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "TalkToQuestGiverAction.h"
++#include "PlayerbotI18n.h"
+ #include "BroadcastHelper.h"
+ #include "ChatHelper.h"
+ #include "Event.h"
+@@ -92,7 +93,7 @@ bool TalkToQuestGiverAction::TurnInQuest(Quest const* quest, Object* questGiver,
+         Quest const* pQuest = sObjectMgr->GetQuestTemplate(questID);
+         const std::string text_quest = ChatHelper::FormatQuest(pQuest);
+         LOG_INFO("playerbots", "{} => Quest [ {} ] completed", bot->GetName(), pQuest->GetTitle());
+-        bot->Say("Quest [ " + text_quest + " ] completed", LANG_UNIVERSAL);
++        bot->Say(PlayerbotI18n::Translate("Quest [ " + text_quest + " ] completed"), LANG_UNIVERSAL);
+     }
+ 
+     return true;
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 48528c2..2759a40 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "NewRpgAction.h"
++#include "PlayerbotI18n.h"
+ #include "AreaDefines.h"
+ #include "BroadcastHelper.h"
+ #include "ChatHelper.h"
+@@ -238,10 +239,10 @@ bool StartRpgDoQuestAction::Execute(Event event)
+     if (quest)
+     {
+         botAI->rpgInfo.ChangeToDoQuest(questId, quest);
+-        bot->Whisper("Start to do quest " + std::to_string(questId), LANG_UNIVERSAL, owner);
++        bot->Whisper(PlayerbotI18n::Translate("Start to do quest " + std::to_string(questId)), LANG_UNIVERSAL, owner);
+         return true;
+     }
+-    bot->Whisper("Invalid quest " + text, LANG_UNIVERSAL, owner);
++    bot->Whisper(PlayerbotI18n::Translate("Invalid quest " + text), LANG_UNIVERSAL, owner);
+     return false;
+ }
+ 
+diff --git a/src/Bot/Cmd/ChatHelper.cpp b/src/Bot/Cmd/ChatHelper.cpp
+index c4739c5..dc8c017 100644
+--- a/src/Bot/Cmd/ChatHelper.cpp
++++ b/src/Bot/Cmd/ChatHelper.cpp
+@@ -425,8 +425,8 @@ std::string const ChatHelper::FormatWorldEntry(int32 entry)
+ std::string const ChatHelper::FormatSpell(SpellInfo const* spellInfo)
+ {
+     std::ostringstream out;
+-    std::string spellName = spellInfo->SpellName[sWorld->GetDefaultDbcLocale()] ?
+-        spellInfo->SpellName[sWorld->GetDefaultDbcLocale()] : spellInfo->SpellName[LOCALE_enUS];
++    char const* localized = spellInfo->SpellName[sWorld->GetDefaultDbcLocale()];
++    std::string spellName = (localized && *localized) ? localized : spellInfo->SpellName[LOCALE_enUS];
+     out << "|cffffffff|Hspell:" << spellInfo->Id << "|h[" << spellName << "]|h|r";
+     return out.str();
+ }
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index 5d32028..def4ea9 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "PlayerbotAI.h"
++#include "PlayerbotI18n.h"
+ #include "AiFactory.h"
+ #include "BudgetValues.h"
+ #include "ChannelMgr.h"
+@@ -2922,8 +2923,9 @@ std::vector<Player*> PlayerbotAI::GetAllPlayersInGroup()
+     return members;
+ }
+ 
+-bool PlayerbotAI::SayToGuild(std::string const& msg)
++bool PlayerbotAI::SayToGuild(std::string const& rawMsg)
+ {
++    std::string const msg = PlayerbotI18n::Translate(rawMsg, false);
+     if (msg.empty())
+     {
+         return false;
+@@ -2945,8 +2947,9 @@ bool PlayerbotAI::SayToGuild(std::string const& msg)
+     return false;
+ }
+ 
+-bool PlayerbotAI::SayToWorld(std::string const& msg)
++bool PlayerbotAI::SayToWorld(std::string const& rawMsg)
+ {
++    std::string const msg = PlayerbotI18n::Translate(rawMsg, false);
+     if (msg.empty())
+     {
+         return false;
+@@ -2966,8 +2969,9 @@ bool PlayerbotAI::SayToWorld(std::string const& msg)
+     return false;
+ }
+ 
+-bool PlayerbotAI::SayToChannel(std::string const& msg, ChatChannelId const& chanId)
++bool PlayerbotAI::SayToChannel(std::string const& rawMsg, ChatChannelId const& chanId)
+ {
++    std::string const msg = PlayerbotI18n::Translate(rawMsg, false);
+     // Checks whether the message or ChannelMgr is valid
+     if (msg.empty())
+         return false;
+@@ -3021,8 +3025,9 @@ bool PlayerbotAI::SayToChannel(std::string const& msg, ChatChannelId const& chan
+     return false;
+ }
+ 
+-bool PlayerbotAI::SayToParty(std::string const& msg)
++bool PlayerbotAI::SayToParty(std::string const& rawMsg)
+ {
++    std::string const msg = PlayerbotI18n::Translate(rawMsg, false);
+     if (!bot->GetGroup())
+         return false;
+ 
+@@ -3038,8 +3043,9 @@ bool PlayerbotAI::SayToParty(std::string const& msg)
+     return true;
+ }
+ 
+-bool PlayerbotAI::SayToRaid(std::string const& msg)
++bool PlayerbotAI::SayToRaid(std::string const& rawMsg)
+ {
++    std::string const msg = PlayerbotI18n::Translate(rawMsg, false);
+     if (!bot->GetGroup() || !bot->GetGroup()->isRaidGroup())
+         return false;
+ 
+@@ -3055,8 +3061,9 @@ bool PlayerbotAI::SayToRaid(std::string const& msg)
+     return true;
+ }
+ 
+-bool PlayerbotAI::Yell(std::string const& msg)
++bool PlayerbotAI::Yell(std::string const& rawMsg)
+ {
++    std::string const msg = PlayerbotI18n::Translate(rawMsg, true);
+     if (bot->GetTeamId() == TeamId::TEAM_ALLIANCE)
+     {
+         bot->Yell(msg, LANG_COMMON);
+@@ -3069,8 +3076,9 @@ bool PlayerbotAI::Yell(std::string const& msg)
+     return true;
+ }
+ 
+-bool PlayerbotAI::Say(std::string const& msg)
++bool PlayerbotAI::Say(std::string const& rawMsg)
+ {
++    std::string const msg = PlayerbotI18n::Translate(rawMsg, false);
+     if (bot->GetTeamId() == TeamId::TEAM_ALLIANCE)
+     {
+         bot->Say(msg, LANG_COMMON);
+@@ -3083,8 +3091,9 @@ bool PlayerbotAI::Say(std::string const& msg)
+     return true;
+ }
+ 
+-bool PlayerbotAI::Whisper(std::string const& msg, std::string const& receiverName)
++bool PlayerbotAI::Whisper(std::string const& rawMsg, std::string const& receiverName)
+ {
++    std::string const msg = PlayerbotI18n::Translate(rawMsg, false);
+     const auto receiver = ObjectAccessor::FindPlayerByName(receiverName);
+     if (!receiver)
+     {
+@@ -3108,8 +3117,11 @@ bool PlayerbotAI::TellMasterNoFacing(std::ostringstream& stream, PlayerbotSecuri
+     return TellMasterNoFacing(stream.str(), securityLevel);
+ }
+ 
+-bool PlayerbotAI::TellMasterNoFacing(std::string const text, PlayerbotSecurityLevel securityLevel)
++bool PlayerbotAI::TellMasterNoFacing(std::string const rawText, PlayerbotSecurityLevel securityLevel)
+ {
++    // Addon-Nachrichten (CHAT_MSG_ADDON) bleiben unverändert, alles andere geht durch die Übersetzung
++    bool const addonChat = currentChat.first == CHAT_MSG_ADDON && currentChat.second - time(nullptr) >= 1;
++    std::string const text = addonChat ? rawText : PlayerbotI18n::Translate(rawText);
+     Player* master = GetMaster();
+     PlayerbotAI* masterBotAI = nullptr;
+     if (master)
+@@ -3151,7 +3163,7 @@ bool PlayerbotAI::TellError(std::string const text, PlayerbotSecurityLevel secur
+         return false;
+ 
+     if (PlayerbotMgr* mgr = GET_PLAYERBOT_MGR(master))
+-        mgr->TellError(bot->GetName(), text);
++        mgr->TellError(bot->GetName(), PlayerbotI18n::Translate(text));
+ 
+     return false;
+ }
+diff --git a/src/Bot/PlayerbotI18n.cpp b/src/Bot/PlayerbotI18n.cpp
+new file mode 100644
+index 0000000..5c7cf94
+--- /dev/null
++++ b/src/Bot/PlayerbotI18n.cpp
+@@ -0,0 +1,344 @@
++/*
++ * Laufzeit-Übersetzung der fest einprogrammierten Bot-Antworten (TellMaster, TellError, Befehle …).
++ * Tabelle: Playerbots.TranslationFile (TSV, siehe i18n/deDE/playerbots.tsv im sw-Repo).
++ * Ohne Tabelle bleibt alles wie im Original.
++ */
++
++#include "PlayerbotI18n.h"
++
++#include <algorithm>
++#include <cctype>
++#include <fstream>
++#include <mutex>
++#include <string>
++#include <unordered_map>
++#include <utility>
++#include <vector>
++
++#ifndef PLAYERBOT_I18N_STANDALONE
++#include "Config.h"
++#include "Log.h"
++#endif
++
++namespace
++{
++    struct Entry
++    {
++        std::vector<std::string> parts;  // statische Teile; zwischen je zwei Teilen ein Platzhalter
++        std::string de;
++        size_t staticLen = 0;
++    };
++
++    std::unordered_map<std::string, std::string> g_exact;  // '=' und '^' ohne Platzhalter
++    std::vector<Entry> g_full;    // '=' mit Platzhaltern
++    std::vector<Entry> g_prefix;  // '^'
++    std::vector<Entry> g_frag;    // '~'
++    std::once_flag g_once;
++    bool g_enabled = false;
++
++    std::string Unescape(std::string const& s)
++    {
++        std::string out;
++        out.reserve(s.size());
++        for (size_t i = 0; i < s.size(); ++i)
++        {
++            if (s[i] == '\\' && i + 1 < s.size())
++            {
++                char c = s[++i];
++                out += c == 'n' ? '\n' : c == 't' ? '\t' : c;
++            }
++            else
++                out += s[i];
++        }
++        return out;
++    }
++
++    std::vector<std::string> SplitPlaceholders(std::string const& s)
++    {
++        std::vector<std::string> parts;
++        size_t start = 0, pos;
++        while ((pos = s.find("{}", start)) != std::string::npos)
++        {
++            parts.push_back(s.substr(start, pos - start));
++            start = pos + 2;
++        }
++        parts.push_back(s.substr(start));
++        return parts;
++    }
++
++    bool IsWordChar(unsigned char c) { return std::isalnum(c) || c >= 0x80; }
++
++    // "{}" der Reihe nach, "{1}" … "{9}" über den Index
++    std::string Fill(std::string const& tpl, std::vector<std::string> const& caps)
++    {
++        std::string out;
++        size_t next = 0;
++        for (size_t i = 0; i < tpl.size(); ++i)
++        {
++            if (tpl[i] == '{' && i + 1 < tpl.size())
++            {
++                if (tpl[i + 1] == '}')
++                {
++                    if (next < caps.size())
++                        out += caps[next];
++                    ++next;
++                    ++i;
++                    continue;
++                }
++                if (i + 2 < tpl.size() && tpl[i + 1] >= '1' && tpl[i + 1] <= '9' && tpl[i + 2] == '}')
++                {
++                    size_t idx = size_t(tpl[i + 1] - '1');
++                    if (idx < caps.size())
++                        out += caps[idx];
++                    i += 2;
++                    continue;
++                }
++            }
++            out += tpl[i];
++        }
++        return out;
++    }
++
++    // Passt das Muster bei text[start] an? anchorEnd: muss bis zum Ende reichen.
++    // Ein Platzhalter am Ende nimmt (bei offenem Ende) den ganzen Rest.
++    bool MatchAt(Entry const& e, std::string const& text, size_t start, bool anchorEnd,
++                 size_t& end, std::vector<std::string>& caps)
++    {
++        caps.clear();
++        std::vector<std::string> const& p = e.parts;
++        if (text.compare(start, p[0].size(), p[0]) != 0)
++            return false;
++        size_t pos = start + p[0].size();
++        for (size_t i = 1; i < p.size(); ++i)
++        {
++            bool last = i + 1 == p.size();
++            if (p[i].empty())
++            {
++                // nur am Ende möglich (zwei Platzhalter direkt nacheinander gibt es in der Tabelle nicht)
++                caps.push_back(text.substr(pos));
++                pos = text.size();
++                continue;
++            }
++            size_t found;
++            if (last && anchorEnd)
++            {
++                if (text.size() < p[i].size() || text.size() - p[i].size() < pos)
++                    return false;
++                found = text.size() - p[i].size();
++                if (text.compare(found, p[i].size(), p[i]) != 0)
++                    return false;
++            }
++            else
++            {
++                found = text.find(p[i], pos);
++                if (found == std::string::npos)
++                    return false;
++            }
++            if (found == pos)
++                return false;  // Platzhalter darf nicht leer sein
++            caps.push_back(text.substr(pos, found - pos));
++            pos = found + p[i].size();
++        }
++        if (anchorEnd && pos != text.size())
++            return false;
++        end = pos;
++        return true;
++    }
++
++    void Add(char kind, std::string const& en, std::string const& de)
++    {
++        Entry e;
++        e.parts = SplitPlaceholders(en);
++        e.de = de;
++        for (auto const& s : e.parts)
++            e.staticLen += s.size();
++        if (e.parts.size() == 1 && kind != '~')
++            g_exact[en] = de;
++        if (kind == '=' && e.parts.size() > 1)
++            g_full.push_back(std::move(e));
++        else if (kind == '^')
++            g_prefix.push_back(std::move(e));
++        else if (kind == '~')
++            g_frag.push_back(std::move(e));
++    }
++
++    // Item-, Zauber- und Questlinks (|H…|h[Name]|h) schützen: dort wird nichts übersetzt.
++    std::string Protect(std::string const& in, std::vector<std::string>& links)
++    {
++        std::string out;
++        size_t i = 0;
++        while (i < in.size())
++        {
++            size_t h = in.find("|H", i);
++            if (h == std::string::npos)
++                break;
++            size_t a = in.find("|h", h + 2);
++            size_t b = a == std::string::npos ? a : in.find("|h", a + 2);
++            if (b == std::string::npos)
++                break;
++            out.append(in, i, h - i);
++            out += '\x01';
++            out += char('A' + links.size() % 26);
++            out += char('A' + links.size() / 26);
++            out += '\x02';
++            links.push_back(in.substr(h, b + 2 - h));
++            i = b + 2;
++        }
++        out.append(in, i, std::string::npos);
++        return out;
++    }
++
++    std::string Restore(std::string const& in, std::vector<std::string> const& links)
++    {
++        if (links.empty())
++            return in;
++        std::string out;
++        for (size_t i = 0; i < in.size(); ++i)
++        {
++            if (in[i] == '\x01' && i + 3 < in.size() && in[i + 3] == '\x02')
++            {
++                size_t idx = size_t(in[i + 1] - 'A') + size_t(in[i + 2] - 'A') * 26;
++                if (idx < links.size())
++                    out += links[idx];
++                i += 3;
++                continue;
++            }
++            out += in[i];
++        }
++        return out;
++    }
++}
++
++namespace PlayerbotI18n
++{
++    size_t LoadFile(std::string const& path)
++    {
++        std::ifstream f(path);
++        if (!f)
++            return 0;
++        std::string line;
++        size_t n = 0;
++        while (std::getline(f, line))
++        {
++            if (!line.empty() && line.back() == '\r')
++                line.pop_back();
++            if (line.size() < 5 || line[0] == '#' || line[1] != '\t')
++                continue;
++            size_t t2 = line.find('\t', 2);
++            if (t2 == std::string::npos)
++                continue;
++            std::string en = Unescape(line.substr(2, t2 - 2));
++            std::string de = Unescape(line.substr(t2 + 1));
++            if (en.empty() || de.empty() || (line[0] != '=' && line[0] != '^' && line[0] != '~'))
++                continue;
++            Add(line[0], en, de);
++            ++n;
++        }
++        auto byLen = [](Entry const& a, Entry const& b) { return a.staticLen > b.staticLen; };
++        std::stable_sort(g_prefix.begin(), g_prefix.end(), byLen);
++        std::stable_sort(g_frag.begin(), g_frag.end(), byLen);
++        g_enabled = n > 0;
++        return n;
++    }
++
++    std::string Translate(std::string const& text, bool fragments)
++    {
++#ifndef PLAYERBOT_I18N_STANDALONE
++        std::call_once(g_once, []()
++        {
++            std::string path = sConfigMgr->GetOption<std::string>("Playerbots.TranslationFile", "", false);
++            if (path.empty())
++                return;
++            size_t n = LoadFile(path);
++            if (n)
++                LOG_INFO("server.loading", ">> Playerbots: {} Übersetzungen aus {} geladen", n, path);
++            else
++                LOG_ERROR("server.loading", "Playerbots: Übersetzungsdatei {} nicht lesbar oder leer", path);
++        });
++#endif
++        if (!g_enabled || text.empty())
++            return text;
++
++        auto ex = g_exact.find(text);
++        if (ex != g_exact.end())
++            return ex->second;
++
++        std::vector<std::string> links;
++        std::string t = Protect(text, links);
++        std::vector<std::string> caps;
++        size_t end;
++
++        for (Entry const& e : g_full)
++            if (MatchAt(e, t, 0, true, end, caps))
++                return Restore(Fill(e.de, caps), links);
++
++        if (!fragments)
++            return text;
++
++        // Segmente: übersetzte Teile sind gesperrt, damit nichts doppelt übersetzt wird
++        std::vector<std::pair<std::string, bool>> segs;
++        bool changed = false;
++        for (Entry const& e : g_prefix)
++        {
++            if (MatchAt(e, t, 0, false, end, caps))
++            {
++                segs.emplace_back(Fill(e.de, caps), true);
++                if (end < t.size())
++                    segs.emplace_back(t.substr(end), false);
++                changed = true;
++                break;
++            }
++        }
++        if (!changed)
++            segs.emplace_back(t, false);
++
++        for (Entry const& e : g_frag)
++        {
++            for (size_t s = 0; s < segs.size(); ++s)
++            {
++                if (segs[s].second)
++                    continue;
++                std::string const& str = segs[s].first;
++                size_t from = 0;
++                while (from < str.size())
++                {
++                    size_t at = str.find(e.parts[0], from);
++                    if (at == std::string::npos)
++                        break;
++                    std::string const& first = e.parts[0];
++                    bool okStart = !(IsWordChar((unsigned char)first.front()) && at > 0 &&
++                                     IsWordChar((unsigned char)str[at - 1]));
++                    if (okStart && MatchAt(e, str, at, false, end, caps))
++                    {
++                        std::string const& lastPart = e.parts.back();
++                        bool okEnd = !(IsWordChar((unsigned char)lastPart.back()) && end < str.size() &&
++                                       IsWordChar((unsigned char)str[end]));
++                        if (okEnd)
++                        {
++                            std::string before = str.substr(0, at), after = str.substr(end);
++                            std::string de = Fill(e.de, caps);
++                            segs.erase(segs.begin() + s);
++                            size_t ins = s;
++                            if (!before.empty())
++                                segs.insert(segs.begin() + ins++, { before, false });
++                            segs.insert(segs.begin() + ins++, { de, true });
++                            if (!after.empty())
++                                segs.insert(segs.begin() + ins, { after, false });
++                            changed = true;
++                            s = ins - 1;  // weiter hinter dem übersetzten Stück
++                            break;
++                        }
++                    }
++                    from = at + 1;
++                }
++            }
++        }
++
++        if (!changed)
++            return text;
++        std::string out;
++        for (auto const& sg : segs)
++            out += sg.first;
++        return Restore(out, links);
++    }
++}
+diff --git a/src/Bot/PlayerbotI18n.h b/src/Bot/PlayerbotI18n.h
+new file mode 100644
+index 0000000..ff3c072
+--- /dev/null
++++ b/src/Bot/PlayerbotI18n.h
+@@ -0,0 +1,20 @@
++/*
++ * Laufzeit-Übersetzung fest einprogrammierter Bot-Antworten (siehe PlayerbotI18n.cpp).
++ */
++
++#ifndef _PLAYERBOT_I18N_H
++#define _PLAYERBOT_I18N_H
++
++#include <string>
++
++namespace PlayerbotI18n
++{
++    // fragments = false: nur ganze Nachrichten (für Say/Yell/Whisper, damit LLM- oder DB-Texte
++    // nicht angefasst werden). true: auch Nachrichtenanfänge und Teilstücke.
++    std::string Translate(std::string const& text, bool fragments = true);
++
++    // Tabelle laden (sonst automatisch beim ersten Aufruf über Playerbots.TranslationFile)
++    size_t LoadFile(std::string const& path);
++}
++
++#endif
+diff --git a/src/Bot/PlayerbotMgr.cpp b/src/Bot/PlayerbotMgr.cpp
+index 0d599cc..b2f9282 100644
+--- a/src/Bot/PlayerbotMgr.cpp
++++ b/src/Bot/PlayerbotMgr.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "PlayerbotMgr.h"
++#include "PlayerbotI18n.h"
+ #include "PlayerbotsDatabase.h"
+ #include "BroadcastHelper.h"
+ #include "ChannelMgr.h"
+@@ -927,7 +928,7 @@ bool PlayerbotMgr::HandlePlayerbotMgrCommand(ChatHandler* handler, char const* a
+     PlayerbotMgr* mgr = GET_PLAYERBOT_MGR(player);
+     if (!mgr)
+     {
+-        handler->PSendSysMessage("You cannot control bots yet");
++        handler->PSendSysMessage("{}", PlayerbotI18n::Translate("You cannot control bots yet"));
+         return false;
+     }
+ 
+@@ -937,7 +938,7 @@ bool PlayerbotMgr::HandlePlayerbotMgrCommand(ChatHandler* handler, char const* a
+ 
+     for (std::vector<std::string>::iterator i = messages.begin(); i != messages.end(); ++i)
+     {
+-        handler->PSendSysMessage("{}", i->c_str());
++        handler->PSendSysMessage("{}", PlayerbotI18n::Translate(*i));
+     }
+ 
+     return true;

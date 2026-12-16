@@ -1,0 +1,373 @@
+/* Silberwacht – „Welt in Zahlen“: Serverstatus, Bestenliste, Börse, Zeitstrahl (gemeinsame Stile, Präfix gz-) */
+.gz-wrap { min-width: 0; }
+.gz-wrap h2 { margin-top: 2rem; }
+.gz-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .8rem; margin: 1rem 0 1.5rem; }
+.gz-card { background: var(--wp--preset--color--accent-5); border: 1px solid var(--wp--preset--color--accent-6); border-radius: 8px;
+  padding: .8rem 1rem; min-width: 0; }
+.gz-card.wide { grid-column: 1 / -1; }
+.gz-label { font-size: .74rem; letter-spacing: .08em; text-transform: uppercase; color: var(--wp--preset--color--accent-4); margin: 0; }
+.gz-value { font-family: var(--wp--preset--font-family--vollkorn); font-size: 1.65rem; font-weight: 700; line-height: 1.15; margin: .15rem 0;
+  color: var(--wp--preset--color--contrast); overflow-wrap: anywhere; }
+.gz-value small { font-size: .55em; font-weight: 400; color: var(--wp--preset--color--accent-4); }
+.gz-sub { font-size: .85rem; color: var(--wp--preset--color--accent-4); margin: 0; overflow-wrap: anywhere; }
+.gz-up { color: #6fd36f; } .gz-down { color: #e0645a; }
+.gz-dot { display: inline-block; width: .7em; height: .7em; border-radius: 50%; background: #e0645a; margin-right: .35em; vertical-align: .05em; }
+.gz-dot.on { background: #4caf50; box-shadow: 0 0 8px #4caf50; }
+.gz-realm { border-left: 3px solid var(--wp--preset--color--accent-1); }
+.gz-realm h3 { margin: 0 0 .4rem; font-size: 1.25rem; }
+.gz-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: .6rem 1rem; margin: .4rem 0 0; }
+.gz-kv div { min-width: 0; }
+.gz-kv b { display: block; font-family: var(--wp--preset--font-family--vollkorn); font-size: 1.35rem; color: var(--wp--preset--color--contrast); }
+
+/* Diagramme */
+.gz-chart-box { background: var(--wp--preset--color--accent-5); border: 1px solid var(--wp--preset--color--accent-6); border-radius: 8px;
+  padding: .6rem .8rem .4rem; margin: .5rem 0 1rem; min-width: 0; }
+.gz-chart-box h3 { font-size: 1rem; margin: 0 0 .2rem; }
+.gz-chart { width: 100%; height: auto; display: block; color: var(--wp--preset--color--accent-4); overflow: visible; }
+.gz-chart text { font-size: 14px; fill: currentColor; font-family: inherit; }
+.gz-chart .gz-grid { stroke: var(--wp--preset--color--accent-6); stroke-width: 1; }
+.gz-legend { display: flex; flex-wrap: wrap; gap: .3rem 1rem; font-size: .82rem; color: var(--wp--preset--color--accent-4); margin: .2rem 0 0; }
+.gz-legend i { display: inline-block; width: .9em; height: .25em; vertical-align: .2em; margin-right: .3em; border-radius: 2px; }
+.gz-spark-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: .8rem; margin: .8rem 0 1.5rem; }
+/* Börse: Kästen füllen die Zeile (keine leere dritte Spalte) */
+.gz-spark-grid.gz-fill { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.gz-korb { margin: .5rem 0 0; font-size: .88rem; }
+.gz-korb summary { cursor: pointer; color: var(--wp--preset--color--accent-1); }
+.gz-korb p { margin: .4rem 0 0; }
+.gz-spark-grid .gz-chart-box { margin: 0; }
+
+/* Reiter ohne JavaScript */
+.gz-tabs { margin: .5rem 0 1rem; }
+.gz-tabs > input { position: absolute; opacity: 0; pointer-events: none; }
+.gz-tabs > label { display: inline-block; padding: .3rem .85rem; border: 1px solid var(--wp--preset--color--accent-6); border-radius: 999px;
+  cursor: pointer; font-size: .9rem; margin: 0 .3rem .5rem 0; background: var(--wp--preset--color--accent-5); }
+.gz-tabs > input:checked + label { background: var(--wp--preset--color--accent-1); color: var(--wp--preset--color--base); border-color: var(--wp--preset--color--accent-1); }
+.gz-tabs > input:focus-visible + label { outline: 2px solid var(--wp--preset--color--accent-1); outline-offset: 2px; }
+.gz-tabs > div.gz-pane { display: none; }
+.gz-tabs-1 > label { display: none; }
+/* Reiterblock als Kasten (Kursverlauf): Titel und Zeitraum-Knöpfe im Kasten, die Diagramme darin ohne eigenen Rahmen */
+.gz-tabs.gz-tabs-box { margin: .5rem 0 1rem; }
+.gz-tabs.gz-tabs-box > h3 { margin-bottom: .4rem; }
+.gz-tabs.gz-tabs-box > label { margin-bottom: .3rem; }
+.gz-tabs-box > .gz-pane > .gz-chart-box { background: none; border: 0; padding: 0; margin: 0; }
+.gz-tabs > input:nth-of-type(1):checked ~ div.gz-pane:nth-of-type(1),
+.gz-tabs > input:nth-of-type(2):checked ~ div.gz-pane:nth-of-type(2),
+.gz-tabs > input:nth-of-type(3):checked ~ div.gz-pane:nth-of-type(3),
+.gz-tabs > input:nth-of-type(4):checked ~ div.gz-pane:nth-of-type(4),
+.gz-tabs > input:nth-of-type(5):checked ~ div.gz-pane:nth-of-type(5),
+.gz-tabs > input:nth-of-type(6):checked ~ div.gz-pane:nth-of-type(6),
+.gz-tabs > input:nth-of-type(7):checked ~ div.gz-pane:nth-of-type(7) { display: block; }
+
+/* Listen und Tabellen */
+.gz-wrap .sw-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+.gz-wrap .sw-table td.num, .gz-wrap .sw-table th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gz-wrap .sw-table td.rk { width: 2.2rem; color: var(--wp--preset--color--accent-1); font-weight: 700; }
+.gz-wrap .sw-table tr.gz-top td.rk { font-size: 1.1rem; }
+.gz-list { list-style: none; padding: 0; margin: .5rem 0 1rem; }
+.gz-list li { padding: .45rem 0; border-bottom: 1px solid var(--wp--preset--color--accent-6); overflow-wrap: anywhere; }
+.gz-list li:last-child { border-bottom: 0; }
+.gz-pill { display: inline-block; font-size: .72rem; letter-spacing: .05em; text-transform: uppercase; border-radius: 3px; padding: .05rem .4rem;
+  background: var(--wp--preset--color--accent-3); color: var(--wp--preset--color--accent-4); vertical-align: .1em; }
+.gz-pill.gold { background: var(--wp--preset--color--accent-1); color: var(--wp--preset--color--base); }
+.gz-pill.red { background: var(--wp--preset--color--accent-2); color: #fff; }
+.gz-first { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .8rem; margin: .8rem 0 1.5rem; }
+.gz-first .gz-card h3 { font-size: 1.05rem; margin: .15rem 0 .35rem; }
+
+/* Zeitstrahl */
+.gz-tl { position: relative; margin: 1rem 0 2rem; padding-left: 1.7rem; }
+.gz-tl::before { content: ''; position: absolute; left: .5rem; top: .4rem; bottom: .4rem; width: 2px;
+  background: linear-gradient(var(--wp--preset--color--accent-1), color-mix(in srgb, var(--wp--preset--color--accent-1) 15%, transparent)); }
+.gz-tl-month { font-family: var(--wp--preset--font-family--vollkorn); font-size: 1.35rem; margin: 1.8rem 0 .7rem; position: relative;
+  color: var(--wp--preset--color--accent-1); }
+.gz-tl-month:first-child { margin-top: 0; }
+.gz-tl-month::before { content: ''; position: absolute; left: -1.5rem; top: .45em; width: 1rem; height: 2px; background: var(--wp--preset--color--accent-1); }
+.gz-tl-item { position: relative; margin: 0 0 .9rem; background: var(--wp--preset--color--accent-5); border: 1px solid var(--wp--preset--color--accent-6);
+  border-radius: 8px; padding: .6rem .9rem; min-width: 0; overflow-wrap: anywhere; }
+.gz-tl-item::before { content: ''; position: absolute; left: -1.53rem; top: .95rem; width: .75rem; height: .75rem; border-radius: 50%;
+  background: var(--gz-c, var(--wp--preset--color--accent-1)); box-shadow: 0 0 0 3px var(--wp--preset--color--base); }
+.gz-tl-item.big { border-color: color-mix(in srgb, var(--gz-c, var(--wp--preset--color--accent-1)) 55%, transparent); }
+.gz-tl-item.big::before { width: 1rem; height: 1rem; left: -1.65rem; top: .85rem; }
+.gz-tl-item h3 { font-size: 1.08rem; margin: .1rem 0 .3rem; }
+.gz-tl-item h3 a { text-decoration: none; color: var(--wp--preset--color--contrast); }
+.gz-tl-item h3 a:hover { color: var(--wp--preset--color--accent-1); }
+.gz-tl-item p { margin: .25rem 0; }
+.gz-tl-meta { font-size: .76rem; letter-spacing: .07em; text-transform: uppercase; color: var(--gz-c, var(--wp--preset--color--accent-1)); margin: 0; }
+.gz-tl-meta time { color: var(--wp--preset--color--accent-4); }
+.gz-tl-filter { margin: .5rem 0 1rem; }
+@media (min-width: 760px) {
+  .gz-tl { padding-left: 9.5rem; }
+  .gz-tl::before { left: 8.3rem; }
+  .gz-tl-month::before { left: -1.2rem; width: .9rem; }
+  .gz-tl-item::before { left: -1.48rem; }
+  .gz-tl-item.big::before { left: -1.6rem; }
+  .gz-tl-meta .gz-sep { display: none; }
+  .gz-tl-item .gz-tl-meta time { position: absolute; left: -9.5rem; width: 7.4rem; text-align: right; top: .8rem; text-transform: none;
+    letter-spacing: 0; font-size: .85rem; }
+}
+/* Karten auf der Seitenmitte: rechts so viel Luft wie links die Datumsspalte (Rückmeldung 2.12.2026 „nicht mittig“) */
+@media (min-width: 980px) { .gz-tl { padding-right: 9.5rem; } }
+
+/* Börse: Links auf die Waren und die Seite einer Ware */
+a.gz-ware { text-decoration: none; }
+a.gz-ware:hover span, a.gz-ware:focus-visible span { text-decoration: underline; text-underline-offset: .18em; }
+.gz-search { display: flex; gap: .5rem; margin: 1rem 0 1.2rem; flex-wrap: wrap; }
+.gz-search input[type=search] { flex: 1 1 240px; min-width: 0; padding: .55rem .8rem; border-radius: 6px; border: 1px solid var(--wp--preset--color--accent-6);
+  background: var(--wp--preset--color--accent-5); color: var(--wp--preset--color--contrast); font: inherit; }
+.gz-crumb { font-size: .85rem; color: var(--wp--preset--color--accent-4); margin: 0 0 .8rem; }
+.gz-crumb a { color: var(--wp--preset--color--accent-1); text-decoration: none; }
+.gz-quote { display: grid; grid-template-columns: auto 1fr auto; gap: .6rem 1.1rem; align-items: center; background: var(--wp--preset--color--accent-5);
+  border: 1px solid var(--wp--preset--color--accent-6); border-radius: 10px; padding: 1rem 1.2rem; margin: 0 0 1rem; }
+.gz-ware-icon { width: 56px; height: 56px; border-radius: 8px; border: 2px solid; display: block; }
+.gz-quote-main { min-width: 0; }
+.gz-meta { font-size: .85rem; color: var(--wp--preset--color--accent-4); margin: 0; overflow-wrap: anywhere; }
+.gz-price { font-family: var(--wp--preset--font-family--vollkorn); font-size: 2.1rem; font-weight: 700; line-height: 1.15; margin: .15rem 0; }
+.gz-price small { font-size: .45em; font-weight: 400; color: var(--wp--preset--color--accent-4); }
+.gz-chg { margin: 0; font-size: .95rem; color: var(--wp--preset--color--accent-4); }
+.gz-chg .gz-up, .gz-chg .gz-down { font-weight: 600; }
+.gz-quote-cta { text-align: right; }
+.gz-quote-cta .gz-sub { margin-top: .35rem; }
+.wp-element-button.is-ghost { background: transparent; border: 1px solid var(--wp--preset--color--accent-1); color: var(--wp--preset--color--accent-1); }
+@media (max-width: 640px) {
+  .gz-quote { grid-template-columns: auto 1fr; }
+  .gz-quote-cta { grid-column: 1 / -1; text-align: left; }
+  .gz-price { font-size: 1.7rem; }
+}
+.gz-perf { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: .5rem; margin: 0 0 1rem; }
+.gz-perf div { background: var(--wp--preset--color--accent-5); border: 1px solid var(--wp--preset--color--accent-6); border-radius: 8px; padding: .45rem .7rem; }
+.gz-perf span:first-child { display: block; font-size: .72rem; letter-spacing: .07em; text-transform: uppercase; color: var(--wp--preset--color--accent-4); }
+.gz-perf span + span { font-size: 1.15rem; font-weight: 600; }
+.gz-chart-box.gz-big { position: relative; }
+.gz-chart .gz-bar { fill: var(--wp--preset--color--accent-4); opacity: .35; }
+.gz-legend i.gz-bar-key { background: var(--wp--preset--color--accent-4); opacity: .5; height: .7em; vertical-align: 0; }
+.gz-hover { position: absolute; pointer-events: none; background: var(--wp--preset--color--base); border: 1px solid var(--wp--preset--color--accent-6);
+  border-radius: 6px; padding: .35rem .55rem; font-size: .8rem; line-height: 1.35; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.4); z-index: 2; }
+.gz-hover b { color: var(--wp--preset--color--contrast); }
+.gz-chart .gz-cross { stroke: var(--wp--preset--color--accent-4); stroke-width: 1; stroke-dasharray: 3 3; }
+.gz-facts .sw-table th { text-align: left; font-weight: 400; color: var(--wp--preset--color--accent-4); }
+.gz-facts .sw-table td.num { text-align: right; }
+.gz-facts .sw-table { margin: 0; width: 100%; }
+.gz-shares li { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(60px, 2fr) 3.2rem; gap: .7rem; align-items: center; }
+.gz-share-bar { height: .55rem; background: var(--wp--preset--color--accent-6); border-radius: 99px; overflow: hidden; }
+.gz-share-bar i { display: block; height: 100%; background: var(--wp--preset--color--accent-1); }
+.gz-shares .num { text-align: right; font-variant-numeric: tabular-nums; }
+.gz-profile .it-tip { max-width: none; }
+
+/* Warenseite: zwei Spalten wie eine Aktienseite, rechts Kursziele / Mehrerlös / Anbieter */
+.gz-ware-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 1.4rem; }
+@media (min-width: 980px) { .gz-ware-grid { grid-template-columns: minmax(0, 1fr) 300px; } .gz-ware-aside { padding-top: .2rem; } }
+.gz-ware-main, .gz-ware-aside { min-width: 0; }
+.gz-side-box { background: var(--wp--preset--color--accent-5); border: 1px solid var(--wp--preset--color--accent-6); border-radius: 10px; padding: .9rem 1rem; margin: 0 0 1rem; }
+.gz-side-box h3 { font-size: 1.2rem; margin: 0 0 .5rem; }
+.gz-side-box { position: relative; }
+/* Fragezeichen oben rechts mit Erklärung (Hover, Fokus, Tippen) */
+.gz-help { position: absolute; top: .75rem; right: .8rem; width: 1.35rem; height: 1.35rem; border-radius: 50%; border: 1px solid var(--wp--preset--color--accent-4);
+  color: var(--wp--preset--color--accent-4); font-family: var(--wp--preset--font-family--fira-sans); font-size: .8rem; font-weight: 700; line-height: 1.25rem;
+  text-align: center; cursor: help; user-select: none; box-sizing: border-box; }
+.gz-help:hover, .gz-help:focus { color: var(--wp--preset--color--contrast); border-color: var(--wp--preset--color--contrast); outline: none; }
+.gz-help-tip { display: none; position: absolute; right: -.3rem; top: 1.7rem; z-index: 20; width: min(280px, 80vw); padding: .7rem .8rem; border-radius: 8px;
+  background: var(--wp--preset--color--base); border: 1px solid var(--wp--preset--color--accent-6); box-shadow: 0 6px 24px rgba(0,0,0,.45);
+  color: var(--wp--preset--color--contrast); font-weight: 400; font-size: .82rem; line-height: 1.45; text-align: left; cursor: auto; }
+.gz-help-tip p, .gz-help-tip .gz-help-p { display: block; margin: 0 0 .45rem; } .gz-help-tip p:last-child, .gz-help-tip .gz-help-p:last-child { margin: 0; }
+.gz-help:hover .gz-help-tip, .gz-help:focus .gz-help-tip, .gz-help:focus-within .gz-help-tip { display: block; }
+/* hinter einer Überschrift */
+.gz-help.gz-help-in { position: relative; top: -.2em; right: auto; display: inline-block; margin-left: .5rem; vertical-align: middle; font-family: var(--wp--preset--font-family--fira-sans); }
+.gz-help.gz-help-in .gz-help-tip { left: -.4rem; right: auto; font-family: var(--wp--preset--font-family--fira-sans); letter-spacing: 0; text-transform: none; }
+.gz-help-tip { font-family: var(--wp--preset--font-family--fira-sans); }
+/* Börse: Marktübersicht in der Hauptspalte, zwei Kästen nebeneinander */
+.gz-bo-markt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 1rem; margin: 0 0 .6rem; }
+@media (min-width: 700px) { .gz-bo-markt { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.gz-bo-markt .gz-side-box { margin-bottom: 1rem; }
+/* Börse: Kursverlauf der Top-Waren in der rechten Spalte */
+.gz-bo-top-item { padding: .45rem 0 .2rem; border-top: 1px solid var(--wp--preset--color--accent-6); }
+.gz-bo-top-item:first-of-type { border-top: 0; }
+.gz-bo-top-item p { display: flex; justify-content: space-between; gap: .5rem; margin: 0 0 .1rem; font-size: .88rem; }
+.gz-bo-top-item p b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gz-bo-top-item .gz-chart { width: 100%; height: auto; }
+.gz-side-head { display: flex; justify-content: space-between; font-size: .75rem; color: var(--wp--preset--color--accent-4); margin: 0; }
+.gz-gauge { width: 100%; max-width: 260px; display: block; margin: .2rem auto 0; }
+.gz-gauge text { font-size: 10px; fill: var(--wp--preset--color--accent-4); letter-spacing: .04em; }
+.gz-gauge .gz-hub { fill: var(--wp--preset--color--accent-6); }
+.gz-gauge .gz-needle { fill: var(--wp--preset--color--accent-4); }
+.gz-gauge .gz-hub-t { font-size: 17px; font-weight: 700; fill: var(--wp--preset--color--contrast); letter-spacing: 0; }
+.gz-gauge-legend { justify-content: center; margin: .3rem 0 .7rem; }
+.gz-tline { position: relative; height: 16px; margin: .2rem .3rem 0; }
+.gz-tline-bar { position: absolute; left: 0; right: 0; top: 6px; height: 4px; border-radius: 4px; background: var(--wp--preset--color--accent-6); }
+.gz-tline i { position: absolute; top: 2px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; border: 2px solid var(--wp--preset--color--accent-5); }
+.gz-tline b { position: absolute; top: -2px; width: 3px; height: 20px; margin-left: -1.5px; background: var(--wp--preset--color--contrast); border-radius: 2px; }
+.gz-tline-lbl { display: flex; justify-content: space-between; font-size: .75rem; color: var(--wp--preset--color--accent-4); margin: .2rem 0 .6rem; }
+.gz-side-kv { margin: 0 0 .5rem; font-size: .92rem; line-height: 1.6; }
+.gz-rat .gz-rat-price { font-size: 1.6rem; margin: 0 0 .1rem; }
+.gz-rat .gz-rat-lbl { margin: 0; font-size: .85rem; color: var(--wp--preset--color--accent-4); }
+.gz-rat .gz-rat-more { margin-top: .4rem; }
+.gz-rat .gz-rat-haus { float: right; font-size: .75rem; letter-spacing: .05em; text-transform: uppercase; color: var(--wp--preset--color--accent-1); }
+.gz-side-box .gz-rat-t { width: 100%; min-width: 0; font-size: .82rem; margin: .3rem 0 .6rem; }
+.gz-side-box .gz-rat-t th, .gz-side-box .gz-rat-t td { padding: .3rem .2rem; letter-spacing: 0; white-space: nowrap; }
+.gz-side-box .gz-rat-t th:first-child { padding-left: 0; }
+.gz-side-box .gz-rat-t .gz-rat-why td { white-space: normal; padding-left: 0; }
+.gz-side-box .gz-rat-t .gz-rat-why td { font-size: .78rem; line-height: 1.35; padding-top: 0; border-top: 0; }
+.gz-targets summary { cursor: pointer; color: var(--wp--preset--color--accent-1); font-size: .9rem; }
+.gz-targets .gz-list li { font-size: .88rem; }
+.gz-eps text { font-size: 10px; }
+.gz-eps .gz-eps-v { font-weight: 700; fill: var(--wp--preset--color--contrast); }
+.gz-eps .gz-eps-v.up, .gz-eps .gz-eps-s.up { fill: #6fd36f; }
+.gz-eps .gz-eps-v.down, .gz-eps .gz-eps-s.down { fill: #e0645a; }
+.gz-eps .gz-eps-s { font-weight: 600; }
+.gz-eps .gz-eps-fc { fill: var(--wp--preset--color--accent-4); opacity: .6; }
+.gz-chart .gz-bar.up { fill: #4caf7d; opacity: .7; }
+.gz-chart .gz-bar.down { fill: #e0645a; opacity: .7; }
+.gz-ware-aside .gz-shares li { grid-template-columns: minmax(0, 1fr) 70px 2.6rem; gap: .5rem; font-size: .88rem; }
+
+/* Marktübersicht (rechte Spalte der Börse) */
+.gz-tabs.gz-ul { margin: .2rem 0 .4rem; }
+.gz-tabs.gz-ul > label { border: 0; border-radius: 0; background: none; padding: .3rem .15rem; margin: 0 .55rem .6rem 0; font-size: .9rem;
+  color: var(--wp--preset--color--accent-4); border-bottom: 2px solid transparent; }
+.gz-tabs.gz-ul > input:checked + label { background: none; color: var(--wp--preset--color--accent-1); border-bottom-color: var(--wp--preset--color--accent-1); font-weight: 600; }
+.gz-mini-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem .7rem; }
+.gz-mini-cell { min-width: 0; }
+.gz-mini-cell p { display: flex; justify-content: space-between; gap: .3rem; margin: 0; font-size: .78rem; }
+.gz-mini-cell b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.gz-mini-cell a { color: var(--wp--preset--color--contrast); text-decoration: none; }
+.gz-mini-cell a:hover { color: var(--wp--preset--color--accent-1); }
+.gz-mini-cell span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gz-mini { width: 100%; height: auto; display: block; color: var(--wp--preset--color--accent-4); }
+.gz-mini text { font-size: 8.5px; fill: currentColor; }
+.gz-mini .gz-grid { stroke: var(--wp--preset--color--accent-6); stroke-width: 1; }
+.gz-ml { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.gz-ml td { padding: .38rem .2rem; border-bottom: 1px solid var(--wp--preset--color--accent-6); vertical-align: middle; }
+.gz-ml th { padding: .1rem .2rem .3rem; font-size: .72rem; font-weight: 600; color: var(--wp--preset--color--accent-4); text-align: left; border-bottom: 1px solid var(--wp--preset--color--accent-6); }
+.gz-ml th.num { text-align: right; }
+.gz-ml td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gz-ml .gz-ml-n { max-width: 9.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.gz-ml .gz-ml-n a { text-decoration: none; color: var(--wp--preset--color--contrast); }
+.gz-ml .gz-ml-t { color: var(--wp--preset--color--accent-4); font-size: .75rem; }
+.gz-ml .gz-ml-b { width: 1.6rem; text-align: right; }
+.gz-buy { display: inline-block; width: 1.35rem; height: 1.35rem; line-height: 1.35rem; text-align: center; border-radius: 3px; background: #2e8b57;
+  color: #fff !important; font-size: .72rem; font-weight: 700; text-decoration: none !important; }
+.gz-buy:hover { background: #3aa86b; }
+.gz-wrap.gz-boerse.alignwide, .gz-wrap.gz-bl.alignwide { max-width: min(1200px, var(--wp--style--global--wide-size, 1200px)); margin-left: auto !important; margin-right: auto !important; }
+.gz-spark-grid.gz-facts { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.gz-facts .sw-table th { font-size: .8rem; }
+.gz-facts .sw-table td.num { white-space: nowrap; }
+.gz-boerse > .gz-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+.gz-boerse > .gz-cards .gz-card.wide { grid-column: auto / span 2; }
+@media (max-width: 520px) { .gz-boerse > .gz-cards .gz-card.wide { grid-column: 1 / -1; } }
+@media (min-width: 700px) { .gz-spark-grid.gz-gold { grid-template-columns: 2fr 1fr; } }
+@media (min-width: 980px) { .gz-ware-grid { grid-template-columns: minmax(0, 1fr) 320px; } }
+.gz-tabs.gz-ul > label { font-size: .82rem; margin-right: .5rem; }
+.gz-tabs.gz-ul > label { margin-right: .4rem; }
+/* „Wer verkauft?“ in der schmalen Spalte: Prozent immer sichtbar, Etikett klein unter dem Namen */
+.gz-ware-aside .gz-shares li { grid-template-columns: minmax(0, 1fr) 52px 3rem; gap: .45rem; }
+.gz-ware-aside .gz-shares .num { min-width: 3rem; white-space: nowrap; }
+.gz-share-name { min-width: 0; overflow-wrap: anywhere; }
+.gz-share-name .gz-pill { font-size: .6rem; padding: 0 .3rem; margin-left: .2rem; }
+
+/* Wölfe der Beutebucht */
+.gz-wolves h4 { font-size: .85rem; letter-spacing: .06em; text-transform: uppercase; color: var(--wp--preset--color--accent-4); margin: .8rem 0 .3rem; }
+.gz-wolf-top { margin: 0; padding-left: 1.2rem; font-size: .88rem; }
+.gz-wolf-top li { margin: .2rem 0; }
+.gz-wolf-feed li { font-size: .84rem; }
+.gz-wolf-card { margin: 1.2rem 0; padding: 1rem 1.2rem; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--wp--preset--color--accent-1) 55%, transparent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--wp--preset--color--accent-1) 12%, var(--wp--preset--color--accent-5)), var(--wp--preset--color--accent-5)); }
+.gz-wolf-title { font-family: var(--wp--preset--font-family--vollkorn); font-size: 1.35rem; font-weight: 700; color: var(--wp--preset--color--accent-1); margin: 0 0 .3rem; }
+.gz-wolf-title::before { content: '🐺 '; }
+.gz-wolf-stats { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; font-weight: 600; margin: .4rem 0; }
+
+/* Häuser Rothschild (Horde) und Preismauerer (Allianz) */
+.gz-houses { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin: .6rem 0; }
+.gz-house { border-radius: 8px; padding: .5rem .6rem; border: 1px solid; }
+.gz-house-rothschild.gz-house { border-color: #b3362f; background: color-mix(in srgb, #b3362f 16%, transparent); }
+.gz-house-preismauerer.gz-house { border-color: #2f5fb3; background: color-mix(in srgb, #2f5fb3 16%, transparent); }
+.gz-house-name { margin: 0; font-size: .74rem; letter-spacing: .07em; text-transform: uppercase; font-weight: 700; }
+.gz-house-rothschild .gz-house-name, .gz-house-rothschild .gz-house-tag { color: #e0645a; }
+.gz-house-preismauerer .gz-house-name, .gz-house-preismauerer .gz-house-tag { color: #6f9ee8; }
+.gz-house-gold { font-family: var(--wp--preset--font-family--vollkorn); font-size: 1.25rem; font-weight: 700; margin: .1rem 0; }
+.gz-house-gold small { font-size: .6em; font-weight: 400; color: var(--wp--preset--color--accent-4); }
+.gz-house-tag { font-size: .8rem; font-family: var(--wp--preset--font-family--fira-sans, inherit); letter-spacing: .06em; text-transform: uppercase; margin-left: .4rem; }
+.gz-wolf-card.gz-house-rothschild { border-color: color-mix(in srgb, #b3362f 70%, transparent); }
+.gz-wolf-card.gz-house-preismauerer { border-color: color-mix(in srgb, #2f5fb3 70%, transparent); }
+
+/* Häuserseite */
+.gz-c-rot { color: #e0645a; } .gz-c-blau { color: #6f9ee8; }
+.gz-duel { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; margin: 1rem 0 1.5rem; }
+.gz-duel .gz-house { padding: .9rem 1.1rem; }
+.gz-duel .gz-house-gold { font-size: 2rem; }
+.gz-duel .gz-kv { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.gz-duel .gz-kv b { font-size: 1.2rem; }
+.gz-house-stats th[scope=row] { text-align: left; font-weight: 400; color: var(--wp--preset--color--accent-4); }
+span.gz-house-tag.gz-house-rothschild { color: #e0645a; margin: 0; }
+span.gz-house-tag.gz-house-preismauerer { color: #6f9ee8; margin: 0; }
+/* Kaufen-Knopf und „N Angebote · ab …“ sauber untereinander (überlappte vorher) */
+.gz-quote-cta { display: flex; flex-direction: column; align-items: flex-end; gap: .45rem; }
+.gz-quote-cta .wp-element-button { display: inline-block; white-space: nowrap; }
+.gz-quote-cta .gz-sub { margin: 0 !important; line-height: 1.3; }
+@media (max-width: 640px) { .gz-quote-cta { align-items: flex-start; } }
+
+/* Wolf-Links, Duelle, Liste aller Wölfe */
+a.gz-wolf-link { text-decoration: none; font-weight: 600; }
+a.gz-wolf-link.gz-house-rothschild { color: #e0645a; }
+a.gz-wolf-link.gz-house-preismauerer { color: #6f9ee8; }
+a.gz-wolf-link:hover { text-decoration: underline; }
+.gz-duel-line { border-left: 3px solid var(--wp--preset--color--accent-1); padding-left: .5rem !important; }
+.gz-wolf-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem 2rem; }
+.gz-wolf-all { columns: 2 150px; column-gap: 1.2rem; padding-left: 1.4rem; margin: .3rem 0 1rem; font-size: .88rem; }
+.gz-wolf-all li { break-inside: avoid; margin: .12rem 0; }
+.gz-houses-page .gz-house-tag, .gz-wolf-feed .gz-house-tag { font-size: .68rem; }
+
+/* Wiki-Link (Wissensdatenbank) im Kopf der Warenseite */
+.gz-quote-cta .gz-wiki-link { font-size: .85rem; text-decoration: none; color: var(--wp--preset--color--accent-1); white-space: nowrap; }
+.gz-quote-cta .gz-wiki-link:hover { text-decoration: underline; }
+
+/* Börse: Werkstätten der Bots (Handwerkerkette, 17.11.) */
+.gz-mini-table { width: 100%; border-collapse: collapse; font-size: .82rem; margin: .4rem 0 .6rem; }
+.gz-mini-table th, .gz-mini-table td { padding: .2rem .3rem; border-bottom: 1px solid rgba(205, 191, 164, .14); text-align: left; }
+.gz-mini-table th { font-weight: 600; color: var(--wp--preset--color--accent-4, #CDBFA4); font-size: .75rem; }
+.gz-mini-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gz-spark-grid.gz-gold.gz-fill { grid-template-columns: minmax(0, 1fr); }
+.gz-hbars { list-style: none; margin: .6rem 0 0; padding: 0; font-size: .85rem; }
+.gz-hbars li { display: grid; grid-template-columns: minmax(5.5rem, 8rem) 1fr auto; align-items: center; gap: .5rem; padding: .22rem 0; }
+.gz-hbar-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gz-hbar { height: .7rem; border-radius: 4px; background: var(--wp--preset--color--accent-6); overflow: hidden; }
+.gz-hbar i { display: block; height: 100%; background: #69CCF0; border-radius: 4px; }
+.gz-hbar-v { font-variant-numeric: tabular-nums; color: var(--wp--preset--color--accent-4); white-space: nowrap; }
+/* Klick = Detailansicht: Hinweis „Vergrößern“ unten statt oben (oben rechts sitzt das „?“), Zeilen ohne Hinweis */
+.gz-side-box.gz-bo-open::after, .gz-houses.gz-bo-open::after { top: auto; bottom: .45rem; }
+tr.gz-bo-open.gz-bo-row::after { display: none; }
+tr.gz-bo-open.gz-bo-row:hover td { background: var(--wp--preset--color--accent-6); }
+.gz-card.gz-bo-open { cursor: zoom-in; }
+.gz-card.gz-bo-open:hover { border-color: var(--wp--preset--color--accent-1); }
+/* Börse: Reiter Übersicht / Angebote / Wölfe */
+.gz-bo-nav { display: flex; flex-wrap: wrap; gap: .3rem 1.4rem; margin: 0 0 1rem; border-bottom: 1px solid var(--wp--preset--color--accent-6); }
+.gz-bo-nav a { padding: .45rem 0; margin-bottom: -1px; text-decoration: none; color: var(--wp--preset--color--accent-4); font-weight: 600; border-bottom: 2px solid transparent; }
+.gz-bo-nav a:hover { color: var(--wp--preset--color--contrast); }
+.gz-bo-nav a[aria-current="page"] { color: var(--wp--preset--color--accent-1); border-bottom-color: var(--wp--preset--color--accent-1); }
+/* Bestenliste: zweigleisig Bots | Abenteurer, schmal untereinander */
+.gz-duo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem 2rem; margin: .6rem 0 1.4rem; }
+@media (min-width: 900px) { .gz-duo { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.gz-duo-col { min-width: 0; }
+.gz-duo-h { margin: 0 0 .4rem; }
+.gz-duo .gz-first { grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); margin-top: .4rem; }
+/* Kapitel-, Akt- und Zeitalterwechsel in den Börsen-Diagrammen (sw_bo_kapitel_linien, 21.11.2026) */
+.gz-chart .gz-kapitel { stroke: #f5d37a; stroke-width: 1.2; stroke-dasharray: 3 3; opacity: .75; pointer-events: stroke; }
+.gz-chart .gz-kapitel.is-akt { stroke-width: 1.8; stroke-dasharray: none; opacity: .85; }
+.gz-chart .gz-kapitel.is-zeitalter { stroke-width: 2.4; stroke-dasharray: none; opacity: 1; }
+.gz-chart .gz-kapitel.is-neubeginn { stroke: #e0645a; stroke-width: 3; stroke-dasharray: none; opacity: 1; }   /* Big Bang (Neubeginn) */
+.gz-chart .gz-kapitel:hover { stroke-width: 4; opacity: 1; }
+
+/* Zeitstrahl: aufklappbare Karten (Realm-Firsts, SW-308) – die ganze Karte ist der Schalter */
+.gz-mehr > summary { display: block; list-style: none; cursor: pointer; }
+.gz-mehr > summary::-webkit-details-marker { display: none; }
+.gz-mehr > summary:focus-visible { outline: 2px solid var(--gz-c, var(--wp--preset--color--accent-1)); outline-offset: 6px; border-radius: 2px; }
+.gz-mehr-hinweis { display: inline-flex; align-items: center; gap: .35em; margin-top: .35rem; font-size: .8rem; letter-spacing: .04em;
+  color: var(--gz-c, var(--wp--preset--color--accent-1)); }
+.gz-mehr-hinweis::after { content: ''; width: .45em; height: .45em; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-.15em) rotate(45deg);
+  transition: transform .2s; }
+.gz-mehr[open] .gz-mehr-hinweis { display: none; }
+.gz-mehr summary:hover h3 { color: var(--gz-c, var(--wp--preset--color--accent-1)); }
+.gz-mehr-inhalt { margin-top: .7rem; padding-top: .7rem; border-top: 1px solid color-mix(in srgb, var(--gz-c, #e6cc80) 30%, transparent); font-size: .94rem; }
+.gz-mehr-inhalt b { color: var(--wp--preset--color--contrast); font-weight: 600; }
+.gz-rf-reihe { list-style: none; padding: 0; margin: .4rem 0 .5rem; display: flex; flex-wrap: wrap; gap: .35rem; }
+.gz-rf-reihe li { font-size: .82rem; padding: .15rem .55rem; border: 1px solid color-mix(in srgb, var(--wp--preset--color--contrast) 30%, transparent);
+  color: var(--wp--preset--color--contrast); border-radius: 2px; }
+.gz-rf-reihe li.is-da { background: color-mix(in srgb, var(--gz-c, #e6cc80) 22%, transparent); border-color: color-mix(in srgb, var(--gz-c, #e6cc80) 60%, transparent);
+  color: var(--gz-c, #e6cc80); }
+@media (prefers-reduced-motion: reduce) { .gz-mehr-hinweis::after { transition: none; } }

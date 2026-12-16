@@ -1,0 +1,114 @@
+diff -ru a/packages/client/components/ui/components/features/profiles/ProfileCharaktere.tsx b/packages/client/components/ui/components/features/profiles/ProfileCharaktere.tsx
+--- a/packages/client/components/ui/components/features/profiles/ProfileCharaktere.tsx	2026-12-12 22:47:34
++++ b/packages/client/components/ui/components/features/profiles/ProfileCharaktere.tsx	2026-12-12 22:47:34
+@@ -44,6 +44,15 @@
+   realm_firsts?: { erfolg: string; charakter: string }[];
+   glut?: { charakter: string; wert: number; wort: string; lage: string };
+   steckbrief?: { text: string; link: string };
++  // SW-777: mehr Spieldaten, vom Spieler in „Mein Silberwacht“ einzeln abschaltbar
++  spielzeit?: string;
++  zahlen?: { teil: string; wert: string; name: string }[];
++  abschnitte?: {
++    teil: string;
++    titel: string;
++    eintraege: { name: string; wert: string; farbe?: string; anteil?: number; info?: string; link?: string }[];
++  }[];
++  einstellen?: string;
+ };
+ 
+ type Profil = { spieler: string; charaktere: Charakter[]; einstellung: string; silberwacht?: Silberwacht };
+@@ -70,7 +79,7 @@
+ 
+   return (
+     <>
+-    <Show when={sw() && (sw()!.ruhm !== undefined || sw()!.erfolge !== undefined)}>
++    <Show when={sw() && (sw()!.ruhm !== undefined || sw()!.erfolge !== undefined || sw()!.zahlen?.length || sw()!.abschnitte?.length)}>
+       <ProfileCard width={props.full ? 3 : 2}>
+         <Text class="title" size="large">
+           Silberwacht
+@@ -90,7 +99,7 @@
+           </Show>
+           <Show when={sw()!.spielzeit_std !== undefined}>
+             <Wert>
+-              <b>{zahl(sw()!.spielzeit_std!)} Std.</b>
++              <b>{sw()!.spielzeit ?? `${zahl(sw()!.spielzeit_std!)} Std.`}</b>
+               <span>
+                 <Show when={sw()!.online} fallback={sw()!.zuletzt ? `zuletzt ${sw()!.zuletzt}` : "gespielt"}>
+                   <Online>●</Online> gerade im Spiel
+@@ -98,6 +107,14 @@
+               </span>
+             </Wert>
+           </Show>
++          <For each={sw()!.zahlen ?? []}>
++            {(z) => (
++              <Wert>
++                <b>{z.wert}</b>
++                <span>{z.name}</span>
++              </Wert>
++            )}
++          </For>
+         </Werte>
+         <Show when={sw()!.abzeichen?.length}>
+           <Abzeichen href={sw()!.abzeichen_link} target={ziel} rel="noopener" title="Abzeichen ansehen">
+@@ -126,6 +143,31 @@
+             ⚠ {sw()!.steckbrief!.text} · Steckbrief →
+           </Steckbrief>
+         </Show>
++        <For each={sw()!.abschnitte ?? []}>
++          {(a) => (
++            <Abschnitt>
++              <Text class="label">{a.titel}</Text>
++              <For each={a.eintraege}>
++                {(e) => (
++                  <Zeile href={e.link || undefined} target={ziel} rel="noopener" title={e.info || undefined}>
++                    <span class="name">{e.name}</span>
++                    <Show when={e.anteil !== undefined}>
++                      <span class="balken">
++                        <span style={{ width: `${e.anteil}%`, background: e.farbe ?? "#e2b04a" }} />
++                      </span>
++                    </Show>
++                    <span class="wert" style={{ color: e.farbe }}>{e.wert}</span>
++                  </Zeile>
++                )}
++              </For>
++            </Abschnitt>
++          )}
++        </For>
++        <Show when={sw()!.einstellen}>
++          <Hinweis href={sw()!.einstellen} target={ziel} rel="noopener">
++            Was die Karte zeigt, einstellen
++          </Hinweis>
++        </Show>
+       </ProfileCard>
+     </Show>
+     <Show when={query.data?.charaktere?.length}>
+@@ -175,6 +217,29 @@
+     </>
+   );
+ }
++
++const Abschnitt = styled("div", {
++  base: { display: "flex", flexDirection: "column", gap: "2px" },
++});
++
++const Zeile = styled("a", {
++  base: {
++    display: "grid",
++    gridTemplateColumns: "minmax(0, 1fr) 70px auto",
++    alignItems: "center",
++    gap: "var(--gap-sm)",
++    fontSize: "12px",
++    color: "inherit",
++    textDecoration: "none",
++    padding: "1px 4px",
++    borderRadius: "4px",
++    "&[href]:hover": { background: "var(--md-sys-color-surface-container-high)" },
++    "& .name": { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
++    "& .balken": { height: "5px", borderRadius: "3px", background: "rgba(255,255,255,.12)", overflow: "hidden" },
++    "& .balken span": { display: "block", height: "100%" },
++    "& .wert": { textAlign: "right", whiteSpace: "nowrap", opacity: 0.9, gridColumn: "3" },
++  },
++});
+ 
+ const Werte = styled("div", {
+   base: { display: "flex", flexWrap: "wrap", gap: "var(--gap-md)" },

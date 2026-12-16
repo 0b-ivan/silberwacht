@@ -1,0 +1,1721 @@
+diff --git a/ClientAddon/NemesisTracker/Comm.lua b/ClientAddon/NemesisTracker/Comm.lua
+index 6066d81..7fba4a6 100644
+--- a/ClientAddon/NemesisTracker/Comm.lua
++++ b/ClientAddon/NemesisTracker/Comm.lua
+@@ -375,6 +375,19 @@ function NT:ParseServerPayload(payload)
+     end
+     if opcode == "REMOVE" then
+         self:RemoveNemesis(tonumber(fields[3]), fields[4])
++        return
++    end
++    -- SW: Kopfgeld-Auftrag
++    if opcode == "CONTRACT" and self.SetContract then
++        self:SetContract(tonumber(fields[3]), tonumber(fields[4]))
++        return
++    end
++    if opcode == "CONTRACT_CLEAR" and self.ClearContract then
++        self:ClearContract(tonumber(fields[3]), fields[4])
++        return
++    end
++    if opcode == "CONTRACT_DONE" and self.ClearContract then
++        self:ClearContract(tonumber(fields[3]), "done", tonumber(fields[4]))
+     end
+ end
+ 
+diff --git a/ClientAddon/NemesisTracker/Lifecycle.lua b/ClientAddon/NemesisTracker/Lifecycle.lua
+index 346e955..fd37e5f 100644
+--- a/ClientAddon/NemesisTracker/Lifecycle.lua
++++ b/ClientAddon/NemesisTracker/Lifecycle.lua
+@@ -42,9 +42,12 @@ function NT:InitializeDatabase()
+             compactList = false,
+             syncScope = "GUILD",
+             publicChannelName = "NemesisTracker",
+-            fadeAfterSeconds = 600,
+-            staleAfterSeconds = 1800,
+-            hideAfterSeconds = 7200,
++            fadeAfterSeconds = 1800,
++            staleAfterSeconds = 10800,
++            hideAfterSeconds = 172800, -- SW: Erzfeinde verfallen erst nach 48 h
++            showWorldPins = true,
++            showMinimapPins = true,
++            contractFrame = { point = "TOPRIGHT", relativePoint = "TOPRIGHT", x = -90, y = -260 },
+             autoBootstrap = true,
+             autoPeerSync = true,
+             reportSightingsToServer = true,
+@@ -72,6 +75,9 @@ end
+ 
+ function NT:SlashCommand(input)
+     input = string.lower(input or "")
++    if self.Pins and self.Pins:SlashCommand(input) then
++        return
++    end
+     if input == "sync" or input == "refresh" then
+         self:RefreshFromSources()
+         return
+@@ -121,6 +127,10 @@ function NT:OnInitialize()
+         self.UI:RefreshAll()
+     end
+ 
++    if self.Pins then
++        self.Pins:Init()
++    end
++
+     self:RegisterChatCommand("nemesistracker", "SlashCommand")
+     self:RegisterChatCommand("ntrack", "SlashCommand")
+ 
+diff --git a/ClientAddon/NemesisTracker/Map.lua b/ClientAddon/NemesisTracker/Map.lua
+new file mode 100644
+index 0000000..31c5a74
+--- /dev/null
++++ b/ClientAddon/NemesisTracker/Map.lua
+@@ -0,0 +1,742 @@
++-- SW: Erzfeinde auf Weltkarte und Minikarte, Kopfgeld-Auftrag als Quest-Anzeige
++-- (Server: .nemesis addon accept|abandon, Opcodes CONTRACT / CONTRACT_CLEAR / CONTRACT_DONE)
++NemesisTracker = NemesisTracker or {}
++local NT = NemesisTracker
++
++local Pins = {}
++NT.Pins = Pins
++
++local Bounds = NT.MapBounds or {}
++local floor, sqrt, sin, cos, atan2, abs = math.floor, math.sqrt, math.sin, math.cos, math.atan2, math.abs
++
++local SKULL = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull"
++local CONTRACT_ICON = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8"
++local ARROW = "Interface\\Minimap\\MinimapArrow"
++
++local MINIMAP_YARDS = {
++    indoor = { [0] = 300, 240, 180, 120, 80, 50 },
++    outdoor = { [0] = 466 + 2 / 3, 400, 333 + 1 / 3, 266 + 2 / 3, 200, 133 + 1 / 3 },
++}
++
++local RELATION_COLOR = {
++    own = { 1.0, 0.25, 0.25 },
++    party = { 0.35, 0.65, 1.0 },
++    guild = { 0.3, 1.0, 0.4 },
++    public = { 1.0, 0.6, 0.15 },
++}
++
++local RELATION_TEXT = {
++    own = "|cffff4040Dein Erzfeind|r",
++    party = "|cff59a6ffErzfeind deiner Gruppe|r",
++    guild = "|cff4dff66Erzfeind deiner Gilde|r",
++    public = "|cffff9926Öffentliches Kopfgeld|r",
++}
++
++local THREAT_TEXT = {
++    low = "|cff40ff40gering|r",
++    medium = "|cffffff40mittel|r",
++    high = "|cffff8020hoch|r",
++    extreme = "|cffff2020extrem|r",
++}
++
++local function chat(text)
++    DEFAULT_CHAT_FRAME:AddMessage("|cffff8000[Erzfeind]|r " .. text)
++end
++
++-- ---------------------------------------------------------------------------
++-- Koordinaten
++-- ---------------------------------------------------------------------------
++local fileByArea = {}
++for file, b in pairs(Bounds) do
++    if b[2] and b[2] > 0 and not fileByArea[b[2]] then
++        fileByArea[b[2]] = file
++    end
++end
++
++local localizedZone = {}   -- Kartendatei -> Zonenname in Client-Sprache
++local zoneIndex = {}       -- Kartendatei -> { Kontinent, Zone }
++
++local function project(file, mapId, wx, wy)
++    local b = Bounds[file]
++    if not b or b[1] ~= mapId or not wx or not wy then
++        return nil
++    end
++    local x = (b[3] - wy) / (b[3] - b[4])
++    local y = (b[5] - wx) / (b[5] - b[6])
++    if x < 0 or x > 1 or y < 0 or y > 1 then
++        return nil
++    end
++    return x, y
++end
++
++function Pins:GetZoneLabel(nemesis)
++    local file = nemesis and fileByArea[nemesis.zoneId or 0]
++    if file and localizedZone[file] then
++        return localizedZone[file]
++    end
++    return nemesis and nemesis.zoneName or "?"
++end
++
++function Pins:GetZoneCoords(nemesis)
++    local file = nemesis and fileByArea[nemesis.zoneId or 0]
++    if file then
++        local x, y = project(file, nemesis.mapId, nemesis.x, nemesis.y)
++        if x then
++            return x * 100, y * 100
++        end
++    end
++    if nemesis and nemesis.mapX then
++        return nemesis.mapX * 100, nemesis.mapY * 100
++    end
++    return nil
++end
++
++function Pins:BuildZoneIndex()
++    if (WorldMapFrame and WorldMapFrame:IsShown()) or InCombatLockdown() then
++        return -- wird nach dem Kampf (PLAYER_REGEN_ENABLED) nachgeholt
++    end
++    for continent = 1, 4 do
++        local names = { GetMapZones(continent) }
++        for index = 1, #names do
++            SetMapZoom(continent, index)
++            local file = GetMapInfo()
++            if file then
++                localizedZone[file] = names[index]
++                zoneIndex[file] = { continent, index }
++            end
++        end
++    end
++    SetMapToCurrentZone()
++    self.zoneIndexBuilt = true
++end
++
++function Pins:OpenMapFor(nemesis)
++    if not nemesis then
++        return
++    end
++    if not WorldMapFrame:IsShown() then
++        ShowUIPanel(WorldMapFrame)
++    end
++    local file = fileByArea[nemesis.zoneId or 0]
++    local where = file and zoneIndex[file]
++    if where then
++        SetMapZoom(where[1], where[2])
++    end
++    self:RefreshWorldMap()
++end
++
++-- Spielerposition in Weltkoordinaten. Nutzt die gerade eingestellte Karte (Zone oder
++-- Kontinent); nur wenn der Spieler darauf nicht liegt und die Weltkarte zu ist, wird
++-- auf die aktuelle Zone umgestellt.
++function Pins:GetPlayerWorldPosition()
++    local px, py = GetPlayerMapPosition("player")
++    local file = GetMapInfo()
++    local b = file and Bounds[file]
++    if not b or (px == 0 and py == 0) then
++        -- Im Kampf keine Kartenumschaltung: SetMapToCurrentZone aus Addon-Code löst WORLD_MAP_UPDATE aus,
++        -- Blizzards Zielfenster fasst dabei seine sicheren Questgegenstand-Knöpfe an -> "Interface-Aktion
++        -- auf Grund eines AddOns fehlgeschlagen". Dann lieber die letzte bekannte Position.
++        if (WorldMapFrame and WorldMapFrame:IsShown()) or InCombatLockdown() then
++            return self.lastPlayerX, self.lastPlayerY, self.lastPlayerMap
++        end
++        SetMapToCurrentZone()
++        px, py = GetPlayerMapPosition("player")
++        file = GetMapInfo()
++        b = file and Bounds[file]
++    end
++    if not b or (px == 0 and py == 0) then
++        self.lastPlayerX, self.lastPlayerY, self.lastPlayerMap = nil, nil, nil
++        return nil
++    end
++    local wy = b[3] - px * (b[3] - b[4])
++    local wx = b[5] - py * (b[5] - b[6])
++    self.lastPlayerX, self.lastPlayerY, self.lastPlayerMap = wx, wy, b[1]
++    return wx, wy, b[1]
++end
++
++-- ---------------------------------------------------------------------------
++-- Tooltip
++-- ---------------------------------------------------------------------------
++local function fillTooltip(tooltip, nemesis, hint)
++    tooltip:ClearLines()
++    local isContract = NT:GetContractSpawnId() == nemesis.spawnId
++    tooltip:AddLine((isContract and "|cffffd100Kopfgeld-Auftrag:|r " or "") .. (nemesis.name or "Erzfeind"), 1, 0.3, 0.2)
++    tooltip:AddLine(string.format("Stufe %d · Rang %d (%s)", nemesis.level or 0, nemesis.rank or 1, nemesis.rankTier or ""), 1, 1, 1)
++    tooltip:AddLine(RELATION_TEXT[nemesis.relation] or RELATION_TEXT.public)
++    if nemesis.targetName and nemesis.targetName ~= "" then
++        tooltip:AddLine("Opfer: " .. nemesis.targetName, 0.8, 0.8, 0.8)
++    end
++    if nemesis.affixText and nemesis.affixText ~= "" and nemesis.affixText ~= "None" then
++        tooltip:AddLine("Eigenschaften: " .. nemesis.affixText, 0.9, 0.7, 1, true)
++    end
++    tooltip:AddLine("Gefahr: " .. (THREAT_TEXT[nemesis.threatClass] or "?"), 1, 1, 1)
++    local zx, zy = Pins:GetZoneCoords(nemesis)
++    if zx then
++        tooltip:AddLine(string.format("%s %.1f / %.1f", Pins:GetZoneLabel(nemesis), zx, zy), 0.7, 0.7, 0.7)
++    end
++    if NT.UI and NT.UI.FormatLastSeen then
++        tooltip:AddLine("Zuletzt gesehen: " .. NT.UI:FormatLastSeen(nemesis.lastSeenAt), 0.6, 0.6, 0.6)
++    end
++    if hint then
++        tooltip:AddLine(" ")
++        if isContract then
++            tooltip:AddLine("Linksklick: Auftrag abbrechen", 0, 1, 0)
++        else
++            tooltip:AddLine("Linksklick: Als Kopfgeld-Auftrag annehmen", 0, 1, 0)
++        end
++        tooltip:AddLine("Umschalt+Linksklick: Im Erzfeind-Fenster zeigen", 0, 1, 0)
++    end
++    tooltip:Show()
++end
++
++local function onPinEnter(self)
++    local nemesis = self.spawnId and NT.data.nemeses[self.spawnId]
++    if not nemesis then
++        return
++    end
++    local tooltip = self.isWorld and WorldMapTooltip or GameTooltip
++    tooltip:SetOwner(self, "ANCHOR_RIGHT")
++    fillTooltip(tooltip, nemesis, self.isWorld)
++end
++
++local function onPinLeave(self)
++    (self.isWorld and WorldMapTooltip or GameTooltip):Hide()
++end
++
++local function onPinClick(self, button)
++    if button == "RightButton" then
++        if WorldMapZoomOutButton_OnClick then
++            WorldMapZoomOutButton_OnClick()
++        end
++        return
++    end
++    local spawnId = self.spawnId
++    if not spawnId then
++        return
++    end
++    if IsShiftKeyDown() then
++        NT:SelectNemesis(spawnId)
++        if NT.UI and NT.UI.frame and not NT.UI.frame:IsShown() then
++            NT:ToggleWindow()
++        end
++        return
++    end
++    NT:ToggleContract(spawnId)
++    onPinEnter(self)
++end
++
++-- ---------------------------------------------------------------------------
++-- Weltkarte
++-- ---------------------------------------------------------------------------
++local worldPins = {}
++
++local function getWorldPin(index)
++    local pin = worldPins[index]
++    if pin then
++        return pin
++    end
++    pin = CreateFrame("Button", nil, WorldMapButton)
++    pin.isWorld = true
++    pin.icon = pin:CreateTexture(nil, "OVERLAY")
++    pin.icon:SetAllPoints()
++    pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
++    pin:SetScript("OnEnter", onPinEnter)
++    pin:SetScript("OnLeave", onPinLeave)
++    pin:SetScript("OnClick", onPinClick)
++    worldPins[index] = pin
++    return pin
++end
++
++-- Größe: Grundmaß + 1 je Rang (höchstens 5), Auftrag nur wenig größer als ein Rang-5-Schädel
++local function styleIcon(pin, nemesis, isContract, baseSize)
++    if isContract then
++        pin.icon:SetTexture(CONTRACT_ICON)
++        pin.icon:SetVertexColor(1, 1, 1)
++        pin:SetWidth(baseSize + 6)
++        pin:SetHeight(baseSize + 6)
++    else
++        local color = RELATION_COLOR[nemesis.relation] or RELATION_COLOR.public
++        pin.icon:SetTexture(SKULL)
++        pin.icon:SetVertexColor(color[1], color[2], color[3])
++        local size = baseSize + math.min(nemesis.rank or 1, 5)
++        pin:SetWidth(size)
++        pin:SetHeight(size)
++    end
++    pin:SetAlpha(math.max(0.55, NT:GetVisibilityAlpha(nemesis)))
++end
++
++function Pins:RefreshWorldMap()
++    if not WorldMapButton or not WorldMapFrame or not WorldMapFrame:IsShown() then
++        return
++    end
++    local used = 0
++    if NT.db.showWorldPins ~= false then
++        local file = GetMapInfo()
++        local width, height = WorldMapButton:GetWidth(), WorldMapButton:GetHeight()
++        local contractId = NT:GetContractSpawnId()
++        local level = WorldMapButton:GetFrameLevel() + 6
++        for spawnId, nemesis in pairs(NT.data.nemeses) do
++            local isContract = contractId == spawnId
++            if isContract or not NT:ShouldHideNemesis(nemesis) then
++                local x, y = project(file, nemesis.mapId, nemesis.x, nemesis.y)
++                if x then
++                    used = used + 1
++                    local pin = getWorldPin(used)
++                    pin.spawnId = spawnId
++                    styleIcon(pin, nemesis, isContract, 9)
++                    pin:SetFrameLevel(isContract and level + 2 or level)
++                    pin:ClearAllPoints()
++                    pin:SetPoint("CENTER", WorldMapButton, "TOPLEFT", x * width, -y * height)
++                    pin:Show()
++                end
++            end
++        end
++    end
++    for index = used + 1, #worldPins do
++        worldPins[index]:Hide()
++        worldPins[index].spawnId = nil
++    end
++end
++
++-- ---------------------------------------------------------------------------
++-- Minikarte
++-- ---------------------------------------------------------------------------
++local minimapPins = {}
++
++local function getMinimapPin(index)
++    local pin = minimapPins[index]
++    if pin then
++        return pin
++    end
++    pin = CreateFrame("Button", nil, Minimap)
++    pin:SetFrameLevel(Minimap:GetFrameLevel() + 5)
++    pin.icon = pin:CreateTexture(nil, "OVERLAY")
++    pin.icon:SetAllPoints()
++    pin:SetScript("OnEnter", onPinEnter)
++    pin:SetScript("OnLeave", onPinLeave)
++    minimapPins[index] = pin
++    return pin
++end
++
++function Pins:UpdateIndoors()
++    local zoom = Minimap:GetZoom()
++    local inside = tonumber(GetCVar("minimapInsideZoom")) or 0
++    local outside = tonumber(GetCVar("minimapZoom")) or 0
++    if inside == outside then
++        Minimap:SetZoom(zoom < 2 and zoom + 1 or zoom - 1)
++        self.indoors = (tonumber(GetCVar("minimapInsideZoom")) or 0) == Minimap:GetZoom()
++        Minimap:SetZoom(zoom)
++    else
++        self.indoors = inside == zoom
++    end
++end
++
++-- Weltversatz (Yards) -> Pixel auf der Minikarte
++local function minimapOffset(dNorth, dEast)
++    local yards = (Pins.indoors and MINIMAP_YARDS.indoor or MINIMAP_YARDS.outdoor)[Minimap:GetZoom()] or 266
++    local radius = Minimap:GetWidth() / 2
++    local scale = radius / (yards / 2)
++    local x, y = dEast * scale, dNorth * scale
++    if GetCVar("rotateMinimap") == "1" then
++        local facing = GetPlayerFacing() or 0
++        local c, s = cos(facing), sin(facing)
++        x, y = x * c + y * s, -x * s + y * c
++    end
++    return x, y, radius
++end
++
++function Pins:RefreshMinimap(px, py, pmap)
++    local used = 0
++    if NT.db.showMinimapPins ~= false and px then
++        local contractId = NT:GetContractSpawnId()
++        for spawnId, nemesis in pairs(NT.data.nemeses) do
++            local isContract = contractId == spawnId
++            if nemesis.mapId == pmap and (isContract or not NT:ShouldHideNemesis(nemesis)) then
++                local dNorth = (nemesis.x or 0) - px
++                local dEast = py - (nemesis.y or 0)
++                local x, y, radius = minimapOffset(dNorth, dEast)
++                local dist = sqrt(x * x + y * y)
++                local edge = radius - 8
++                if dist <= edge or isContract then
++                    if dist > edge then
++                        x, y = x / dist * edge, y / dist * edge
++                    end
++                    used = used + 1
++                    local pin = getMinimapPin(used)
++                    pin.spawnId = spawnId
++                    styleIcon(pin, nemesis, isContract, 6)
++                    if isContract and dist > edge then
++                        pin:SetAlpha(0.75)
++                    end
++                    pin:ClearAllPoints()
++                    pin:SetPoint("CENTER", Minimap, "CENTER", x, y)
++                    pin:Show()
++                end
++            end
++        end
++    end
++    for index = used + 1, #minimapPins do
++        minimapPins[index]:Hide()
++        minimapPins[index].spawnId = nil
++    end
++end
++
++-- ---------------------------------------------------------------------------
++-- Auftrags-Anzeige (wie ein Quest im Tracker)
++-- ---------------------------------------------------------------------------
++local function rotateTexture(texture, angle)
++    -- dreht das Bild sichtbar gegen den Uhrzeigersinn um angle
++    local c, s = cos(angle), sin(angle)
++    local function corner(x, y)
++        local rx, ry = x * c + y * s, -x * s + y * c
++        return 0.5 + rx, 0.5 - ry
++    end
++    local ulx, uly = corner(-0.5, 0.5)
++    local llx, lly = corner(-0.5, -0.5)
++    local urx, ury = corner(0.5, 0.5)
++    local lrx, lry = corner(0.5, -0.5)
++    texture:SetTexCoord(ulx, uly, llx, lly, urx, ury, lrx, lry)
++end
++
++StaticPopupDialogs["NEMESISTRACKER_ABANDON"] = {
++    text = "Kopfgeld-Auftrag auf %s abbrechen?",
++    button1 = YES,
++    button2 = NO,
++    OnAccept = function()
++        NT:SendServerCommand(".nemesis addon abandon")
++    end,
++    timeout = 0,
++    whileDead = 1,
++    hideOnEscape = 1,
++}
++
++function Pins:CreateTracker()
++    local frame = CreateFrame("Button", "NemesisTrackerContractFrame", UIParent)
++    frame:SetWidth(240)
++    frame:SetHeight(58)
++    frame:SetMovable(true)
++    frame:SetClampedToScreen(true)
++    frame:RegisterForDrag("LeftButton")
++    frame:RegisterForClicks("LeftButtonUp")
++    local pos = NT.db.contractFrame
++    frame:SetPoint(pos.point or "TOPRIGHT", UIParent, pos.relativePoint or "TOPRIGHT", pos.x or -90, pos.y or -260)
++    frame:SetScript("OnDragStart", function(self)
++        if IsShiftKeyDown() then
++            self:StartMoving()
++        end
++    end)
++    frame:SetScript("OnDragStop", function(self)
++        self:StopMovingOrSizing()
++        local point, _, relativePoint, x, y = self:GetPoint()
++        NT.db.contractFrame = { point = point, relativePoint = relativePoint, x = x, y = y }
++    end)
++    frame:SetScript("OnClick", function()
++        Pins:OpenMapFor(NT.data.nemeses[NT:GetContractSpawnId() or 0])
++    end)
++    frame:SetScript("OnEnter", function(self)
++        local nemesis = NT.data.nemeses[NT:GetContractSpawnId() or 0]
++        if not nemesis then
++            return
++        end
++        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
++        fillTooltip(GameTooltip, nemesis, false)
++        GameTooltip:AddLine(" ")
++        GameTooltip:AddLine("Klick: Weltkarte öffnen · Umschalt+Ziehen: verschieben", 0, 1, 0)
++        GameTooltip:Show()
++    end)
++    frame:SetScript("OnLeave", function()
++        GameTooltip:Hide()
++    end)
++
++    frame.title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
++    frame.title:SetPoint("TOPLEFT", 0, 0)
++    frame.title:SetPoint("RIGHT", -40, 0)
++    frame.title:SetJustifyH("LEFT")
++
++    frame.line1 = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
++    frame.line1:SetPoint("TOPLEFT", frame.title, "BOTTOMLEFT", 8, -3)
++    frame.line1:SetPoint("RIGHT", -34, 0)
++    frame.line1:SetJustifyH("LEFT")
++
++    frame.line2 = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
++    frame.line2:SetPoint("TOPLEFT", frame.line1, "BOTTOMLEFT", 0, -2)
++    frame.line2:SetPoint("RIGHT", -34, 0)
++    frame.line2:SetJustifyH("LEFT")
++
++    frame.arrow = frame:CreateTexture(nil, "OVERLAY")
++    frame.arrow:SetTexture(ARROW)
++    frame.arrow:SetWidth(30)
++    frame.arrow:SetHeight(30)
++    frame.arrow:SetPoint("RIGHT", frame, "RIGHT", 0, -6)
++
++    local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
++    close:SetWidth(20)
++    close:SetHeight(20)
++    close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 4, 4)
++    close:SetScript("OnClick", function()
++        local nemesis = NT.data.nemeses[NT:GetContractSpawnId() or 0]
++        StaticPopup_Show("NEMESISTRACKER_ABANDON", nemesis and nemesis.name or "den Erzfeind")
++    end)
++    close:SetScript("OnEnter", function(self)
++        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
++        GameTooltip:SetText("Auftrag abbrechen")
++        GameTooltip:Show()
++    end)
++    close:SetScript("OnLeave", function()
++        GameTooltip:Hide()
++    end)
++
++    -- Anvisieren (sicherer Knopf, Makro /target <Name>; Attribute nur außerhalb des Kampfes änderbar)
++    local target = CreateFrame("Button", "NemesisTrackerTargetButton", frame, "SecureActionButtonTemplate,UIPanelButtonTemplate")
++    target:SetWidth(78)
++    target:SetHeight(18)
++    target:SetPoint("TOPLEFT", frame.line2, "BOTTOMLEFT", -2, -3)
++    target:SetText("Anvisieren")
++    target:SetAttribute("type", "macro")
++    target:SetScript("OnEnter", function(self)
++        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
++        GameTooltip:SetText("Erzfeind anvisieren")
++        GameTooltip:AddLine("Wirkt nur in Sichtweite (nächstes Wesen mit diesem Namen).", 1, 1, 1, true)
++        GameTooltip:Show()
++    end)
++    target:SetScript("OnLeave", function()
++        GameTooltip:Hide()
++    end)
++    frame.target = target
++    frame:SetHeight(76)
++
++    frame:Hide()
++    self.tracker = frame
++end
++
++function Pins:UpdateTargetMacro()
++    local frame = self.tracker
++    if not frame then
++        return
++    end
++    if InCombatLockdown() then
++        self.pendingMacro = true
++        return
++    end
++    self.pendingMacro = nil
++    local nemesis = NT.data.nemeses[NT:GetContractSpawnId() or 0]
++    frame.target:SetAttribute("macrotext", nemesis and ("/target " .. (nemesis.name or "")) or "")
++    if frame.pendingHide then
++        frame.pendingHide = nil
++        frame:Hide()
++    end
++end
++
++function Pins:RefreshTracker(px, py, pmap)
++    local frame = self.tracker
++    if not frame then
++        return
++    end
++    local spawnId = NT:GetContractSpawnId()
++    local nemesis = spawnId and NT.data.nemeses[spawnId]
++    if not nemesis then
++        if frame:IsShown() then
++            if InCombatLockdown() then
++                frame.pendingHide = true -- sicherer Kindknopf: im Kampf nicht verstecken
++                frame:SetAlpha(0)
++            else
++                frame:Hide()
++            end
++        end
++        return
++    end
++    frame:SetAlpha(1)
++    if not frame:IsShown() then
++        if InCombatLockdown() then
++            return
++        end
++        frame:Show()
++    end
++
++    frame.title:SetText("Kopfgeld: " .. (nemesis.name or "Erzfeind"))
++    frame.line1:SetText(string.format("- Erlegen: 0/1  ·  Rang %d (%s)", nemesis.rank or 1, nemesis.rankTier or ""))
++
++    local zx, zy = self:GetZoneCoords(nemesis)
++    local where = self:GetZoneLabel(nemesis)
++    if zx then
++        where = string.format("%s %.0f / %.0f", where, zx, zy)
++    end
++
++    if px and pmap == nemesis.mapId then
++        local dNorth = (nemesis.x or 0) - px
++        local dEast = py - (nemesis.y or 0)
++        local dist = sqrt(dNorth * dNorth + dEast * dEast)
++        frame.line2:SetText(string.format("- %s  ·  %d m", where, floor(dist + 0.5)))
++        local bearing = atan2(-dEast, dNorth)
++        local facing = GetPlayerFacing() or 0
++        rotateTexture(frame.arrow, bearing - facing)
++        frame.arrow:SetVertexColor(dist < 40 and 0.2 or 1, 1, dist < 40 and 0.2 or 0.2)
++        frame.arrow:Show()
++    else
++        frame.line2:SetText("- " .. where .. "  ·  anderer Kontinent")
++        frame.arrow:Hide()
++    end
++end
++
++-- ---------------------------------------------------------------------------
++-- Auftrag (Client-Status)
++-- ---------------------------------------------------------------------------
++function NT:GetContractSpawnId()
++    return self.data.contractSpawnId
++end
++
++function NT:SetContract(spawnId, acceptedAt)
++    self.data.contractSpawnId = spawnId
++    self.data.contractAcceptedAt = acceptedAt
++    if self.db then
++        self.db.contractSpawnId = spawnId
++    end
++    Pins:Changed()
++    Pins:UpdateTargetMacro()
++end
++
++function NT:ClearContract(spawnId, reason, gold)
++    local current = self.data.contractSpawnId
++    if spawnId and spawnId ~= 0 and current and current ~= spawnId then
++        return
++    end
++    self.data.contractSpawnId = nil
++    if self.db then
++        self.db.contractSpawnId = nil
++    end
++    if reason == "done" then
++        pcall(PlaySound, "igQuestListComplete")
++    end
++    Pins:Changed()
++    Pins:UpdateTargetMacro()
++end
++
++function NT:AcceptContract(spawnId)
++    if spawnId then
++        self:SendServerCommand(string.format(".nemesis addon accept %d", spawnId))
++    end
++end
++
++function NT:ToggleContract(spawnId)
++    if not spawnId then
++        return
++    end
++    if self:GetContractSpawnId() == spawnId then
++        local nemesis = self.data.nemeses[spawnId]
++        StaticPopup_Show("NEMESISTRACKER_ABANDON", nemesis and nemesis.name or "den Erzfeind")
++    else
++        self:AcceptContract(spawnId)
++    end
++end
++
++-- ---------------------------------------------------------------------------
++-- Aktualisierung
++-- ---------------------------------------------------------------------------
++function Pins:Changed()
++    self.dirty = true
++end
++
++local driver = CreateFrame("Frame")
++local elapsedTotal = 0
++driver:SetScript("OnUpdate", function(_, elapsed)
++    elapsedTotal = elapsedTotal + elapsed
++    if elapsedTotal < 0.1 then
++        return
++    end
++    elapsedTotal = 0
++    if not NT.db then
++        return
++    end
++    local px, py, pmap = Pins:GetPlayerWorldPosition()
++    Pins:RefreshMinimap(px, py, pmap)
++    Pins:RefreshTracker(px, py, pmap)
++    if Pins.dirty then
++        Pins.dirty = nil
++        Pins:RefreshWorldMap()
++    end
++end)
++
++driver:RegisterEvent("PLAYER_ENTERING_WORLD")
++driver:RegisterEvent("WORLD_MAP_UPDATE")
++driver:RegisterEvent("MINIMAP_UPDATE_ZOOM")
++driver:RegisterEvent("ZONE_CHANGED_NEW_AREA")
++driver:RegisterEvent("ZONE_CHANGED_INDOORS")
++driver:RegisterEvent("ZONE_CHANGED")
++driver:RegisterEvent("PLAYER_REGEN_ENABLED")
++driver:SetScript("OnEvent", function(_, event)
++    if event == "WORLD_MAP_UPDATE" then
++        Pins:RefreshWorldMap()
++    elseif event == "PLAYER_REGEN_ENABLED" then
++        if Pins.pendingMacro or (Pins.tracker and Pins.tracker.pendingHide) then
++            Pins:UpdateTargetMacro()
++        end
++        if not Pins.zoneIndexBuilt then
++            Pins:BuildZoneIndex()
++        end
++    elseif event == "MINIMAP_UPDATE_ZOOM" then
++        Pins:UpdateIndoors()
++    else
++        if event == "PLAYER_ENTERING_WORLD" and not Pins.zoneIndexBuilt then
++            Pins:BuildZoneIndex()
++        end
++        Pins:UpdateIndoors()
++    end
++end)
++
++function Pins:Init()
++    if not self.tracker then
++        self:CreateTracker()
++    end
++    if WorldMapFrame then
++        WorldMapFrame:HookScript("OnShow", function()
++            Pins:RefreshWorldMap()
++        end)
++    end
++    if NT.SortNemeses then
++        hooksecurefunc(NT, "SortNemeses", function()
++            Pins:Changed()
++        end)
++    end
++    -- letzter bekannter Auftrag bis der Server antwortet
++    if NT.db.contractSpawnId then
++        self:SetContractSilently(NT.db.contractSpawnId)
++    end
++end
++
++function Pins:SetContractSilently(spawnId)
++    NT.data.contractSpawnId = spawnId
++    self:Changed()
++    self:UpdateTargetMacro()
++end
++
++function Pins:SlashCommand(input)
++    if input == "karte" then
++        NT.db.showWorldPins = NT.db.showWorldPins == false
++        chat("Erzfeinde auf der Weltkarte: " .. (NT.db.showWorldPins and "an" or "aus"))
++        self:RefreshWorldMap()
++        return true
++    end
++    if input == "minimap" then
++        NT.db.showMinimapPins = NT.db.showMinimapPins == false
++        chat("Erzfeinde auf der Minikarte: " .. (NT.db.showMinimapPins and "an" or "aus"))
++        return true
++    end
++    if input == "auftrag" or input == "kopfgeld" then
++        NT:SendServerCommand(".nemesis auftrag")
++        return true
++    end
++    if input == "abbrechen" then
++        NT:SendServerCommand(".nemesis addon abandon")
++        return true
++    end
++    if input == "nah" then
++        NT:SendServerCommand(".nemesis nah")
++        return true
++    end
++    if input == "hilfe" or input == "help" then
++        chat("/ntrack – Fenster · /ntrack karte · /ntrack minimap · /ntrack auftrag · /ntrack abbrechen · /ntrack nah · /ntrack sync")
++        chat("Weltkarte: Linksklick auf einen Totenkopf nimmt den Erzfeind als Kopfgeld-Auftrag an.")
++        return true
++    end
++    return false
++end
+diff --git a/ClientAddon/NemesisTracker/MapBounds.lua b/ClientAddon/NemesisTracker/MapBounds.lua
+new file mode 100644
+index 0000000..adb6728
+--- /dev/null
++++ b/ClientAddon/NemesisTracker/MapBounds.lua
+@@ -0,0 +1,109 @@
++-- Generiert aus WorldMapArea.dbc (3.3.5a): Kartendatei -> {Karte, Gebiet, links, rechts, oben, unten}
++-- Zonen-Prozent: x = (links - weltY) / (links - rechts), y = (oben - weltX) / (oben - unten)
++NemesisTracker = NemesisTracker or {}
++NemesisTracker.MapBounds = {
++    ["Ahnkahet"] = { 619, 4494, -233.333, -1206.250, 850.000, 202.083 },
++    ["Alterac"] = { 0, 36, 783.333, -2016.667, 1500.000, -366.667 },
++    ["AlteracValley"] = { 30, 2597, 1781.250, -2456.250, 1085.417, -1739.583 },
++    ["Arathi"] = { 0, 45, -866.667, -4466.667, -133.333, -2533.333 },
++    ["ArathiBasin"] = { 529, 3358, 1858.333, 102.083, 1508.333, 337.500 },
++    ["Ashenvale"] = { 1, 331, 1700.000, -4066.667, 4672.917, 829.167 },
++    ["Aszhara"] = { 1, 16, -3277.083, -8347.916, 5341.667, 1960.417 },
++    ["Azeroth"] = { 0, 0, 18171.971, -22569.211, 11176.344, -15973.344 },
++    ["AzjolNerub"] = { 601, 4277, 1020.833, -52.083, 872.917, 158.333 },
++    ["AzuremystIsle"] = { 530, 3524, -10500.000, -14570.833, -2793.750, -5508.333 },
++    ["Badlands"] = { 0, 3, -2079.167, -4566.667, -5889.583, -7547.917 },
++    ["Barrens"] = { 1, 17, 2622.917, -7510.417, 1612.500, -5143.750 },
++    ["BladesEdgeMountains"] = { 530, 3522, 8845.833, 3420.833, 4408.333, 791.667 },
++    ["BlastedLands"] = { 0, 4, -1241.667, -4591.667, -10566.666, -12800.000 },
++    ["BloodmystIsle"] = { 530, 3525, -10075.000, -13337.499, -758.333, -2933.333 },
++    ["BoreanTundra"] = { 571, 3537, 8570.833, 2806.250, 4897.917, 1054.167 },
++    ["BurningSteppes"] = { 0, 46, -266.667, -3195.833, -7031.250, -8983.333 },
++    ["CoTStratholme"] = { 595, 4100, 2152.083, 327.083, 2297.917, 1081.250 },
++    ["CrystalsongForest"] = { 571, 2817, 1443.750, -1279.167, 6502.083, 4687.500 },
++    ["Darkshore"] = { 1, 148, 2941.667, -3608.333, 8333.333, 3966.667 },
++    ["Darnassis"] = { 1, 1657, 2938.363, 1880.030, 10238.316, 9532.587 },
++    ["DeadwindPass"] = { 0, 41, -833.333, -3333.333, -9866.666, -11533.333 },
++    ["Desolace"] = { 1, 405, 4233.333, -262.500, 452.083, -2545.833 },
++    ["Dragonblight"] = { 571, 65, 3627.083, -1981.250, 5575.000, 1835.417 },
++    ["DrakTharonKeep"] = { 600, 4196, -377.083, -1004.167, -168.750, -587.500 },
++    ["DunMorogh"] = { 0, 1, 1802.083, -3122.917, -3877.083, -7160.417 },
++    ["Durotar"] = { 1, 14, -1962.500, -7250.000, 1808.333, -1716.667 },
++    ["Duskwood"] = { 0, 10, 833.333, -1866.667, -9716.666, -11516.666 },
++    ["Dustwallow"] = { 1, 15, -975.000, -6225.000, -2033.333, -5533.333 },
++    ["EasternPlaguelands"] = { 0, 139, -2287.500, -6318.750, 3704.167, 1016.667 },
++    ["Elwynn"] = { 0, 12, 1535.417, -1935.417, -7939.583, -10254.166 },
++    ["EversongWoods"] = { 530, 3430, -4487.500, -9412.500, 11041.666, 7758.333 },
++    ["Expansion01"] = { 530, 0, 12996.039, -4468.039, 5821.359, -5821.359 },
++    ["Felwood"] = { 1, 361, 1641.667, -4108.333, 7133.333, 3300.000 },
++    ["Feralas"] = { 1, 357, 5441.667, -1508.333, -2366.667, -7000.000 },
++    ["Ghostlands"] = { 530, 3433, -5283.333, -8583.333, 8266.666, 6066.667 },
++    ["GrizzlyHills"] = { 571, 394, -1110.417, -6360.417, 5516.667, 2016.667 },
++    ["Gundrak"] = { 604, 4416, 1310.417, 166.667, 2122.917, 1360.417 },
++    ["HallsofLightning"] = { 602, 4272, 2500.000, -900.000, 2200.000, -66.667 },
++    ["HallsofReflection"] = { 668, 4820, 7033.333, -5966.667, 6466.667, -2200.000 },
++    ["Hellfire"] = { 530, 3483, 5539.583, 375.000, 1481.250, -1962.500 },
++    ["Hilsbrad"] = { 0, 267, 1066.667, -2133.333, 400.000, -1733.333 },
++    ["Hinterlands"] = { 0, 47, -1575.000, -5425.000, 1466.667, -1100.000 },
++    ["HowlingFjord"] = { 571, 495, -1397.917, -7443.750, 3116.667, -914.583 },
++    ["HrothgarsLanding"] = { 571, 4742, 2797.917, -879.167, 10781.250, 8329.166 },
++    ["IcecrownCitadel"] = { 631, 4812, 6366.667, -5833.333, 5933.333, -2200.000 },
++    ["IcecrownGlacier"] = { 571, 210, 5443.750, -827.083, 9427.083, 5245.833 },
++    ["Ironforge"] = { 0, 1537, -713.591, -1504.216, -4569.241, -5096.846 },
++    ["IsleofConquest"] = { 628, 4710, 525.000, -2125.000, 1708.333, -58.333 },
++    ["Kalimdor"] = { 1, 0, 17066.600, -19733.211, 12799.900, -11733.300 },
++    ["LakeWintergrasp"] = { 571, 4197, 4329.167, 1354.167, 5716.667, 3733.333 },
++    ["LochModan"] = { 0, 38, -1993.750, -4752.083, -4487.500, -6327.083 },
++    ["Moonglade"] = { 1, 493, -1381.250, -3689.583, 8491.666, 6952.083 },
++    ["Mulgore"] = { 1, 215, 2047.917, -3089.583, -272.917, -3697.917 },
++    ["Nagrand"] = { 530, 3518, 10295.833, 4770.833, 41.667, -3641.667 },
++    ["Naxxramas"] = { 533, 3456, -2520.833, -4377.083, 3597.917, 2360.417 },
++    ["Netherstorm"] = { 530, 3523, 5483.333, -91.667, 5456.250, 1739.583 },
++    ["NetherstormArena"] = { 566, 3820, 2660.417, 389.583, 2918.750, 1404.167 },
++    ["Nexus80"] = { 578, 4228, 2337.500, -262.500, 1956.250, 222.917 },
++    ["Northrend"] = { 571, 0, 9217.152, -8534.246, 10593.375, -1240.890 },
++    ["Ogrimmar"] = { 1, 1637, -3680.601, -5083.206, 2273.877, 1338.461 },
++    ["PitofSaron"] = { 658, 4813, 839.583, -693.750, 1256.250, 233.333 },
++    ["Redridge"] = { 0, 44, -1570.833, -3741.667, -8575.000, -10022.916 },
++    ["ScarletEnclave"] = { 609, 4298, -4047.917, -7210.417, 3087.500, 979.167 },
++    ["SearingGorge"] = { 0, 51, -322.917, -2554.167, -6100.000, -7587.500 },
++    ["ShadowmoonValley"] = { 530, 3520, 4225.000, -1275.000, -1947.917, -5614.583 },
++    ["ShattrathCity"] = { 530, 3703, 6135.259, 4829.009, -1473.954, -2344.788 },
++    ["SholazarBasin"] = { 571, 3711, 6929.167, 2572.917, 7287.500, 4383.333 },
++    ["Silithus"] = { 1, 1377, 2537.500, -945.834, -5958.334, -8281.250 },
++    ["SilvermoonCity"] = { 530, 3487, -6400.750, -7612.208, 10153.709, 9346.938 },
++    ["Silverpine"] = { 0, 130, 3450.000, -750.000, 1666.667, -1133.333 },
++    ["StonetalonMountains"] = { 1, 406, 3245.833, -1637.500, 2916.667, -339.583 },
++    ["Stormwind"] = { 0, 1519, 1722.917, -14.583, -7995.833, -9154.166 },
++    ["StrandoftheAncients"] = { 607, 4384, 787.500, -956.250, 1883.333, 720.833 },
++    ["Stranglethorn"] = { 0, 33, 2220.833, -4160.417, -11168.750, -15422.916 },
++    ["Sunwell"] = { 530, 4080, -5302.083, -8629.166, 13568.749, 11350.000 },
++    ["SwampOfSorrows"] = { 0, 8, -2222.917, -4516.667, -9620.833, -11150.000 },
++    ["Tanaris"] = { 1, 440, -218.750, -7118.750, -5875.000, -10475.000 },
++    ["Teldrassil"] = { 1, 141, 3814.583, -1277.083, 11831.250, 8437.500 },
++    ["TerokkarForest"] = { 530, 3519, 7083.333, 1683.333, -1000.000, -4600.000 },
++    ["TheArgentColiseum"] = { 650, 4723, 2100.000, -500.000, 2200.000, 466.667 },
++    ["TheExodar"] = { 530, 3557, -11066.367, -12123.138, -3609.683, -4314.371 },
++    ["TheEyeofEternity"] = { 616, 4500, 2766.667, -633.333, 2200.000, -66.667 },
++    ["TheForgeofSouls"] = { 632, 4809, 7033.333, -4366.667, 6466.667, -1133.333 },
++    ["TheObsidianSanctum"] = { 615, 4493, 1133.333, -29.167, 3616.667, 2841.667 },
++    ["TheRubySanctum"] = { 724, 4987, 902.083, 150.000, 3429.167, 2927.083 },
++    ["TheStormPeaks"] = { 571, 67, 1841.667, -5270.833, 10197.916, 5456.250 },
++    ["ThousandNeedles"] = { 1, 400, -433.333, -4833.333, -3966.667, -6900.000 },
++    ["ThunderBluff"] = { 1, 1638, 516.667, -527.083, -850.000, -1545.833 },
++    ["Tirisfal"] = { 0, 85, 3033.333, -1485.417, 3837.500, 825.000 },
++    ["Ulduar"] = { 603, 4273, 1583.333, -1704.167, 1168.750, -1022.917 },
++    ["Ulduar77"] = { 599, 4264, 2766.667, -633.333, 2200.000, -66.667 },
++    ["Undercity"] = { 0, 1497, 873.193, -86.182, 1877.945, 1237.841 },
++    ["UngoroCrater"] = { 1, 490, 533.333, -3166.667, -5966.667, -8433.333 },
++    ["UtgardePinnacle"] = { 575, 1196, 3275.000, -3275.000, 2166.667, -2200.000 },
++    ["VaultofArchavon"] = { 624, 4603, 1033.333, -1566.667, 600.000, -1133.333 },
++    ["VioletHold"] = { 608, 4415, 983.333, 600.000, 2006.250, 1750.000 },
++    ["WarsongGulch"] = { 489, 3277, 2041.667, 895.833, 1627.083, 862.500 },
++    ["WesternPlaguelands"] = { 0, 28, 416.667, -3883.333, 3366.667, 500.000 },
++    ["Westfall"] = { 0, 40, 3016.667, -483.333, -9400.000, -11733.333 },
++    ["Wetlands"] = { 0, 11, -389.583, -4525.000, -2147.917, -4904.167 },
++    ["Winterspring"] = { 1, 618, -316.667, -7416.667, 8533.333, 3800.000 },
++    ["Zangarmarsh"] = { 530, 3521, 9475.000, 4447.917, 1935.417, -1416.667 },
++    ["ZulDrak"] = { 571, 66, -600.000, -5593.750, 7668.750, 4339.583 },
++}
+diff --git a/ClientAddon/NemesisTracker/NemesisTracker.toc b/ClientAddon/NemesisTracker/NemesisTracker.toc
+index 430bee6..aa7bdd4 100644
+--- a/ClientAddon/NemesisTracker/NemesisTracker.toc
++++ b/ClientAddon/NemesisTracker/NemesisTracker.toc
+@@ -2,7 +2,7 @@
+ ## Title: NemesisTracker
+ ## Notes: Companion addon for mod-nemesis-system
+ ## Author: Cascade
+-## Version: 0.2.0
++## Version: 0.3.0-sw
+ ## SavedVariables: NemesisTrackerDB
+ ## X-Embeds: LibStub, CallbackHandler-1.0, AceAddon-3.0, AceEvent-3.0, AceTimer-3.0, AceConsole-3.0, AceDB-3.0, AceComm-3.0
+ 
+@@ -22,3 +22,5 @@ Data.lua
+ Comm.lua
+ Lifecycle.lua
+ UI.lua
++MapBounds.lua
++Map.lua
+diff --git a/ClientAddon/NemesisTracker/UI.lua b/ClientAddon/NemesisTracker/UI.lua
+index f70f2b9..8b1b905 100644
+--- a/ClientAddon/NemesisTracker/UI.lua
++++ b/ClientAddon/NemesisTracker/UI.lua
+@@ -547,7 +547,8 @@ function UI:CreateRow(parent, index)
+             return
+         end
+ 
+-        DEFAULT_CHAT_FRAME:AddMessage(string.format("Nemesis waypoint: %s - %s (%.1f, %.1f, %.1f)", button.nemesis.name or "Nemesis", button.nemesis.zoneName or "Unknown", button.nemesis.x or 0, button.nemesis.y or 0, button.nemesis.z or 0))
++        -- SW: Doppelklick = Kopfgeld-Auftrag annehmen/abbrechen
++        NT:ToggleContract(button.nemesis.spawnId)
+     end)
+ 
+     row:SetScript("OnEnter", function(button)
+@@ -696,13 +697,17 @@ function UI:Create()
+     waypoint:SetWidth(110)
+     waypoint:SetHeight(22)
+     waypoint:SetPoint("LEFT", sync, "RIGHT", 8, 0)
+-    waypoint:SetText("Waypoint")
++    waypoint:SetText("Als Auftrag")
+     waypoint:SetScript("OnClick", function()
+         local nemesis = NT:GetSelectedNemesis()
+         if not nemesis then
+             return
+         end
+-        DEFAULT_CHAT_FRAME:AddMessage(string.format("Nemesis waypoint: %s - %s (%.1f, %.1f, %.1f)", nemesis.name or "Nemesis", nemesis.zoneName or "Unknown", nemesis.x or 0, nemesis.y or 0, nemesis.z or 0))
++        -- SW: Kopfgeld-Auftrag annehmen bzw. abbrechen, Karte öffnen
++        NT:ToggleContract(nemesis.spawnId)
++        if NT.Pins then
++            NT.Pins:OpenMapFor(nemesis)
++        end
+     end)
+ 
+     local filters = CreateFrame("Frame", nil, frame)
+diff --git a/conf/mod_nemesis_system.conf.dist b/conf/mod_nemesis_system.conf.dist
+index eeac987..03a9a36 100644
+--- a/conf/mod_nemesis_system.conf.dist
++++ b/conf/mod_nemesis_system.conf.dist
+@@ -431,3 +431,31 @@ NemesisSystem.AddonBootstrapMaxEntries = 100
+ #
+ 
+ NemesisSystem.AddonReportCooldownSeconds = 30
++
++#
++#    NemesisSystem.Contract.Enable
++#        Description: SW – Kopfgeld-Auftrag. Spieler können einen Erzfeind als
++#                     Auftrag annehmen (Weltkarte im Addon NemesisTracker oder
++#                     .nemesis nah / .nemesis auftrag <Nummer>).
++#        Default:     1
++#
++
++NemesisSystem.Contract.Enable = 1
++
++#
++#    NemesisSystem.Contract.BonusPct
++#        Description: Zusätzliche Belohnung in Prozent der normalen Erzfeind-
++#                     Belohnung, wenn der Auftrag erfüllt wird.
++#        Default:     50
++#
++
++NemesisSystem.Contract.BonusPct = 50
++
++#
++#    NemesisSystem.Contract.MapFlag
++#        Description: Rote Flagge (Gossip-POI) an der letzten bekannten Position
++#                     des Auftragsziels auf Welt- und Minikarte – auch ohne Addon.
++#        Default:     1
++#
++
++NemesisSystem.Contract.MapFlag = 1
+diff --git a/src/NemesisSystem.cpp b/src/NemesisSystem.cpp
+index 0bac35a..add298c 100644
+--- a/src/NemesisSystem.cpp
++++ b/src/NemesisSystem.cpp
+@@ -26,6 +26,7 @@
+ #include <algorithm>
+ #include <array>
+ #include <bit>
++#include <cctype>
+ #include <cmath>
+ #include <functional>
+ #include <mutex>
+@@ -119,6 +120,15 @@ namespace
+     std::recursive_mutex NemesisStoreMutex;
+     bool CacheLoaded = false;
+ 
++    // SW: Kopfgeld-Auftrag – ein Spieler kann genau einen Erzfeind als Auftrag verfolgen
++    struct NemesisContract
++    {
++        ObjectGuid::LowType spawnId = 0;
++        uint32 acceptedAt = 0;
++    };
++    std::unordered_map<uint32, NemesisContract> ActiveContracts; // Spieler-GUID (low) -> Auftrag
++    bool ContractsLoaded = false;
++
+     std::string constexpr NEMESIS_ADDON_PREFIX = "Nemesis";
+     size_t constexpr NEMESIS_ADDON_CHUNK_SIZE = 220;
+     std::array<uint32, 5> constexpr NEMESIS_DEFAULT_VISUAL_AURA_SPELLS =
+@@ -134,6 +144,23 @@ namespace
+     std::string GetNemesisDisplayName(Map* map, ObjectGuid::LowType spawnId, NemesisState const& state);
+     void EnsureCacheLoaded();
+     bool IsExpired(NemesisState const& state);
++    bool PlayerHasContractOn(uint32 playerGuid, ObjectGuid::LowType spawnId);
++    void SendContractState(Player* player);
++
++    bool IsContractEnabled()
++    {
++        return sConfigMgr->GetOption<bool>("NemesisSystem.Contract.Enable", true);
++    }
++
++    float GetContractBonusPct()
++    {
++        return std::max(0.0f, sConfigMgr->GetOption<float>("NemesisSystem.Contract.BonusPct", 50.0f));
++    }
++
++    bool IsContractPoiEnabled()
++    {
++        return sConfigMgr->GetOption<bool>("NemesisSystem.Contract.MapFlag", true);
++    }
+ 
+     bool IsEnabled()
+     {
+@@ -568,23 +595,37 @@ namespace
+     {
+         switch (rank)
+         {
+-            case 1: return "Marked";
+-            case 2: return "Hated";
+-            case 3: return "Relentless";
+-            case 4: return "Legendary";
+-            default: return "Mythic";
++            case 1: return "Gezeichnet";
++            case 2: return "Verhasst";
++            case 3: return "Unerbittlich";
++            case 4: return "Legendär";
++            default: return "Mythisch";
+         }
+     }
+ 
+     std::string GetZoneName(uint32 zoneId)
+     {
+         if (!zoneId)
+-            return "Unknown";
++            return "Unbekannt";
+ 
+         if (AreaTableEntry const* area = sAreaTableStore.LookupEntry(zoneId))
+-            return area->area_name[0] ? area->area_name[0] : "Unknown";
++        {
++            // SW: deutscher Name, falls die DBC ihn kennt
++            if (area->area_name[LOCALE_deDE] && area->area_name[LOCALE_deDE][0])
++                return area->area_name[LOCALE_deDE];
++            return area->area_name[0] && area->area_name[0][0] ? area->area_name[0] : "Unbekannt";
++        }
+ 
+-        return "Unknown";
++        return "Unbekannt";
++    }
++
++    std::string GetGermanCreatureName(uint32 entry, std::string fallback)
++    {
++        if (CreatureLocale const* locale = sObjectMgr->GetCreatureLocale(entry))
++            if (locale->Name.size() > size_t(LOCALE_deDE) && !locale->Name[LOCALE_deDE].empty())
++                return locale->Name[LOCALE_deDE];
++
++        return fallback;
+     }
+ 
+     std::string GetPlayerNameByGuidLow(uint32 guidLow)
+@@ -739,7 +780,7 @@ namespace
+ 
+         if (Creature* liveCreature = FindLoadedCreatureBySpawnId(playerMap, spawnId))
+         {
+-            view.name = SanitizeAddonField(liveCreature->GetName());
++            view.name = SanitizeAddonField(GetGermanCreatureName(liveCreature->GetEntry(), liveCreature->GetName()));
+             view.zoneId = liveCreature->GetZoneId();
+             view.zoneName = SanitizeAddonField(GetZoneName(view.zoneId));
+             view.x = liveCreature->GetPositionX();
+@@ -811,11 +852,14 @@ namespace
+         return Acore::StringFormat("V2:REMOVE:{}:{}", uint64(spawnId), reason);
+     }
+ 
+-    bool ShouldIncludeNemesisInBootstrap(Player* player, NemesisState const& state)
++    bool ShouldIncludeNemesisInBootstrap(Player* player, NemesisState const& state, ObjectGuid::LowType spawnId = 0)
+     {
+         if (state.rank >= 5)
+             return true;
+ 
++        if (player && spawnId && PlayerHasContractOn(player->GetGUID().GetCounter(), spawnId))
++            return true;
++
+         if (GetRelationForPlayer(player, state) != "public")
+             return true;
+ 
+@@ -851,7 +895,7 @@ namespace
+                 continue;
+             }
+ 
+-            if (includeAll || ShouldIncludeNemesisInBootstrap(player, itr->second))
++            if (includeAll || ShouldIncludeNemesisInBootstrap(player, itr->second, itr->first))
+                 matches.push_back({ itr->first, itr->second.rank, itr->second.lastSeenAt ? itr->second.lastSeenAt : itr->second.createdAt });
+ 
+             ++itr;
+@@ -915,6 +959,7 @@ namespace
+         }
+ 
+         SendAddonPayload(player, "V2:BOOTSTRAP_END");
++        SendContractState(player);
+     }
+ 
+     void SendValidatedNemesisUpsert(Player* player, ObjectGuid::LowType spawnId, NemesisState const& state)
+@@ -933,7 +978,7 @@ namespace
+ 
+         ForEachOnlinePlayer([&](Player* player)
+         {
+-            if (!ShouldIncludeNemesisInBootstrap(player, state))
++            if (!ShouldIncludeNemesisInBootstrap(player, state, spawnId))
+                 return;
+ 
+             SendValidatedNemesisUpsert(player, spawnId, state);
+@@ -1002,10 +1047,10 @@ namespace
+     std::string GetNemesisDisplayName(Map* map, ObjectGuid::LowType spawnId, NemesisState const& state)
+     {
+         if (Creature* liveCreature = FindLoadedCreatureBySpawnId(map, spawnId))
+-            return liveCreature->GetName();
++            return GetGermanCreatureName(liveCreature->GetEntry(), liveCreature->GetName());
+ 
+         if (CreatureTemplate const* creatureTemplate = sObjectMgr->GetCreatureTemplate(state.creatureEntry))
+-            return creatureTemplate->Name;
++            return GetGermanCreatureName(state.creatureEntry, creatureTemplate->Name);
+ 
+         return Acore::StringFormat("entry {}", state.creatureEntry);
+     }
+@@ -1214,6 +1259,282 @@ namespace
+         ActiveNemeses[creature->GetSpawnId()] = storedState;
+     }
+ 
++    // ---------------------------------------------------------------------
++    // SW: Kopfgeld-Auftrag (ein Erzfeind pro Spieler, Bonus beim Erlegen,
++    // rote Flagge auf Welt- und Minikarte per SMSG_GOSSIP_POI – auch ohne Addon)
++    // ---------------------------------------------------------------------
++    void EnsureContractsLoaded()
++    {
++        std::lock_guard<std::recursive_mutex> lock(NemesisStoreMutex);
++        if (ContractsLoaded)
++            return;
++
++        ContractsLoaded = true;
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS `character_nemesis_contract` ("
++            "`character_guid` INT UNSIGNED NOT NULL, "
++            "`spawn_id` BIGINT UNSIGNED NOT NULL, "
++            "`accepted_at` INT UNSIGNED NOT NULL DEFAULT 0, "
++            "PRIMARY KEY (`character_guid`), KEY `idx_character_nemesis_contract_spawn` (`spawn_id`)"
++            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='SW: Kopfgeld-Auftraege auf Erzfeinde'");
++
++        QueryResult result = CharacterDatabase.Query("SELECT `character_guid`, `spawn_id`, `accepted_at` FROM `character_nemesis_contract`");
++        if (!result)
++            return;
++
++        do
++        {
++            Field* fields = result->Fetch();
++            NemesisContract contract;
++            contract.spawnId = ObjectGuid::LowType(fields[1].Get<uint64>());
++            contract.acceptedAt = fields[2].Get<uint32>();
++            ActiveContracts[fields[0].Get<uint32>()] = contract;
++        }
++        while (result->NextRow());
++    }
++
++    bool TryGetContract(uint32 playerGuid, NemesisContract& contract)
++    {
++        std::lock_guard<std::recursive_mutex> lock(NemesisStoreMutex);
++        EnsureContractsLoaded();
++
++        auto itr = ActiveContracts.find(playerGuid);
++        if (itr == ActiveContracts.end())
++            return false;
++
++        contract = itr->second;
++        return true;
++    }
++
++    bool PlayerHasContractOn(uint32 playerGuid, ObjectGuid::LowType spawnId)
++    {
++        NemesisContract contract;
++        return spawnId && TryGetContract(playerGuid, contract) && contract.spawnId == spawnId;
++    }
++
++    void StoreContract(uint32 playerGuid, ObjectGuid::LowType spawnId, uint32 acceptedAt)
++    {
++        std::lock_guard<std::recursive_mutex> lock(NemesisStoreMutex);
++        EnsureContractsLoaded();
++
++        NemesisContract contract;
++        contract.spawnId = spawnId;
++        contract.acceptedAt = acceptedAt;
++        ActiveContracts[playerGuid] = contract;
++        CharacterDatabase.Execute("REPLACE INTO `character_nemesis_contract` (`character_guid`, `spawn_id`, `accepted_at`) VALUES ({}, {}, {})",
++            playerGuid, uint64(spawnId), acceptedAt);
++    }
++
++    void EraseContract(uint32 playerGuid)
++    {
++        std::lock_guard<std::recursive_mutex> lock(NemesisStoreMutex);
++        EnsureContractsLoaded();
++
++        ActiveContracts.erase(playerGuid);
++        CharacterDatabase.Execute("DELETE FROM `character_nemesis_contract` WHERE `character_guid` = {}", playerGuid);
++    }
++
++    std::vector<uint32> CollectContractHolders(ObjectGuid::LowType spawnId)
++    {
++        std::vector<uint32> holders;
++        std::lock_guard<std::recursive_mutex> lock(NemesisStoreMutex);
++        EnsureContractsLoaded();
++
++        for (auto const& [playerGuid, contract] : ActiveContracts)
++            if (contract.spawnId == spawnId)
++                holders.push_back(playerGuid);
++
++        return holders;
++    }
++
++    Player* FindOnlinePlayer(uint32 playerGuid)
++    {
++        return HashMapHolder<Player>::Find(ObjectGuid::Create<HighGuid::Player>(playerGuid));
++    }
++
++    void NotifyContract(Player* player, std::string const& text)
++    {
++        if (!player || !player->GetSession())
++            return;
++
++        ChatHandler(player->GetSession()).SendSysMessage("|cffff8000[Kopfgeld]|r " + text);
++    }
++
++    std::string FormatMoneyGerman(uint32 copper)
++    {
++        uint32 const gold = copper / 10000;
++        uint32 const silver = (copper / 100) % 100;
++        uint32 const rest = copper % 100;
++
++        std::string text;
++        if (gold)
++            text += Acore::StringFormat("{} Gold", gold);
++        if (silver)
++            text += Acore::StringFormat("{}{} Silber", text.empty() ? "" : " ", silver);
++        if (rest || text.empty())
++            text += Acore::StringFormat("{}{} Kupfer", text.empty() ? "" : " ", rest);
++        return text;
++    }
++
++    // Rote Flagge (Gossip-POI) an der letzten bekannten Position; ohne Ziel bzw. auf
++    // einem anderen Kontinent wird eine unsichtbare POI geschickt (löscht die alte Flagge).
++    void SendContractMapFlag(Player* player, NemesisState const* state, std::string const& name)
++    {
++        if (!player || !player->GetSession() || !IsContractPoiEnabled())
++            return;
++
++        bool const show = state && state->mapId == player->GetMapId();
++        std::string const label = show ? name : std::string();
++
++        WorldPacket data(SMSG_GOSSIP_POI, 4 + 4 + 4 + 4 + 4 + label.size() + 1);
++        data << uint32(show ? 99 : 0);                      // flags
++        data << float(show ? state->homeX : 0.0f);
++        data << float(show ? state->homeY : 0.0f);
++        data << uint32(show ? 7 : 0);                       // ICON_POI_REDFLAG / ICON_POI_BLANK
++        data << uint32(0);                                  // importance
++        data << label;
++        player->SendDirectMessage(&data);
++    }
++
++    void SendContractState(Player* player)
++    {
++        if (!player)
++            return;
++
++        uint32 const playerGuid = player->GetGUID().GetCounter();
++        NemesisContract contract;
++        if (!IsContractEnabled() || !TryGetContract(playerGuid, contract))
++        {
++            SendAddonPayload(player, "V2:CONTRACT_CLEAR:0:none");
++            return;
++        }
++
++        NemesisState state;
++        if (!TryGetNemesisState(contract.spawnId, state))
++        {
++            EraseContract(playerGuid);
++            SendAddonPayload(player, Acore::StringFormat("V2:CONTRACT_CLEAR:{}:gone", uint64(contract.spawnId)));
++            SendContractMapFlag(player, nullptr, "");
++            NotifyContract(player, "Dein Auftrag ist erloschen – der Erzfeind ist verschwunden.");
++            return;
++        }
++
++        SendAddonPayload(player, Acore::StringFormat("V2:CONTRACT:{}:{}", uint64(contract.spawnId), contract.acceptedAt));
++        SendContractMapFlag(player, &state, GetNemesisDisplayName(nullptr, contract.spawnId, state));
++    }
++
++    // Login / Kartenwechsel: nur wer einen Auftrag hat, bekommt etwas (Bots nicht)
++    void RefreshContractOnWorldChange(Player* player, bool remind)
++    {
++        if (!player || !IsContractEnabled())
++            return;
++
++        NemesisContract contract;
++        if (!TryGetContract(player->GetGUID().GetCounter(), contract))
++            return;
++
++        NemesisState state;
++        if (!TryGetNemesisState(contract.spawnId, state))
++        {
++            SendContractState(player); // räumt auf und meldet
++            return;
++        }
++
++        SendContractMapFlag(player, &state, GetNemesisDisplayName(nullptr, contract.spawnId, state));
++        if (remind)
++            NotifyContract(player, Acore::StringFormat("Aktiver Auftrag: {} (Rang {}) in {}. Status: .nemesis auftrag",
++                GetNemesisDisplayName(nullptr, contract.spawnId, state), state.rank, GetZoneName(state.zoneId)));
++    }
++
++    void RefreshContractFlagsFor(ObjectGuid::LowType spawnId, NemesisState const& state)
++    {
++        std::string const name = GetNemesisDisplayName(nullptr, spawnId, state);
++        for (uint32 playerGuid : CollectContractHolders(spawnId))
++            if (Player* holder = FindOnlinePlayer(playerGuid))
++                SendContractMapFlag(holder, &state, name);
++    }
++
++    bool AcceptContract(Player* player, ObjectGuid::LowType spawnId)
++    {
++        if (!player)
++            return false;
++
++        if (!IsContractEnabled())
++        {
++            NotifyContract(player, "Kopfgeld-Aufträge sind auf diesem Server abgeschaltet.");
++            return false;
++        }
++
++        NemesisState state;
++        if (!TryGetNemesisState(spawnId, state))
++        {
++            NotifyContract(player, "Diesen Erzfeind gibt es nicht mehr.");
++            SendAddonPayload(player, BuildRemovePayload(spawnId, "gone"));
++            return false;
++        }
++
++        uint32 const playerGuid = player->GetGUID().GetCounter();
++        std::string const name = GetNemesisDisplayName(nullptr, spawnId, state);
++
++        if (PlayerHasContractOn(playerGuid, spawnId))
++        {
++            NotifyContract(player, Acore::StringFormat("Du jagst {} bereits.", name));
++            SendContractState(player);
++            return true;
++        }
++
++        StoreContract(playerGuid, spawnId, uint32(GameTime::GetGameTime().count()));
++
++        bool const own = state.targetGuid == playerGuid;
++        NotifyContract(player, Acore::StringFormat("Auftrag angenommen: Erlege {} (Rang {}) in {}.{} Bonus bei Erfolg: +{:.0f} % Belohnung.",
++            name, state.rank, GetZoneName(state.zoneId), own ? " Es ist DEIN Erzfeind – nimm Rache!" : "", GetContractBonusPct()));
++        if (state.mapId != player->GetMapId())
++            NotifyContract(player, "Er treibt sich auf einem anderen Kontinent herum – die Kartenflagge erscheint, sobald du dort bist.");
++
++        SendValidatedNemesisUpsert(player, spawnId, state);
++        SendContractState(player);
++        return true;
++    }
++
++    void AbandonContract(Player* player)
++    {
++        if (!player)
++            return;
++
++        uint32 const playerGuid = player->GetGUID().GetCounter();
++        NemesisContract contract;
++        if (!TryGetContract(playerGuid, contract))
++        {
++            NotifyContract(player, "Du hast keinen Kopfgeld-Auftrag.");
++            SendAddonPayload(player, "V2:CONTRACT_CLEAR:0:none");
++            return;
++        }
++
++        EraseContract(playerGuid);
++        NotifyContract(player, "Auftrag abgebrochen.");
++        SendAddonPayload(player, Acore::StringFormat("V2:CONTRACT_CLEAR:{}:abandoned", uint64(contract.spawnId)));
++        SendContractMapFlag(player, nullptr, "");
++    }
++
++    void EndContractsForRemovedNemesis(ObjectGuid::LowType spawnId, std::string const& name, char const* reason)
++    {
++        bool const killed = reason && std::string(reason) == "dead";
++        for (uint32 playerGuid : CollectContractHolders(spawnId))
++        {
++            EraseContract(playerGuid);
++
++            Player* holder = FindOnlinePlayer(playerGuid);
++            if (!holder)
++                continue;
++
++            NotifyContract(holder, killed
++                ? Acore::StringFormat("{} wurde erlegt – aber ohne dich. Dein Auftrag ist beendet.", name)
++                : Acore::StringFormat("{} ist verschwunden. Dein Auftrag ist beendet.", name));
++            SendAddonPayload(holder, Acore::StringFormat("V2:CONTRACT_CLEAR:{}:{}", uint64(spawnId), killed ? "taken" : "gone"));
++            SendContractMapFlag(holder, nullptr, "");
++        }
++    }
++
+     void DeleteNemesisState(ObjectGuid::LowType spawnId, char const* reason = "cleared")
+     {
+         if (!spawnId)
+@@ -1222,10 +1543,16 @@ namespace
+         std::lock_guard<std::recursive_mutex> lock(NemesisStoreMutex);
+         EnsureCacheLoaded();
+ 
++        std::string contractName;
++        NemesisStore::const_iterator const existing = ActiveNemeses.find(spawnId);
++        if (existing != ActiveNemeses.end())
++            contractName = GetNemesisDisplayName(nullptr, spawnId, existing->second);
++
+         ActiveNemeses.erase(spawnId);
+         RegenTickAccumulators.erase(spawnId);
+         CharacterDatabase.Execute("DELETE FROM `character_nemesis` WHERE `guid` = {}", uint64(spawnId));
+         BroadcastNemesisRemove(spawnId, reason);
++        EndContractsForRemovedNemesis(spawnId, contractName.empty() ? std::string("Der Erzfeind") : contractName, reason);
+     }
+ 
+     void DeleteNemesisState(Creature* creature, char const* reason = "cleared")
+@@ -1494,10 +1821,10 @@ namespace
+         return uint32((float(baseGold) * multiplier) + 0.5f);
+     }
+ 
+-    void GrantReward(Player* player, bool revenge, uint8 rank, float rewardMultiplier)
++    uint32 GrantReward(Player* player, bool revenge, uint8 rank, float rewardMultiplier)
+     {
+         if (!player)
+-            return;
++            return 0;
+ 
+         uint32 const rankBonusSteps = rank > 0 ? uint32(rank - 1) : 0;
+         uint32 const baseItemCount = GetRewardCount(revenge) + (GetRewardItemPerRankBonus(revenge) * rankBonusSteps);
+@@ -1510,6 +1837,37 @@ namespace
+ 
+         if (gold)
+             player->ModifyMoney(int32(gold), true);
++
++        return gold;
++    }
++
++    // SW: Auftragsbonus für alle Belohnten, die genau diesen Erzfeind als Auftrag hatten
++    void CompleteContracts(ObjectGuid::LowType spawnId, NemesisState const& state, std::vector<Player*> const& recipients, bool revenge, float rewardMultiplier)
++    {
++        if (!spawnId || !IsContractEnabled())
++            return;
++
++        float const bonusMultiplier = rewardMultiplier * (GetContractBonusPct() / 100.0f);
++        std::string const name = GetNemesisDisplayName(nullptr, spawnId, state);
++
++        for (Player* recipient : recipients)
++        {
++            if (!recipient)
++                continue;
++
++            uint32 const playerGuid = recipient->GetGUID().GetCounter();
++            if (!PlayerHasContractOn(playerGuid, spawnId))
++                continue;
++
++            EraseContract(playerGuid);
++            uint32 const gold = bonusMultiplier > 0.0f ? GrantReward(recipient, revenge, state.rank, bonusMultiplier) : 0;
++
++            NotifyContract(recipient, gold
++                ? Acore::StringFormat("|cff00ff00Auftrag erfüllt:|r {} (Rang {}) ist erlegt! Auftragsbonus: {}.", name, state.rank, FormatMoneyGerman(gold))
++                : Acore::StringFormat("|cff00ff00Auftrag erfüllt:|r {} (Rang {}) ist erlegt! (Kein Bonus – der Gegner war zu schwach für dich.)", name, state.rank));
++            SendAddonPayload(recipient, Acore::StringFormat("V2:CONTRACT_DONE:{}:{}", uint64(spawnId), gold));
++            SendContractMapFlag(recipient, nullptr, "");
++        }
+     }
+ 
+     void RecordNemesisKill(Player* killer, NemesisState const& state, bool revenge)
+@@ -1724,7 +2082,10 @@ namespace
+         ApplyNemesisState(killer, state);
+         killer->SetFullHealth();
+         if (ObjectGuid::LowType const spawnId = killer->GetSpawnId())
++        {
+             BroadcastNemesisUpsert(spawnId, state);
++            RefreshContractFlagsFor(spawnId, state);
++        }
+         BroadcastRankFiveNemesisIfPersistent(killer, state);
+ 
+         if (ShouldAnnounceCreate() && state.rank >= GetAnnounceMinRank())
+@@ -1741,7 +2102,17 @@ namespace
+ class NemesisSystemPlayerScript : public PlayerScript
+ {
+ public:
+-    NemesisSystemPlayerScript() : PlayerScript("NemesisSystemPlayerScript", { PLAYERHOOK_ON_PLAYER_KILLED_BY_CREATURE, PLAYERHOOK_ON_CREATURE_KILL, PLAYERHOOK_ON_CREATURE_KILLED_BY_PET }) { }
++    NemesisSystemPlayerScript() : PlayerScript("NemesisSystemPlayerScript", { PLAYERHOOK_ON_PLAYER_KILLED_BY_CREATURE, PLAYERHOOK_ON_CREATURE_KILL, PLAYERHOOK_ON_CREATURE_KILLED_BY_PET, PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_MAP_CHANGED }) { }
++
++    void OnPlayerLogin(Player* player) override
++    {
++        RefreshContractOnWorldChange(player, true);
++    }
++
++    void OnPlayerMapChanged(Player* player) override
++    {
++        RefreshContractOnWorldChange(player, false);
++    }
+ 
+     void OnPlayerKilledByCreature(Creature* killer, Player* killed) override
+     {
+@@ -1769,6 +2140,8 @@ public:
+             for (Player* recipient : recipients.players)
+                 GrantReward(recipient, revenge, state.rank, rewardMultiplier);
+ 
++        CompleteContracts(killed->GetSpawnId(), state, recipients.players, revenge, rewardMultiplier);
++
+         if (ShouldAnnounceKill() && state.rank >= GetAnnounceMinRank())
+         {
+             std::string message = revenge
+@@ -1919,12 +2292,17 @@ public:
+         {
+             { "bootstrap", HandleAddonBootstrap, SEC_PLAYER, Console::No },
+             { "report", HandleAddonReport, SEC_PLAYER, Console::No },
++            { "accept", HandleAddonAccept, SEC_PLAYER, Console::No },
++            { "abandon", HandleAddonAbandon, SEC_PLAYER, Console::No },
+             { "sync", HandleAddonSync, SEC_GAMEMASTER, Console::No }
+         };
+ 
+         static ChatCommandTable nemesisTable =
+         {
+             { "addon", addonTable },
++            { "auftrag", HandleContract, SEC_PLAYER, Console::No },
++            { "kopfgeld", HandleContract, SEC_PLAYER, Console::No },
++            { "nah", HandleNearby, SEC_PLAYER, Console::No },
+             { "debug", HandleDebug, SEC_GAMEMASTER, Console::No },
+             { "info", HandleInfo, SEC_GAMEMASTER, Console::No },
+             { "mark", HandleMark, SEC_GAMEMASTER, Console::No },
+@@ -1997,6 +2375,133 @@ public:
+             uint64(spawnId));
+ 
+         SendValidatedNemesisUpsert(player, spawnId, state);
++        RefreshContractFlagsFor(spawnId, state);
++        return true;
++    }
++
++    static Player* GetCommandPlayer(ChatHandler* handler)
++    {
++        return handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
++    }
++
++    static bool HandleAddonAccept(ChatHandler* handler, uint64 rawSpawnId)
++    {
++        if (Player* player = GetCommandPlayer(handler))
++            AcceptContract(player, ObjectGuid::LowType(rawSpawnId));
++        return true;
++    }
++
++    static bool HandleAddonAbandon(ChatHandler* handler)
++    {
++        if (Player* player = GetCommandPlayer(handler))
++            AbandonContract(player);
++        return true;
++    }
++
++    // .nemesis auftrag            – Status
++    // .nemesis auftrag <Nummer>   – Erzfeind als Auftrag annehmen (Nummer aus .nemesis nah)
++    // .nemesis auftrag abbrechen  – Auftrag aufgeben
++    static bool HandleContract(ChatHandler* handler, Optional<std::string> argument)
++    {
++        Player* player = GetCommandPlayer(handler);
++        if (!player)
++            return true;
++
++        if (argument && !argument->empty())
++        {
++            std::string const& arg = *argument;
++            if (arg == "abbrechen" || arg == "abandon" || arg == "aus")
++            {
++                AbandonContract(player);
++                return true;
++            }
++
++            if (arg.size() <= 19 && std::all_of(arg.begin(), arg.end(), [](unsigned char c) { return std::isdigit(c); }))
++            {
++                AcceptContract(player, ObjectGuid::LowType(std::stoull(arg)));
++                return true;
++            }
++
++            NotifyContract(player, "Benutzung: .nemesis auftrag [Nummer|abbrechen] – Nummern zeigt .nemesis nah");
++            return true;
++        }
++
++        NemesisContract contract;
++        NemesisState state;
++        if (!TryGetContract(player->GetGUID().GetCounter(), contract) || !TryGetNemesisState(contract.spawnId, state))
++        {
++            SendContractState(player);
++            NotifyContract(player, "Kein aktiver Auftrag. Wähle einen Erzfeind auf der Weltkarte (Addon NemesisTracker) oder mit .nemesis nah.");
++            return true;
++        }
++
++        uint32 const now = uint32(GameTime::GetGameTime().count());
++        uint32 const minutes = contract.acceptedAt && now > contract.acceptedAt ? (now - contract.acceptedAt) / 60 : 0;
++        float zoneX = state.homeX;
++        float zoneY = state.homeY;
++        Map2ZoneCoordinates(zoneX, zoneY, state.zoneId);
++
++        NotifyContract(player, Acore::StringFormat("Aktueller Auftrag: {} (Rang {}, {}) in {} bei {:.1f} / {:.1f} – angenommen vor {} Min. Abbrechen: .nemesis auftrag abbrechen",
++            GetNemesisDisplayName(nullptr, contract.spawnId, state), state.rank, GetRankTierLabel(state.rank), GetZoneName(state.zoneId), zoneX, zoneY, minutes));
++        RefreshContractOnWorldChange(player, false);
++        return true;
++    }
++
++    // .nemesis nah – die nächsten Erzfeinde auf diesem Kontinent (auch ohne Addon nutzbar)
++    static bool HandleNearby(ChatHandler* handler)
++    {
++        Player* player = GetCommandPlayer(handler);
++        if (!player)
++            return true;
++
++        struct Entry
++        {
++            ObjectGuid::LowType spawnId;
++            NemesisState state;
++            float distance;
++        };
++
++        std::vector<Entry> entries;
++        {
++            std::lock_guard<std::recursive_mutex> lock(NemesisStoreMutex);
++            EnsureCacheLoaded();
++            for (auto const& [spawnId, state] : ActiveNemeses)
++            {
++                if (state.mapId != player->GetMapId() || IsExpired(state))
++                    continue;
++
++                float const dx = state.homeX - player->GetPositionX();
++                float const dy = state.homeY - player->GetPositionY();
++                entries.push_back({ spawnId, state, std::sqrt(dx * dx + dy * dy) });
++            }
++        }
++
++        if (entries.empty())
++        {
++            NotifyContract(player, "Auf diesem Kontinent ist kein Erzfeind bekannt.");
++            return true;
++        }
++
++        std::sort(entries.begin(), entries.end(), [](Entry const& a, Entry const& b) { return a.distance < b.distance; });
++        if (entries.size() > 6)
++            entries.resize(6);
++
++        NotifyContract(player, "Erzfeinde in deiner Nähe:");
++        for (Entry const& entry : entries)
++        {
++            float zoneX = entry.state.homeX;
++            float zoneY = entry.state.homeY;
++            Map2ZoneCoordinates(zoneX, zoneY, entry.state.zoneId);
++            handler->PSendSysMessage("  |cffffd100{}|r – Rang {} ({}) – {} {:.0f} / {:.0f} – {:.0f} m{} – annehmen: |cff00ccff.nemesis auftrag {}|r",
++                GetNemesisDisplayName(nullptr, entry.spawnId, entry.state),
++                entry.state.rank,
++                GetRankTierLabel(entry.state.rank),
++                GetZoneName(entry.state.zoneId),
++                zoneX, zoneY,
++                entry.distance,
++                entry.state.targetGuid == player->GetGUID().GetCounter() ? " |cffff4040(dein Erzfeind)|r" : "",
++                uint64(entry.spawnId));
++        }
+         return true;
+     }
+ 

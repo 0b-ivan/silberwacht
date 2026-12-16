@@ -1,0 +1,246 @@
+diff --git a/conf/playerbots_characters.conf.dist b/conf/playerbots_characters.conf.dist
+index 9893949..4999668 100644
+--- a/conf/playerbots_characters.conf.dist
++++ b/conf/playerbots_characters.conf.dist
+@@ -173,6 +173,15 @@ PBC.LoreChronicleLoreChars = 500
+ #     Default:     (empty)
+ PBC.LoreChronicleConnection =
+ 
++# PBC.BlockedTerms
++#     Description: Silberwacht (SW-1): '|'-separated names of content that is not open yet in the
++#                  current chapter (raids, bosses, zones of later phases). A reply or diary chapter
++#                  naming one is generated once more; if that names one too, it is dropped.
++#                  Case and German umlauts do not matter, apostrophes are ignored, a term must start
++#                  at a word boundary. Written by sw (setup_weltwissen) from i18n/deDE/weltwissen.tsv.
++#     Default:     "" (no filter)
++PBC.BlockedTerms = ""
++
+ # PBC.BotBonds
+ #     Description: Relationships between random bots from game data, without any LLM call.
+ #                  Every PBC.BotBonds.IntervalSeconds the online random bots are checked: same
+diff --git a/src/core/pbc_config.cpp b/src/core/pbc_config.cpp
+index 4e8bf33..d22aa28 100644
+--- a/src/core/pbc_config.cpp
++++ b/src/core/pbc_config.cpp
+@@ -481,6 +481,7 @@ void PBC_LoadConfig(bool /*isStartup*/)
+     g_PBC_LoreChroniclePerHour       = sConfigMgr->GetOption<uint32_t>("PBC.LoreChroniclePerHour", 12);
+     g_PBC_LoreChronicleMinGapMinutes = sConfigMgr->GetOption<uint32_t>("PBC.LoreChronicleMinGapMinutes", 60);
+     g_PBC_LoreChronicleLoreChars     = sConfigMgr->GetOption<uint32_t>("PBC.LoreChronicleLoreChars", 500);
++    PBC_SetBlockedTerms(sConfigMgr->GetOption<std::string>("PBC.BlockedTerms", ""));
+ 
+     {
+         // PBC.Locale: overrides the DBC locale (e.g. enUS DBCs with German client/DB locales)
+diff --git a/src/events/pbc_event_processor.cpp b/src/events/pbc_event_processor.cpp
+index 85d0ece..476e398 100644
+--- a/src/events/pbc_event_processor.cpp
++++ b/src/events/pbc_event_processor.cpp
+@@ -232,6 +232,28 @@ void ProcessChronicleUpdate(PBC_EventItem& ev)
+         return;
+     }
+ 
++    // Weltstand (SW-1): no diary chapter about content of a later chapter - one more try, then none
++    {
++        std::string blocked = PBC_FindBlockedTerm(res.text);
++        if (!blocked.empty())
++        {
++            PBC_Log(PBC_LogLevel::PBC_DEFAULT, "ChronicleUpdate: character={} named '{}' (Weltstand), writing again",
++                     snap.charName, blocked);
++            const std::string retryPrompt = userPrompt +
++                "\n\n(Wichtig: \"" + blocked + "\" gibt es in deiner Welt noch nicht. Erwähne es nicht.)";
++            res = PBC_CallLLMWithConfig(*cfg, g_PBC_ChronicleSystemPrompt, retryPrompt, /*preserveNewlines=*/true);
++            if (res.success && !res.text.empty())
++                blocked = PBC_FindBlockedTerm(res.text);
++            if (!res.success || res.text.empty() || !blocked.empty())
++            {
++                PBC_Log(PBC_LogLevel::PBC_WARNING, "ChronicleUpdate: character={} chapter dropped (Weltstand '{}')",
++                         snap.charName, blocked);
++                g_PBC_EventThreadDone.store(true);
++                return;
++            }
++        }
++    }
++
+     // First non-empty line = title (markdown / "Title:" decoration stripped), rest = entry
+     std::string title, body;
+     {
+@@ -628,6 +650,30 @@ void ProcessNormal(PBC_EventItem& ev,
+             continue;
+         }
+ 
++        // Weltstand (SW-1): a reply naming content of a later chapter gets one more try, then the character stays silent
++        {
++            std::string blocked = PBC_FindBlockedTerm(res.text);
++            if (!blocked.empty())
++            {
++                PBC_Log(PBC_LogLevel::PBC_DEFAULT, "ProcessEvent: character={} named '{}' (Weltstand), asking again",
++                         snap.charName, blocked);
++                // The second try knows why: the name does not exist for this character yet. Asked about it,
++                // it answers in character ("never heard of it") instead of falling silent.
++                const std::string retryPrompt = userPrompt +
++                    "\n\n(Wichtig: \"" + blocked + "\" gibt es in deiner Welt noch nicht – du hast nie davon gehört. "
++                    "Nenne den Namen nicht. Fragt jemand danach, sag in deiner Art, dass du davon noch nie gehört hast.)";
++                res = PBC_CallLLM(sysPrompt, retryPrompt);
++                if (res.success && !res.text.empty())
++                    blocked = PBC_FindBlockedTerm(res.text);
++                if (!res.success || res.text.empty() || !blocked.empty())
++                {
++                    PBC_Log(PBC_LogLevel::PBC_DEFAULT, "ProcessEvent: character={} stays silent (Weltstand '{}')",
++                             snap.charName, blocked);
++                    continue;
++                }
++            }
++        }
++
+         // Collect structured reply data (no pre-rendering)
+         PendingReply reply;
+         reply.authorGuid  = snap.charGuidRaw;
+diff --git a/src/helpers/pbc_utils.cpp b/src/helpers/pbc_utils.cpp
+index 24431c9..248c52e 100644
+--- a/src/helpers/pbc_utils.cpp
++++ b/src/helpers/pbc_utils.cpp
+@@ -21,6 +21,8 @@
+ #include <algorithm>
+ #include <ctime>
+ #include <filesystem>
++#include <mutex>
++#include <cctype>
+ 
+ // ---------------------------------------------------------------------------
+ // Filesystem path helpers
+@@ -522,3 +524,114 @@ std::string PBC_FormatDate(time_t t)
+     strftime(buf, sizeof(buf), "%Y-%m-%d", lt);
+     return buf;
+ }
++
++// ---------------------------------------------------------------------------
++// Weltstand (Silberwacht SW-1): replies naming content of a later chapter are retried once, then dropped.
++// ---------------------------------------------------------------------------
++namespace
++{
++    std::mutex               g_worldStateMutex;
++    std::vector<std::string> g_worldStateTerms;
++
++    std::string WorldStateNormalize(const std::string& in)
++    {
++        std::string out;
++        out.reserve(in.size());
++        bool space = false;
++        for (size_t i = 0; i < in.size(); ++i)
++        {
++            unsigned char c = static_cast<unsigned char>(in[i]);
++            // apostrophes: ' ` and U+00B4, U+2018, U+2019
++            if (c == '\'' || c == '`')
++                continue;
++            if (c == 0xC2 && i + 1 < in.size() && static_cast<unsigned char>(in[i + 1]) == 0xB4)
++            {
++                ++i;
++                continue;
++            }
++            if (c == 0xE2 && i + 2 < in.size() && static_cast<unsigned char>(in[i + 1]) == 0x80 &&
++                (static_cast<unsigned char>(in[i + 2]) == 0x98 || static_cast<unsigned char>(in[i + 2]) == 0x99))
++            {
++                i += 2;
++                continue;
++            }
++            if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
++            {
++                space = true;
++                continue;
++            }
++            if (space && !out.empty())
++                out += ' ';
++            space = false;
++            // Ä Ö Ü -> ä ö ü (UTF-8 C3 84/96/9C -> C3 A4/B6/BC)
++            if (c == 0xC3 && i + 1 < in.size())
++            {
++                unsigned char d = static_cast<unsigned char>(in[i + 1]);
++                if (d == 0x84 || d == 0x96 || d == 0x9C)
++                    d = static_cast<unsigned char>(d + 0x20);
++                out += static_cast<char>(c);
++                out += static_cast<char>(d);
++                ++i;
++                continue;
++            }
++            out += (c < 0x80) ? static_cast<char>(std::tolower(c)) : static_cast<char>(c);
++        }
++        return out;
++    }
++}
++
++void PBC_SetBlockedTerms(const std::string& list)
++{
++    std::vector<std::string> terms;
++    size_t start = 0;
++    while (start <= list.size())
++    {
++        size_t end = list.find('|', start);
++        if (end == std::string::npos)
++            end = list.size();
++        std::string t = WorldStateNormalize(list.substr(start, end - start));
++        if (!t.empty())
++            terms.push_back(std::move(t));
++        start = end + 1;
++    }
++    std::lock_guard<std::mutex> lock(g_worldStateMutex);
++    g_worldStateTerms = std::move(terms);
++    PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Weltstand: {} blocked names", g_worldStateTerms.size());
++}
++
++std::string PBC_FindBlockedTerm(const std::string& text)
++{
++    std::vector<std::string> terms;
++    {
++        std::lock_guard<std::mutex> lock(g_worldStateMutex);
++        if (g_worldStateTerms.empty())
++            return std::string();
++        terms = g_worldStateTerms;
++    }
++    const std::string t = WorldStateNormalize(text);
++    for (const std::string& term : terms)
++    {
++        size_t pos = t.find(term);
++        while (pos != std::string::npos)
++        {
++            // word boundary: no ASCII letter/digit and no Latin letter (UTF-8 lead C3..C5) right before;
++            // other multi-byte characters (quotes „ “ » «, dashes) count as punctuation
++            bool boundary = true;
++            if (pos > 0)
++            {
++                unsigned char prev = static_cast<unsigned char>(t[pos - 1]);
++                if (prev < 0x80)
++                    boundary = !std::isalnum(prev);
++                else
++                {
++                    unsigned char lead = pos > 1 ? static_cast<unsigned char>(t[pos - 2]) : 0;
++                    boundary = !(lead >= 0xC3 && lead <= 0xC5);
++                }
++            }
++            if (boundary)
++                return term;
++            pos = t.find(term, pos + 1);
++        }
++    }
++    return std::string();
++}
+diff --git a/src/helpers/pbc_utils.h b/src/helpers/pbc_utils.h
+index 8550067..3005c09 100644
+--- a/src/helpers/pbc_utils.h
++++ b/src/helpers/pbc_utils.h
+@@ -70,6 +70,17 @@ std::string PBC_TruncateForDebug(const std::string& s, size_t maxLen = 2000, siz
+ // through AzerothCore's fmt-based LOG macros (which double-format).
+ std::string PBC_SanitizeForFmt(const std::string& s);
+ 
++// ---------------------------------------------------------------------------
++// Weltstand (Silberwacht SW-1)
++// ---------------------------------------------------------------------------
++
++// '|'-separated names of content not open yet in the current chapter (PBC.BlockedTerms).
++void PBC_SetBlockedTerms(const std::string& list);
++
++// The matched (normalized) term if the text names one, else empty. Case and German umlauts do not
++// matter, apostrophes are ignored, the term must start at a word boundary.
++std::string PBC_FindBlockedTerm(const std::string& text);
++
+ // ---------------------------------------------------------------------------
+ // Chat / message helpers
+ // ---------------------------------------------------------------------------

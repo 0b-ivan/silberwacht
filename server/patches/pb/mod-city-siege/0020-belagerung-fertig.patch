@@ -1,0 +1,1812 @@
+From e3fcc0eefb475550056d25907636a812dbafc9f1 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sun, 6 Dec 2026 23:41:25 +0100
+Subject: [PATCH] =?UTF-8?q?Belagerung=20fertig:=20Portalwirker=20zerst?=
+ =?UTF-8?q?=C3=B6rbar,=20R=C3=BCckportal,=20Zeppeline=20ruhen,=20M=C3=B6rs?=
+ =?UTF-8?q?er,=20Bogensch=C3=BCtzen,=20Z=C3=BCge=20st=C3=BCrmen=20den=20Ho?=
+ =?UTF-8?q?f=20(SW-481/482/514/536-539)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ conf/mod_city_siege.conf.dist |   15 +
+ src/mod-city-siege.cpp        | 1350 +++++++++++++++++++++++++++++++--
+ 2 files changed, 1316 insertions(+), 49 deletions(-)
+
+diff --git a/conf/mod_city_siege.conf.dist b/conf/mod_city_siege.conf.dist
+index b8fe2fe..40daf15 100644
+--- a/conf/mod_city_siege.conf.dist
++++ b/conf/mod_city_siege.conf.dist
+@@ -76,6 +76,21 @@ CitySiege.Sw.Lager.TentTurn = 0
+ CitySiege.Sw.Lager.BarrierTurn = 0
+ # SW-514: Flugmeister so nah (m) am Stadtanführer fliegen während der Belagerung nicht (0 = aus). Zeppeline laufen weiter.
+ CitySiege.Sw.FlightStop.Radius = 700
++# SW (Patch 0020) SW-481: Rückportal am Sammelplatz nach Sieg oder Rückzug (Minuten, 0 = aus). Sonst kein Rückteleport.
++CitySiege.Sw.Portal.ReturnMinutes = 5
++# SW-482: Ausrufer + Raidwarnung an die Verteidiger "tötet die Portalwirker" (Sekunden, mind. 30)
++CitySiege.Sw.Portal.CallSeconds = 120
++# SW-514: Zeppeline/Schiffe mit Halt so nah (m) am Sammelplatz oder Stadtanführer ruhen während der Belagerung (0 = aus)
++CitySiege.Sw.TransportStop.Radius = 600
++# SW-539: Bomben der Gyrokopter (Classic/TBC) im Innenhof treffen alle - Schaden je Stufe der Höchststufe des Zeitalters
++CitySiege.Sw.Lager.BombDamagePerLevel = 25
++# Verteidiger, die je Sturm durch die zwei Hofportale nachrücken (Hofwache unter Sollstärke, alle 20 s je Portal; 0 = keine)
++CitySiege.Sw.Lager.CourtReinforcements = 30
++# Feuerbälle der Kampfmagier: roter Warnkreis an der Einschlagstelle (Zauber, 0 = keiner; ausprobieren mit .citysiege warnkreis <Zauber>),
++# Flächenschaden je Stufe des Getroffenen (13: Stufe 10 fällt nach zwei Treffern) im Radius (m)
++CitySiege.Sw.Lager.WarnSpell = 74641
++CitySiege.Sw.Lager.FireballDamagePerLevel = 13
++CitySiege.Sw.Lager.FireballRadius = 6
+ CitySiege.Sw.Portal.JoinChance.Unbekannt = 35
+ CitySiege.Sw.Portal.JoinChance.Gelegenheit = 25
+ CitySiege.Sw.Portal.JoinChance.Stamm = 40
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index 253d374..26080b0 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -45,6 +45,8 @@
+ #include "DBCStores.h"
+ #include "Timer.h"
+ #include "Transport.h"
++#include "GameTime.h"
++#include "TemporarySummon.h"
+ #include "DatabaseEnv.h"
+ #include "TransportMgr.h"
+ #include "Spell.h"
+@@ -283,10 +285,19 @@ static bool g_SwLagerEnable = true;
+ static std::string g_SwLagerStaedte = "Undercity"; // CitySiege.Sw.Lager.Cities: belagerte Städte mit Lager (Name wie im Modul)
+ static uint32 g_SwLagerTruemmer = 300;             // Sekunden brennende Trümmer nach gescheiterter Belagerung
+ static float g_SwLagerDrehZelt = 0.0f, g_SwLagerDrehBarrikade = 0.0f; // CitySiege.Sw.Lager.TentTurn/BarrierTurn (Grad -> Bogenmaß)
+-static float g_SwFlugRadius = 700.0f;              // CitySiege.Sw.FlightStop.Radius: Flugmeister so nah am Stadtanführer fliegen während der Belagerung nicht (0 = aus)
++static float g_SwFlugRadius = 700.0f;
++// SW (Patch 0020): Rückportal, Transporter-Ruhe, Mörser und Bogenschützen
++static uint32 g_SwRueckportalSek = 300;            // CitySiege.Sw.Portal.ReturnMinutes: Rückportal nach Sieg oder Rückzug
++static float g_SwTransportRadius = 600.0f;         // CitySiege.Sw.TransportStop.Radius: Zeppeline mit Halt so nah an der Stadt ruhen (0 = aus)
++static uint32 g_SwPortalAufrufSek = 120;          // CitySiege.Sw.Portal.CallSeconds: Ausrufer + Raidwarnung "tötet die Portalwirker"
++static uint32 g_SwBombeJeStufeKonfig = 25;         // CitySiege.Sw.Lager.BombDamagePerLevel: Bombe der Gyrokopter, Schaden je Stufe
++static uint32 g_SwHofNachschubMax = 30;
++static uint32 g_SwWarnZauber = 74641;               // CitySiege.Sw.Lager.WarnSpell: roter Kreis an der Einschlagstelle (Halions Meteoreinschlag-Marke)
++static uint32 g_SwFeuerballJeStufe = 13;            // CitySiege.Sw.Lager.FireballDamagePerLevel: Feuerball-Einschlag, Schaden je Stufe des Getroffenen
++static float g_SwFeuerballRadius = 6.0f;            // CitySiege.Sw.Lager.FireballRadius            // CitySiege.Sw.Lager.CourtReinforcements: Verteidiger durch die Hofportale je Sturm (0 = keine)
+ // SW (Patch 0018, SW-508): im Spiel gesetzte Orte (.citysiege portal), Welt-DB sw_belagerung_portal, Vorrang vor Konfig
+ struct SwPortalOrt { bool gesetzt = false; uint32 mapId = 0; float x = 0.0f, y = 0.0f, z = 0.0f, o = 0.0f; };
+-static SwPortalOrt g_SwPortalOrtDb[8][6]; // [Stadt][0 = Heerportal in der Stadt, 1 = Zielportal vor der Stadt, 2-5 Lagerpunkte: Zelt, Nachhut 1, Nachhut 2, Tor]
++static SwPortalOrt g_SwPortalOrtDb[8][7]; // [Stadt][0 = Heerportal in der Stadt, 1 = Zielportal vor der Stadt, 2-6 Lagerpunkte: Zelt, Nachhut 1, Nachhut 2, Tor, Hof]
+ 
+ #ifdef MOD_PLAYERBOTS
+ // Playerbot Integration
+@@ -582,6 +593,7 @@ static uint32 SwStadtAnfuehrer(CityData const& city)
+ static std::unordered_map<ObjectGuid, uint8> g_SwSiegeAll; // GUID -> Stadt
+ static void SwPortalClose(int cityId); // SW (Patch 0016)
+ static void SwLagerAusgang(uint32 cityId, bool verteidigerSiegen); // SW (Patch 0019)
++static int8 SwLagerAusgangLesen(uint32 cityId);                     // SW (Patch 0020): 0 Verteidiger, 1 Angreifer, -1 offen
+ static void SwLagerAufbauen(CityData const& city, Position const& portal);
+ static void SwLagerAnkunft(CityData const& city);
+ static void SwLagerEnde(uint32 cityId);
+@@ -1021,7 +1033,7 @@ static void SwPortalOrteLaden()
+         {
+             Field* f = r->Fetch();
+             uint32 const stadt = f[0].Get<uint8>(), art = f[1].Get<uint8>();
+-            if (stadt >= 8 || art > 5)
++            if (stadt >= 8 || art > 6)
+                 continue;
+             SwPortalOrt& o = g_SwPortalOrtDb[stadt][art];
+             o.gesetzt = true;
+@@ -1187,6 +1199,14 @@ void LoadCitySiegeConfiguration()
+     g_SwLagerDrehZelt = sConfigMgr->GetOption<float>("CitySiege.Sw.Lager.TentTurn", 0.0f) * float(M_PI) / 180.0f;
+     g_SwLagerDrehBarrikade = sConfigMgr->GetOption<float>("CitySiege.Sw.Lager.BarrierTurn", 0.0f) * float(M_PI) / 180.0f;
+     g_SwFlugRadius = sConfigMgr->GetOption<float>("CitySiege.Sw.FlightStop.Radius", 700.0f); // SW (Patch 0019, SW-514)
++    g_SwRueckportalSek = 60 * sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.ReturnMinutes", 5); // SW (Patch 0020)
++    g_SwTransportRadius = sConfigMgr->GetOption<float>("CitySiege.Sw.TransportStop.Radius", 600.0f);
++    g_SwPortalAufrufSek = std::max(30u, sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.CallSeconds", 120));
++    g_SwBombeJeStufeKonfig = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Lager.BombDamagePerLevel", 25);
++    g_SwHofNachschubMax = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Lager.CourtReinforcements", 30);
++    g_SwWarnZauber = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Lager.WarnSpell", 74641);
++    g_SwFeuerballJeStufe = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Lager.FireballDamagePerLevel", 13);
++    g_SwFeuerballRadius = sConfigMgr->GetOption<float>("CitySiege.Sw.Lager.FireballRadius", 6.0f);
+ 
+ #ifdef MOD_PLAYERBOTS
+     // Playerbot Integration
+@@ -3105,7 +3125,6 @@ void DeactivatePlayerbotsFromSiege(SiegeEvent& event)
+     }
+     
+     // SW (Patch 0017): mit Portal kamen die Verteidiger zu Fuß aus der Stadt und bleiben dort
+-    std::unordered_set<ObjectGuid> const swVerteidiger(event.defenderBots.begin(), event.defenderBots.end());
+ 
+     // Teleport all bots back to their original positions
+     for (const auto& returnPos : event.botReturnPositions)
+@@ -3163,7 +3182,7 @@ void DeactivatePlayerbotsFromSiege(SiegeEvent& event)
+         // SW (Patch 0003): RPG-Strategie kommt schon ueber ResetStrategies() oben zurueck
+ 
+         // Teleport back to original position
+-        if (g_SwPortalEnabled && swVerteidiger.count(returnPos.botGuid))
++        if (g_SwPortalEnabled) // SW (Patch 0020, SW-481): Angreifer wie Verteidiger leben vom Ort aus weiter
+             continue;
+         bot->TeleportTo(returnPos.mapId, returnPos.x, returnPos.y, returnPos.z, returnPos.o);
+         
+@@ -4100,6 +4119,11 @@ struct SwPortalState
+     std::vector<SiegeEvent::BotReturnPosition> wartend;            // Bots, die schon in der Vorwarnung durch sind
+     std::unordered_map<ObjectGuid, uint32> abgewiesen;             // letzte Meldung "zu unerfahren"
+     uint32 lastPass = 0, lastLaeufer = 0, lastWerben = 0, lastHerold = 0;
++    // SW (Patch 0020, SW-482): Portalwirker zerstörbar - Leibwache, Markierung, Portal schrumpft, bricht zusammen
++    std::vector<ObjectGuid> wachen;
++    uint8 lebend = 0;
++    bool gebrochen = false;
++    uint32 lastAufruf = 0, lastMarke = 0;
+ };
+ static std::unordered_map<uint32, SwPortalState> g_SwPortals; // Stadt -> Portal
+ 
+@@ -4581,6 +4605,157 @@ static void SwPortalRitual(CityData const& city)
+         st.pos.GetPositionX(), st.pos.GetPositionY(), st.pos.GetPositionZ(), st.casters.size());
+ }
+ 
++// ---------------------------------------------------------------- SW (Patch 0020, SW-482): Portalwirker zerstörbar
++// Ist das Portal offen, werden die drei Portalwirker angreifbar (in der Vorwarnung noch nicht - sonst käme gar kein Heer).
++// Je Wirker zwei Leibwächter (Elite). Verteidiger sehen die Wirker mit Totenkopf, Kreuz und Quadrat markiert (ohne Gruppe),
++// Ausrufer und Raidwarnung sagen alle CallSeconds, was zu tun ist. Jeder gefallene Wirker lässt das Portal schrumpfen
++// (1,0 -> 0,7 -> 0,4), der letzte bringt es zum Einsturz: kein Nachschub mehr (keine nachrückenden Angreifer, keine Heerportale).
++static uint8 const kSwWirkerMarke[3] = { 7, 6, 5 }; // Totenkopf, Kreuz, Quadrat (Raidziel 0-7)
++static bool SwPortalGebrochen(uint32 cityId)
++{
++    auto it = g_SwPortals.find(cityId);
++    return it != g_SwPortals.end() && it->second.gebrochen;
++}
++static TeamId SwPortalVerteidiger(CityData const& city) { return city.id <= CITY_EXODAR ? TEAM_ALLIANCE : TEAM_HORDE; }
++static void SwPortalRaidwarnung(CityData const& city, TeamId team, std::string const& text)
++{
++    Map* map = sMapMgr->FindMap(city.mapId, 0);
++    if (!map)
++        return;
++    WorldPacket data;
++    ChatHandler::BuildChatPacket(data, CHAT_MSG_RAID_WARNING, LANG_UNIVERSAL, ObjectGuid::Empty, ObjectGuid::Empty, text, 0);
++    for (auto itr = map->GetPlayers().begin(); itr != map->GetPlayers().end(); ++itr)
++        if (Player* p = itr->GetSource())
++            if (p->GetTeamId() == team && IsPlayerInAnnounceScope(p, city))
++                p->SendDirectMessage(&data);
++}
++// Raidziel-Symbole ohne Gruppe: dasselbe Paket wie Group::SetTargetIcon, nur an einzelne Verteidiger in der Nähe
++static void SwPortalMarken(Map* map, CityData const& city, SwPortalState& st, bool loeschen)
++{
++    TeamId const team = SwPortalVerteidiger(city);
++    for (auto itr = map->GetPlayers().begin(); itr != map->GetPlayers().end(); ++itr)
++    {
++        Player* p = itr->GetSource();
++        if (!p || !p->IsInWorld() || p->GetTeamId() != team || p->GetExactDist2d(st.pos.GetPositionX(), st.pos.GetPositionY()) > 250.0f)
++            continue;
++        for (size_t i = 0; i < st.casters.size() && i < 3; ++i)
++        {
++            Creature* c = map->GetCreature(st.casters[i]);
++            WorldPacket data(MSG_RAID_TARGET_UPDATE, 1 + 8 + 1 + 8);
++            data << uint8(0);
++            data << ObjectGuid::Empty;
++            data << uint8(kSwWirkerMarke[i]);
++            data << ((!loeschen && c && c->IsAlive()) ? c->GetGUID() : ObjectGuid::Empty);
++            p->SendDirectMessage(&data);
++        }
++    }
++}
++static void SwPortalAufruf(CityData const& city, SwPortalState& st)
++{
++    std::string const text = SwSiegeFill(st.lebend >= 3 ? "Tötet die drei Portalwirker am Sammelplatz, dann bricht ihr Portal zusammen!"
++        : "Noch " + std::to_string(st.lebend) + " Portalwirker halten das Portal der {FEIND} - tötet sie!", city);
++    SwSiegeGuardProclaim(city, text);
++    SwPortalRaidwarnung(city, SwPortalVerteidiger(city), text);
++}
++static void SwPortalWirkerScharf(Map* map, CityData const& city, SwPortalState& st)
++{
++    bool const allianceCity = city.id <= CITY_EXODAR;
++    uint32 const angreifer = allianceCity ? 83 : 84; // wie das Heer: 83 Horde, 84 Allianz
++    uint32 const wache = allianceCity ? g_CreatureHordeElite : g_CreatureAllianceElite;
++    st.lebend = 0;
++    for (ObjectGuid const& guid : st.casters)
++    {
++        Creature* c = map->GetCreature(guid);
++        if (!c || !c->IsAlive())
++            continue;
++        ++st.lebend;
++        c->SetFaction(angreifer);
++        c->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_IMMUNE_TO_PC | UNIT_FLAG_IMMUNE_TO_NPC);
++        c->SetReactState(REACT_PASSIVE); // kanalisiert weiter, auch wenn er getroffen wird - die Leibwache kämpft
++        if (!sObjectMgr->GetCreatureTemplate(wache))
++            continue;
++        float const weg = st.pos.GetAngle(c); // vom Portal weg nach außen
++        for (float seite : { -1.0f, 1.0f })
++        {
++            float const a = weg + seite * 0.45f;
++            float x = c->GetPositionX() + 3.5f * std::cos(a), y = c->GetPositionY() + 3.5f * std::sin(a);
++            float z = map->GetHeight(x, y, c->GetPositionZ() + 5.0f, true, 20.0f);
++            if (z <= INVALID_HEIGHT)
++                z = c->GetPositionZ();
++            if (Creature* w = map->SummonCreature(wache, Position(x, y, z + 0.3f, weg)))
++            {
++                w->SetLevel(g_LevelElite);
++                w->SetFaction(angreifer);
++                w->SetReactState(REACT_AGGRESSIVE);
++                w->SetHomePosition(w->GetPosition());
++                w->setActive(true);
++                st.wachen.push_back(w->GetGUID());
++                SwSiegeRegister(w->GetGUID(), city.id);
++            }
++        }
++    }
++    SwPortalMarken(map, city, st, false);
++    st.lastMarke = st.lastAufruf = uint32(time(nullptr));
++    SwPortalAufruf(city, st);
++}
++static void SwPortalQuellenSchliessen(SwPortalState& st);
++static void SwPortalEinsturz(Map* map, CityData const& city, SwPortalState& st)
++{
++    st.gebrochen = true;
++    if (Creature* b = map->GetCreature(st.bunny))
++        b->CastSpell(b, 46419, true); // Explosionsblitz (nur Optik)
++    SwPortalDespawnGo(map, st.portalGo);
++    for (; st.next < st.queue.size(); ++st.next) // wer noch im Portal war, kommt nicht mehr heraus
++        if (Creature* c = map->GetCreature(st.queue[st.next].guid))
++            c->DespawnOrUnsummon();
++    SwPortalQuellenSchliessen(st);
++    SwPortalMarken(map, city, st, true);
++    std::string const text = SwSiegeFill("Das Portal der {FEIND} ist zusammengebrochen! Kein Nachschub mehr für ihr Heer!", city);
++    SendSiegeScopedMessage(city, "|cffff0000[Stadtbelagerung]|r " + text);
++    SwPortalRaidwarnung(city, SwPortalVerteidiger(city), text);
++    SwPortalRaidwarnung(city, city.id <= CITY_EXODAR ? TEAM_HORDE : TEAM_ALLIANCE,
++        "Unser Portal ist zusammengebrochen - es kommt kein Nachschub mehr!");
++    SwSiegeGuardProclaim(city, text);
++    LOG_INFO("server.loading", "[City Siege] Portal vor {}: alle Portalwirker gefallen, Portal zusammengebrochen", city.name);
++}
++static void SwPortalWirkerTakt(Map* map, CityData const& city, SwPortalState& st, uint32 now)
++{
++    if (!st.open || st.gebrochen || st.casters.empty())
++        return;
++    uint8 lebend = 0;
++    for (ObjectGuid const& guid : st.casters)
++        if (Creature* c = map->GetCreature(guid))
++            if (c->IsAlive())
++                ++lebend;
++    if (lebend < st.lebend)
++    {
++        st.lebend = lebend;
++        if (!lebend)
++        {
++            SwPortalEinsturz(map, city, st);
++            return;
++        }
++        if (GameObject* go = map->GetGameObject(st.portalGo))
++            go->SetObjectScale(lebend >= 2 ? 0.7f : 0.4f);
++        if (Creature* b = map->GetCreature(st.bunny))
++            if (g_SwPortalSpellArrive)
++                b->CastSpell(b, g_SwPortalSpellArrive, true); // Portal flackert
++        std::string const text = "Ein Portalwirker ist gefallen - noch " + std::to_string(lebend) + "!";
++        SendSiegeScopedMessage(city, "|cffff0000[Stadtbelagerung]|r " + text);
++        SwPortalRaidwarnung(city, SwPortalVerteidiger(city), text);
++        SwPortalMarken(map, city, st, false);
++    }
++    if (now - st.lastMarke >= 10) // Neuankömmlinge sehen die Markierung auch
++    {
++        st.lastMarke = now;
++        SwPortalMarken(map, city, st, false);
++    }
++    if (now - st.lastAufruf >= g_SwPortalAufrufSek)
++    {
++        st.lastAufruf = now;
++        SwPortalAufruf(city, st);
++    }
++}
+ // Schlachtbeginn: Ritualkreis weicht dem Heerportal, das eben erzeugte Heer wartet unsichtbar im Portal
+ static void SwPortalOpen(SiegeEvent& event)
+ {
+@@ -4606,6 +4781,7 @@ static void SwPortalOpen(SiegeEvent& event)
+     if (Creature* b = map->GetCreature(st.bunny))
+         if (g_SwPortalSpellOpen)
+             b->CastSpell(b, g_SwPortalSpellOpen, true);
++    SwPortalWirkerScharf(map, city, st); // SW (Patch 0020, SW-482)
+ 
+     // Heer in umgekehrter Erzeugungsreihenfolge: Fußvolk zuerst, Anführer zuletzt
+     st.queue.clear();
+@@ -4684,8 +4860,12 @@ static void SwPortalUpdate(SiegeEvent& event, uint32 now)
+     if (now - st.lastChannel >= 3) // Kanalisierung reißt ab (Sichtlinie, Neuladen der Zelle) -> neu wirken
+     {
+         st.lastChannel = now;
+-        SwPortalChannel(map, st);
++        if (!st.gebrochen)
++            SwPortalChannel(map, st);
+     }
++    SwPortalWirkerTakt(map, g_Cities[event.cityId], st, now); // SW (Patch 0020, SW-482)
++    if (st.gebrochen)
++        return;
+ 
+     if (!st.quellen.empty()) // SW (Patch 0017): Heerportale
+     {
+@@ -4723,6 +4903,105 @@ static void SwPortalUpdate(SiegeEvent& event, uint32 now)
+     st.nextWave = now + st.interval;
+ }
+ 
++// SW (Patch 0020): Heerportale und Herolde weg, angeworbene Läufer frei (Einsturz und Ende)
++static void SwPortalQuellenSchliessen(SwPortalState& st)
++{
++    for (SwPortalState::Quelle& q : st.quellen)
++        if (Map* m = sMapMgr->FindMap(q.mapId, 0))
++        {
++            SwPortalDespawnGo(m, q.go);
++            if (Creature* h = m->GetCreature(q.herold))
++                h->DespawnOrUnsummon();
++            q.herold.Clear();
++        }
++#ifdef MOD_PLAYERBOTS
++    for (auto const& [guid, l] : st.laeufer)
++        if (Player* bot = ObjectAccessor::FindPlayer(guid))
++            if (bot->IsInWorld())
++                SwPortalBotFrei(bot, l.pvp);
++    st.laeufer.clear();
++#endif
++}
++// ---------------------------------------------------------------- SW (Patch 0020, SW-481): Rückportal statt Rückteleport
++// Erst nach Sieg der Angreifer oder ihrem Rückzug (Niederlage) steht am Sammelplatz ReturnMinutes lang ein Rückportal. Wer durch
++// ein Heerportal gekommen ist, tritt hinein und steht wieder an seinem Heerportal. Sonst gibt es keinen Teleport: Bots leben
++// vom Ort aus weiter und reisen normal (DeactivatePlayerbotsFromSiege), Tote stehen dort auf, wo sie gefallen sind.
++struct SwRueckportal
++{
++    uint32 cityId = 0, mapId = 0, bis = 0, lastPass = 0;
++    Position pos;
++    ObjectGuid go;
++    std::vector<std::pair<uint32, Position>> ziele;      // je Heerportal: Karte, Ort
++    std::unordered_map<ObjectGuid, uint8> durch;         // wer zurück darf -> Heerportal
++};
++static std::vector<SwRueckportal> g_SwRueckportale;
++static void SwRueckportalOeffnen(CityData const& city, Map* map, SwPortalState& st, bool angreiferSiegen)
++{
++    SwRueckportal rp;
++    rp.cityId = city.id;
++    rp.mapId = city.mapId;
++    rp.pos = st.pos;
++    rp.bis = uint32(time(nullptr)) + g_SwRueckportalSek;
++    for (SwPortalState::Quelle const& q : st.quellen)
++        rp.ziele.emplace_back(q.mapId, q.pos);
++    rp.durch = st.durch;
++    if (st.portalGo && map->GetGameObject(st.portalGo)) // das offene Portal bleibt einfach stehen
++    {
++        rp.go = st.portalGo;
++        st.portalGo.Clear();
++        if (GameObject* go = map->GetGameObject(rp.go))
++            go->SetObjectScale(1.0f);
++    }
++    else if (GameObject* go = SwPortalSummonGo(map, city.id <= CITY_EXODAR ? g_SwPortalGoHorde : g_SwPortalGoAlliance, st.pos))
++        rp.go = go->GetGUID();
++    std::string const text = std::string(angreiferSiegen ? "Die Schlacht ist gewonnen. " : "Rückzug! ") + "Das Rückportal am Sammelplatz ist " +
++        std::to_string(g_SwRueckportalSek / 60) + " Minuten offen - wer durch ein Heerportal kam, kehrt hindurch zurück.";
++    for (auto const& [guid, qi] : rp.durch)
++        if (Player* p = ObjectAccessor::FindPlayer(guid))
++            if (p->IsInWorld() && p->GetSession())
++                ChatHandler(p->GetSession()).SendSysMessage("|cffff0000[Stadtbelagerung]|r " + text);
++    LOG_INFO("server.loading", "[City Siege] Rückportal vor {} offen ({} min, {} Rückkehrer möglich)", city.name, g_SwRueckportalSek / 60,
++        rp.durch.size());
++    g_SwRueckportale.push_back(std::move(rp));
++}
++static void SwRueckportalTakt()
++{
++    uint32 const now = uint32(time(nullptr));
++    for (auto it = g_SwRueckportale.begin(); it != g_SwRueckportale.end();)
++    {
++        Map* map = sMapMgr->FindMap(it->mapId, 0);
++        GameObject* go = map ? map->GetGameObject(it->go) : nullptr;
++        if (!go || now >= it->bis)
++        {
++            if (map)
++                SwPortalDespawnGo(map, it->go);
++            it = g_SwRueckportale.erase(it);
++            continue;
++        }
++        if (now != it->lastPass && !it->durch.empty())
++        {
++            it->lastPass = now;
++            std::list<Player*> nah;
++            Acore::AnyPlayerInObjectRangeCheck check(go, g_SwPortalPassRadius);
++            Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> searcher(go, nah, check);
++            Cell::VisitObjects(go, searcher, g_SwPortalPassRadius);
++            for (Player* p : nah)
++            {
++                auto d = it->durch.find(p->GetGUID());
++                if (d == it->durch.end() || !p->IsAlive() || p->IsBeingTeleported() || p->IsInFlight() || p->GetTransport() ||
++                    d->second >= it->ziele.size())
++                    continue;
++                auto const& [zielMap, ziel] = it->ziele[d->second];
++                it->durch.erase(d);
++                if (g_SwPortalSpellArrive)
++                    p->CastSpell(p, g_SwPortalSpellArrive, true);
++                p->CombatStop(true);
++                p->TeleportTo(zielMap, ziel.GetPositionX(), ziel.GetPositionY(), ziel.GetPositionZ() + 0.5f, ziel.GetOrientation());
++            }
++        }
++        ++it;
++    }
++}
+ static void SwPortalClose(int cityId)
+ {
+     for (auto it = g_SwPortals.begin(); it != g_SwPortals.end();)
+@@ -4732,10 +5011,17 @@ static void SwPortalClose(int cityId)
+             ++it;
+             continue;
+         }
++        int8 const ausgang = SwLagerAusgangLesen(it->first); // SW (Patch 0020): vor SwLagerEnde, das setzt zurück
+         SwLagerEnde(it->first); // SW (Patch 0019)
+         Map* map = it->first < g_Cities.size() ? sMapMgr->FindMap(g_Cities[it->first].mapId, 0) : nullptr;
++        if (map && ausgang >= 0 && g_SwRueckportalSek > 0) // SW (Patch 0020, SW-481): nur nach Sieg oder Rückzug
++            SwRueckportalOeffnen(g_Cities[it->first], map, it->second, ausgang == 1);
+         if (map)
+         {
++            SwPortalMarken(map, g_Cities[it->first], it->second, true);
++            for (ObjectGuid const& guid : it->second.wachen)
++                if (Creature* c = map->GetCreature(guid))
++                    c->DespawnOrUnsummon();
+             SwPortalDespawnGo(map, it->second.ritualGo);
+             SwPortalDespawnGo(map, it->second.portalGo);
+             std::vector<ObjectGuid> npcs = it->second.casters;
+@@ -4748,18 +5034,8 @@ static void SwPortalClose(int cityId)
+                     c->SetVisible(true);
+         }
+         // SW (Patch 0017): Heerportale und Herolde weg, unterwegs befindliche Bots frei, Wartende (abgebrochene Vorwarnung) zurück
+-        for (SwPortalState::Quelle& q : it->second.quellen)
+-            if (Map* m = sMapMgr->FindMap(q.mapId, 0))
+-            {
+-                SwPortalDespawnGo(m, q.go);
+-                if (Creature* h = m->GetCreature(q.herold))
+-                    h->DespawnOrUnsummon();
+-            }
++        SwPortalQuellenSchliessen(it->second); // SW (Patch 0020)
+ #ifdef MOD_PLAYERBOTS
+-        for (auto const& [guid, l] : it->second.laeufer)
+-            if (Player* bot = ObjectAccessor::FindPlayer(guid))
+-                if (bot->IsInWorld())
+-                    SwPortalBotFrei(bot, l.pvp);
+         for (SiegeEvent::BotReturnPosition const& rp : it->second.wartend)
+             if (Player* bot = ObjectAccessor::FindPlayer(rp.botGuid))
+                 if (bot->IsInWorld())
+@@ -4863,7 +5139,8 @@ static void SwPortalVorschauTakt()
+ // Ende: Sieg = Jubel, Abbau nach 60 s; Niederlage = Rückzug, Gerät brennt WreckMinutes als Trümmer.
+ // Reine Kulisse: nicht angreifbar, passiv. Classic/TBC: Dampfpanzer, Feldmarschall; ab WotLK: Belagerungsfahrzeug,
+ // Flugmaschinen, Varian und Jaina. Nur für Städte in CitySiege.Sw.Lager.Cities (zuerst Unterstadt).
+-enum SwLagerRolle : uint8 { GLR_TRUPPE, GLR_GERAET, GLR_FLUG, GLR_ANFUEHRER, GLR_DEKO, GLR_MAGIER, GLR_HEROLD, GLR_PIONIER, GLR_WACHE };
++enum SwLagerRolle : uint8 { GLR_TRUPPE, GLR_GERAET, GLR_FLUG, GLR_ANFUEHRER, GLR_DEKO, GLR_MAGIER, GLR_HEROLD, GLR_PIONIER, GLR_WACHE,
++                             GLR_MOERSER, GLR_BOGEN, GLR_GYRO, GLR_SCHUETZE }; // GLR_SCHUETZE: Bogenschützen-Kompanie, folgt ihrem Zug zum Hof // SW (Patch 0020): Kampfmagier (Mörser), Bogenschützen, Gyrokopter
+ enum SwLagerZeit : uint8 { GLZ_IMMER, GLZ_CLASSIC, GLZ_WOTLK };
+ enum SwLagerBezug : uint8 { GLB_FRONT, GLB_ZELT, GLB_NACHHUT1, GLB_NACHHUT2 };
+ enum SwLagerAkt : uint8 { GLA_STEHEN, GLA_KANAL, GLA_RUF, GLA_BAU };
+@@ -4874,8 +5151,20 @@ struct SwLagerTeil
+     uint8 vorher;          // Sekunden Pause vor diesem Schritt (Lagerbau etwas nach Fahnen und Barrikaden)
+     bool formation;        // Frontabteilung: erst vor dem Portal sammeln, dann geschlossen vormarschieren
+     float fVor, fSeite;    // Sammelplatz vor dem Portal (Front)
++    int8 zug = -1;         // SW (Patch 0020, SW-539): Zug der Front (0/1)
++    int8 kompanie = -1;    // Bogenschützen-Kompanie hinter Zug 0/1
++    bool fuehrer = false;  //                           Zugführer
+ };
+ static uint32 const kSwLagerSoldat = 9520110, kSwLagerPionier = 9520117, kSwLagerWerkzeug = 1911; // Pionier mit Hammer in der Hand
++// SW (Patch 0020): Bogenschütze, Kampfmagier (Mörser), Zugführer, Zelt-Ziel (unsichtbar, angreifbar), Hof-Verteidiger
++static uint32 const kSwLagerBogner = 9520118, kSwLagerKampfmagier = 9520119, kSwLagerZugfuehrer = 9520120,
++                    kSwLagerZeltZiel = 9520121, kSwHofMonstrum = 9520122, kSwHofWache = 9520123, kSwHofElite = 9520124;
++static uint32 const kSwLagerBogen = 2504, kSwLagerStab = 1484;             // Waffen in der Hand (Bogen, Stab)
++static uint32 const kSwLagerBrandpfeil = 54381, kSwLagerFeuerball = 55987; // im Bogen fliegend (Ziel = Punkt, Flugbahn)
++static uint32 const kSwLagerGyro = 9520125, kSwLagerKatapult = 9520126, kSwLagerGleve = 9520127; // Gyrokopter (Classic), WotLK-Gerät
++static uint32 const kSwEinschlagMarke = 9520128; // unsichtbarer Träger des Warnkreises
++static uint32 const kSwKompanieSchuss = 22907; // Schießen (NPC-Bogen) der Kompanien
++static uint32 const kSwLagerBombe = 37120, kSwLagerBrocken = 62306, kSwLagerGlevenwurf = 66456; // Bombe (Fläche), Felsbrocken, Gleve
+ static uint32 const kSwLagerFahne = 192252, kSwLagerZelt = 184593, kSwLagerKiste = 193696, kSwLagerWaffenkiste = 191135,
+                     kSwLagerBarrikade = 194849; // Large Tent 12x13 m, Barrier (Large) 14 m breit quer zur Blickrichtung
+ #define SW_LT_STEH(r, z, w, b, e, v, s, h) { r, z, w, b, e, v, s, h, GLA_STEHEN, 0, 0.0f, 0.0f, 0.0f, 0, 0, false, 0.0f, 0.0f }
+@@ -4884,8 +5173,10 @@ static uint32 const kSwLagerFahne = 192252, kSwLagerZelt = 184593, kSwLagerKi
+ // gleichzeitig (Pioniere, Nachhut besetzt sofort), der Lagerbau setzt kurz danach ein, dann fährt das Gerät auf, zuletzt
+ // formiert sich die Front vor dem Portal und marschiert geschlossen durch die Gasse auf die Flügel (kSwLagerFront).
+ static SwLagerTeil const kSwLagerAllianz[] = {
+-    // 1. Portalmagier neben dem Portal, Blick zum Portal (Kanalisieren)
+-    { GLR_MAGIER, GLZ_IMMER, false, GLB_FRONT, 9520102, 2.5f, 6.5f, 0.0f, GLA_KANAL, 0, 0.0f, 0.0f, 0.0f, 0, 0, false, 0.0f, 0.0f },
++    // 1. drei Portalwirker im Kreis um das Portal (wie beim Ritual), Blick zum Portal (Kanalisieren)
++    { GLR_MAGIER, GLZ_IMMER, false, GLB_FRONT, 9520102,  0.0f, -7.0f, 0.0f, GLA_KANAL, 0, 0.0f, 0.0f, 0.0f, 0, 0, false, 0.0f, 0.0f },
++    { GLR_MAGIER, GLZ_IMMER, false, GLB_FRONT, 9520102, -6.1f,  3.5f, 0.0f, GLA_KANAL, 0, 0.0f, 0.0f, 0.0f, 0, 0, false, 0.0f, 0.0f },
++    { GLR_MAGIER, GLZ_IMMER, false, GLB_FRONT, 9520102,  6.1f,  3.5f, 0.0f, GLA_KANAL, 0, 0.0f, 0.0f, 0.0f, 0, 0, false, 0.0f, 0.0f },
+     // 2. Herold ruft das Heer aus
+     { GLR_HEROLD, GLZ_IMMER, true, GLB_FRONT, 9520104, 12.0f, 7.0f, 0.0f, GLA_RUF, 0, 0.0f, 0.0f, 0.0f, 0, 0, false, 0.0f, 0.0f },
+     // 3. gleichzeitig: Pioniere stellen die Fahnen auf und bauen je Straße eine Barrikade (rund 7 m tief, Rückseite bei -4 m),
+@@ -4920,6 +5211,27 @@ static SwLagerTeil const kSwLagerAllianz[] = {
+     SW_LT_STEH(GLR_GERAET, GLZ_WOTLK,   false, GLB_FRONT, 9520111, 30.0f,  21.0f, 0.0f),
+     SW_LT_STEH(GLR_GERAET, GLZ_WOTLK,   false, GLB_FRONT, 9520111, 30.0f,  -9.0f, 0.0f),
+     SW_LT_STEH(GLR_GERAET, GLZ_WOTLK,   false, GLB_FRONT, 9520111, 30.0f,   9.0f, 0.0f),
++    // SW (Patch 0020): ab WotLK Katapulte und Glevenschleudern weiter außen (werfen im Bogen auf die Mauer)
++    SW_LT_STEH(GLR_GERAET, GLZ_WOTLK,   false, GLB_FRONT, kSwLagerKatapult, 38.0f, -28.0f, 0.0f),
++    SW_LT_STEH(GLR_GERAET, GLZ_WOTLK,   false, GLB_FRONT, kSwLagerKatapult, 38.0f,  28.0f, 0.0f),
++    SW_LT_STEH(GLR_GERAET, GLZ_WOTLK,   false, GLB_FRONT, kSwLagerGleve,    38.0f, -37.0f, 0.0f),
++    SW_LT_STEH(GLR_GERAET, GLZ_WOTLK,   false, GLB_FRONT, kSwLagerGleve,    38.0f,  37.0f, 0.0f),
++    // 5b. SW (Patch 0020, SW-537): Bogenschützen hinter dem Gerät (Brandpfeile im Bogen auf die Mauer, Salven)
++    SW_LT_STEH(GLR_BOGEN, GLZ_IMMER, true,  GLB_FRONT, kSwLagerBogner, 22.0f, -25.0f, 0.0f),
++    SW_LT_STEH(GLR_BOGEN, GLZ_IMMER, false, GLB_FRONT, kSwLagerBogner, 22.0f,  25.0f, 0.0f),
++    SW_LT_STEH(GLR_BOGEN, GLZ_IMMER, false, GLB_FRONT, kSwLagerBogner, 22.0f, -22.5f, 0.0f),
++    SW_LT_STEH(GLR_BOGEN, GLZ_IMMER, false, GLB_FRONT, kSwLagerBogner, 22.0f,  22.5f, 0.0f),
++    SW_LT_STEH(GLR_BOGEN, GLZ_IMMER, false, GLB_FRONT, kSwLagerBogner, 22.0f, -20.0f, 0.0f),
++    SW_LT_STEH(GLR_BOGEN, GLZ_IMMER, false, GLB_FRONT, kSwLagerBogner, 22.0f,  20.0f, 0.0f),
++    SW_LT_STEH(GLR_BOGEN, GLZ_IMMER, false, GLB_FRONT, kSwLagerBogner, 22.0f, -10.0f, 0.0f),
++    SW_LT_STEH(GLR_BOGEN, GLZ_IMMER, false, GLB_FRONT, kSwLagerBogner, 22.0f,  10.0f, 0.0f),
++    SW_LT_STEH(GLR_BOGEN, GLZ_IMMER, false, GLB_FRONT, kSwLagerBogner, 22.0f,  -7.5f, 0.0f),
++    SW_LT_STEH(GLR_BOGEN, GLZ_IMMER, false, GLB_FRONT, kSwLagerBogner, 22.0f,   7.5f, 0.0f),
++    // 5c. SW (Patch 0020, SW-536): Kampfmagier als Mörser - Feuerbälle im hohen Bogen über die Mauer
++    SW_LT_STEH(GLR_MOERSER, GLZ_IMMER, true,  GLB_FRONT, kSwLagerKampfmagier, 16.0f, -16.0f, 0.0f),
++    SW_LT_STEH(GLR_MOERSER, GLZ_IMMER, false, GLB_FRONT, kSwLagerKampfmagier, 16.0f,  16.0f, 0.0f),
++    SW_LT_STEH(GLR_MOERSER, GLZ_IMMER, false, GLB_FRONT, kSwLagerKampfmagier, 16.0f, -12.5f, 0.0f),
++    SW_LT_STEH(GLR_MOERSER, GLZ_IMMER, false, GLB_FRONT, kSwLagerKampfmagier, 16.0f,  12.5f, 0.0f),
+     // 6. Feldmarschall (bzw. Varian und Jaina) schreitet mit seiner Leibwache ins Zelt - die einzigen, die gehen
+     SW_LT_STEH(GLR_ANFUEHRER, GLZ_CLASSIC, false, GLB_ZELT, 9520114, 3.0f,  0.0f, 0.0f),
+     SW_LT_STEH(GLR_ANFUEHRER, GLZ_WOTLK,   false, GLB_ZELT, 9520115, 3.0f, -1.3f, 0.0f),
+@@ -4930,6 +5242,9 @@ static SwLagerTeil const kSwLagerAllianz[] = {
+     SW_LT_STEH(GLR_FLUG, GLZ_WOTLK, false, GLB_FRONT, 9520113, 26.0f, -16.0f, 18.0f),
+     SW_LT_STEH(GLR_FLUG, GLZ_WOTLK, false, GLB_FRONT, 9520113, 30.0f,   0.0f, 22.0f),
+     SW_LT_STEH(GLR_FLUG, GLZ_WOTLK, false, GLB_FRONT, 9520113, 26.0f,  16.0f, 18.0f),
++    // SW (Patch 0020): Classic/TBC zwei Gyrokopter - beim Sturm kreisen sie über dem Innenhof und werfen Bomben (trifft alle)
++    SW_LT_STEH(GLR_GYRO, GLZ_CLASSIC, false, GLB_FRONT, kSwLagerGyro, 24.0f, -12.0f, 16.0f),
++    SW_LT_STEH(GLR_GYRO, GLZ_CLASSIC, false, GLB_FRONT, kSwLagerGyro, 24.0f,  12.0f, 18.0f),
+ };
+ // Front: zwei Abteilungen zu je 12 Mann (4 breit, 3 tief). Sammeln als eine Marschkolonne direkt vor dem Portal
+ // (Abteilung A vorn), marschieren geschlossen durch die Gasse zwischen den Panzern und schwenken dann auf den linken (A)
+@@ -4941,6 +5256,17 @@ static std::vector<SwLagerTeil> const& SwLagerFront()
+     {
+         std::vector<SwLagerTeil> v;
+         for (int abt = 0; abt < 2; ++abt)
++        {
++            // SW (Patch 0020, SW-539): Zugführer tritt zuerst heraus, steht neben dem ersten Glied seines Zuges
++            SwLagerTeil f = SW_LT_STEH(GLR_TRUPPE, GLZ_IMMER, false, GLB_FRONT, kSwLagerZugfuehrer, 0.0f, 0.0f, 0.0f);
++            f.formation = true;
++            f.fVor = 13.0f - 6.0f * float(abt);
++            f.fSeite = -5.0f;
++            f.vor = 50.5f;
++            f.seite = abt == 0 ? -15.0f : 15.0f;
++            f.zug = int8(abt);
++            f.fuehrer = true;
++            v.push_back(f);
+             for (int reihe = 0; reihe < 3; ++reihe)
+                 for (int glied = 0; glied < 4; ++glied)
+                 {
+@@ -4950,8 +5276,23 @@ static std::vector<SwLagerTeil> const& SwLagerFront()
+                     t.fSeite = -2.7f + 1.8f * float(glied);
+                     t.vor = 48.0f - 2.2f * float(reihe);
+                     t.seite = (abt == 0 ? -15.0f : 15.0f) - 3.3f + 2.2f * float(glied);
++                    t.zug = int8(abt);
+                     v.push_back(t);
+                 }
++            // Bogenschützen-Kompanie: zwei Glieder hinter ihrem Zug, folgt ihm beim Sturm bis an den Hofeingang
++            for (int reihe = 0; reihe < 2; ++reihe)
++                for (int glied = 0; glied < 4; ++glied)
++                {
++                    SwLagerTeil b = SW_LT_STEH(GLR_SCHUETZE, GLZ_IMMER, false, GLB_FRONT, kSwLagerBogner, 0.0f, 0.0f, 0.0f);
++                    b.formation = true;
++                    b.fVor = -1.0f - 2.0f * float(abt * 2 + reihe);
++                    b.fSeite = -2.7f + 1.8f * float(glied);
++                    b.vor = 39.0f - 2.2f * float(reihe);
++                    b.seite = (abt == 0 ? -15.0f : 15.0f) - 3.3f + 2.2f * float(glied);
++                    b.kompanie = int8(abt);
++                    v.push_back(b);
++                }
++        }
+         return v;
+     }();
+     return front;
+@@ -4975,6 +5316,13 @@ struct SwLagerStueck
+     uint8 etappe = 0;    // Front: 1 zum Sammelplatz, 2 wartet auf die Kolonne, 3 Vormarsch, 4 Schwenk auf den Flügel
+     ObjectGuid panzerGo; // geneigter Panzer (Objekt), die Kreatur ist dann unsichtbar
+     uint32 heimBis = 0; // Pionier läuft nach getaner Arbeit zurück ins Portal
++    // SW (Patch 0020)
++    int8 zug = -1; bool fuehrer = false; int8 kompanie = -1; bool angriff = false;
++    uint8 kampf = 0;     // SW-539: 1 marschiert zum Hof, 2 im Hof (kämpft)
++    uint32 goEntry = 0;  // gebautes Objekt (Zelt ...)
++    ObjectGuid zielNpc;  // SW-538: angreifbarer Stellvertreter des Zelts
++    bool zerstoerbar = false, zerstoert = false; // SW-538: Trümmer nach Niederlage
++    uint8 kreist = 0;                            // Gyrokopter: 1 fliegt am Torturm vorbei an, 2 kreist über dem Hof
+ };
+ struct SwLagerState
+ {
+@@ -4991,9 +5339,33 @@ struct SwLagerState
+     uint32 naechster = 0, letzterAuftritt = 0;
+     std::vector<std::pair<uint32, Position>> brandBei; // Einschläge, die die Mauer in Brand setzen (Zeit des Einschlags)
+     uint32 braende = 0;
++    // SW (Patch 0020)
++    Position hof;                                 // SW-539: Innenhof hinter dem Tor (Blick in die Stadt)
++    std::vector<ObjectGuid> hofwache;             // Verteidiger, die dort warten
++    std::vector<ObjectGuid> hofportale;           // zwei Portale im Hof: Nachschub der Verteidiger aus der Stadt
++    uint32 hofNachschubBei = 0, hofNachgerueckt = 0;
++    uint32 hofPortalGo = 0;
++    uint32 abmarschBei = 0;                        // frühester Abmarsch des nächsten Zuges (Zug für Zug)
++    struct Einschlag { uint32 beiMs; Position wo; ObjectGuid marke, schuetze; };
++    std::vector<Einschlag> einschlaege;           // Feuerbälle im Flug: Einschlag mit Flächenschaden und Brand                        // Portal-Objekt der Verteidiger (Farbe ihrer Fraktion)
++    bool sturm = false;                           // Züge stürmen
++    uint32 nachschubBei[2] = { 0, 0 }, nachgeschickt = 0;
++    uint32 salveBei = 0;                          // SW-537: nächste Salve der Bogenschützen
+ };
+ static std::unordered_map<uint32, SwLagerState> g_SwLager; // belagerte Stadt -> Lager
++// Gyrokopter: Wegpunkt seitlich neben dem Torturm (38 m links/rechts vom Tor, 45 m über dem Hof), vor = entlang Blick in die Stadt
++static G3D::Vector3 SwLagerTurmVorbei(SwLagerState const& l, bool links, float vor)
++{
++    float const o = l.tor.GetOrientation(), seite = links ? -38.0f : 38.0f;
++    return G3D::Vector3(l.tor.GetPositionX() + vor * std::cos(o) + seite * std::cos(o - float(M_PI) / 2.0f),
++        l.tor.GetPositionY() + vor * std::sin(o) + seite * std::sin(o - float(M_PI) / 2.0f),
++        std::max(l.tor.GetPositionZ(), l.hof.GetPositionZ()) + 45.0f);
++}
+ static int8 g_SwLagerSieg[CITY_MAX] = { -1, -1, -1, -1, -1, -1, -1, -1 }; // 0 Verteidiger, 1 Angreifer, -1 offen
++// SW (Patch 0020): weiter unten definiert
++static void SwLagerHofwache(Map* map, SwLagerState& l);
++static void SwLagerZerstoerbar(Creature* c, uint32 cityId);
++static void SwLagerTruemmerFeuer(Map* map, SwLagerState& l, Position const& p, float scale);
+ 
+ static bool SwLagerFuer(uint32 cityId)
+ {
+@@ -5186,7 +5558,17 @@ static void SwLagerAbbauen(uint32 cityId)
+         return;
+     Map* map = sMapMgr->FindMap(it->second.mapId, 0);
+     for (SwLagerStueck& t : it->second.teile)
++    {
++        if (map && t.zielNpc) // SW (Patch 0020)
++            if (Creature* z = map->GetCreature(t.zielNpc))
++                z->DespawnOrUnsummon();
+         SwLagerWeg(map, t);
++    }
++    for (ObjectGuid const& g : it->second.hofwache) // SW (Patch 0020)
++        if (Creature* c = map ? map->GetCreature(g) : nullptr)
++            c->DespawnOrUnsummon();
++    for (ObjectGuid& g : it->second.hofportale)
++        SwPortalDespawnGo(map, g);
+     for (ObjectGuid& g : it->second.truemmer)
+         SwPortalDespawnGo(map, g);
+     if (it->second.schauPortal)
+@@ -5218,6 +5600,9 @@ static void SwLagerPunkteSetzen(CityData const& city, SwLagerState& l, Positio
+             portal.GetPositionY() + vor * std::sin(o) + seite * std::sin(o - float(M_PI) / 2.0f), portal.GetPositionZ(),
+             Position::NormalizeOrientation(o + dreh));
+     };
++    if (!ausDb(6, l.hof)) // SW (Patch 0020, SW-539): Innenhof 25 m hinter dem Tor, Blick in die Stadt
++        l.hof.Relocate(l.tor.GetPositionX() + 25.0f * std::cos(o), l.tor.GetPositionY() + 25.0f * std::sin(o), l.tor.GetPositionZ(),
++            Position::NormalizeOrientation(o));
+     if (!ausDb(2, l.zelt))
+         rel(14.0f, -30.0f, 0.0f, l.zelt);
+     if (!ausDb(3, l.nachhut[0]))
+@@ -5241,6 +5626,7 @@ static uint32 SwLagerAufstellen(SwLagerState& l, bool mitMagier)
+         l.warte.push_back(&t);
+     l.naechster = uint32(time(nullptr)) + 3; // erst geht das Portal auf
+     l.gerufen = false;
++    l.salveBei = l.naechster + 20; // SW (Patch 0020): Bogenschützen, sobald sie stehen
+     return uint32(l.warte.size());
+ }
+ 
+@@ -5272,7 +5658,7 @@ static void SwLagerAuftritt(Map* map, SwLagerState& l, SwLagerTeil const& t,
+     }
+     if (t.akt == GLA_KANAL)
+         st.ziel.SetOrientation(st.ziel.GetAngle(l.portal.GetPositionX(), l.portal.GetPositionY()));
+-    bool const flug = t.rolle == GLR_FLUG;
++    bool const flug = t.rolle == GLR_FLUG || t.rolle == GLR_GYRO;
+     float const a = frand(0.0f, 2.0f * float(M_PI)), rr = frand(0.0f, 1.5f);
+     Position start(l.portal.GetPositionX() + rr * std::cos(a), l.portal.GetPositionY() + rr * std::sin(a),
+         l.portal.GetPositionZ() + (flug ? 4.0f : 0.3f), l.front.GetOrientation());
+@@ -5285,6 +5671,16 @@ static void SwLagerAuftritt(Map* map, SwLagerState& l, SwLagerTeil const& t,
+     c->SetWalk(!flug && gehen);
+     if (t.rolle == GLR_PIONIER)
+         c->SetUInt32Value(UNIT_VIRTUAL_ITEM_SLOT_ID + 0, kSwLagerWerkzeug);
++    else if (t.rolle == GLR_BOGEN || t.rolle == GLR_SCHUETZE) // SW (Patch 0020)
++    {
++        c->SetUInt32Value(UNIT_VIRTUAL_ITEM_SLOT_ID + 0, 0);
++        c->SetUInt32Value(UNIT_VIRTUAL_ITEM_SLOT_ID + 2, kSwLagerBogen);
++    }
++    else if (t.rolle == GLR_MOERSER)
++        c->SetUInt32Value(UNIT_VIRTUAL_ITEM_SLOT_ID + 0, kSwLagerStab);
++    st.zug = t.zug;
++    st.fuehrer = t.fuehrer;
++    st.kompanie = t.kompanie;
+     Position const& w = st.etappe ? st.sammel : st.viaZwischen ? st.zwischen : st.ziel;
+     if (flug) // ohne Bodenpfad schräg hinauf
+     {
+@@ -5321,7 +5717,7 @@ static void SwLagerAngekommen(CityData const& city, SwLagerStueck& t, Creature
+     t.viaZwischen = false;
+     c->SetFacingTo(t.ziel.GetOrientation());
+     c->SetHomePosition(t.ziel);
+-    if (t.rolle == GLR_GERAET)
++    if (t.rolle == GLR_GERAET || t.rolle == GLR_MOERSER) // SW (Patch 0020): Mörser feuern einzeln, Bogenschützen in Salven
+         t.schuss = now + urand(4, 10);
+     if (!t.teil)
+         return;
+@@ -5372,6 +5768,9 @@ static void SwLagerAufbauen(CityData const& city, Position const& portal)
+     lager.mapId = city.mapId;
+     SwLagerPunkteSetzen(city, lager, portal);
+     g_SwLagerSieg[city.id] = -1;
++    lager.hofPortalGo = city.id <= CITY_EXODAR ? g_SwPortalGoAlliance : g_SwPortalGoHorde; // Verteidiger-Portal
++    if (Map* map = sMapMgr->FindMap(city.mapId, 0)) // SW (Patch 0020, SW-539): Verteidiger beziehen schon in der Vorwarnung den Hof
++        SwLagerHofwache(map, lager);
+ }
+ 
+ // Portal offen: der Aufmarsch beginnt (das Portal halten die Portalwirker des Rituals)
+@@ -5398,10 +5797,13 @@ static bool SwLagerAufmarsch(CityData const& city, Map* map, uint32& teile)
+     if (GameObject* go = SwPortalSummonGo(map, city.id <= CITY_EXODAR ? g_SwPortalGoHorde : g_SwPortalGoAlliance, lager.portal))
+         lager.schauPortal = go->GetGUID();
+     teile = SwLagerAufstellen(lager, true);
++    lager.hofPortalGo = city.id <= CITY_EXODAR ? g_SwPortalGoAlliance : g_SwPortalGoHorde; // Verteidiger-Portal
++    SwLagerHofwache(map, lager); // SW (Patch 0020)
+     SwLagerWelleLog(city, lager, teile);
+     return lager.schauPortal || teile;
+ }
+ 
++static int8 SwLagerAusgangLesen(uint32 cityId) { return cityId < CITY_MAX ? g_SwLagerSieg[cityId] : -1; }
+ static void SwLagerAusgang(uint32 cityId, bool verteidigerSiegen)
+ {
+     if (cityId < CITY_MAX)
+@@ -5452,7 +5854,7 @@ static void SwLagerEnde(uint32 cityId)
+     }
+     lager.phase = 3;
+     lager.rueckzugBei = now + 12;
+-    lager.abbauBei = now + g_SwLagerTruemmer;
++    lager.abbauBei = now + std::max<uint32>(g_SwLagerTruemmer, 20 * 60); // SW (Patch 0020): Zeit, die Trümmer zu zerstören
+     SwLagerRufen(lager, { "Rückzug! Alle zurück durch das Portal!", "Ich halte das Portal offen - schnell!" });
+     if (!map)
+         return;
+@@ -5465,20 +5867,43 @@ static void SwLagerEnde(uint32 cityId)
+         t.bauBis = 0;
+         if (t.rolle == GLR_GERAET) // Gerät bleibt brennend stehen
+         {
+-            if (GameObject* f = SwPortalSummonGo(map, kSwLagerFeuer, c->GetPosition()))
+-            {
+-                f->SetObjectScale(2.0f);
+-                lager.truemmer.push_back(f->GetGUID());
+-            }
+-            if (GameObject* r = SwPortalSummonGo(map, kSwLagerRauch, c->GetPosition()))
+-                lager.truemmer.push_back(r->GetGUID());
++            SwLagerTruemmerFeuer(map, lager, c->GetPosition(), 2.0f);
+             c->StopMoving();
+             c->SetFacingTo(t.ziel.GetOrientation()); // aufrecht und in Reihe stehen lassen (Leichnam-Flag kippt das Modell)
++            // SW (Patch 0020, SW-538): angreifbar - der geneigte Panzer (Objekt) weicht der Kreatur, damit man sie anklicken kann
++            if (t.panzerGo)
++            {
++                SwPortalDespawnGo(map, t.panzerGo);
++                c->SetDisplayId(c->GetNativeDisplayId());
++            }
++            SwLagerZerstoerbar(c, cityId);
++            t.zerstoerbar = true;
+         }
+         else // Truppen, Anführer, Flugmaschinen ziehen sich zum Portal zurück
+         {
++            c->CombatStop(true); // SW (Patch 0020): auch die Züge aus dem Hof
++            c->SetFaction(35);
++            c->SetReactState(REACT_PASSIVE);
++            c->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
++            c->GetMotionMaster()->Clear(false);
++            t.kampf = 0;
+             c->SetWalk(false);
+-            if (t.rolle == GLR_FLUG)
++            if (t.rolle == GLR_GYRO && t.kreist) // über dem Hof: seitlich am Torturm vorbei zurück
++            {
++                bool const links = t.teil && t.teil->seite < 0.0f;
++                t.kreist = 0;
++                Movement::PointsArray pfad;
++                pfad.push_back(G3D::Vector3(c->GetPositionX(), c->GetPositionY(), c->GetPositionZ()));
++                pfad.push_back(SwLagerTurmVorbei(lager, links, 30.0f));
++                pfad.push_back(SwLagerTurmVorbei(lager, links, -30.0f));
++                pfad.push_back(G3D::Vector3(lager.portal.GetPositionX(), lager.portal.GetPositionY(), lager.portal.GetPositionZ() + 4.0f));
++                Movement::MoveSplineInit init(c);
++                init.MovebyPath(pfad);
++                init.SetFly();
++                init.SetSmooth();
++                init.Launch();
++            }
++            else if (t.rolle == GLR_FLUG || t.rolle == GLR_GYRO)
+             {
+                 Movement::MoveSplineInit init(c);
+                 init.MoveTo(lager.portal.GetPositionX(), lager.portal.GetPositionY(), lager.portal.GetPositionZ() + 4.0f, false, true);
+@@ -5489,12 +5914,24 @@ static void SwLagerEnde(uint32 cityId)
+                 c->GetMotionMaster()->MovePoint(2, lager.portal.GetPositionX(), lager.portal.GetPositionY(), lager.portal.GetPositionZ());
+         }
+     }
++    // SW (Patch 0020, SW-538): das Kommandozelt bleibt stehen - ein unsichtbarer Stellvertreter nimmt die Treffer
++    for (SwLagerStueck& t : lager.teile)
++    {
++        if (!t.go || t.goEntry != kSwLagerZelt || t.zielNpc)
++            continue;
++        if (Creature* z = SwLagerNpc(map, kSwLagerZeltZiel, t.ziel, false))
++        {
++            SwLagerZerstoerbar(z, cityId);
++            t.zielNpc = z->GetGUID();
++            t.zerstoerbar = true;
++        }
++    }
+ }
+ 
+ // Effektschuss aufs Tor: Einschlag am Tor (seitlich gestreut), sonst näher heran, bis der Schütze Sicht hat.
+ // Ziel ist eine unsichtbare Einheit (Zielpunkt-Zauber kamen im Client nicht an); nicht „ausgelöst“ zaubern, sonst geht der
+ // Zauber mit CAST_FLAG_PENDING raus und bleibt unsichtbar. Schaden (51422) trifft nur Feinde des Schützen - Fraktion 35 hat keine.
+-static void SwLagerSchiessen(Map* map, SwLagerState& l, SwLagerStueck& t, Creature* c)
++static void SwLagerSchiessen(Map* map, SwLagerState& l, SwLagerStueck& t, Creature* c, uint32 zauber = kSwLagerSchuss)
+ {
+     float const zuTor = c->GetAngle(l.tor.GetPositionX(), l.tor.GetPositionY());
+     // auf die Mauer links und rechts vom Tor - die Einfahrt bleibt frei, da marschieren die Truppen durch
+@@ -5539,10 +5976,10 @@ static void SwLagerSchiessen(Map* map, SwLagerState& l, SwLagerStueck& t, Cre
+                     schuetze = m;
+                 }
+             }
+-            res = schuetze->CastSpell(ziel, kSwLagerSchuss, TriggerCastFlags(TRIGGERED_IGNORE_POWER_AND_REAGENT_COST |
++            res = schuetze->CastSpell(ziel, zauber, TriggerCastFlags(TRIGGERED_IGNORE_POWER_AND_REAGENT_COST |
+                 TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_IGNORE_SHAPESHIFT | TRIGGERED_DONT_REPORT_CAST_ERROR));
+             // SW-513: Treffer am Tor setzen die Mauer nach und nach in Brand (Feuer + Rauch bleiben bis zum Abbau)
+-            if (res == SPELL_CAST_OK && l.braende + l.brandBei.size() < 10 && urand(0, 2) == 0 &&
++            if (zauber == kSwLagerSchuss && res == SPELL_CAST_OK && l.braende + l.brandBei.size() < 10 && urand(0, 2) == 0 &&
+                 ziel->GetExactDist2d(l.tor.GetPositionX(), l.tor.GetPositionY()) > 7.0f &&
+                 ziel->GetExactDist2d(l.tor.GetPositionX(), l.tor.GetPositionY()) < 26.0f)
+                 l.brandBei.emplace_back(uint32(time(nullptr)) + 4, Position(tx, ty, tz, 0.0f));
+@@ -5553,6 +5990,626 @@ static void SwLagerSchiessen(Map* map, SwLagerState& l, SwLagerStueck& t, Cre
+     ++t.schuesse;
+ }
+ 
++// ---------------------------------------------------------------- SW (Patch 0020)
++// Flugbahn-Schuss (Ziel = Punkt): Feuerball der Kampfmagier (SW-536) und Brandpfeil der Bogenschützen (SW-537) steigen steil
++// auf und fallen hinter bzw. auf die Mauer. Der Kern schickt dann CAST_FLAG_ADJUST_MISSILE mit Steigwinkel, der Client
++// zeichnet den Bogen. Geschwindigkeit aus der Wurfparabel (g wie im Client), Schaden nur gegen Feinde des Schützen (Fraktion 35: keine).
++static SpellCastResult SwLagerBogenschuss(Creature* c, uint32 zauber, Position const& ziel, float winkel)
++{
++    SpellInfo const* si = sSpellMgr->GetSpellInfo(zauber);
++    if (!si)
++        return SPELL_FAILED_SPELL_UNAVAILABLE;
++    float const sx = c->GetPositionX(), sy = c->GetPositionY(), sz = c->GetPositionZ() + 2.0f;
++    float const d = std::hypot(ziel.GetPositionX() - sx, ziel.GetPositionY() - sy), h = ziel.GetPositionZ() - sz;
++    float const nenner = 2.0f * std::cos(winkel) * std::cos(winkel) * (d * std::tan(winkel) - h);
++    if (d < 5.0f || nenner <= 0.1f)
++        return SPELL_FAILED_OUT_OF_RANGE;
++    float const g = 19.29110527f;
++    SpellCastTargets ziele;
++    ziele.SetSrc(sx, sy, sz);
++    ziele.SetDst(ziel.GetPositionX(), ziel.GetPositionY(), ziel.GetPositionZ(), 0.0f, c->GetMapId());
++    ziele.SetElevation(winkel);
++    ziele.SetSpeed(std::sqrt(g * d * d / nenner));
++    c->SetFacingTo(c->GetAngle(ziel.GetPositionX(), ziel.GetPositionY()));
++    return c->CastSpell(ziele, si, nullptr, TriggerCastFlags(TRIGGERED_IGNORE_POWER_AND_REAGENT_COST | TRIGGERED_IGNORE_CAST_IN_PROGRESS |
++        TRIGGERED_IGNORE_SHAPESHIFT | TRIGGERED_DONT_REPORT_CAST_ERROR | TRIGGERED_IGNORE_SET_FACING));
++}
++// Zielpunkt: auf der Mauer links/rechts vom Tor (Pfeile) bzw. dahinter im Hof (Feuerbälle). Höhe von oben gesucht (Mauerkrone, Dach).
++static bool SwLagerMauerPunkt(Map* map, SwLagerState const& l, bool dahinter, Position& out)
++{
++    float const o = l.front.GetAngle(l.tor.GetPositionX(), l.tor.GetPositionY());
++    float const quer = dahinter ? frand(-25.0f, 25.0f) : (urand(0, 1) ? 1.0f : -1.0f) * frand(8.0f, 24.0f);
++    float const tief = dahinter ? frand(8.0f, 35.0f) : frand(-1.0f, 2.0f);
++    float const x = l.tor.GetPositionX() + tief * std::cos(o) + quer * std::cos(o + float(M_PI) / 2.0f);
++    float const y = l.tor.GetPositionY() + tief * std::sin(o) + quer * std::sin(o + float(M_PI) / 2.0f);
++    float const z = map->GetHeight(x, y, l.tor.GetPositionZ() + 45.0f, true, 90.0f);
++    if (z <= INVALID_HEIGHT)
++        return false;
++    out.Relocate(x, y, z + 0.3f, 0.0f);
++    return true;
++}
++static Position SwLagerHofMitte(Map* map, SwLagerState const& l);
++static void SwLagerMoerser(Map* map, SwLagerState& l, SwLagerStueck& t, Creature* c)
++{
++    // Ziel zufällig im ganzen Innenhof (bis 30 m um die Hofmitte, Boden auf Hofhöhe) - nicht auf Torhausdach oder Säulenkronen
++    Position const mitte = SwLagerHofMitte(map, l);
++    float const a = frand(0.0f, 2.0f * float(M_PI)), r = 30.0f * std::sqrt(frand(0.0f, 1.0f));
++    float const x = mitte.GetPositionX() + r * std::cos(a), y = mitte.GetPositionY() + r * std::sin(a);
++    float const z = map->GetHeight(x, y, mitte.GetPositionZ() + 4.0f, true, 12.0f);
++    if (z <= INVALID_HEIGHT)
++        return;
++    Position const ziel(x, y, z + 0.3f, 0.0f);
++    SpellCastResult const res = SwLagerBogenschuss(c, kSwLagerFeuerball, ziel, 1.05f);
++    if (res == SPELL_CAST_OK)
++    {
++        // Flugzeit aus der Wurfbahn (wie SwLagerBogenschuss): waagerechte Strecke / waagerechte Geschwindigkeit
++        float const d = std::hypot(x - c->GetPositionX(), y - c->GetPositionY()), h = ziel.GetPositionZ() - c->GetPositionZ() - 2.0f;
++        float const w = 1.05f, nenner = 2.0f * std::cos(w) * std::cos(w) * (d * std::tan(w) - h);
++        uint32 const flugMs = nenner > 0.1f ? uint32(1000.0f * d / (std::sqrt(19.29110527f * d * d / nenner) * std::cos(w))) : 3000;
++        // roter Kreis am Boden bis zum Einschlag: Zeit zum Ausweichen
++        ObjectGuid marke;
++        if (sObjectMgr->GetCreatureTemplate(kSwEinschlagMarke))
++            if (TempSummon* m = map->SummonCreature(kSwEinschlagMarke, ziel, nullptr, flugMs + 1500))
++            {
++                m->SetReactState(REACT_PASSIVE);
++                if (g_SwWarnZauber)
++                    m->AddAura(g_SwWarnZauber, m);
++                marke = m->GetGUID();
++            }
++        l.einschlaege.push_back({ uint32(GameTime::GetGameTimeMS().count()) + flugMs, ziel, marke, c->GetGUID() });
++    }
++    if (t.schuesse++ < 2)
++        LOG_INFO("server.loading", "[City Siege] Lager: Kampfmagier wirft Feuerball auf {:.0f} {:.0f} {:.0f} (Ergebnis {})", ziel.GetPositionX(),
++            ziel.GetPositionY(), ziel.GetPositionZ(), uint32(res));
++}
++static void SwLagerPfeil(Map* map, SwLagerState& l, SwLagerStueck& t, Creature* c)
++{
++    Position ziel;
++    if (!SwLagerMauerPunkt(map, l, false, ziel))
++        return;
++    SpellCastResult const res = SwLagerBogenschuss(c, kSwLagerBrandpfeil, ziel, frand(0.55f, 0.75f));
++    if (t.schuesse++ < 1)
++        LOG_INFO("server.loading", "[City Siege] Lager: Bogenschütze schießt auf {:.0f} {:.0f} {:.0f} (Ergebnis {})", ziel.GetPositionX(),
++            ziel.GetPositionY(), ziel.GetPositionZ(), uint32(res));
++}
++// WotLK-Gerät: Katapult wirft Felsbrocken, Glevenschleuder Gleven - im Bogen auf die Mauer
++static void SwLagerWurf(Map* map, SwLagerState& l, SwLagerStueck& t, Creature* c)
++{
++    Position ziel;
++    if (!SwLagerMauerPunkt(map, l, urand(0, 1) == 0, ziel))
++        return;
++    bool const kat = t.teil && t.teil->entry == kSwLagerKatapult;
++    SpellCastResult const res = SwLagerBogenschuss(c, kat ? kSwLagerBrocken : kSwLagerGlevenwurf, ziel, kat ? 0.9f : 0.45f);
++    if (t.schuesse++ < 1)
++        LOG_INFO("server.loading", "[City Siege] Lager: {} wirft auf {:.0f} {:.0f} {:.0f} (Ergebnis {})", c->GetName(), ziel.GetPositionX(),
++            ziel.GetPositionY(), ziel.GetPositionZ(), uint32(res));
++}
++// Gyrokopter: kreist über dem Innenhof (zyklischer Flugpfad) ...
++static void SwLagerKreisen(Creature* c, Position const& mitte, float r, float hoch, bool links)
++{
++    Movement::PointsArray pfad;
++    pfad.push_back(G3D::Vector3(c->GetPositionX(), c->GetPositionY(), c->GetPositionZ()));
++    for (int i = 0; i < 12; ++i)
++    {
++        float const a = (links ? 1.0f : -1.0f) * 2.0f * float(M_PI) * float(i) / 12.0f;
++        pfad.push_back(G3D::Vector3(mitte.GetPositionX() + r * std::cos(a), mitte.GetPositionY() + r * std::sin(a), mitte.GetPositionZ() + hoch));
++    }
++    Movement::MoveSplineInit init(c);
++    init.MovebyPath(pfad);
++    init.SetFly();
++    init.SetCyclic();
++    init.Launch();
++}
++// ... und wirft Bomben in den Hof: Flächenschaden an allem (Schütze Fraktion 14 = allen feind, selbst nicht angreifbar).
++// Schaden = BombDamagePerLevel x Höchststufe des Zeitalters, Radius 8 m.
++// Mitte des Kampfgebiets im Innenhof (18 m hinter dem Hofeingang), dort kreisen die Gyrokopter und fallen die Bomben
++static Position SwLagerHofMitte(Map* map, SwLagerState const& l)
++{
++    Position p;
++    if (!SwLagerPunkt(map, l.hof, 18.0f, 0.0f, 0.0f, p))
++        p = l.hof;
++    return p;
++}
++static void SwLagerBombe(Map* map, SwLagerState& l, SwLagerStueck& t, Creature* c)
++{
++    SpellInfo const* si = sSpellMgr->GetSpellInfo(kSwLagerBombe);
++    if (!si)
++        return;
++    // Ziel im Kampfgebiet des Hofes, Boden auf Hofhöhe (nicht Säulenkrone oder Dach) und vom Gyrokopter aus sichtbar
++    Position const mitte = SwLagerHofMitte(map, l);
++    float x = 0.0f, y = 0.0f, z = INVALID_HEIGHT;
++    for (int versuch = 0; versuch < 6; ++versuch)
++    {
++        // unter dem Gyrokopter (Reichweite der Splitterbombe 30 m), aber im Kampfgebiet
++        float const a = frand(0.0f, 2.0f * float(M_PI)), r = frand(0.0f, 7.0f);
++        float xx = c->GetPositionX() + r * std::cos(a), yy = c->GetPositionY() + r * std::sin(a);
++        if (std::hypot(xx - mitte.GetPositionX(), yy - mitte.GetPositionY()) > 20.0f)
++            continue;
++        float const zz = map->GetHeight(xx, yy, mitte.GetPositionZ() + 4.0f, true, 12.0f);
++        if (zz <= INVALID_HEIGHT || !map->isInLineOfSight(c->GetPositionX(), c->GetPositionY(), c->GetPositionZ(), xx, yy, zz + 2.0f,
++                PHASEMASK_NORMAL, LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::M2))
++            continue;
++        x = xx; y = yy; z = zz;
++        break;
++    }
++    if (z <= INVALID_HEIGHT)
++        return;
++    int32 const schaden = int32(g_SwBombeJeStufeKonfig * std::max<uint32>(1, sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL)));
++    SpellCastTargets ziele;
++    ziele.SetSrc(c->GetPositionX(), c->GetPositionY(), c->GetPositionZ());
++    ziele.SetDst(x, y, z, 0.0f, c->GetMapId());
++    CustomSpellValues werte;
++    werte.AddSpellMod(SPELLVALUE_BASE_POINT0, schaden);
++    werte.AddSpellMod(SPELLVALUE_RADIUS_MOD, 6667); // 12 m -> 8 m
++    SpellCastResult const res = c->CastSpell(ziele, si, &werte, TriggerCastFlags(TRIGGERED_IGNORE_POWER_AND_REAGENT_COST |
++        TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_IGNORE_SHAPESHIFT | TRIGGERED_DONT_REPORT_CAST_ERROR | TRIGGERED_IGNORE_SET_FACING));
++    if (t.schuesse++ < 2)
++        LOG_INFO("server.loading", "[City Siege] Lager: Gyrokopter wirft Bombe auf {:.0f} {:.0f} {:.0f} ({} Schaden, Ergebnis {})", x, y, z,
++            schaden, uint32(res));
++}
++// SW-539: Verteidiger warten im Innenhof - Todeswachen vorn, die Monstrositäten in der Mitte, Schreckenswachen dahinter
++static void SwLagerHofwache(Map* map, SwLagerState& l)
++{
++    struct Platz { uint32 entry; float vor, seite; };
++    static Platz const kPlatz[] = {
++        // über den Hof verteilt (Unterstadt: Hofeingang am Torhaus, Hof 110 m tief, Kreuzweg ±40 m breit)
++        { kSwHofWache, 8.0f, -20.0f }, { kSwHofWache, 8.0f, -12.0f }, { kSwHofWache, 8.0f, -4.0f },
++        { kSwHofWache, 8.0f,   4.0f }, { kSwHofWache, 8.0f,  12.0f }, { kSwHofWache, 8.0f,  20.0f },
++        { kSwHofMonstrum, 20.0f, 0.0f }, { kSwHofMonstrum, 28.0f, -16.0f }, { kSwHofMonstrum, 28.0f, 16.0f },
++        { kSwHofElite, 38.0f, -18.0f }, { kSwHofElite, 38.0f, -6.0f }, { kSwHofElite, 38.0f, 6.0f }, { kSwHofElite, 38.0f, 18.0f },
++    };
++    for (Platz const& pl : kPlatz)
++    {
++        if (!sObjectMgr->GetCreatureTemplate(pl.entry))
++            continue;
++        // Platz eben (Nachbarboden ±3 m) und frei von Säulen, Mauern und Bäumen; sonst in Ringen bis 8 m daneben suchen
++        // (die Bodensuche nimmt sonst die Oberkante einer Ruine als Boden)
++        Position pos;
++        bool gefunden = false;
++        for (float r : { 0.0f, 2.5f, 5.0f, 8.0f })
++        {
++            for (int i = 0; i < (r > 0.0f ? 8 : 1) && !gefunden; ++i)
++            {
++                float const a = float(i) * float(M_PI) / 4.0f;
++                Position p;
++                if (SwLagerPunkt(map, l.hof, pl.vor + r * std::cos(a), pl.seite + r * std::sin(a), 0.0f, p)
++                    && std::fabs(p.GetPositionZ() - l.hof.GetPositionZ()) <= 8.0f && SwLagerFrei(map, p, 2.0f, false))
++                {
++                    pos = p;
++                    gefunden = true;
++                }
++            }
++            if (gefunden)
++                break;
++        }
++        if (!gefunden)
++            continue;
++        pos.SetOrientation(Position::NormalizeOrientation(l.hof.GetOrientation() + float(M_PI))); // Blick zum Tor
++        if (Creature* c = map->SummonCreature(pl.entry, pos))
++        {
++            c->SetReactState(REACT_AGGRESSIVE);
++            c->SetHomePosition(pos);
++            c->setActive(true);
++            l.hofwache.push_back(c->GetGUID());
++        }
++    }
++    // Zwei Hofportale links und rechts hinten im Hof: über sie rückt frischer Nachschub aus der Stadt nach
++    if (l.hofportale.empty())
++        for (float seite : { -24.0f, 24.0f })
++            for (float r : { 0.0f, 3.0f, 6.0f, 9.0f })
++            {
++                Position p;
++                if (!SwLagerPunkt(map, l.hof, 30.0f + r, seite * (1.0f - r / 40.0f), 0.0f, p) || !SwLagerFrei(map, p, 2.5f, false))
++                    continue;
++                p.SetOrientation(Position::NormalizeOrientation(l.hof.GetOrientation() + float(M_PI))); // Blick zum Tor
++                if (GameObject* go = SwPortalSummonGo(map, l.hofPortalGo, p))
++                    l.hofportale.push_back(go->GetGUID());
++                break;
++            }
++    LOG_INFO("server.loading", "[City Siege] Lager: {} Verteidiger warten im Innenhof ({:.1f} {:.1f} {:.1f}), {} Hofportale", l.hofwache.size(),
++        l.hof.GetPositionX(), l.hof.GetPositionY(), l.hof.GetPositionZ(), l.hofportale.size());
++}
++// Feuerball schlägt ein: Flächenschaden an allem im Umkreis (Stufe des Getroffenen x FireballDamagePerLevel),
++// die Stelle brennt kurz weiter. Ein Stufe-10-Charakter fällt nach zwei Treffern.
++static void SwLagerEinschlagTakt(Map* map, SwLagerState& l)
++{
++    uint32 const jetzt = uint32(GameTime::GetGameTimeMS().count());
++    for (auto e = l.einschlaege.begin(); e != l.einschlaege.end();)
++    {
++        if (jetzt < e->beiMs)
++        {
++            ++e;
++            continue;
++        }
++        Creature* marke = e->marke ? map->GetCreature(e->marke) : nullptr;
++        Creature* schuetze = map->GetCreature(e->schuetze);
++        if (marke)
++        {
++            std::list<Unit*> getroffen;
++            Acore::AnyUnitInObjectRangeCheck check(marke, g_SwFeuerballRadius);
++            Acore::UnitListSearcher<Acore::AnyUnitInObjectRangeCheck> searcher(marke, getroffen, check);
++            Cell::VisitObjects(marke, searcher, g_SwFeuerballRadius);
++            SpellInfo const* si = sSpellMgr->GetSpellInfo(kSwLagerFeuerball);
++            for (Unit* u : getroffen)
++            {
++                if (u == marke || u->GetEntry() == kSwEinschlagMarke || !u->IsAlive())
++                    continue;
++                uint32 const schaden = g_SwFeuerballJeStufe * std::max<uint32>(1, u->GetLevel());
++                Unit* quelle = schuetze ? static_cast<Unit*>(schuetze) : static_cast<Unit*>(marke);
++                if (si) quelle->SendSpellNonMeleeDamageLog(u, si, schaden, SPELL_SCHOOL_MASK_FIRE, 0, 0, false, 0);
++                Unit::DealDamage(quelle, u, schaden, nullptr, SPELL_DIRECT_DAMAGE, SPELL_SCHOOL_MASK_FIRE, si, false);
++            }
++            marke->DespawnOrUnsummon(200ms);
++        }
++        // die Einschlagstelle brennt ein paar Sekunden
++        float const o = frand(0.0f, 2.0f * float(M_PI));
++        map->SummonGameObject(kSwLagerFeuer, e->wo.GetPositionX(), e->wo.GetPositionY(), e->wo.GetPositionZ(), o,
++            0.0f, 0.0f, std::sin(o / 2.0f), std::cos(o / 2.0f), urand(8, 12));
++        e = l.einschlaege.erase(e);
++    }
++}
++// Nachschub der Verteidiger durch die Hofportale: solange die Hofwache unter Sollstärke ist, alle 20 s je Portal einer
++// (meist Todeswache, oft eine Schreckenswache als Held, selten eine Monstrosität), höchstens HofNachschub je Sturm
++static void SwLagerHofNachschub(Map* map, SwLagerState& l, uint32 now)
++{
++    if (l.hofportale.empty() || now < l.hofNachschubBei || l.hofNachgerueckt >= g_SwHofNachschubMax)
++        return;
++    l.hofNachschubBei = now + 20;
++    uint32 lebend = 0;
++    for (ObjectGuid const& g : l.hofwache)
++        if (Creature* c = map->GetCreature(g))
++            if (c->IsAlive())
++                ++lebend;
++    if (lebend >= 13)
++        return;
++    Position const mitte = SwLagerHofMitte(map, l);
++    for (ObjectGuid const& pg : l.hofportale)
++    {
++        GameObject* portal = map->GetGameObject(pg);
++        if (!portal || l.hofNachgerueckt >= g_SwHofNachschubMax)
++            continue;
++        uint32 const wurf = urand(0, 99);
++        uint32 const entry = wurf < 10 ? kSwHofMonstrum : wurf < 35 ? kSwHofElite : kSwHofWache;
++        Position p(portal->GetPositionX(), portal->GetPositionY(), portal->GetPositionZ() + 0.3f, portal->GetOrientation());
++        Creature* c = map->SummonCreature(entry, p);
++        if (!c)
++            continue;
++        if (g_SwPortalSpellArrive)
++            c->CastSpell(c, g_SwPortalSpellArrive, true);
++        c->SetReactState(REACT_AGGRESSIVE);
++        c->setActive(true);
++        float const a = frand(0.0f, 2.0f * float(M_PI)), r = frand(0.0f, 10.0f);
++        Position ziel(mitte.GetPositionX() + r * std::cos(a), mitte.GetPositionY() + r * std::sin(a), mitte.GetPositionZ(), p.GetOrientation());
++        ziel.m_positionZ = map->GetHeight(ziel.GetPositionX(), ziel.GetPositionY(), mitte.GetPositionZ() + 4.0f, true, 12.0f);
++        if (ziel.GetPositionZ() <= INVALID_HEIGHT)
++            ziel = mitte;
++        c->SetHomePosition(ziel);
++        c->GetMotionMaster()->MovePoint(0, ziel.GetPositionX(), ziel.GetPositionY(), ziel.GetPositionZ(), FORCED_MOVEMENT_RUN);
++        l.hofwache.push_back(c->GetGUID());
++        if (l.hofNachgerueckt++ == 0)
++            LOG_INFO("server.loading", "[City Siege] Lager: Nachschub der Verteidiger durch die Hofportale ({} lebend)", lebend);
++    }
++}
++static uint32 SwLagerAngreiferFaktion(uint32 cityId) { return cityId <= CITY_EXODAR ? 83 : 84; }
++// SW-539: ein Zug zieht los - der Zugführer marschiert vorneweg durchs Tor in den Hof, seine Soldaten folgen ihm in Formation.
++// Heimatpunkt ist der Hofplatz: nach jedem Gefecht drängen sie dorthin weiter. Ohne Zugführer läuft jeder selbst zum Hof.
++static void SwLagerZugLos(Map* map, SwLagerState& l, uint32 cityId, int8 zug)
++{
++    Creature* fuehrer = nullptr;
++    for (SwLagerStueck& t : l.teile)
++        if (t.zug == zug && t.fuehrer && !t.kampf)
++            if (Creature* c = map->GetCreature(t.guid))
++                if (c->IsAlive())
++                    fuehrer = c;
++    uint32 k = 0;
++    float const seite = zug == 0 ? -5.0f : 5.0f;
++    for (SwLagerStueck& t : l.teile)
++    {
++        if (t.zug != zug || t.kampf || t.go)
++            continue;
++        Creature* c = map->GetCreature(t.guid);
++        if (!c || !c->IsAlive())
++            continue;
++        Position platz;
++        float const vor = t.fuehrer ? 1.0f : -1.5f - 2.0f * float(k / 4);
++        float const quer = t.fuehrer ? seite : seite - 3.3f + 2.2f * float(k % 4);
++        if (!t.fuehrer)
++            ++k;
++        if (!SwLagerPunkt(map, l.hof, vor, quer, 0.0f, platz))
++            platz = l.hof;
++        t.ziel = platz;
++        t.kampf = 1;
++        t.angekommen = true;
++        t.etappe = 0;
++        t.bauBis = 0;
++        c->SetUInt32Value(UNIT_NPC_EMOTESTATE, 0);
++        c->SetFaction(SwLagerAngreiferFaktion(cityId));
++        c->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_IMMUNE_TO_PC | UNIT_FLAG_IMMUNE_TO_NPC);
++        c->SetReactState(REACT_AGGRESSIVE);
++        c->SetHomePosition(platz);
++        c->GetMotionMaster()->Clear(false);
++        if (t.fuehrer || !fuehrer)
++        {
++            c->SetWalk(!t.fuehrer ? false : true);
++            c->GetMotionMaster()->MovePoint(3, platz.GetPositionX(), platz.GetPositionY(), platz.GetPositionZ(),
++                t.fuehrer ? FORCED_MOVEMENT_WALK : FORCED_MOVEMENT_RUN);
++        }
++        else
++        {
++            c->SetWalk(true);
++            c->GetMotionMaster()->MoveFollow(fuehrer, 2.0f + 2.0f * float((k - 1) / 4), float(M_PI) + (float((k - 1) % 4) - 1.5f) * 0.35f);
++        }
++    }
++    if (fuehrer)
++        fuehrer->Yell(zug == 0 ? "Erster Zug - mir nach! Durch das Tor!" : "Zweiter Zug - vorwärts, für die Allianz!", LANG_UNIVERSAL);
++}
++static void SwLagerSturm(Map* map, CityData const& city, SwLagerState& l)
++{
++    if (l.sturm)
++        return;
++    l.sturm = true;
++    l.abmarschBei = 0; // die Züge marschieren Zug für Zug ab, sobald sie vollzählig in Formation stehen (SwLagerKampfTakt)
++    LOG_INFO("server.loading", "[City Siege] Lager vor {}: die Züge stürmen in den Innenhof", city.name);
++}
++// Nachschub: ein aufgeriebener Zug wird durch einen neuen aus dem Portal ersetzt (solange das Portal steht)
++static void SwLagerZugNachschub(Map* map, CityData const& city, SwLagerState& l, int8 zug, uint32 now)
++{
++    for (SwLagerStueck& t : l.teile) // Gefallene des alten Zuges weg
++        if (t.zug == zug && !t.go && t.guid)
++            SwLagerWeg(map, t);
++    l.teile.erase(std::remove_if(l.teile.begin(), l.teile.end(), [](SwLagerStueck const& t) { return !t.go && !t.guid && !t.panzerGo; }),
++        l.teile.end());
++    // tritt wie beim Aufmarsch Mann für Mann aus dem Portal, sammelt sich zur Kolonne und rückt auf seinen Platz vor;
++    // von dort marschiert er geschlossen los (SwLagerKampfTakt)
++    uint32 n = 0;
++    for (SwLagerTeil const& t : SwLagerFront())
++        if (t.zug == zug)
++        {
++            l.warte.push_back(&t);
++            ++n;
++        }
++    l.naechster = std::max(l.naechster, now + 1);
++    ++l.nachgeschickt;
++    LOG_INFO("server.loading", "[City Siege] Lager vor {}: Zug {} aufgerieben - Nachschub aus dem Portal ({} Mann, {}. Nachschub)", city.name,
++        zug + 1, n, l.nachgeschickt);
++}
++// Steht das Portal noch? Belagerung: Zielportal offen und nicht eingestürzt; Aufmarsch zum Zuschauen: eigenes Portal
++static bool SwLagerPortalSteht(uint32 cityId, SwLagerState const& l)
++{
++    if (l.schau)
++        return bool(l.schauPortal);
++    auto it = g_SwPortals.find(cityId);
++    return it != g_SwPortals.end() && it->second.open && !it->second.gebrochen;
++}
++// Bogenschützen-Kompanie zieht mit ihrem Zug los: Schützenlinie am Hofeingang (zwei Glieder), von dort Pfeile auf die Verteidiger
++static void SwLagerKompanieLos(Map* map, SwLagerState& l, uint32 cityId, int8 kompanie)
++{
++    uint32 k = 0;
++    float const seite = kompanie == 0 ? -1.0f : 1.0f;
++    for (SwLagerStueck& t : l.teile)
++    {
++        if (t.kompanie != kompanie || t.kampf || t.go)
++            continue;
++        Creature* c = map->GetCreature(t.guid);
++        if (!c || !c->IsAlive())
++            continue;
++        Position platz;
++        if (!SwLagerPunkt(map, l.hof, -5.0f - 2.5f * float(k / 4), seite * (3.0f + 2.5f * float(k % 4)), 0.0f, platz))
++            platz = l.hof;
++        ++k;
++        platz.SetOrientation(l.hof.GetOrientation());
++        t.ziel = platz;
++        t.kampf = 1;
++        t.etappe = 0;
++        c->SetUInt32Value(UNIT_NPC_EMOTESTATE, 0);
++        c->SetFaction(SwLagerAngreiferFaktion(cityId));
++        c->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_IMMUNE_TO_PC | UNIT_FLAG_IMMUNE_TO_NPC);
++        c->SetReactState(REACT_DEFENSIVE);
++        c->SetHomePosition(platz);
++        c->SetWalk(true);
++        c->GetMotionMaster()->Clear(false);
++        c->GetMotionMaster()->MovePoint(4, platz.GetPositionX(), platz.GetPositionY(), platz.GetPositionZ(), FORCED_MOVEMENT_WALK);
++    }
++}
++static void SwLagerKompanieTakt(Map* map, SwLagerState& l, uint32 now)
++{
++    for (SwLagerStueck& t : l.teile)
++    {
++        if (t.kompanie < 0 || !t.kampf)
++            continue;
++        Creature* c = map->GetCreature(t.guid);
++        if (!c || !c->IsAlive())
++            continue;
++        if (t.kampf == 1)
++        {
++            if (c->GetExactDist2d(t.ziel.GetPositionX(), t.ziel.GetPositionY()) > 2.5f)
++                continue;
++            t.kampf = 2;
++            t.schuss = now + urand(1, 3);
++            c->SetFacingTo(t.ziel.GetOrientation());
++        }
++        if (now < t.schuss || (c->GetVictim() && c->IsWithinMeleeRange(c->GetVictim())))
++            continue;
++        t.schuss = now + urand(3, 5);
++        std::vector<Creature*> ziele; // lebende Verteidiger in Schussweite und Sicht
++        for (ObjectGuid const& g : l.hofwache)
++            if (Creature* v = map->GetCreature(g))
++                if (v->IsAlive() && c->IsWithinDistInMap(v, 30.0f) && c->IsWithinLOSInMap(v))
++                    ziele.push_back(v);
++        if (ziele.empty())
++            continue;
++        Creature* v = ziele[urand(0, uint32(ziele.size()) - 1)];
++        c->SetFacingToObject(v);
++        c->CastSpell(v, kSwKompanieSchuss, true);
++    }
++}
++static void SwLagerKampfTakt(Map* map, CityData const& city, SwLagerState& l, uint32 now)
++{
++    if (!l.sturm)
++        return;
++    bool fuehrerFrei[2] = { true, true }; // Zugführer im Hof angekommen oder gefallen -> Soldaten lösen sich aus der Kolonne
++    uint32 lebend[2] = { 0, 0 };
++    bool imFeld[2] = { false, false };
++    for (SwLagerStueck& t : l.teile)
++    {
++        if (t.zug < 0 || t.zug > 1 || t.go)
++            continue;
++        imFeld[t.zug] = true; // ein Zug kann erst fallen, wenn er aus dem Portal getreten ist
++        Creature* c = map->GetCreature(t.guid);
++        if (!c || !c->IsAlive())
++            continue;
++        ++lebend[t.zug];
++        if (!t.kampf)
++            continue;
++        if (t.fuehrer && t.kampf == 1)
++        {
++            if (c->GetExactDist2d(t.ziel.GetPositionX(), t.ziel.GetPositionY()) < 4.0f)
++            {
++                t.kampf = 2;
++                c->SetWalk(false);
++            }
++            else
++                fuehrerFrei[t.zug] = false;
++        }
++    }
++    for (SwLagerStueck& t : l.teile)
++    {
++        if (t.kampf != 1 || t.fuehrer || t.zug < 0 || t.zug > 1 || !fuehrerFrei[t.zug])
++            continue;
++        Creature* c = map->GetCreature(t.guid);
++        if (!c || !c->IsAlive() || c->IsInCombat())
++            continue;
++        t.kampf = 2;
++        c->SetWalk(false);
++        c->GetMotionMaster()->Clear(false);
++        c->GetMotionMaster()->MovePoint(3, t.ziel.GetPositionX(), t.ziel.GetPositionY(), t.ziel.GetPositionZ(), FORCED_MOVEMENT_RUN);
++    }
++    // Abmarsch Zug für Zug: ein Zug zieht los, wenn alle seine Männer draußen sind und auf ihrem Platz stehen,
++    // der nächste frühestens 25 s danach. Seine Bogenschützen-Kompanie folgt ihm.
++    for (int8 z = 0; z < 2; ++z)
++    {
++        bool wartet = false, bereit = now >= l.abmarschBei;
++        for (SwLagerTeil const* w : l.warte)
++            if (w->zug == z)
++                bereit = false;
++        for (SwLagerStueck const& t : l.teile)
++        {
++            if (t.zug != z || t.go || t.kampf)
++                continue;
++            Creature* c = map->GetCreature(t.guid);
++            if (!c || !c->IsAlive())
++                continue;
++            wartet = true;
++            if (!t.angekommen)
++                bereit = false;
++        }
++        if (wartet && bereit)
++        {
++            SwLagerZugLos(map, l, city.id, z);
++            SwLagerKompanieLos(map, l, city.id, z);
++            l.abmarschBei = now + 25;
++        }
++    }
++    // Angriffslauf: nahe am Tor läuft der Zug los
++    for (SwLagerStueck& t : l.teile)
++    {
++        if (!t.fuehrer || t.kampf != 1 || t.angriff || t.zug < 0)
++            continue;
++        Creature* c = map->GetCreature(t.guid);
++        if (!c || !c->IsAlive() || c->GetExactDist2d(l.tor.GetPositionX(), l.tor.GetPositionY()) > 15.0f)
++            continue;
++        t.angriff = true;
++        for (SwLagerStueck const& m : l.teile)
++            if (m.zug == t.zug && m.kampf)
++                if (Creature* s = map->GetCreature(m.guid))
++                    s->SetWalk(false);
++        c->Yell("Zum Angriff! Für die Allianz!", LANG_UNIVERSAL);
++    }
++    SwLagerKompanieTakt(map, l, now);
++    SwLagerHofNachschub(map, l, now);
++    for (int8 z = 0; z < 2; ++z)
++    {
++        if (lebend[z] || !imFeld[z])
++            continue;
++        if (!l.nachschubBei[z])
++        {
++            l.nachschubBei[z] = now + 15;
++            for (SwLagerStueck const& t : l.teile)
++                if (t.rolle == GLR_HEROLD)
++                    if (Creature* h = map->GetCreature(t.guid))
++                        h->Yell(z == 0 ? "Der erste Zug ist gefallen! Nachschub durch das Portal!" : "Der zweite Zug ist aufgerieben! Nachschub!",
++                            LANG_UNIVERSAL);
++        }
++        else if (now >= l.nachschubBei[z])
++        {
++            l.nachschubBei[z] = 0;
++            if (SwLagerPortalSteht(city.id, l) && l.nachgeschickt < 8)
++                SwLagerZugNachschub(map, city, l, z, now);
++            else
++                l.nachschubBei[z] = now + 3600; // kein Portal mehr: kein Nachschub
++        }
++    }
++}
++// SW-538: Niederlage - Gerät und Zelt bleiben als angreifbare Trümmer stehen (Stufe der Spieler dieses Zeitalters, gibt EP)
++static void SwLagerZerstoerbar(Creature* c, uint32 cityId)
++{
++    uint32 const stufe = std::max<uint32>(1, sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL));
++    c->SetFaction(SwLagerAngreiferFaktion(cityId));
++    c->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_IMMUNE_TO_PC | UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_NOT_SELECTABLE);
++    c->SetReactState(REACT_PASSIVE);
++    c->SetLevel(uint8(stufe));
++    c->SetCreateHealth(300 * stufe);
++    c->SetMaxHealth(300 * stufe);
++    c->SetHealth(300 * stufe);
++    c->SetControlled(true, UNIT_STATE_ROOT);
++}
++static void SwLagerTruemmerFeuer(Map* map, SwLagerState& l, Position const& p, float scale)
++{
++    if (GameObject* f = SwPortalSummonGo(map, kSwLagerFeuer, p))
++    {
++        f->SetObjectScale(scale);
++        l.truemmer.push_back(f->GetGUID());
++    }
++    if (GameObject* r = SwPortalSummonGo(map, kSwLagerRauch, p))
++        l.truemmer.push_back(r->GetGUID());
++}
++// Trümmer zerstört? Feuer drauf, Zelt fällt. Sind alle zerstört, wird eine Minute später abgebaut.
++static void SwLagerTruemmerTakt(Map* map, CityData const& city, SwLagerState& l, uint32 now)
++{
++    if (l.phase != 3)
++        return;
++    bool alle = true, welche = false;
++    for (SwLagerStueck& t : l.teile)
++    {
++        if (!t.zerstoerbar || t.zerstoert)
++        {
++            if (t.zerstoerbar)
++                welche = true;
++            continue;
++        }
++        welche = true;
++        Creature* c = map->GetCreature(t.go ? t.zielNpc : t.guid);
++        if (c && c->IsAlive())
++        {
++            alle = false;
++            continue;
++        }
++        t.zerstoert = true;
++        Position const p = c ? c->GetPosition() : t.ziel;
++        SwLagerTruemmerFeuer(map, l, p, 3.0f);
++        if (t.go) // Zelt fällt in sich zusammen
++        {
++            SwPortalDespawnGo(map, t.guid);
++            if (c)
++                c->DespawnOrUnsummon(2s);
++        }
++        else if (c)
++            c->DespawnOrUnsummon(8s);
++        LOG_INFO("server.loading", "[City Siege] Lager vor {}: Trümmer {} zerstört", city.name, t.go ? "Kommandozelt" : "Belagerungsgerät");
++    }
++    if (welche && alle)
++        l.abbauBei = std::min(l.abbauBei, now + 60);
++}
+ static void SwLagerTakt()
+ {
+     static uint32 letzte = 0;
+@@ -5572,6 +6629,15 @@ static void SwLagerTakt()
+             continue;
+         }
+         CityData const& city = g_Cities[cityId];
++        if (lager.phase == 1 && !lager.sturm && !lager.schau) // SW (Patch 0020, SW-539): Schlacht begonnen -> die Züge stürmen
++            for (SiegeEvent const& e : g_ActiveSieges)
++                if (e.cityId == cityId && e.isActive && !e.cinematicPhase && lager.gerufen)
++                    SwLagerSturm(map, city, lager);
++        SwLagerKampfTakt(map, city, lager, now);
++        SwLagerTruemmerTakt(map, city, lager, now);
++        bool const salve = lager.phase == 1 && lager.salveBei && now >= lager.salveBei;
++        if (salve)
++            lager.salveBei = now + urand(8, 12);
+         if (lager.phase == 1 && !lager.warte.empty() && now >= lager.naechster) // der Nächste tritt aus dem Portal
+         {
+             SwLagerTeil const& t = *lager.warte.front();
+@@ -5623,6 +6689,7 @@ static void SwLagerTakt()
+             else
+                 SwLagerRufen(lager, { SwSiegeFill("Soldaten der Allianz! Hinter diesen Mauern wartet die Horde. Heute fällt {STADT} - vorwärts, für Sturmwind!", city) });
+         }
++        SwLagerEinschlagTakt(map, lager); // SW (Patch 0020)
+         for (auto b = lager.brandBei.begin(); b != lager.brandBei.end();)
+         {
+             if (now < b->first)
+@@ -5653,7 +6720,7 @@ static void SwLagerTakt()
+                 SwLagerWeg(map, t);
+                 continue;
+             }
+-            if (lager.phase != 1)
++            if (lager.phase != 1 || t.kampf) // SW (Patch 0020): stürmende Züge führt SwLagerKampfTakt
+                 continue;
+             if (!t.angekommen && t.etappe)
+             {
+@@ -5719,6 +6786,8 @@ static void SwLagerTakt()
+                         SwLagerStueck g;
+                         g.go = true;
+                         g.guid = go->GetGUID();
++                        g.goEntry = t.teil->bauGo;
++                        g.ziel = t.goPos;
+                         neu.push_back(g);
+                     }
+                 if (t.rolle == GLR_PIONIER) // fertig: zurück durchs Portal
+@@ -5749,8 +6818,52 @@ static void SwLagerTakt()
+             if (t.rolle == GLR_GERAET && t.schuss && now >= t.schuss)
+             {
+                 t.schuss = now + urand(7, 14);
+-                SwLagerSchiessen(map, lager, t, c);
++                if (t.teil && (t.teil->entry == kSwLagerKatapult || t.teil->entry == kSwLagerGleve)) // SW (Patch 0020)
++                    SwLagerWurf(map, lager, t, c);
++                else
++                    SwLagerSchiessen(map, lager, t, c);
+             }
++            if (t.rolle == GLR_GYRO && t.angekommen && lager.sturm) // SW (Patch 0020): Bomben auf den Innenhof
++            {
++                bool const links = t.teil && t.teil->seite < 0.0f;
++                if (!t.kreist)
++                {
++                    // Anflug seitlich am Torturm vorbei (links bzw. rechts davon), nicht mitten hindurch
++                    t.kreist = 1;
++                    c->SetFaction(14);
++                    c->RemoveUnitFlag(UNIT_FLAG_IMMUNE_TO_PC | UNIT_FLAG_IMMUNE_TO_NPC);
++                    Movement::PointsArray pfad;
++                    pfad.push_back(G3D::Vector3(c->GetPositionX(), c->GetPositionY(), c->GetPositionZ()));
++                    for (float vor : { -30.0f, 0.0f, 30.0f })
++                        pfad.push_back(SwLagerTurmVorbei(lager, links, vor));
++                    Movement::MoveSplineInit init(c);
++                    init.MovebyPath(pfad);
++                    init.SetFly();
++                    init.SetSmooth();
++                    init.Launch();
++                }
++                else if (t.kreist == 1)
++                {
++                    if (c->movespline->Finalized())
++                    {
++                        t.kreist = 2;
++                        SwLagerKreisen(c, SwLagerHofMitte(map, lager), 12.0f, 24.0f, links);
++                        t.schuss = now + urand(3, 6);
++                    }
++                }
++                else if (t.schuss && now >= t.schuss)
++                {
++                    t.schuss = now + urand(6, 10);
++                    SwLagerBombe(map, lager, t, c);
++                }
++            }
++            if (t.rolle == GLR_MOERSER && t.schuss && now >= t.schuss) // SW (Patch 0020, SW-536)
++            {
++                t.schuss = now + urand(6, 12);
++                SwLagerMoerser(map, lager, t, c);
++            }
++            if (t.rolle == GLR_BOGEN && salve) // SW (Patch 0020, SW-537): alle zugleich
++                SwLagerPfeil(map, lager, t, c);
+         }
+         for (SwLagerStueck& g : neu)
+             lager.teile.push_back(g);
+@@ -5763,6 +6876,7 @@ static void SwLagerTakt()
+ // Belagerung läuft - danach wieder. Zeppeline/Schiffe sind Transporte und laufen weiter (eigener Kernpatch nötig).
+ static std::unordered_map<uint32, std::vector<ObjectGuid>> g_SwFlugGesperrt; // Stadt -> Flugmeister ohne Flug-Flag
+ 
++static void SwTransportTakt(std::set<uint32> const& aktiv); // SW (Patch 0020)
+ static void SwFlugTakt()
+ {
+     static uint32 letzte = 0;
+@@ -5770,11 +6884,13 @@ static void SwFlugTakt()
+     if (now < letzte + 10)
+         return;
+     letzte = now;
+-    std::set<uint32> aktiv;
++    std::set<uint32> aktiv, alle;
++    for (SiegeEvent const& e : g_ActiveSieges)
++        if (e.isActive)
++            alle.insert(e.cityId);
+     if (g_SwFlugRadius > 0.0f)
+-        for (SiegeEvent const& e : g_ActiveSieges)
+-            if (e.isActive)
+-                aktiv.insert(e.cityId);
++        aktiv = alle;
++    SwTransportTakt(alle); // SW (Patch 0020, SW-514)
+     for (auto it = g_SwFlugGesperrt.begin(); it != g_SwFlugGesperrt.end();)
+     {
+         if (aktiv.count(it->first))
+@@ -5811,6 +6927,86 @@ static void SwFlugTakt()
+     }
+ }
+ 
++// SW (Patch 0020, SW-514): Zeppeline (und Schiffe) mit einem Halt nahe der belagerten Stadt ruhen während der Belagerung.
++// Transporter dieser Linien lassen sich im Kern nicht anhalten (canBeStopped = 0, der Client fährt sie nach der Uhr weiter).
++// Deshalb: Hat ein solcher Transporter angelegt (steht still) und ist kein Spieler an Bord, nimmt ihn die Welt heraus. Nach der
++// Belagerung kommt er mit derselben GUID wieder (der Kern setzt ihn nach der Fahrplanuhr an seinen Platz).
++struct SwRuhenderTransport { uint32 entry = 0; ObjectGuid::LowType guid = 0; uint32 cityId = 0; std::string name; };
++static std::vector<SwRuhenderTransport> g_SwTransportRuht;
++static bool SwTransportNahe(TransportTemplate const* tt, CityData const& city)
++{
++    for (KeyFrame const& k : tt->keyFrames)
++        if (k.IsStopFrame() && k.Node->mapid == city.mapId &&
++            (std::hypot(k.Node->x - city.spawnX, k.Node->y - city.spawnY) < g_SwTransportRadius ||
++             std::hypot(k.Node->x - city.leaderX, k.Node->y - city.leaderY) < g_SwTransportRadius))
++            return true;
++    return false;
++}
++// Liegt der Transporter gerade an einem Halt? (IsMoving() ist im Kern privat: Fahrplanuhr gegen die Haltezeiten)
++static bool SwTransportAngelegt(MotionTransport const* mt)
++{
++    uint32 const periode = mt->GetPeriod();
++    if (!periode)
++        return false;
++    uint32 const uhr = mt->GetPathProgress() % periode;
++    for (KeyFrame const& k : mt->GetKeyFrames())
++        if (k.IsStopFrame() && uhr >= k.ArriveTime && uhr < k.DepartureTime)
++            return true;
++    return false;
++}
++static void SwTransportTakt(std::set<uint32> const& aktiv)
++{
++    for (auto it = g_SwTransportRuht.begin(); it != g_SwTransportRuht.end();)
++    {
++        if (aktiv.count(it->cityId))
++        {
++            ++it;
++            continue;
++        }
++        MotionTransport* t = sTransportMgr->CreateTransport(it->entry, it->guid);
++        LOG_INFO("server.loading", "[City Siege] Belagerung von {} vorbei: {} fährt wieder{}", g_Cities[it->cityId].name, it->name,
++            t ? "" : " - FEHLER beim Einsetzen");
++        it = g_SwTransportRuht.erase(it);
++    }
++    if (g_SwTransportRadius <= 0.0f || aktiv.empty())
++        return;
++    for (uint32 m : { 0u, 1u, 530u, 571u })
++    {
++        Map* map = sMapMgr->FindMap(m, 0);
++        if (!map)
++            continue;
++        std::vector<std::pair<MotionTransport*, uint32>> weg;
++        for (Transport* tr : map->GetAllTransports())
++        {
++            MotionTransport* mt = tr ? tr->ToMotionTransport() : nullptr;
++            if (!mt || !mt->IsInWorld() || !mt->GetTransportTemplate() || !SwTransportAngelegt(mt))
++                continue;
++            bool spieler = false;
++            for (WorldObject* p : mt->GetPassengers())
++                spieler = spieler || p->IsPlayer();
++            if (spieler)
++                continue;
++            for (uint32 id : aktiv)
++                if (SwTransportNahe(mt->GetTransportTemplate(), g_Cities[id]))
++                {
++                    weg.emplace_back(mt, id);
++                    break;
++                }
++        }
++        for (auto const& [mt, id] : weg)
++        {
++            SwRuhenderTransport r;
++            r.entry = mt->GetEntry();
++            r.guid = mt->GetGUID().GetCounter();
++            r.cityId = id;
++            r.name = mt->GetName();
++            LOG_INFO("server.loading", "[City Siege] Belagerung von {}: {} ruht (angelegt bei {:.0f} {:.0f})", g_Cities[id].name, r.name,
++                mt->GetPositionX(), mt->GetPositionY());
++            g_SwTransportRuht.push_back(r);
++            mt->AddObjectToRemoveList(); // Kern räumt im nächsten Kartentakt auf (Mannschaft, Passagierliste, Objekt)
++        }
++    }
++}
+ // Verteidiger gleichmäßig auf die Wegpunkte (Tor bis Thron) verteilen, je ein paar Meter versetzt
+ static void SwSiegeAssignPosts(SiegeEvent& e)
+ {
+@@ -6797,6 +7993,11 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+                 for (auto it = event.deadCreatures.begin(); it != event.deadCreatures.end();)
+                 {
+                     const auto& respawnData = *it;
++                    if (!respawnData.isDefender && SwPortalGebrochen(event.cityId)) // SW (Patch 0020, SW-482): kein Nachschub
++                    {
++                        it = event.deadCreatures.erase(it);
++                        continue;
++                    }
+                     
+                     // Determine respawn time based on creature type and whether it's a defender
+                     uint32 respawnDelay;
+@@ -7313,6 +8514,7 @@ public:
+         SwPortalVorschauTakt(); // SW (Patch 0018)
+         SwLagerTakt();          // SW (Patch 0019)
+         SwFlugTakt();           // SW (Patch 0019, SW-514)
++        SwRueckportalTakt();    // SW (Patch 0020, SW-481)
+         if (!g_CitySiegeEnabled)
+         {
+             return;
+@@ -7372,6 +8574,7 @@ public:
+             { "mapdata",      HandleCitySiegeMapDataCommand,      SEC_PLAYER, Console::No },
+             { "portal",       HandleCitySiegePortalCommand,       SEC_GAMEMASTER, Console::No }, // SW (Patch 0018)
+             { "aufmarsch",    HandleCitySiegeAufmarschCommand,    SEC_GAMEMASTER, Console::No }, // SW (Patch 0019, SW-513)
++            { "warnkreis",    HandleCitySiegeWarnkreisCommand,    SEC_GAMEMASTER, Console::No }, // SW (Patch 0020): Warnkreis-Zauber ausprobieren
+             { "lagerpunkt",   HandleCitySiegeLagerpunktCommand,   SEC_GAMEMASTER, Console::No }  // SW (Patch 0019, SW-513)
+         };
+ 
+@@ -7385,13 +8588,40 @@ public:
+ 
+     // SW (Patch 0018, SW-508): .citysiege portal <Stadt> [ziel] [zeigen|zurueck]
+     // SW (Patch 0019, SW-513): Heerlager zum Zuschauen aufstellen, ohne Belagerung
++    // .citysiege warnkreis [Zauber]: Warnkreis der Feuerball-Einschläge 6 m vor dir zeigen (10 s), ohne Zauber den eingestellten
++    static bool HandleCitySiegeWarnkreisCommand(ChatHandler* handler, Optional<uint32> zauber)
++    {
++        Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
++        if (!p)
++            return false;
++        uint32 const id = zauber ? *zauber : g_SwWarnZauber;
++        if (!sSpellMgr->GetSpellInfo(id))
++        {
++            handler->SendSysMessage(Acore::StringFormat("Zauber {} gibt es nicht.", id));
++            return true;
++        }
++        Position pos = p->GetPosition();
++        float const x = p->GetPositionX() + 6.0f * std::cos(p->GetOrientation()), y = p->GetPositionY() + 6.0f * std::sin(p->GetOrientation());
++        float const z = p->GetMap()->GetHeight(x, y, p->GetPositionZ() + 3.0f, true, 10.0f);
++        pos.Relocate(x, y, z > INVALID_HEIGHT ? z + 0.1f : p->GetPositionZ(), 0.0f);
++        if (TempSummon* m = p->GetMap()->SummonCreature(kSwEinschlagMarke, pos, nullptr, 10000))
++        {
++            m->SetReactState(REACT_PASSIVE);
++            m->AddAura(id, m);
++            handler->SendSysMessage(Acore::StringFormat("Warnkreis {} steht 10 s vor dir (Einstellung CitySiege.Sw.Lager.WarnSpell = {}).", id, g_SwWarnZauber));
++        }
++        else
++            handler->SendSysMessage("Marke 9520128 fehlt (sql/world/2026-12-06-belagerung-fertig.sql).");
++        return true;
++    }
+     static bool HandleCitySiegeAufmarschCommand(ChatHandler* handler, Optional<std::string> stadtArg, Optional<std::string> a1)
+     {
+         int const id = stadtArg ? SwStadtAusName(*stadtArg) : -1;
+         if (id < 0)
+         {
+-            handler->SendSysMessage("Aufruf: .citysiege aufmarsch <Stadt> [aus] - Heerlager am Zielportal aufstellen: Truppen, Gerät und "
+-                "Anführer treten nacheinander aus dem Portal und beziehen ihre Plätze. Es marschiert niemand los. Mit aus: abbauen.");
++            handler->SendSysMessage("Aufruf: .citysiege aufmarsch <Stadt> [aus|sturm|sieg|niederlage] - Heerlager am Zielportal aufstellen: "
++                "Truppen, Gerät und Anführer treten nacheinander aus dem Portal und beziehen ihre Plätze. Mit sturm: die Züge greifen den "
++                "Innenhof an. Mit sieg/niederlage: Ausgang durchspielen. Mit aus: abbauen.");
+             return true;
+         }
+         CityData const& city = g_Cities[id];
+@@ -7403,6 +8633,27 @@ public:
+                                        : Acore::StringFormat("Vor {} steht kein Lager.", city.name));
+             return true;
+         }
++        if (a1 && (*a1 == "sturm" || *a1 == "sieg" || *a1 == "niederlage")) // SW (Patch 0020): zum Zuschauen ohne Belagerung
++        {
++            auto it = g_SwLager.find(id);
++            Map* m = sMapMgr->FindMap(city.mapId, 0);
++            if (it == g_SwLager.end() || it->second.phase != 1 || !m)
++            {
++                handler->SendSysMessage(Acore::StringFormat("Vor {} steht kein aufgebautes Lager (erst .citysiege aufmarsch {}).", city.name, *stadtArg));
++                return true;
++            }
++            if (*a1 == "sturm")
++            {
++                SwLagerSturm(m, city, it->second);
++                handler->SendSysMessage("Die Züge stürmen durch das Tor in den Innenhof. Fällt ein Zug, kommt Nachschub aus dem Portal.");
++                return true;
++            }
++            g_SwLagerSieg[id] = *a1 == "sieg" ? 1 : 0;
++            SwLagerEnde(id);
++            handler->SendSysMessage(*a1 == "sieg" ? "Sieg: das Lager jubelt und baut nach einer Minute ab."
++                : "Niederlage: Rückzug durchs Portal, Zelt und Gerät bleiben als angreifbare Trümmer stehen.");
++            return true;
++        }
+         if (!SwLagerFuer(id))
+         {
+             handler->SendSysMessage(Acore::StringFormat("Für {} gibt es (noch) kein Heerlager - CitySiege.Sw.Lager.Cities prüfen.", city.name));
+@@ -7432,12 +8683,13 @@ public:
+         Optional<std::string> a2)
+     {
+         int const id = stadtArg ? SwStadtAusName(*stadtArg) : -1;
+-        static char const* const kName[] = { "zelt", "nachhut1", "nachhut2", "tor" };
++        static char const* const kName[] = { "zelt", "nachhut1", "nachhut2", "tor", "hof" };
+         static char const* const kText[] = { "Kommandozelt (Blick = Zelteingang)", "Nachhut 1 (Barrikade, Blick nach außen)",
+-                                             "Nachhut 2 (Barrikade, Blick nach außen)", "Tor (Ziel der Panzer)" };
++                                             "Nachhut 2 (Barrikade, Blick nach außen)", "Tor (Ziel der Panzer)",
++                                             "Innenhof (Verteidiger warten, Blick vom Tor in die Stadt)" };
+         if (id < 0)
+         {
+-            handler->SendSysMessage("Aufruf: .citysiege lagerpunkt <Stadt> [zelt|nachhut1|nachhut2|tor] [zurueck]");
++            handler->SendSysMessage("Aufruf: .citysiege lagerpunkt <Stadt> [zelt|nachhut1|nachhut2|tor|hof] [zurueck]");
+             handler->SendSysMessage("Ohne Punkt: zeigt alle Lagerpunkte. Mit Punkt: setzt ihn an deine Stelle, deine Blickrichtung zählt "
+                 "(Zelt: Eingang, Nachhut: Blick vom Lager weg die Straße hinunter). Gilt beim nächsten Aufmarsch.");
+             return true;
+@@ -7449,12 +8701,12 @@ public:
+         {
+             std::string w = *a1;
+             std::transform(w.begin(), w.end(), w.begin(), ::tolower);
+-            for (int i = 0; i < 4; ++i)
++            for (int i = 0; i < 5; ++i)
+                 if (w == kName[i])
+                     punkt = i;
+             if (punkt < 0)
+             {
+-                handler->SendSysMessage(Acore::StringFormat("Unbekannter Lagerpunkt: {} (zelt, nachhut1, nachhut2, tor)", *a1));
++                handler->SendSysMessage(Acore::StringFormat("Unbekannter Lagerpunkt: {} (zelt, nachhut1, nachhut2, tor, hof)", *a1));
+                 return true;
+             }
+         }
+@@ -7471,10 +8723,10 @@ public:
+             }
+             SwLagerState probe;
+             SwLagerPunkteSetzen(city, probe, SwPortalPos(city, m));
+-            Position const* pos[] = { &probe.zelt, &probe.nachhut[0], &probe.nachhut[1], &probe.tor };
++            Position const* pos[] = { &probe.zelt, &probe.nachhut[0], &probe.nachhut[1], &probe.tor, &probe.hof };
+             handler->SendSysMessage(Acore::StringFormat("Lagerpunkte vor {} (Zielportal {:.1f} {:.1f} {:.1f}):", stadt,
+                 probe.portal.GetPositionX(), probe.portal.GetPositionY(), probe.portal.GetPositionZ()));
+-            for (int i = 0; i < 4; ++i)
++            for (int i = 0; i < 5; ++i)
+                 handler->SendSysMessage(Acore::StringFormat("  {} - {}{}: .go xyz {:.1f} {:.1f} {:.1f} {} {:.2f}", kName[i], kText[i],
+                     g_SwPortalOrtDb[id][2 + i].gesetzt ? "" : " (Standard)", pos[i]->GetPositionX(), pos[i]->GetPositionY(),
+                     pos[i]->GetPositionZ(), city.mapId, pos[i]->GetOrientation()));
+-- 
+2.56.0
+

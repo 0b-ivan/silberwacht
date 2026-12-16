@@ -1,0 +1,723 @@
+SW 0104 Lebensglut 4: Mangel, Überschuss und Handel unter Bots (SW-396)
+
+Auf 0103 (Spieler). Neu: src/Ai/World/Rpg/SwBotHandel.{h,cpp} (Beschreibung im Kopf der .h), registriert in
+src/Script/Playerbots.cpp:
+- Alle Lebensglut.Handel.PruefMinuten (10) kennt jeder aktive Zufallsbot seinen Mangel (Verbände, Heiltränke,
+  Material des eigenen Herstellungsberufs passend zur Fertigkeit) und Überschuss (ab UeberschussAb, eigener Beruf
+  behält das Doppelte, nur ungebunden).
+- Nah (NahUmkreis 40 m): der Käufer geht hin, Gespräch per /sagen in 2-s-Schritten – Anfrage, Angebot, Gebot,
+  Zusage oder Gegenangebot, Übergabe mit Gesten.
+- Fern (Handel.Fern): Ruf im Handelskanal der Hauptstadt (je Fraktion/Stadt alle KanalMinuten), Antwort per
+  Flüstern, Ware nach PostMinuten direkt in die Tasche (Zufallsbots lesen keine Post).
+- Preise: Marktwert der Börse, Feilschen nach Spielertyp und Lebenslage; höchstens BudgetProzent (20) des Goldes,
+  pleite kauft nicht. Nichts geschenkt: Gold gegen Ware.
+- Tagessummen über SwBotAuction::Statistik (handel_nah, handel_fern, handel_abgelehnt).
+
+diff --git a/src/Ai/World/Rpg/SwBotHandel.cpp b/src/Ai/World/Rpg/SwBotHandel.cpp
+new file mode 100644
+index 0000000..db61332
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwBotHandel.cpp
+@@ -0,0 +1,643 @@
++/*
++ * SW 0104 Lebensglut 4: Mangel, Überschuss und Handel unter Bots (SW-396) – Beschreibung im Kopf von SwBotHandel.h
++ */
++
++#include "SwBotHandel.h"
++
++#include "AuctionHouseMgr.h"
++#include "Bag.h"
++#include "CellImpl.h"
++#include "ChatHelper.h"
++#include "DBCStores.h"
++#include "GameTime.h"
++#include "GridNotifiers.h"
++#include "GridNotifiersImpl.h"
++#include "SwBotAuction.h"
++#include "SwLebensglut.h"
++#include "SwRetire.h"
++#include "Item.h"
++#include "Log.h"
++#include "ObjectAccessor.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "Playerbots.h"
++#include "Random.h"
++#include "RandomPlayerbotMgr.h"
++#include "ScriptMgr.h"
++#include "SpellInfo.h"
++#include "SpellMgr.h"
++#include <algorithm>
++#include <list>
++#include <unordered_map>
++#include <vector>
++
++namespace
++{
++    uint32 U(char const* key, uint32 def)
++    {
++        return SwBotAuction::Einstellung((std::string("Lebensglut.Handel.") + key).c_str(), def);
++    }
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++
++    // ---------------------------------------------------------------- Waren
++    enum Ware : uint8
++    {
++        W_KEINE = 0,
++        W_VERBAND,
++        W_HEILTRANK,
++        W_STOFF,
++        W_LEDER,
++        W_ERZ,
++        W_KRAUT,
++        W_FLEISCH,
++        W_ZAUBER
++    };
++
++    bool IstHeiltrank(ItemTemplate const* p)
++    {
++        if (!p->IsPotion())
++            return false;
++        SpellInfo const* si = sSpellMgr->GetSpellInfo(p->Spells[0].SpellId);
++        return si && si->HasEffect(SPELL_EFFECT_HEAL);
++    }
++
++    uint8 WareVon(ItemTemplate const* p)
++    {
++        if (!p)
++            return W_KEINE;
++        if (p->Class == ITEM_CLASS_CONSUMABLE && p->SubClass == ITEM_SUBCLASS_BANDAGE)
++            return W_VERBAND;
++        if (IstHeiltrank(p))
++            return W_HEILTRANK;
++        if (p->Class != ITEM_CLASS_TRADE_GOODS)
++            return W_KEINE;
++        switch (p->SubClass)
++        {
++            case ITEM_SUBCLASS_CLOTH: return W_STOFF;
++            case ITEM_SUBCLASS_LEATHER: return W_LEDER;
++            case ITEM_SUBCLASS_METAL_STONE: return W_ERZ;
++            case ITEM_SUBCLASS_HERB: return W_KRAUT;
++            case ITEM_SUBCLASS_MEAT: return W_FLEISCH;
++            case ITEM_SUBCLASS_ENCHANTING: return W_ZAUBER;
++            default: return W_KEINE;
++        }
++    }
++
++    // Herstellungsberuf → Material, das er verbraucht
++    struct Beruf
++    {
++        uint32 skill;
++        uint8 ware;
++    };
++    Beruf const BERUFE[] = {
++        {SKILL_TAILORING, W_STOFF},   {SKILL_LEATHERWORKING, W_LEDER}, {SKILL_BLACKSMITHING, W_ERZ},
++        {SKILL_ENGINEERING, W_ERZ},   {SKILL_JEWELCRAFTING, W_ERZ},    {SKILL_ALCHEMY, W_KRAUT},
++        {SKILL_INSCRIPTION, W_KRAUT}, {SKILL_COOKING, W_FLEISCH},      {SKILL_ENCHANTING, W_ZAUBER}};
++
++    // Material passt zur Fertigkeit: Gegenstandsstufe grob im Fenster (Leinen 5 bei 1–75 … Runenstoff 50 bei 250–300)
++    void Fenster(uint32 skill, uint32& lo, uint32& hi)
++    {
++        lo = skill / 6 > 5 ? skill / 6 - 5 : 0;
++        hi = skill / 5 + 10;
++    }
++
++    struct Wunsch  // Mangel
++    {
++        uint8 ware;
++        uint32 anzahl;
++        uint32 lo, hi;  // Verband: Fertigkeit; Heiltrank: Stufe; Material: Gegenstandsstufe
++    };
++    struct Angebot  // Überschuss
++    {
++        uint32 entry;
++        uint32 anzahl;
++    };
++
++    bool Passt(Wunsch const& w, ItemTemplate const* p)
++    {
++        if (WareVon(p) != w.ware)
++            return false;
++        if (w.ware == W_VERBAND)
++            return p->RequiredSkillRank <= w.lo;
++        if (w.ware == W_HEILTRANK)
++            return p->RequiredLevel <= w.lo && p->RequiredLevel + 20 >= w.lo;
++        return p->ItemLevel >= w.lo && p->ItemLevel <= w.hi;
++    }
++
++    template <class F>
++    void JedesTaschenteil(Player* p, F f)
++    {
++        for (uint8 s = INVENTORY_SLOT_ITEM_START; s < INVENTORY_SLOT_ITEM_END; ++s)
++            if (Item* it = p->GetItemByPos(INVENTORY_SLOT_BAG_0, s))
++                f(it);
++        for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
++            if (Bag* bag = p->GetBagByPos(b))
++                for (uint32 j = 0; j < bag->GetBagSize(); ++j)
++                    if (Item* it = bag->GetItemByPos(j))
++                        f(it);
++    }
++
++    // handelbare Stückzahl je Eintrag (ungebunden, nicht im Handel)
++    std::unordered_map<uint32, uint32> Bestand(Player* p)
++    {
++        std::unordered_map<uint32, uint32> b;
++        JedesTaschenteil(p, [&](Item* it)
++        {
++            if (!it->IsSoulBound() && !it->IsInTrade() && WareVon(it->GetTemplate()))
++                b[it->GetEntry()] += it->GetCount();
++        });
++        return b;
++    }
++
++    void Bewerten(Player* bot, std::vector<Wunsch>& mangel, std::vector<Angebot>& angebot)
++    {
++        mangel.clear();
++        angebot.clear();
++        auto const bestand = Bestand(bot);
++        uint32 const ab = std::max<uint32>(4, U("UeberschussAb", 10));
++
++        auto zaehle = [&](Wunsch const& w)
++        {
++            uint32 n = 0;
++            for (auto const& [e, c] : bestand)
++                if (Passt(w, sObjectMgr->GetItemTemplate(e)))
++                    n += c;
++            return n;
++        };
++        if (uint32 const fa = bot->GetSkillValue(SKILL_FIRST_AID))
++        {
++            Wunsch w{W_VERBAND, 10, fa, 0};
++            if (zaehle(w) < 5)
++                mangel.push_back(w);
++        }
++        {
++            Wunsch w{W_HEILTRANK, 5, bot->GetLevel(), 0};
++            if (bot->GetLevel() >= 5 && zaehle(w) < 3)
++                mangel.push_back(w);
++        }
++        std::vector<Wunsch> beruf;  // was der eigene Beruf braucht – davon bleibt mehr in der Tasche
++        for (Beruf const& b : BERUFE)
++            if (uint32 const sk = bot->GetSkillValue(b.skill))
++            {
++                Wunsch w{b.ware, 10, 0, 0};
++                Fenster(sk, w.lo, w.hi);
++                beruf.push_back(w);
++                if (zaehle(w) < 10)
++                    mangel.push_back(w);
++            }
++
++        for (auto const& [e, c] : bestand)
++        {
++            ItemTemplate const* p = sObjectMgr->GetItemTemplate(e);
++            uint8 const ware = WareVon(p);
++            uint32 behalten = ware == W_VERBAND ? 10 : ware == W_HEILTRANK ? 6 : 0;
++            for (Wunsch const& w : beruf)
++                if (Passt(w, p))
++                    behalten = std::max(behalten, 2 * ab);
++            uint32 const mindest = ware <= W_HEILTRANK ? 3 : ab / 2;
++            if (c > behalten && c - behalten >= mindest)
++                angebot.push_back({e, c - behalten});
++        }
++    }
++
++    // ---------------------------------------------------------------- Zustand je Bot
++    struct BotStand
++    {
++        uint32 naechstePruefung = 0;
++        uint32 bewertet = 0;
++        bool beschaeftigt = false;
++        std::vector<Wunsch> mangel;
++        std::vector<Angebot> angebot;
++    };
++    std::unordered_map<uint32, BotStand> g_bot;   // Low-GUID → Stand (nur Welt-Thread)
++    std::unordered_map<uint64, uint32> g_kanalAb;  // (Fraktion, Zone) → nächster Ruf im Handelskanal
++
++    struct Geschaeft
++    {
++        ObjectGuid kaeufer, verkaeufer;
++        uint32 entry = 0, anzahl = 0;
++        uint64 verlangt = 0, minimum = 0, gebot = 0, hoechstens = 0, preis = 0;
++        bool fern = false;
++        uint8 schritt = 0;
++        uint32 naechster = 0;
++    };
++    std::vector<Geschaeft> g_gs;  // laufende Geschäfte (nur Welt-Thread)
++    uint32 g_naechsterSchritt = 0;
++    uint32 g_naechsteRunde = 0;
++
++    bool An() { return SwLebensglut::An() && U("Enable", 1); }
++
++    bool Frei(Player* bot, bool nah)
++    {
++        if (!bot)
++            return false;
++        PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
++        return ai && bot->IsInWorld() && bot->IsAlive() && !bot->IsBeingTeleported() && bot->GetSession() &&
++               !bot->GetSession()->IsLoggingOut() && !ai->HasGameClientMaster() && !bot->GetTradeData() &&
++               (!nah || (!bot->IsInCombat() && !bot->IsInFlight() && bot->GetMap() && !bot->GetMap()->Instanceable() &&
++                         !bot->InBattleground() && !bot->GetGroup()));
++    }
++
++    Player* Finde(ObjectGuid g) { return ObjectAccessor::FindConnectedPlayer(g); }
++
++    std::string Geld(uint64 k)
++    {
++        std::string s;
++        if (k >= 10000)
++            s += std::to_string(k / 10000) + "g ";
++        if (k % 10000 >= 100)
++            s += std::to_string(k % 10000 / 100) + "s ";
++        if (k % 100 || s.empty())
++            s += std::to_string(k % 100) + "k ";
++        s.pop_back();
++        return s;
++    }
++
++    std::string WareText(ItemTemplate const* p, uint32 n)
++    {
++        return std::to_string(n) + "× " + ChatHelper::FormatItem(p);
++    }
++
++    uint64 Marktwert(Player* verkaeufer, ItemTemplate const* p)
++    {
++        uint64 unit = 0;
++        if (AuctionHouseObject* h = sAuctionMgr->GetAuctionsMap(verkaeufer->GetFaction()))
++            unit = SwBotAuction::SuggestUnitPrice(h, p);
++        if (!unit)
++            unit = std::max<uint64>({uint64(p->SellPrice) * 3, uint64(p->BuyPrice) / 2, 1});
++        return unit;
++    }
++
++    // Feilschen: wie viel der Käufer zuerst bietet (Anteil am Verlangten) nach Spielertyp
++    float Geiz(Player* bot)
++    {
++        switch (SwRetire::SpielerTyp(bot->GetGUID().GetCounter()))
++        {
++            case 1: return 0.95f;  // Gelegenheit
++            case 3: return 0.85f;  // Viel
++            case 4: return 0.80f;  // Twink
++            case 5: return 1.00f;  // Abbrecher
++            default: return 0.90f;
++        }
++    }
++
++    // Geschäft vorbereiten: Menge nach Budget, Preise, Feilsch-Grenzen. false = lohnt nicht
++    bool Vorbereiten(Geschaeft& g, Player* k, Player* v, Wunsch const& w, Angebot const& a)
++    {
++        if (SwLebensglut::LageVon(k) >= SwLebensglut::LAGE_PLEITE)
++            return false;
++        ItemTemplate const* p = sObjectMgr->GetItemTemplate(a.entry);
++        if (!p)
++            return false;
++        uint64 const unit = Marktwert(v, p);
++        uint64 const budget = uint64(k->GetMoney()) * std::min<uint32>(80, U("BudgetProzent", 20)) / 100;
++        uint32 n = std::min({w.anzahl, a.anzahl, uint32(p->GetMaxStackSize())});
++        n = std::min<uint32>(n, uint32(budget / std::max<uint64>(1, unit)));
++        if (!n)
++            return false;
++        g.kaeufer = k->GetGUID();
++        g.verkaeufer = v->GetGUID();
++        g.entry = a.entry;
++        g.anzahl = n;
++        g.verlangt = unit * n;
++        bool const vPleite = SwLebensglut::LageVon(v) >= SwLebensglut::LAGE_PLEITE;
++        g.minimum = uint64(g.verlangt * (vPleite ? 0.75f : frand(0.85f, 1.0f)));
++        g.gebot = uint64(g.verlangt * Geiz(k));
++        g.hoechstens = std::min<uint64>(uint64(g.verlangt * 1.05f), budget);
++        return g.gebot > 0;
++    }
++
++    // Übergabe: Ware von Verkäufer zu Käufer, Gold zurück. false = ging nicht (Platz, Gold, Ware weg)
++    bool Uebergeben(Player* k, Player* v, Geschaeft const& g)
++    {
++        if (k->GetMoney() < g.preis)
++            return false;
++        uint32 da = 0;
++        JedesTaschenteil(v, [&](Item* it)
++        {
++            if (it->GetEntry() == g.entry && !it->IsSoulBound() && !it->IsInTrade())
++                da += it->GetCount();
++        });
++        if (da < g.anzahl)
++            return false;
++        ItemPosCountVec ziel;
++        if (k->CanStoreNewItem(NULL_BAG, NULL_SLOT, ziel, g.entry, g.anzahl) != EQUIP_ERR_OK)
++            return false;
++        v->DestroyItemCount(g.entry, g.anzahl, true);
++        if (Item* it = k->StoreNewItem(ziel, g.entry, true))
++            k->SendNewItem(it, g.anzahl, true, false);
++        k->ModifyMoney(-int32(g.preis));
++        v->ModifyMoney(int32(g.preis));
++        SwBotAuction::Statistik(g.fern ? "handel_fern" : "handel_nah", 1, g.preis);
++        LOG_DEBUG("playerbots", "SW Handel: {} kauft von {} {}× {} für {} ({})", k->GetName(), v->GetName(), g.anzahl,
++                  g.entry, g.preis, g.fern ? "fern" : "nah");
++        return true;
++    }
++
++    void Sag(Player* p, Player* an, bool fern, std::string const& text)
++    {
++        if (fern)
++            p->Whisper(text, LANG_UNIVERSAL, an);
++        else
++            p->Say(text, LANG_UNIVERSAL);
++    }
++
++    template <class... T>
++    std::string Eins(T const&... t)
++    {
++        std::vector<std::string> v{t...};
++        return v[urand(0, uint32(v.size()) - 1)];
++    }
++
++    // ---------------------------------------------------------------- Gespräch in Schritten
++    // true = Geschäft beendet (abgeschlossen oder abgebrochen)
++    bool Schritt(Geschaeft& g, uint32 now)
++    {
++        Player* k = Finde(g.kaeufer);
++        Player* v = Finde(g.verkaeufer);
++        if (!k || !v || !Frei(k, !g.fern) || !Frei(v, !g.fern) ||
++            (!g.fern && (k->GetMapId() != v->GetMapId() || k->GetDistance(v) > 60.0f)))
++            return true;
++        ItemTemplate const* p = sObjectMgr->GetItemTemplate(g.entry);
++        if (!p)
++            return true;
++        switch (g.schritt)
++        {
++            case 0:  // Anfrage (nah: der Käufer geht hin)
++                if (!g.fern)
++                {
++                    if (k->GetDistance(v) > 6.0f)
++                        if (PlayerbotAI* ai = GET_PLAYERBOT_AI(k))
++                            ai->rpgInfo.ChangeToGoCamp(WorldPosition(v));
++                    Sag(k, v, false,
++                        Eins(v->GetName() + ", hast du " + WareText(p, g.anzahl) + " übrig?",
++                             "He, " + v->GetName() + "! Verkaufst du mir " + WareText(p, g.anzahl) + "?",
++                             v->GetName() + ", ich bräuchte " + WareText(p, g.anzahl) + " – hast du welche?"));
++                }
++                g.naechster = now + (g.fern ? urand(5, 15) : urand(4, 7));
++                break;
++            case 1:  // Angebot des Verkäufers
++                Sag(v, k, g.fern,
++                    g.fern ? "Hab " + WareText(p, g.anzahl) + " für " + Geld(g.verlangt) +
++                                 " – schick's dir per Post, wenn du willst."
++                           : Eins("Kann ich dir geben: " + WareText(p, g.anzahl) + " für " + Geld(g.verlangt) + ".",
++                                  "Klar. " + Geld(g.verlangt) + " für alle " + std::to_string(g.anzahl) + ".",
++                                  "Für " + Geld(g.verlangt) + " gehören sie dir."));
++                g.naechster = now + urand(4, 8);
++                break;
++            case 2:  // Gebot des Käufers
++                if (g.gebot >= g.verlangt)
++                {
++                    g.preis = g.verlangt;
++                    Sag(k, v, g.fern,
++                        Eins(std::string("Abgemacht."), std::string("Passt, nehm ich."), std::string("Gekauft!")));
++                    g.schritt = 4;
++                    g.naechster = now + (g.fern ? U("PostMinuten", 2) * MINUTE : urand(3, 5));
++                    return false;
++                }
++                Sag(k, v, g.fern,
++                    Eins("Mach " + Geld(g.gebot) + ", dann sind wir im Geschäft.",
++                         "Geht's auch für " + Geld(g.gebot) + "?", "Hm, " + Geld(g.gebot) + " würde ich zahlen."));
++                g.naechster = now + urand(4, 8);
++                break;
++            case 3:  // Zusage, Gegenangebot oder Ende
++                if (g.gebot >= g.minimum)
++                {
++                    g.preis = g.gebot;
++                    Sag(v, k, g.fern, Eins("Na gut, " + Geld(g.gebot) + ".", std::string("Einverstanden."),
++                                           std::string("Weil du's bist.")));
++                }
++                else
++                {
++                    uint64 const mitte = (g.gebot + g.verlangt) / 2;
++                    if (mitte > g.hoechstens || mitte < g.minimum)
++                    {
++                        Sag(v, k, g.fern,
++                            Eins(std::string("Darunter geht's nicht."), std::string("Nee, so billig nicht.")));
++                        Sag(k, v, g.fern,
++                            Eins(std::string("Dann lass mal, danke."), std::string("Schade. Trotzdem danke.")));
++                        SwBotAuction::Statistik("handel_abgelehnt", 1, 0);
++                        return true;
++                    }
++                    g.preis = mitte;
++                    Sag(v, k, g.fern, "Treffen wir uns in der Mitte: " + Geld(mitte) + ".");
++                }
++                g.naechster = now + (g.fern ? U("PostMinuten", 2) * MINUTE : urand(3, 6));
++                break;
++            default:  // Übergabe
++                if (!Uebergeben(k, v, g))
++                {
++                    Sag(k, v, g.fern,
++                        Eins(std::string("Oh – passt doch nicht, sorry."), std::string("Ach, hat sich erledigt.")));
++                    return true;
++                }
++                if (g.fern)
++                    Sag(k, v, true,
++                        Eins(std::string("Post ist angekommen, danke!"), std::string("Hab's bekommen, danke dir.")));
++                else
++                {
++                    k->HandleEmoteCommand(EMOTE_ONESHOT_YES);
++                    v->HandleEmoteCommand(EMOTE_ONESHOT_BOW);
++                    Sag(k, v, false,
++                        Eins(std::string("Danke!"), std::string("Gutes Geschäft."), std::string("Bis dann!")));
++                }
++                return true;
++        }
++        ++g.schritt;
++        return false;
++    }
++
++    void Beschaeftigt(ObjectGuid g, bool b) { g_bot[g.GetCounter()].beschaeftigt = b; }
++
++    void Starten(Geschaeft&& g)
++    {
++        Beschaeftigt(g.kaeufer, true);
++        Beschaeftigt(g.verkaeufer, true);
++        g.naechster = Now();
++        g_gs.push_back(std::move(g));
++    }
++
++    // ---------------------------------------------------------------- Suche
++    // nah: Bots im Umkreis mit passendem Überschuss
++    bool NahSuchen(Player* k, BotStand& ks, uint32 now)
++    {
++        float const umkreis = float(std::clamp<uint32>(U("NahUmkreis", 40), 10, 80));
++        std::list<Player*> nah;
++        Acore::AnyPlayerInObjectRangeCheck check(k, umkreis, true, true);
++        Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> searcher(k, nah, check);
++        Cell::VisitObjects(k, searcher, umkreis);
++        nah.sort([k](Player* a, Player* b) { return k->GetExactDist2dSq(a) < k->GetExactDist2dSq(b); });
++        for (Player* v : nah)
++        {
++            if (v == k || v->GetTeamId() != k->GetTeamId() || !SwLebensglut::Betrifft(v) || !Frei(v, true))
++                continue;
++            BotStand& vs = g_bot[v->GetGUID().GetCounter()];
++            if (vs.beschaeftigt)
++                continue;
++            if (now >= vs.bewertet + 15 * MINUTE)
++            {
++                Bewerten(v, vs.mangel, vs.angebot);
++                vs.bewertet = now;
++            }
++            for (Wunsch const& w : ks.mangel)
++                for (Angebot const& a : vs.angebot)
++                    if (Passt(w, sObjectMgr->GetItemTemplate(a.entry)))
++                    {
++                        Geschaeft g;
++                        if (!Vorbereiten(g, k, v, w, a))
++                            return false;
++                        Starten(std::move(g));
++                        return true;
++                    }
++        }
++        return false;
++    }
++
++    bool InHauptstadt(Player* bot)
++    {
++        AreaTableEntry const* zone = sAreaTableStore.LookupEntry(bot->GetZoneId());
++        return zone && (zone->flags & AREA_FLAG_CAPITAL);
++    }
++
++    // fern: in der Hauptstadt im Handelskanal suchen bzw. anbieten; ein passender Bot irgendwo antwortet
++    bool FernRufen(Player* bot, BotStand& s, uint32 now)
++    {
++        if (!U("Fern", 1) || !InHauptstadt(bot))
++            return false;
++        uint64 const key = (uint64(bot->GetTeamId()) << 32) | bot->GetZoneId();
++        if (now < g_kanalAb[key])
++            return false;
++        PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
++        if (!ai)
++            return false;
++        bool const suchen = !s.mangel.empty() && (s.angebot.empty() || urand(0, 1));
++        // Partner unter den zuletzt bewerteten Bots derselben Fraktion
++        for (auto const& [guid, bot2] : sRandomPlayerbotMgr.GetAllBots())
++        {
++            if (!bot2 || bot2 == bot || bot2->GetTeamId() != bot->GetTeamId() || !SwLebensglut::Betrifft(bot2) ||
++                !Frei(bot2, false))
++                continue;
++            BotStand& s2 = g_bot[bot2->GetGUID().GetCounter()];
++            if (s2.beschaeftigt || !s2.bewertet || now > s2.bewertet + 30 * MINUTE)
++                continue;
++            Player* k = suchen ? bot : bot2;
++            Player* v = suchen ? bot2 : bot;
++            BotStand const& ks = suchen ? s : s2;
++            BotStand const& vs = suchen ? s2 : s;
++            for (Wunsch const& w : ks.mangel)
++                for (Angebot const& a : vs.angebot)
++                {
++                    ItemTemplate const* p = sObjectMgr->GetItemTemplate(a.entry);
++                    if (!Passt(w, p))
++                        continue;
++                    Geschaeft g;
++                    if (!Vorbereiten(g, k, v, w, a))
++                        continue;
++                    g.fern = true;
++                    g_kanalAb[key] = now + std::max<uint32>(1, U("KanalMinuten", 4)) * MINUTE;
++                    std::string const ruf =
++                        suchen ? Eins("Suche " + WareText(p, g.anzahl) + ", zahle gut.",
++                                      "WTB " + WareText(p, g.anzahl) + " – wer hat?",
++                                      "Brauche " + WareText(p, g.anzahl) + ", bitte /w")
++                               : Eins("Verkaufe " + WareText(p, a.anzahl) + ", " + Geld(g.verlangt / g.anzahl) +
++                                          " das Stück.",
++                                      "WTS " + WareText(p, a.anzahl) + " – /w mit Angebot");
++                    ai->SayToChannel(ruf, ChatChannelId::TRADE);
++                    // die Antwort kommt etwas später per Flüstern: beim Suchen vom Verkäufer (Schritt 1), beim
++                    // Anbieten fragt der Käufer an
++                    g.schritt = suchen ? 1 : 0;
++                    if (!suchen)
++                    {
++                        Sag(k, v, true, "Ich nehm " + WareText(p, g.anzahl) + ", was willst du dafür?");
++                        g.schritt = 1;
++                    }
++                    Beschaeftigt(g.kaeufer, true);
++                    Beschaeftigt(g.verkaeufer, true);
++                    g.naechster = now + urand(15, 40);
++                    g_gs.push_back(std::move(g));
++                    return true;
++                }
++        }
++        return false;
++    }
++
++    // ---------------------------------------------------------------- Takt
++    void Runde(uint32 now)
++    {
++        uint32 const pruefen = std::max<uint32>(2, U("PruefMinuten", 10)) * MINUTE;
++        uint32 const maxGs = std::max<uint32>(1, U("MaxGleichzeitig", 20));
++        for (auto const& [guid, bot] : sRandomPlayerbotMgr.GetAllBots())
++        {
++            if (g_gs.size() >= maxGs)
++                break;
++            if (!bot || !SwLebensglut::Betrifft(bot) || !Frei(bot, true))
++                continue;
++            BotStand& s = g_bot[bot->GetGUID().GetCounter()];
++            if (!s.naechstePruefung)
++                s.naechstePruefung = now + urand(0, pruefen);  // verteilt anfangen
++            if (s.beschaeftigt || now < s.naechstePruefung)
++                continue;
++            s.naechstePruefung = now + pruefen;
++            Bewerten(bot, s.mangel, s.angebot);
++            s.bewertet = now;
++            if (!s.mangel.empty() && NahSuchen(bot, s, now))
++                continue;
++            if (!s.mangel.empty() || !s.angebot.empty())
++                FernRufen(bot, s, now);
++        }
++        // abgemeldete Bots vergessen
++        if (urand(0, 29) == 0)
++            for (auto it = g_bot.begin(); it != g_bot.end();)
++                it = it->second.beschaeftigt ||
++                             Finde(ObjectGuid::Create<HighGuid::Player>(it->first))
++                         ? std::next(it)
++                         : g_bot.erase(it);
++    }
++
++    void Takt()
++    {
++        uint32 const now = Now();
++        if (now >= g_naechsterSchritt)
++        {
++            g_naechsterSchritt = now + 2;
++            for (auto it = g_gs.begin(); it != g_gs.end();)
++            {
++                if (now < it->naechster)
++                {
++                    ++it;
++                    continue;
++                }
++                if (Schritt(*it, now))
++                {
++                    Beschaeftigt(it->kaeufer, false);
++                    Beschaeftigt(it->verkaeufer, false);
++                    it = g_gs.erase(it);
++                }
++                else
++                    ++it;
++            }
++        }
++        if (now >= g_naechsteRunde)
++        {
++            g_naechsteRunde = now + 10;
++            Runde(now);
++        }
++    }
++
++    class SwBotHandelWorldScript : public WorldScript
++    {
++    public:
++        SwBotHandelWorldScript() : WorldScript("SwBotHandelWorldScript", {WORLDHOOK_ON_UPDATE}) {}
++
++        void OnUpdate(uint32 /*diff*/) override
++        {
++            if (An())
++                Takt();
++        }
++    };
++}
++
++namespace SwBotHandel
++{
++    void AddScripts() { new SwBotHandelWorldScript(); }
++}
+diff --git a/src/Ai/World/Rpg/SwBotHandel.h b/src/Ai/World/Rpg/SwBotHandel.h
+new file mode 100644
+index 0000000..362f9aa
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwBotHandel.h
+@@ -0,0 +1,33 @@
++/*
++ * SW 0104 Lebensglut 4: Mangel, Überschuss und Handel unter Bots (SW-396)
++ *
++ * Jeder aktive Zufallsbot mit Lebensglut kennt alle Handel.PruefMinuten seinen Mangel und Überschuss:
++ *   Mangel:     Verbände (mit Erster Hilfe, unter 5), Heiltränke (unter 3), Stoff/Leder/Erz/Kräuter/Fleisch/
++ *               Verzauberkunst-Material für den eigenen Herstellungsberuf (unter 10, passend zur Fertigkeit)
++ *   Überschuss: dieselben Waren in der Tasche über Handel.UeberschussAb (eigener Beruf behält das Doppelte),
++ *               ungebunden und nicht im Handel
++ * Nah: Steht ein Bot mit passendem Überschuss in Handel.NahUmkreis, geht der Käufer hin und sie handeln es laut aus
++ *      (/sagen): Anfrage → Angebot → Gebot → Zusage oder Gegenangebot → Übergabe. Ein Handelsfenster sehen in WoW nur
++ *      die beiden Beteiligten – für Umstehende ist der Handel das Gespräch und die Übergabe.
++ * Fern: Bots in einer Hauptstadt rufen im Handelskanal „Suche …“ bzw. „Verkaufe …“ (je Fraktion und Stadt höchstens
++ *       alle Handel.KanalMinuten). Ein passender Bot irgendwo antwortet per Flüstern; die Ware kommt nach
++ *       Handel.PostMinuten „mit der Post“ (Zufallsbots lesen keine Post – Zustellung direkt in die Tasche,
++ *       Gold zurück).
++ * Preise: Marktwert der Börse (SwBotAuction::SuggestUnitPrice), Feilschen nach Spielertyp (0046) und Lebenslage:
++ *         Käufer bietet 80–100 %, Verkäufer will 85–100 % (pleite weniger), sonst eine Runde Gegenangebot.
++ *         Ausgegeben wird höchstens Handel.BudgetProzent des Goldes; pleite kauft nicht.
++ * Alles im Welt-Thread (WorldScript::OnUpdate, Gespräch in 2-s-Schritten). Tagessummen in sw_bot_essen über
++ * SwBotAuction::Statistik („handel_nah“, „handel_fern“, „handel_abgelehnt“).
++ * Schalter: Lebensglut.Handel.* (Enable, PruefMinuten, NahUmkreis, UeberschussAb, BudgetProzent, Fern, KanalMinuten,
++ * PostMinuten). Braucht Lebensglut.Enable.
++ */
++
++#ifndef SW_BOT_HANDEL_H
++#define SW_BOT_HANDEL_H
++
++namespace SwBotHandel
++{
++    void AddScripts();
++}
++
++#endif
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index 386aba3..3b500fd 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -7,6 +7,7 @@
+ #include "Playerbots.h"
+ #include "SwLebensglut.h"
+ #include "SwLebensglutSpieler.h"
++#include "SwBotHandel.h"
+ #include "SwBotWaechter.h"
+ #include "BattleGroundTactics.h"
+ #include "BattlefieldScript.h"
+@@ -670,6 +671,7 @@ void AddPlayerbotsScripts()
+     new PlayerbotsPlayerScript();
+     SwLebensglut::AddScripts();  // SW 0100
+     SwLebensglutSpieler::AddScripts();  // SW 0103 (SW-395)
++    SwBotHandel::AddScripts();          // SW 0104 (SW-396)
+     SwBotWaechter::AddScripts();  // SW 0101 (SW-404)
+     new PlayerbotsMiscScript();
+     new PlayerbotsServerScript();

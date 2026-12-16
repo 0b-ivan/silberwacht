@@ -1,0 +1,50 @@
+diff --git a/packages/client/components/state/stores/Auth.ts b/packages/client/components/state/stores/Auth.ts
+index adba96d..c7a89d3 100644
+--- a/packages/client/components/state/stores/Auth.ts
++++ b/packages/client/components/state/stores/Auth.ts
+@@ -4,6 +4,12 @@ import { User } from "stoat.js";
+ import { AbstractStore } from ".";
+ import { State } from "..";
+ 
++/** Silberwacht (SW-698): Pfade ohne Unterpfad speichern – useLocation() liefert ihn mit, der Router setzt ihn beim Navigieren erneut. */
++function ohneBasis(pfad: string): string {
++  const basis = import.meta.env.BASE_URL.replace(/\/$/, "");
++  return basis && pfad.startsWith(basis + "/") ? pfad.slice(basis.length) : pfad === basis ? "/" : pfad;
++}
++
+ export type Session = {
+   _id: string;
+   token: string;
+@@ -237,6 +243,7 @@ export class Auth extends AbstractStore<"auth", TypeAuth> {
+    * Set login redirect path
+    */
+   setNextPath(path: string) {
++    path = ohneBasis(path);
+     this.set("nextPath", path === "/" || path === "/app" ? undefined : path);
+   }
+ 
+diff --git a/packages/client/components/state/stores/Layout.ts b/packages/client/components/state/stores/Layout.ts
+index 373e88e..1d3bc5b 100644
+--- a/packages/client/components/state/stores/Layout.ts
++++ b/packages/client/components/state/stores/Layout.ts
+@@ -4,6 +4,12 @@ import { paramsFromPathname } from "@revolt/routing";
+ import { AbstractStore } from ".";
+ import { State } from "..";
+ 
++/** Silberwacht (SW-698): Pfade ohne Unterpfad speichern – useLocation() liefert ihn mit, der Router setzt ihn beim Navigieren erneut. */
++function ohneBasis(pfad: string): string {
++  const basis = import.meta.env.BASE_URL.replace(/\/$/, "");
++  return basis && pfad.startsWith(basis + "/") ? pfad.slice(basis.length) : pfad === basis ? "/" : pfad;
++}
++
+ /**
+  * Static section IDs
+  */
+@@ -125,6 +131,7 @@ export class Layout extends AbstractStore<"layout", TypeLayout> {
+    * Set the last active path in the app
+    */
+   setLastActivePath(pathname: string) {
++    pathname = ohneBasis(pathname);
+     if (
+       pathname.startsWith("/settings") ||
+       pathname.startsWith("/invite") ||

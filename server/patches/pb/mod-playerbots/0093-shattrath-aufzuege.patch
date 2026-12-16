@@ -1,0 +1,50 @@
+SW 0093: Shattrath-Aufzüge für Bots – Terrasse ↔ Aldorhöhe und die Kette über die Zwischenebene (SW-132, Epic SW-46)
+
+Messbar erst seit dem neuen Navmesh (SW-138, Shattrath 5303521 fehlte vorher). Draenei-Aufzüge 183169/183202/183203 (Kabine
+±8,3 yd, Boden = Aufstellungspunkt). Aufzug 1: Terrasse (3,8) ↔ Aldorhöhe (130,9), zu Fuß nicht verbunden. Aufzug 3: Terrasse
+(3,6) ↔ Zwischenebene (54,6), zu Fuß 973 yd. Aufzug 2: Zwischenebene (66,6, 212 yd von Aufzug 3) ↔ Aldorhöhe (117,8), zu Fuß
+nicht verbunden. Warteplätze per Detour (tools/navbatch.cpp) 10 yd neben der Kabine, mit vollständigem Weg ins Wegenetz.
+Dazu: Bots warten an jedem Aufzug höchstens zwei Takte + 10 s statt einem (mindestens weiter 40 s). Im Test verpasste Gonkan
+beim Zaubern den einzigen 4,4-s-Halt von Aufzug 1 und gab vor dem nächsten auf.
+
+diff --git a/src/Mgr/Travel/SwElevator.cpp b/src/Mgr/Travel/SwElevator.cpp
+index fad26dc..fc40cc6 100644
+--- a/src/Mgr/Travel/SwElevator.cpp
++++ b/src/Mgr/Travel/SwElevator.cpp
+@@ -87,6 +87,13 @@ SwElevatorDef const kElevators[] = {
+     {"Gegen-Gondel Kamagua – Uralter Aufzug", 18, 190587, {700.8f, -3823.5f, 0.0f}, {612.0f, -2889.0f, 58.06f}, {694.8f, -3823.5f, 269.79f}, 6.0f, 0.0f},
+     {"Forscherliga", 23, 190118, {423.7f, -6182.1f, 0.0f}, {421.0f, -6197.4f, 69.7f}, {429.4f, -6160.9f, 309.6f}, 5.5f, 99.8f},
+     {"Baelgun 2", 22, 186762, {260.9f, -5906.4f, 0.0f}, {262.4f, -5900.6f, 75.33f}, {264.5f, -5892.9f, 255.74f}, 7.0f, 0.0f},
++    // SW 0093 Shattrath (SW-132, seit dem neuen Navmesh SW-138 messbar): drei Aufzüge der Draenei (Kabine ±8,3 yd, Boden =
++    // Aufstellungspunkt). Aufzug 1: Terrasse ↔ Aldorhöhe (kein Fußweg). Aufzug 3: Terrasse ↔ Zwischenebene (zu Fuß 973 yd),
++    // von dort 212 yd zu Aufzug 2: Zwischenebene ↔ Aldorhöhe (kein Fußweg). Warteplätze per Detour 10 yd neben der Kabine,
++    // vollständiger Weg zum Flugmeister (unten) bzw. zum Knoten „Shattrath City“ auf der Höhe (oben).
++    {"Shattrath Aufzug 1 (Terrasse – Aldorhöhe)", 24, 183169, {-1810.3f, 5590.5f, 0.0f}, {-1806.9f, 5581.1f, 3.83f}, {-1808.6f, 5600.4f, 130.9f}, 8.0f, 0.0f},
++    {"Shattrath Aufzug 2 (Zwischenebene – Aldorhöhe)", 25, 183202, {-2000.1f, 5678.3f, 0.0f}, {-2009.5f, 5674.9f, 66.64f}, {-1991.4f, 5683.3f, 117.83f}, 8.0f, 0.0f},
++    {"Shattrath Aufzug 3 (Terrasse – Zwischenebene)", 26, 183203, {-2021.5f, 5482.7f, 0.0f}, {-2018.1f, 5473.3f, 3.59f}, {-2031.5f, 5482.7f, 54.63f}, 8.0f, 0.0f},
+     {"Narvirs Wiege 4", 17, 149046, {8026.7f, -337.7f, 0.0f}, {8031.6f, -331.8f, 898.87f}, {8034.4f, -337.9f, 925.97f}, 4.7f, 0.0f},
+ };
+ 
+@@ -124,6 +131,9 @@ GroupArea const kGroups[] = {
+     {571, 93.2f, 198.3f, -5804.9f, -5720.8f, false, 160.7f, false, true},  // 21 = Baelgun 1
+     {571, 220.9f, 304.5f, -5946.4f, -5852.9f, false, 165.5f, false, true},  // 22 = Baelgun 2
+     {571, 381.0f, 469.4f, -6237.4f, -6120.9f, false, 189.7f, false, true},  // 23 = Forscherliga
++    {530, -1850.3f, -1766.9f, 5541.1f, 5640.4f, false, 67.4f, false, true},  // 24 = Shattrath Aufzug 1
++    {530, -2049.5f, -1951.4f, 5634.9f, 5723.3f, false, 92.2f, false, true},  // 25 = Shattrath Aufzug 2
++    {530, -2071.5f, -1978.1f, 5433.3f, 5532.7f, false, 29.1f, false, true},  // 26 = Shattrath Aufzug 3
+ };
+ constexpr uint32 kGroupCount = sizeof(kGroups) / sizeof(kGroups[0]);
+ 
+@@ -491,9 +501,10 @@ bool Step(Player* bot, PlayerbotAI* botAI)
+     {
+         case WAIT:
+         {
+-            // SW 0077: mindestens ein ganzer Takt + 10 s (Gerüstwagen 50 s)
++            // SW 0077: mindestens ein ganzer Takt + 10 s (Gerüstwagen 50 s); SW 0093: zwei Takte – ein Halt, der beim
++            // Zaubern verpasst wird (Shattrath: 4,4 s Halt alle 25 s), führte sonst zum Aufgeben
+             uint32 const maxWait = std::max<uint32>(sConfigMgr->GetOption<uint32>("Playerbots.Elevator.MaxWaitSeconds", 40),
+-                                                    period / IN_MILLISECONDS + 10);
++                                                    2 * period / IN_MILLISECONDS + 10);
+             if (GetMSTimeDiffToNow(info.elevStateTs) > maxWait * IN_MILLISECONDS)
+             {
+                 log("wartet zu lange – gibt auf");

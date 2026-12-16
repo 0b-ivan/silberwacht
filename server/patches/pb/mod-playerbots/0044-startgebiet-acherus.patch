@@ -1,0 +1,118 @@
+SW 0044: Neue Charaktere bleiben im Startgebiet, Todesritter beginnen in Acherus
+
+Staging 21.11.2026: Ein neuer Todesritter (55) stand nach dem ersten Einloggen gleich in Orgrimmar. Ursache: ein
+neuer Bot hat noch keinen Teleport-Termin („teleport“-Ereignis), darum schickt RandomPlayerbotMgr::ProcessBot ihn beim
+ersten Durchlauf per RandomTeleportForLevel weg – an RandomizeFirst (kein Teleport, 0042) vorbei. Dasselbe traf neue
+Stufe-1-Charaktere im Startgebiet.
+- SwRetire::BleibtImStartgebiet (nur mit Retire.NieHoeher): Stufe ≤ Neuling.StartZoneUpTo bzw. Todesritter in Acherus
+  (Karte 609) mit weniger als Playerbots.Sw.Todesritter.AcherusMinuten (20) Spielzeit → kein RandomTeleportForLevel.
+- Stadtleben (CityLifeTryStart) im Startgebiet aus – sonst stand ein neuer Todesritter nach 33 s in Sturmwind.
+- SwPortal::Tick: danach zieht der Todesritter zur Kapelle des Hoffnungslichts (Östliche Pestländer) und levelt dort.
+
+diff --git a/src/Bot/SwRetire.cpp b/src/Bot/SwRetire.cpp
+index 7216e5b..287e881 100644
+--- a/src/Bot/SwRetire.cpp
++++ b/src/Bot/SwRetire.cpp
+@@ -755,6 +755,18 @@ namespace SwRetire
+         return true;
+     }
+ 
++    bool BleibtImStartgebiet(Player* bot)
++    {
++        if (!NieHoeher() || !bot)
++            return false;
++        if (bot->getClass() == CLASS_DEATH_KNIGHT)
++        {
++            static uint32 const minuten = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Todesritter.AcherusMinuten", 20);
++            return bot->GetMapId() == 609 && bot->GetTotalPlayedTime() < minuten * MINUTE;
++        }
++        return bot->GetLevel() <= cfg.neulingStartZoneUpTo;
++    }
++
+     void LogHoeherGesperrt(Player* bot, uint8 nach, char const* quelle)
+     {
+         if (!bot)
+diff --git a/src/Bot/SwRetire.h b/src/Bot/SwRetire.h
+index 642492d..8ec98f8 100644
+--- a/src/Bot/SwRetire.h
++++ b/src/Bot/SwRetire.h
+@@ -53,6 +53,9 @@ namespace SwRetire
+     // RandomizeFirst unter NieHoeher: Stufe bleibt (mindestens Startstufe), keinTeleport = im Startgebiet bleiben
+     // (bis Neuling.StartZoneUpTo; Todesritter bleiben in Acherus). false = NieHoeher aus.
+     bool ErsteStufe(Player* bot, uint32& level, bool& keinTeleport);
++    // SW 0044: unter NieHoeher bleibt ein Bot im Startgebiet – Stufe bis Neuling.StartZoneUpTo, Todesritter in Acherus
++    // (Karte 609), bis er Playerbots.Sw.Todesritter.AcherusMinuten gespielt hat. Kein RandomTeleportForLevel.
++    bool BleibtImStartgebiet(Player* bot);
+     // Gesperrter Rückwurf nach oben – nur Debug-Log (die Stufenverteilung versucht es bei jedem Durchlauf neu)
+     void LogHoeherGesperrt(Player* bot, uint8 nach, char const* quelle);
+ 
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 5397e94..34b1df1 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -2382,6 +2382,11 @@ void RandomPlayerbotMgr::RandomTeleportForLevel(Player* bot)
+     if (bot->InBattleground())
+         return;
+ 
++    // SW 0044: neue Charaktere bleiben im Startgebiet (Stufe ≤ StartZoneUpTo, Todesritter eine Weile in Acherus) –
++    // vorher schickte der erste Teleport-Termin sie sofort weg (Staging 21.11.: neuer Todesritter gleich in Orgrimmar)
++    if (SwRetire::BleibtImStartgebiet(bot))
++        return;
++
+     // SW 0021: ab Stufe 58 ohne Merker vor das Dunkle Portal statt in ein Gasthaus der Scherbenwelt
+     if (SwPortal::Aufbruch(bot))
+         return;
+diff --git a/src/Mgr/Travel/SwPortal.cpp b/src/Mgr/Travel/SwPortal.cpp
+index 6f4b533..ca99cfe 100644
+--- a/src/Mgr/Travel/SwPortal.cpp
++++ b/src/Mgr/Travel/SwPortal.cpp
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "SwPortal.h"
++#include "SwRetire.h"
+ 
+ #include <mutex>
+ #include <unordered_map>
+@@ -381,6 +382,26 @@ namespace SwPortal
+         if (!sRandomPlayerbotMgr.IsRandomBot(bot))
+             return;
+ 
++        // SW 0044: Todesritter beginnen in Acherus (Karte 609) und ziehen nach Playerbots.Sw.Todesritter.AcherusMinuten
++        // Spielzeit zur Kapelle des Hoffnungslichts (Östliche Pestländer) – dort levelt er 55–58 wie nach der Questreihe
++        if (bot->GetMapId() == 609 && bot->getClass() == CLASS_DEATH_KNIGHT && !SwRetire::BleibtImStartgebiet(bot) &&
++            bot->IsAlive() && !bot->IsInCombat() && !bot->IsBeingTeleported() && IstZufallsBotOhneSpieler(bot))
++        {
++            float x = 2279.0f + frand(-6.0f, 6.0f), y = -5320.0f + frand(-6.0f, 6.0f), z = 87.0f;
++            if (Map* m = sMapMgr->FindMap(0, 0))
++            {
++                float h = m->GetHeight(bot->GetPhaseMask(), x, y, 120.0f);
++                if (h > INVALID_HEIGHT)
++                    z = h + 0.1f;
++            }
++            if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
++                ai->Reset(true);
++            bot->GetMotionMaster()->Clear();
++            if (bot->TeleportTo(0, x, y, z, 1.8f))
++                LOG_INFO("playerbots", "[SW Todesritter] {} verlässt Acherus und zieht zur Kapelle des Hoffnungslichts", bot->GetName());
++            return;
++        }
++
+         uint32 map = bot->GetMapId();
+         bool neueWelt = (map == 530 || map == 571);
+         // Taxi-Schummelei nur in der alten Welt: dort kennen Bots alle Flugpunkte, in den Erweiterungen nicht
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 83a42eb..9887516 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -378,6 +378,10 @@ namespace
+             return false;
+         if (bot->GetLevel() < sConfigMgr->GetOption<uint32>("Playerbots.CityLife.MinLevel", 10))
+             return false;
++        // SW 0044: im Startgebiet bleiben (Todesritter erst eine Weile in Acherus) – Staging 21.11.: ein neuer Todesritter
++        // stand nach 33 s Spielzeit in Sturmwind
++        if (SwRetire::BleibtImStartgebiet(bot))
++            return false;
+         // SW 0035: frisch durchs Dunkle Portal – nicht gleich zurück in die Hauptstädte der alten Welt
+         if (SwPortal::FrischDrueben(bot))
+             return false;

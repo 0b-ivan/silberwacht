@@ -1,0 +1,1009 @@
+SW 0139 Seelenfaden Stufe 2: Erlebnisse mit Wichtigkeit und Zähler für die Lebensziele (SW-461/SW-467)
+
+Auf 0138. sw_bot_erlebnis: je Bot Zeit, Art, Wichtigkeit 1–9 (Regeln ohne KI in SwSeelenfadenRegeln.h, echter
+Spieler +2, erstmals +1), Gegenüber (GUID, Konto, echt), Ort, kurzer Text auf Deutsch. Ringpuffer 200 je Bot
+(Erlebnis.JeBot), Wichtigkeit < 5 nach 14 Tagen weg, alles nach 180 Tagen. Quellen: Tod (Kreatur, Elite, Erzfeind aus
+mod-nemesis-system, PvP), Stufe, Quest, Dungeon-/Weltboss (ganze Gruppe), Duell, PvP-Sieg, seltene Beute, Berufsstufe
+75…450, Erfolg (≤ 1/min), Flüstern echter Spieler (1/h je Paar), Gruppe (Bot 1/Tag, echt 1/h je Paar), Gilde,
+Schlachtfeld, Auktion ab 50 Gold, Fest (nicht beim Start), erste Ankunft in Nordend, erste Fahrt je Schiffs-/
+Zeppelin-Linie und Tiefenbahn, Erzfeind besiegt (character_nemesis_kill_log), dazu alle Lebensglut-/Kriminalitäts-
+Chronik-Arten (Anstoss mit Partner und Text). sw_bot_zaehler (guid, art, schluessel): boss, fahrt, nordend, ah
+(Umsatz in summe), schueler, sieg, gilde, nemesis. Zeilen werden in jedem Thread gesammelt (g_eMx, letztes Blatt) und
+im Welt-Takt gestapelt geschrieben. Konsole: rndbot seelenfaden <Name> erlebnisse.
+Schalter: Seelenfaden.Erlebnis.Enable 1, Erlebnis.MinWichtig 2, Erlebnis.JeBot 200, Erlebnis.AuktionAbGold 50.
+Ungebaut geparkt (6.12.), gebaut wird gebündelt mit Stufe 1, 3 und 4.
+
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index 0d366e7..9d135fc 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -146,8 +146,8 @@ namespace
+             std::lock_guard<std::mutex> lock(g_qMx);
+             g_ereignisse.push_back(q.str());
+         }
+-        // SW 0138 (SW-466): das Ereignis bewegt das Gemüt (g_sfMx ist eine Blatt-Sperre, auch unter g_mx erlaubt)
+-        SwSeelenfaden::Anstoss(bot, art);
++        // SW 0138/0139 (SW-466/467): das Ereignis bewegt das Gemüt und wird ein Erlebnis (nur Blatt-Sperren)
++        SwSeelenfaden::Anstoss(bot, art, partner, text);
+     }
+ 
+     void Tabellen()
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.cpp b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+index 9c77992..3339a17 100644
+--- a/src/Ai/World/Rpg/SwSeelenfaden.cpp
++++ b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+@@ -1,25 +1,37 @@
+ /*
+- * SW 0138 Seelenfaden Stufe 1 – siehe SwSeelenfaden.h
++ * SW 0138 Seelenfaden Stufe 1 (Wesen, Gemüt) und 0139 Stufe 2 (Erlebnisse, Zähler) – siehe SwSeelenfaden.h
+  */
+ 
+ #include "SwSeelenfaden.h"
+ #include "SwSeelenfadenRegeln.h"
+ 
++#include "AuctionHouseMgr.h"
++#include "Battleground.h"
++#include "CharacterCache.h"
+ #include "Config.h"
++#include "Creature.h"
++#include "DBCStores.h"
+ #include "DatabaseEnv.h"
++#include "GameEventMgr.h"
+ #include "GameTime.h"
+ #include "Group.h"
++#include "Guild.h"
+ #include "SwBotAuction.h"
+ #include "SwLebensglut.h"
++#include "Item.h"
+ #include "Log.h"
+ #include "Map.h"
+ #include "ObjectAccessor.h"
++#include "ObjectMgr.h"
+ #include "Player.h"
+ #include "PlayerbotAI.h"
++#include "PlayerbotAIConfig.h"
+ #include "Playerbots.h"
+ #include "Random.h"
+ #include "RandomPlayerbotMgr.h"
++#include "QuestDef.h"
+ #include "ScriptMgr.h"
++#include "World.h"
+ 
+ #include <algorithm>
+ #include <atomic>
+@@ -28,6 +40,7 @@
+ #include <mutex>
+ #include <sstream>
+ #include <unordered_map>
++#include <unordered_set>
+ #include <vector>
+ 
+ namespace R = SwSeelenfaden::Regeln;
+@@ -59,6 +72,7 @@ namespace
+         uint32 zonen[8] = {};         // zuletzt besuchte Gebiete (Ring)
+         uint8 zonenPos = 0;
+         uint32 zone = 0;              // Gebiet beim letzten Takt
++        uint32 map = 0xFFFFFFFF;      // Karte beim letzten Takt (0139: erste Ankunft in Nordend)
+         uint32 taetigkeit = 0xFFFFFFFF;  // RPG-Status·16 + Tagwerk-Art
+         uint32 taetigkeitSeit = 0;
+         // Anlässe
+@@ -67,14 +81,19 @@ namespace
+         bool neuerAnlass = false;
+         uint32 todOffen = 0;          // Tod gemeldet, Art (PvP oder nicht) entscheidet der nächste Takt
+         bool todPvp = false;
++        // 0139: wer/was den Tod brachte (aus KilledByCreature/PVPKill, geschrieben im Takt)
++        std::string todArt, todText;
++        uint32 todPartner = 0, todKonto = 0;
++        bool todEcht = false;
++        uint32 erfolgAb = 0;          // höchstens ein Erfolg-Erlebnis je Minute (Bots bekommen sie in Schüben)
+         bool jubeln = false;          // Stufenaufstieg: Jubel im nächsten Takt
+         // zuletzt geschrieben
+         R::Gemuet w;
+         uint32 wTs = 0;
+     };
+ 
+-    // Blatt-Sperre: unter g_sfMx wird nichts anderes aufgerufen (auch keine Lebensglut, keine DB, kein Player-Zugriff
+-    // außer GUID und Name)
++    // Sperren: unter g_sfMx wird nichts anderes aufgerufen (keine Lebensglut, keine DB, kein Player-Zugriff außer GUID
++    // und Name) außer g_eMx; g_eMx (Erlebnis-Warteschlange, Zähler, Kontakte, Nemesis) ist das letzte Blatt.
+     std::mutex g_sfMx;
+     std::unordered_map<uint32, Zustand> g_z;  // Low-GUID → Zustand (unter g_sfMx)
+     std::atomic<bool> g_geladen{false};
+@@ -82,6 +101,17 @@ namespace
+     bool g_karten = false;                    // gibt es die Spieler-Karten (sw_spieler.spieler.wuerfel)?
+     std::string g_spielerDb;                  // Schema der Spieler-Karten, geprüft
+ 
++    // ---- 0139 Erlebnisse und Zähler: Zeilen sammeln (jeder Thread), im Takt schreiben (asynchron)
++    std::mutex g_eMx;
++    std::vector<std::string> g_erlebnisse;             // „(guid, zeit, art, …)“ für sw_bot_erlebnis
++    std::vector<std::string> g_zaehlerZeilen;          // „(guid, art, schluessel, 1, summe, zeit, zeit)“
++    std::unordered_set<std::string> g_zBekannt;        // „guid|art|schluessel“ – schon gezählt (für „erstmals“)
++    std::unordered_map<uint64, uint32> g_kontakt;      // Bot·2^32 + Gegenüber → nächstes Erlebnis frühestens
++    std::unordered_set<uint32> g_nemesis;              // Spawn-IDs der Erzfeinde (mod-nemesis-system)
++    bool g_nemesisDa = false;                          // nur Welt-Thread
++    uint64 g_nemesisLog = 0;                           // zuletzt gelesene character_nemesis_kill_log.id
++    uint32 g_nemesisAb = 0;
++
+     // Schema-Name nur aus Buchstaben, Ziffern und _ (kommt aus der Konfiguration in eine Abfrage)
+     std::string SicheresSchema(std::string s)
+     {
+@@ -107,6 +137,28 @@ namespace
+             "anlass VARCHAR(96) NOT NULL DEFAULT '', anlass_ts INT UNSIGNED NOT NULL DEFAULT 0, "
+             "ts INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (guid), KEY ts (ts)) ENGINE=InnoDB");
+ 
++        // 0139: Erlebnisse (Ringpuffer, Aufräumen täglich) und Zähler für die Lebensziele
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_bot_erlebnis (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, "
++            "guid INT UNSIGNED NOT NULL, zeit INT UNSIGNED NOT NULL, art VARCHAR(24) NOT NULL, "
++            "wichtig TINYINT UNSIGNED NOT NULL, partner INT UNSIGNED NOT NULL DEFAULT 0, "
++            "partner_konto INT UNSIGNED NOT NULL DEFAULT 0, partner_echt TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++            "map INT UNSIGNED NOT NULL DEFAULT 0, zone INT UNSIGNED NOT NULL DEFAULT 0, "
++            "text VARCHAR(160) NOT NULL DEFAULT '', PRIMARY KEY (id), KEY guid_zeit (guid, zeit), KEY zeit (zeit), "
++            "KEY wichtig_zeit (wichtig, zeit), KEY konto (partner_konto)) ENGINE=InnoDB");
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_bot_zaehler (guid INT UNSIGNED NOT NULL, art VARCHAR(16) NOT NULL, "
++            "schluessel VARCHAR(48) NOT NULL DEFAULT '', anzahl INT UNSIGNED NOT NULL DEFAULT 0, "
++            "summe BIGINT UNSIGNED NOT NULL DEFAULT 0, erst INT UNSIGNED NOT NULL DEFAULT 0, "
++            "zuletzt INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (guid, art, schluessel), KEY art (art)) "
++            "ENGINE=InnoDB");
++        g_nemesisDa = bool(CharacterDatabase.Query(
++            "SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
++            "AND TABLE_NAME = 'character_nemesis_kill_log'"));
++        if (g_nemesisDa)
++            if (QueryResult r = CharacterDatabase.Query("SELECT IFNULL(MAX(id), 0) FROM character_nemesis_kill_log"))
++                g_nemesisLog = r->Fetch()[0].Get<uint64>();  // nur neue Siege, nicht die Vergangenheit
++
+         g_spielerDb = SicheresSchema(
+             sConfigMgr->GetOption<std::string>("Playerbots.BotAuction.Seelenfaden.SpielerDatenbank", "sw_spieler"));
+         g_karten = !g_spielerDb.empty() &&
+@@ -157,9 +209,22 @@ namespace
+                     ++gemuet;
+                 } while (r->NextRow());
+         }
++        uint32 zaehler = 0;
++        if (QueryResult r = CharacterDatabase.Query("SELECT guid, art, schluessel FROM sw_bot_zaehler"))
++        {
++            std::lock_guard<std::mutex> lock(g_eMx);
++            do
++            {
++                Field* f = r->Fetch();
++                g_zBekannt.insert(std::to_string(f[0].Get<uint32>()) + "|" + f[1].Get<std::string>() + "|" +
++                                  f[2].Get<std::string>());
++                ++zaehler;
++            } while (r->NextRow());
++        }
+         g_geladen = true;
+-        LOG_INFO("playerbots", "SW Seelenfaden: {} Wesen, {} Gemüter geladen, Spieler-Karten {}.", wesen, gemuet,
+-                 g_karten ? g_spielerDb : std::string("fehlen"));
++        LOG_INFO("playerbots",
++                 "SW Seelenfaden: {} Wesen, {} Gemüter, {} Zähler geladen, Spieler-Karten {}, Nemesis {}.", wesen,
++                 gemuet, zaehler, g_karten ? g_spielerDb : std::string("fehlen"), g_nemesisDa ? "an" : "fehlt");
+     }
+ 
+     // ---------------------------------------------------------------- Wesen würfeln (Welt-Thread, synchron, gestapelt)
+@@ -231,6 +296,185 @@ namespace
+         }
+     }
+ 
++    // ---------------------------------------------------------------- 0139 Erlebnisse (SW-467)
++    bool ErlebnisAn() { return B("Erlebnis.Enable", true); }
++
++    // Gegenüber: GUID, Konto, echt (kein Bot) – vor jeder Sperre ermitteln
++    struct Gegenueber
++    {
++        uint32 guid = 0, konto = 0;
++        bool echt = false;
++        std::string name;
++    };
++    Gegenueber Von(Player* p)
++    {
++        Gegenueber g;
++        if (!p)
++            return g;
++        g.guid = p->GetGUID().GetCounter();
++        g.konto = p->GetSession() ? p->GetSession()->GetAccountId() : 0;
++        g.echt = GET_PLAYERBOT_AI(p) == nullptr;
++        g.name = p->GetName();
++        return g;
++    }
++
++    // Namen auf Deutsch (die Grundtabellen sind englisch, *_locale deDE ist gefüllt)
++    std::string KreaturName(Creature* c)
++    {
++        std::string n = c->GetName();
++        if (CreatureLocale const* l = sObjectMgr->GetCreatureLocale(c->GetEntry()))
++            ObjectMgr::GetLocaleString(l->Name, LOCALE_deDE, n);
++        return n;
++    }
++    std::string GegenstandName(uint32 entry)
++    {
++        ItemTemplate const* t = sObjectMgr->GetItemTemplate(entry);
++        std::string n = t ? t->Name1 : std::string("?");
++        if (ItemLocale const* l = sObjectMgr->GetItemLocale(entry))
++            ObjectMgr::GetLocaleString(l->Name, LOCALE_deDE, n);
++        return n;
++    }
++    std::string QuestName(Quest const* q)
++    {
++        std::string n = q->GetTitle();
++        if (QuestLocale const* l = sObjectMgr->GetQuestLocale(q->GetQuestId()))
++            ObjectMgr::GetLocaleString(l->Title, LOCALE_deDE, n);
++        return n;
++    }
++    char const* DbcName(char const* const* namen)
++    {
++        char const* n = namen[sWorld->GetDefaultDbcLocale()];
++        return n && *n ? n : namen[0];
++    }
++
++    // eine Zeile für sw_bot_erlebnis bauen (ohne Sperre; Esc vor dem Sammeln) und merken
++    void ErlebnisRoh(uint32 guid, char const* art, uint8 wichtig, Gegenueber const& g, uint32 map, uint32 zone,
++                     std::string const& text, uint32 zeit = 0)
++    {
++        if (!wichtig || wichtig < U("Erlebnis.MinWichtig", 2))
++            return;
++        std::ostringstream q;
++        q << "(" << guid << "," << (zeit ? zeit : Now()) << ",'" << art << "'," << uint32(wichtig) << "," << g.guid
++          << "," << g.konto << "," << (g.echt ? 1 : 0) << "," << map << "," << zone << ",'" << Esc(text.substr(0, 160))
++          << "')";
++        std::lock_guard<std::mutex> lock(g_eMx);
++        g_erlebnisse.push_back(q.str());
++    }
++
++    // für einen Bot im Spiel (sein eigener Map-Thread oder der Welt-Thread)
++    void Erlebnis(Player* bot, char const* art, Gegenueber const& g, std::string const& text, bool erstmals = false,
++                  uint32 wert = 0)
++    {
++        if (!ErlebnisAn())
++            return;
++        ErlebnisRoh(bot->GetGUID().GetCounter(), art, R::Wichtigkeit(art, g.echt, erstmals, wert), g,
++                    bot->GetMapId(), bot->GetZoneId(), text);
++    }
++
++    // Zähler +1 (summe dazu); true = zum ersten Mal
++    bool Zaehlen(uint32 guid, char const* art, std::string const& schluessel, uint64 summe = 0)
++    {
++        std::string const s = schluessel.substr(0, 48);
++        std::ostringstream q;
++        uint32 const now = Now();
++        q << "(" << guid << ",'" << art << "','" << Esc(s) << "',1," << summe << "," << now << "," << now << ")";
++        std::lock_guard<std::mutex> lock(g_eMx);
++        g_zaehlerZeilen.push_back(q.str());
++        return g_zBekannt.insert(std::to_string(guid) + "|" + art + "|" + s).second;
++    }
++
++    // Kontakt-Bremse: dasselbe Paar höchstens alle sek Sekunden ein Erlebnis
++    bool Kontakt(uint32 bot, uint32 partner, uint32 sek)
++    {
++        uint64 const k = (uint64(bot) << 32) | partner;
++        uint32 const now = Now();
++        std::lock_guard<std::mutex> lock(g_eMx);
++        uint32& ab = g_kontakt[k];
++        if (now < ab)
++            return false;
++        ab = now + sek;
++        return true;
++    }
++
++    // Warteschlangen schreiben (Welt-Thread, asynchron, in Stapeln)
++    void ErlebnisseSchreiben()
++    {
++        std::vector<std::string> e, z;
++        {
++            std::lock_guard<std::mutex> lock(g_eMx);
++            e.swap(g_erlebnisse);
++            z.swap(g_zaehlerZeilen);
++        }
++        for (size_t i = 0; i < e.size(); i += 200)
++        {
++            std::string q = "INSERT INTO sw_bot_erlebnis (guid, zeit, art, wichtig, partner, partner_konto, "
++                            "partner_echt, map, zone, text) VALUES ";
++            for (size_t j = i; j < std::min(e.size(), i + 200); ++j)
++                q += (j > i ? "," : "") + e[j];
++            CharacterDatabase.Execute(q);
++        }
++        for (size_t i = 0; i < z.size(); i += 200)
++        {
++            std::string q = "INSERT INTO sw_bot_zaehler (guid, art, schluessel, anzahl, summe, erst, zuletzt) VALUES ";
++            for (size_t j = i; j < std::min(z.size(), i + 200); ++j)
++                q += (j > i ? "," : "") + z[j];
++            q += " AS neu ON DUPLICATE KEY UPDATE anzahl = sw_bot_zaehler.anzahl + neu.anzahl, "
++                 "summe = sw_bot_zaehler.summe + neu.summe, zuletzt = neu.zuletzt";
++            CharacterDatabase.Execute(q);
++        }
++    }
++
++    bool RandomKonto(uint32 konto) { return konto && sPlayerbotAIConfig.IsInRandomAccountList(konto); }
++
++    // Erzfeinde (mod-nemesis-system): Spawn-IDs für „vom Erzfeind getötet“, Siege aus dem Kill-Log (Welt-Thread)
++    void NemesisTakt(uint32 now)
++    {
++        if (!g_nemesisDa || now < g_nemesisAb)
++            return;
++        g_nemesisAb = now + 300;
++        std::unordered_set<uint32> ids;
++        if (QueryResult r = CharacterDatabase.Query("SELECT guid FROM character_nemesis WHERE guid > 0"))
++            do
++                ids.insert(r->Fetch()[0].Get<uint32>());
++            while (r->NextRow());
++        {
++            std::lock_guard<std::mutex> lock(g_eMx);
++            g_nemesis.swap(ids);
++        }
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT id, killed_at, killer_guid, killer_account, nemesis_name, map_id, zone_id "
++                "FROM character_nemesis_kill_log WHERE id > " + std::to_string(g_nemesisLog) +
++                " ORDER BY id LIMIT 500"))
++            do
++            {
++                Field* f = r->Fetch();
++                g_nemesisLog = f[0].Get<uint64>();
++                if (!RandomKonto(f[3].Get<uint32>()))
++                    continue;
++                uint32 const guid = f[2].Get<uint32>();
++                Zaehlen(guid, "nemesis", "");
++                ErlebnisRoh(guid, "nemesis_besiegt", R::Wichtigkeit("nemesis_besiegt", false, false), Gegenueber(),
++                            f[5].Get<uint32>(), f[6].Get<uint32>(), "den Erzfeind " + f[4].Get<std::string>() +
++                            " bezwungen", f[1].Get<uint32>());
++            } while (r->NextRow());
++    }
++
++    void ErlebnisseAufraeumen()
++    {
++        // Ringpuffer: Unwichtiges nach 14 Tagen weg, alles nach 180 Tagen, höchstens 200 je Bot
++        CharacterDatabase.Execute(
++            "DELETE FROM sw_bot_erlebnis WHERE zeit < UNIX_TIMESTAMP() - 14*86400 AND wichtig < 5");
++        CharacterDatabase.Execute("DELETE FROM sw_bot_erlebnis WHERE zeit < UNIX_TIMESTAMP() - 180*86400");
++        CharacterDatabase.Execute(
++            "DELETE e FROM sw_bot_erlebnis e JOIN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY guid "
++            "ORDER BY zeit DESC, id DESC) AS rn FROM sw_bot_erlebnis) r WHERE r.rn > " +
++            std::to_string(std::max<uint32>(20, U("Erlebnis.JeBot", 200))) + ") d ON d.id = e.id");
++        std::lock_guard<std::mutex> lock(g_eMx);
++        uint32 const now = Now();
++        for (auto it = g_kontakt.begin(); it != g_kontakt.end();)
++            it = it->second < now ? g_kontakt.erase(it) : std::next(it);
++    }
++
+     // ---------------------------------------------------------------- Anlass (unter g_sfMx)
+     void AnlassSetzen(Zustand& z, R::Anlass a, uint32 now)
+     {
+@@ -296,6 +540,7 @@ namespace
+         Player* bot;
+         uint32 guid;
+         uint32 zone;
++        uint32 map;
+         uint32 taetigkeit;
+         bool ruhig;  // lebt, kein Kampf, steht – darf eine Geste machen
+         R::TaktLage lage;
+@@ -319,6 +564,7 @@ namespace
+             e.bot = bot;
+             e.guid = bot->GetGUID().GetCounter();
+             e.zone = bot->GetZoneId();
++            e.map = bot->GetMapId();
+             uint8 const tagwerk = SwLebensglut::TagwerkArt(bot);
+             PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
+             uint32 const status = ai ? uint32(ai->rpgInfo.GetStatus()) : 0;
+@@ -354,6 +600,14 @@ namespace
+         bool const gesten = B("Emote.Enable", true);
+         std::vector<std::string> zeilen;
+         std::vector<std::pair<Player*, uint32>> emotes;
++        struct Spaeter  // 0139: Erlebnisse aus dem Takt, nach der Sperre geschrieben
++        {
++            Eintrag const* e;
++            std::string art, text;
++            Gegenueber g;
++            uint32 zeit;
++        };
++        std::vector<Spaeter> spaeter;
+         {
+             std::lock_guard<std::mutex> lock(g_sfMx);
+             for (Eintrag& e : liste)
+@@ -389,9 +643,25 @@ namespace
+                 if (z.todOffen)
+                 {
+                     AnlassSetzen(z, z.todPvp ? R::ANLASS_TOD_PVP : R::ANLASS_TOD, z.todOffen);
++                    Spaeter sp{&e, z.todPvp ? "tod_pvp" : z.todArt.empty() ? "tod" : z.todArt, z.todText, {},
++                               z.todOffen};
++                    if (sp.text.empty())
++                        sp.text = "gestorben";
++                    sp.g.guid = z.todPartner;
++                    sp.g.konto = z.todKonto;
++                    sp.g.echt = z.todEcht;
++                    spaeter.push_back(sp);
+                     z.todOffen = 0;
+                     z.todPvp = false;
++                    z.todArt.clear();
++                    z.todText.clear();
++                    z.todPartner = z.todKonto = 0;
++                    z.todEcht = false;
+                 }
++                // 0139: erste Ankunft in Nordend (nur ein echter Wechsel dorthin, nicht wer schon dort ist)
++                if (e.map == 571 && z.map != 0xFFFFFFFF && z.map != 571)
++                    spaeter.push_back({&e, "nordend", "zum ersten Mal in Nordend angekommen", {}, now});
++                z.map = e.map;
+                 R::Takt(z.g, z.wesen, e.lage, min);
+ 
+                 // Gesten: selten, nur wer still steht
+@@ -426,6 +696,16 @@ namespace
+             }
+         }
+         Schreiben(zeilen);
++        for (Spaeter const& sp : spaeter)
++        {
++            if (sp.art == "nordend" && !Zaehlen(sp.e->guid, "nordend", ""))
++                continue;  // war schon einmal dort
++            if (ErlebnisAn())
++                ErlebnisRoh(sp.e->guid, sp.art.c_str(), R::Wichtigkeit(sp.art, sp.g.echt, false), sp.g, sp.e->map,
++                            sp.e->zone, sp.text, sp.zeit);
++        }
++        NemesisTakt(now);
++        ErlebnisseSchreiben();
+         // Welt-Thread, nicht parallel zu den Map-Updates
+         for (auto const& [bot, emote] : emotes)
+             if (bot->IsInWorld())
+@@ -437,21 +717,40 @@ namespace
+         {
+             aufraeumen = now + DAY;
+             CharacterDatabase.Execute("DELETE FROM sw_bot_gemuet WHERE ts < UNIX_TIMESTAMP() - 60*86400");
++            ErlebnisseAufraeumen();
+         }
+     }
+ 
+     // ---------------------------------------------------------------- Skripte
++    // geladen und Zufallsbot mit Seelenfaden? (vor dem ersten Takt kein Erlebnis – „erstmals“ braucht die Zähler)
++    bool Bereit(Player* p) { return g_geladen && SwSeelenfaden::Betrifft(p); }
++
++    // Gruppenmitglieder auf derselben Karte (Map-Thread des Auslösers; andere Karten nicht anfassen)
++    std::vector<Player*> Nebenan(Player* p)
++    {
++        std::vector<Player*> v;
++        if (Group* grp = p->GetGroup())
++            for (GroupReference* ref = grp->GetFirstMember(); ref; ref = ref->next())
++                if (Player* m = ref->GetSource())
++                    if (m != p && m->IsInWorld() && m->GetMap() == p->GetMap())
++                        v.push_back(m);
++        return v;
++    }
++
+     class SeelenfadenPlayerScript : public PlayerScript
+     {
+     public:
+         SeelenfadenPlayerScript()
+             : PlayerScript("SwSeelenfadenPlayerScript",
+                            {PLAYERHOOK_ON_PLAYER_JUST_DIED, PLAYERHOOK_ON_PVP_KILL, PLAYERHOOK_ON_LEVEL_CHANGED,
+-                            PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST, PLAYERHOOK_ON_BEFORE_LOGOUT})
++                            PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST, PLAYERHOOK_ON_BEFORE_LOGOUT,
++                            PLAYERHOOK_ON_PLAYER_KILLED_BY_CREATURE, PLAYERHOOK_ON_CREATURE_KILL,
++                            PLAYERHOOK_ON_DUEL_END, PLAYERHOOK_ON_LOOT_ITEM, PLAYERHOOK_ON_UPDATE_SKILL,
++                            PLAYERHOOK_ON_ACHI_COMPLETE, PLAYERHOOK_CAN_PLAYER_USE_PRIVATE_CHAT})
+         {
+         }
+ 
+-        // Map-Threads: nur g_sfMx, keine DB-Abfragen
++        // Map-Threads: g_sfMx/g_eMx, keine DB-Abfragen (nur gesammelte Zeilen)
+         void OnPlayerJustDied(Player* player) override
+         {
+             if (!SwSeelenfaden::Betrifft(player))
+@@ -460,6 +759,28 @@ namespace
+             g_z[player->GetGUID().GetCounter()].todOffen = Now();
+         }
+ 
++        // 0139: wer den Tod brachte; Erzfeind (mod-nemesis-system) zählt schwerer
++        void OnPlayerKilledByCreature(Creature* killer, Player* killed) override
++        {
++            if (!killer || !Bereit(killed))
++                return;
++            bool nemesis = false;
++            if (uint32 const spawn = killer->GetSpawnId())
++            {
++                std::lock_guard<std::mutex> lock(g_eMx);
++                nemesis = g_nemesis.count(spawn) > 0;
++            }
++            CreatureTemplate const* t = killer->GetCreatureTemplate();
++            bool const elite = t && t->rank != CREATURE_ELITE_NORMAL;
++            std::string const name = KreaturName(killer);
++            std::lock_guard<std::mutex> lock(g_sfMx);
++            Zustand& z = g_z[killed->GetGUID().GetCounter()];
++            z.todArt = nemesis ? "nemesis_tod" : elite ? "tod_elite" : "tod";
++            z.todText = (nemesis ? "vom Erzfeind " : "von ") + name + " getötet";
++            if (!z.todOffen)
++                z.todOffen = Now();
++        }
++
+         void OnPlayerPVPKill(Player* killer, Player* killed) override
+         {
+             if (killer == killed)
+@@ -468,34 +789,160 @@ namespace
+             bool const opfer = SwSeelenfaden::Betrifft(killed);
+             if (!sieger && !opfer)
+                 return;
++            Gegenueber const gk = Von(killer), go = Von(killed);
+             uint32 const now = Now();
+-            std::lock_guard<std::mutex> lock(g_sfMx);
+-            if (sieger)
+-                AnlassSetzen(g_z[killer->GetGUID().GetCounter()], R::ANLASS_PVP_SIEG, now);
+-            if (opfer)
+             {
+-                // der Tod selbst kommt über JustDied (Reihenfolge der Haken egal), hier nur: es war ein Gegner
+-                Zustand& z = g_z[killed->GetGUID().GetCounter()];
+-                z.todPvp = true;
+-                if (!z.todOffen)
+-                    z.todOffen = now;
++                std::lock_guard<std::mutex> lock(g_sfMx);
++                if (sieger)
++                    AnlassSetzen(g_z[gk.guid], R::ANLASS_PVP_SIEG, now);
++                if (opfer)
++                {
++                    // der Tod selbst kommt über JustDied (Reihenfolge der Haken egal), hier nur: es war ein Gegner
++                    Zustand& z = g_z[go.guid];
++                    z.todPvp = true;
++                    z.todText = "von " + gk.name + " getötet";
++                    z.todPartner = gk.guid;
++                    z.todKonto = gk.konto;
++                    z.todEcht = gk.echt;
++                    if (!z.todOffen)
++                        z.todOffen = now;
++                }
++            }
++            if (sieger && g_geladen)
++            {
++                Zaehlen(gk.guid, "sieg", std::to_string(go.guid));  // G2 Erzfeind: Siege je Gegner
++                Erlebnis(killer, "pvp_sieg", go, go.name + " besiegt");
+             }
+         }
+ 
+         void OnPlayerLevelChanged(Player* player, uint8 oldlevel) override
+         {
+-            if (!SwSeelenfaden::Betrifft(player) || player->GetLevel() <= oldlevel)
++            if (player->GetLevel() <= oldlevel)
+                 return;
+-            std::lock_guard<std::mutex> lock(g_sfMx);
+-            AnlassSetzen(g_z[player->GetGUID().GetCounter()], R::ANLASS_STUFE, Now());
++            // F3 Lehrmeister: Bots in der Gruppe, mindestens 5 Stufen höher, begleiten den Aufstieg
++            if (g_geladen && SwSeelenfaden::An() && player->GetGroup())
++            {
++                Gegenueber const schueler = Von(player);
++                for (Player* m : Nebenan(player))
++                    if (m->GetLevel() >= player->GetLevel() + 5 && SwSeelenfaden::Betrifft(m))
++                    {
++                        Zaehlen(m->GetGUID().GetCounter(), "schueler", std::to_string(schueler.guid));
++                        Erlebnis(m, "schueler", schueler, schueler.name + " stieg in meiner Gruppe auf Stufe " +
++                                                              std::to_string(player->GetLevel()));
++                    }
++            }
++            if (!SwSeelenfaden::Betrifft(player))
++                return;
++            {
++                std::lock_guard<std::mutex> lock(g_sfMx);
++                AnlassSetzen(g_z[player->GetGUID().GetCounter()], R::ANLASS_STUFE, Now());
++            }
++            // Zufallsbots springen beim Erstellen mehrere Stufen: nur echte Aufstiege um eine Stufe
++            if (g_geladen && player->GetLevel() == oldlevel + 1)
++                Erlebnis(player, "stufe", Gegenueber(), "Stufe " + std::to_string(player->GetLevel()) + " erreicht",
++                         false, player->GetLevel());
+         }
+ 
+-        void OnPlayerCompleteQuest(Player* player, Quest const* /*quest*/) override
++        void OnPlayerCompleteQuest(Player* player, Quest const* quest) override
+         {
+             if (!SwSeelenfaden::Betrifft(player))
+                 return;
+-            std::lock_guard<std::mutex> lock(g_sfMx);
+-            AnlassSetzen(g_z[player->GetGUID().GetCounter()], R::ANLASS_QUEST, Now());
++            {
++                std::lock_guard<std::mutex> lock(g_sfMx);
++                AnlassSetzen(g_z[player->GetGUID().GetCounter()], R::ANLASS_QUEST, Now());
++            }
++            if (quest && g_geladen)
++            {
++                bool const gruppe = quest->GetSuggestedPlayers() > 1 || quest->IsRaidQuest(REGULAR_DIFFICULTY);
++                Erlebnis(player, gruppe ? "quest_gruppe" : "quest", Gegenueber(),
++                         "„" + QuestName(quest) + "“ erledigt");
++            }
++        }
++
++        // A3–A5: Bosse (Dungeon-Endbosse, Weltbosse) für alle Bots der Gruppe auf derselben Karte
++        void OnPlayerCreatureKill(Player* killer, Creature* killed) override
++        {
++            if (!g_geladen || !SwSeelenfaden::An() || !killed)
++                return;
++            bool const welt = killed->isWorldBoss();
++            if (!welt && !killed->IsDungeonBoss())
++                return;
++            std::vector<Player*> alle = Nebenan(killer);
++            alle.push_back(killer);
++            std::string const name = KreaturName(killed);
++            char const* art = welt ? "weltboss" : "boss";
++            for (Player* p : alle)
++                if (SwSeelenfaden::Betrifft(p))
++                {
++                    bool const erst = Zaehlen(p->GetGUID().GetCounter(), "boss", std::to_string(killed->GetEntry()));
++                    Erlebnis(p, art, Gegenueber(), name + " bezwungen", erst);
++                }
++        }
++
++        void OnPlayerDuelEnd(Player* winner, Player* loser, DuelCompleteType type) override
++        {
++            if (type == DUEL_INTERRUPTED || !g_geladen || !winner || !loser)
++                return;
++            Gegenueber const gw = Von(winner), gl = Von(loser);
++            if (SwSeelenfaden::Betrifft(winner))
++            {
++                Zaehlen(gw.guid, "sieg", std::to_string(gl.guid));
++                Erlebnis(winner, "duell_sieg", gl, "Duell gegen " + gl.name + " gewonnen");
++            }
++            if (SwSeelenfaden::Betrifft(loser))
++                Erlebnis(loser, "duell_niederlage", gw, "Duell gegen " + gw.name + " verloren");
++        }
++
++        void OnPlayerLootItem(Player* player, Item* item, uint32 /*count*/, ObjectGuid /*lootguid*/) override
++        {
++            if (!item || !Bereit(player))
++                return;
++            ItemTemplate const* t = item->GetTemplate();
++            if (!t || t->Quality < ITEM_QUALITY_RARE)
++                return;
++            char const* art = t->Quality >= ITEM_QUALITY_LEGENDARY ? "beute_legendaer"
++                              : t->Quality == ITEM_QUALITY_EPIC  ? "beute_episch"
++                                                                 : "beute_selten";
++            Erlebnis(player, art, Gegenueber(), GegenstandName(t->ItemId) + " erbeutet");
++        }
++
++        void OnPlayerUpdateSkill(Player* player, uint32 skillId, uint32 value, uint32 /*max*/, uint32 /*step*/,
++                                 uint32 newValue) override
++        {
++            if (!R::BerufsMeilenstein(value, newValue) || !Bereit(player))
++                return;
++            SkillLineEntry const* s = sSkillLineStore.LookupEntry(skillId);
++            if (!s || (s->categoryId != SKILL_CATEGORY_PROFESSION && s->categoryId != SKILL_CATEGORY_SECONDARY))
++                return;
++            Erlebnis(player, "beruf", Gegenueber(), std::string(DbcName(s->name)) + " auf " + std::to_string(newValue),
++                     false, newValue);
++        }
++
++        void OnPlayerAchievementComplete(Player* player, AchievementEntry const* achievement) override
++        {
++            if (!achievement || !Bereit(player))
++                return;
++            {
++                uint32 const now = Now();
++                std::lock_guard<std::mutex> lock(g_sfMx);
++                Zustand& z = g_z[player->GetGUID().GetCounter()];
++                if (now < z.erfolgAb)
++                    return;
++                z.erfolgAb = now + MINUTE;
++            }
++            Erlebnis(player, "erfolg", Gegenueber(), std::string("Erfolg „") + DbcName(achievement->name.data()) + "“");
++        }
++
++        // ein echter Spieler flüstert einem Bot (höchstens ein Erlebnis je Paar und Stunde)
++        bool OnPlayerCanUseChat(Player* player, uint32 /*type*/, uint32 /*language*/, std::string& msg,
++                                Player* receiver) override
++        {
++            if (!player || !receiver || !Bereit(receiver) || GET_PLAYERBOT_AI(player))
++                return true;
++            Gegenueber const g = Von(player);
++            if (Kontakt(receiver->GetGUID().GetCounter(), g.guid, HOUR))
++                Erlebnis(receiver, "gefluestert", g, g.name + " flüsterte: „" + msg.substr(0, 80) + "“");
++            return true;
+         }
+ 
+         void OnPlayerBeforeLogout(Player* player) override
+@@ -523,6 +970,118 @@ namespace
+         }
+     };
+ 
++    // 0139 E2: Fahrten (aus SwSchiff über SwSeelenfaden::Fahrt), C6: Auktionsumsatz je Bot – auch wenn er offline ist
++    class SeelenfadenAuctionScript : public AuctionHouseScript
++    {
++    public:
++        SeelenfadenAuctionScript()
++            : AuctionHouseScript("SwSeelenfadenAuctionScript", {AUCTIONHOUSEHOOK_ON_AUCTION_SUCCESSFUL})
++        {
++        }
++
++        void OnAuctionSuccessful(AuctionHouseObject* /*ah*/, AuctionEntry* entry) override
++        {
++            if (!entry || !g_geladen || !SwSeelenfaden::An() || !ErlebnisAn())
++                return;
++            uint32 const owner = entry->owner.GetCounter();
++            uint32 const konto = sCharacterCache->GetCharacterAccountIdByGuid(entry->owner);
++            if (!RandomKonto(konto))
++                return;
++            Zaehlen(owner, "ah", "", entry->bid);
++            if (entry->bid < U("Erlebnis.AuktionAbGold", 50) * GOLD)
++                return;
++            Gegenueber g;
++            if (Player* kaeufer = ObjectAccessor::FindConnectedPlayer(entry->bidder))
++                g = Von(kaeufer);
++            ErlebnisRoh(owner, "ah_verkauf", R::Wichtigkeit("ah_verkauf", g.echt, false), g, 0, 0,
++                        GegenstandName(entry->item_template) + " für " + std::to_string(entry->bid / GOLD) +
++                            " Gold verkauft");
++        }
++    };
++
++    // Gruppe: Bots, die mit einem neuen Mitglied zusammenkommen (5er-Gruppen; je Paar höchstens einmal am Tag,
++    // mit echten Spielern einmal je Stunde)
++    class SeelenfadenGroupScript : public GroupScript
++    {
++    public:
++        SeelenfadenGroupScript() : GroupScript("SwSeelenfadenGroupScript", {GROUPHOOK_ON_ADD_MEMBER}) {}
++
++        void OnAddMember(Group* group, ObjectGuid guid) override
++        {
++            if (!group || !g_geladen || !SwSeelenfaden::An() || group->isRaidGroup() || !ErlebnisAn())
++                return;
++            Player* neu = ObjectAccessor::FindConnectedPlayer(guid);
++            if (!neu || !neu->IsInWorld())
++                return;
++            Gegenueber const gn = Von(neu);
++            for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
++            {
++                Player* m = ref->GetSource();
++                if (!m || m == neu || !m->IsInWorld() || m->GetMap() != neu->GetMap())
++                    continue;
++                Gegenueber const gm = Von(m);
++                if (SwSeelenfaden::Betrifft(m) && Kontakt(gm.guid, gn.guid, gn.echt ? HOUR : DAY))
++                    Erlebnis(m, "gruppe", gn, "Gruppe mit " + gn.name);
++                if (SwSeelenfaden::Betrifft(neu) && Kontakt(gn.guid, gm.guid, gm.echt ? HOUR : DAY))
++                    Erlebnis(neu, "gruppe", gm, "Gruppe mit " + gm.name);
++            }
++        }
++    };
++
++    class SeelenfadenGuildScript : public GuildScript
++    {
++    public:
++        SeelenfadenGuildScript() : GuildScript("SwSeelenfadenGuildScript", {GUILDHOOK_ON_ADD_MEMBER}) {}
++
++        void OnAddMember(Guild* guild, Player* player, uint8& /*plRank*/) override
++        {
++            if (!guild || !Bereit(player))
++                return;
++            bool const erst = Zaehlen(player->GetGUID().GetCounter(), "gilde", std::to_string(guild->GetId()));
++            Erlebnis(player, "gilde", Gegenueber(), "der Gilde <" + guild->GetName() + "> beigetreten", erst);
++        }
++    };
++
++    class SeelenfadenBattlegroundScript : public AllBattlegroundScript
++    {
++    public:
++        SeelenfadenBattlegroundScript()
++            : AllBattlegroundScript("SwSeelenfadenBattlegroundScript",
++                                    {ALLBATTLEGROUNDHOOK_ON_BATTLEGROUND_END_REWARD})
++        {
++        }
++
++        void OnBattlegroundEndReward(Battleground* bg, Player* player, TeamId winnerTeamId) override
++        {
++            if (!bg || !Bereit(player) || winnerTeamId == TEAM_NEUTRAL)
++                return;
++            bool const sieg = player->GetBgTeamId() == winnerTeamId;
++            Erlebnis(player, sieg ? "schlachtfeld_sieg" : "schlachtfeld_niederlage", Gegenueber(),
++                     bg->GetName() + (sieg ? " gewonnen" : " verloren"));
++        }
++    };
++
++    // Feste (Welt-Thread): ein Erlebnis für jeden Bot im Spiel – nicht beim Serverstart (dann „beginnen“ alle
++    // laufenden)
++    class SeelenfadenGameEventScript : public GameEventScript
++    {
++    public:
++        SeelenfadenGameEventScript() : GameEventScript("SwSeelenfadenGameEventScript", {GAMEEVENTHOOK_ON_START}) {}
++
++        void OnStart(uint16 eventId) override
++        {
++            if (!g_geladen || !SwSeelenfaden::An() || !ErlebnisAn() || GameTime::GetUptime().count() < 600)
++                return;
++            GameEventMgr::GameEventDataMap const& ev = sGameEventMgr->GetEventMap();
++            if (eventId >= ev.size() || ev[eventId].HolidayId == HOLIDAY_NONE)
++                return;
++            std::string const text = ev[eventId].Description + " begann";
++            for (auto const& [g, bot] : sRandomPlayerbotMgr.GetAllBots())
++                if (bot && bot->IsInWorld() && sRandomPlayerbotMgr.IsRandomBot(bot))
++                    Erlebnis(bot, "fest", Gegenueber(), text);
++        }
++    };
++
+     class SeelenfadenWorldScript : public WorldScript
+     {
+     public:
+@@ -542,10 +1101,13 @@ namespace SwSeelenfaden
+ 
+     bool Betrifft(Player* bot) { return bot && An() && sRandomPlayerbotMgr.IsRandomBot(bot); }
+ 
+-    void Anstoss(Player* bot, char const* art)
++    void Anstoss(Player* bot, char const* art, Player* partner, std::string const& text)
+     {
+         if (!art || !g_geladen || !Betrifft(bot))
+             return;
++        // 0139: jedes Chronik-Ereignis ist auch ein Erlebnis (Wichtigkeit nach Art, echter Spieler zählt mehr)
++        Gegenueber const g = Von(partner);
++        Erlebnis(bot, art, g, text.empty() ? std::string(art) : text);
+         R::Anlass const a = R::AnlassAusChronik(art);
+         if (a == R::ANLASS_KEINER)
+             return;
+@@ -556,6 +1118,15 @@ namespace SwSeelenfaden
+             AnlassSetzen(z, a, now);
+     }
+ 
++    void Fahrt(Player* bot, char const* linie)
++    {
++        if (!linie || !*linie || !g_geladen || !Betrifft(bot))
++            return;
++        // E2 Seefahrer: Fahrten je Linie; Erlebnis nur bei der ersten Fahrt einer Linie
++        if (Zaehlen(bot->GetGUID().GetCounter(), "fahrt", linie))
++            Erlebnis(bot, "fahrt", Gegenueber(), std::string("zum ersten Mal mit ") + linie + " gefahren", true);
++    }
++
+     float LauneVon(Player* bot)
+     {
+         if (!bot)
+@@ -605,6 +1176,24 @@ namespace SwSeelenfaden
+             g_naechsterTakt = 0;
+             return true;
+         }
++        if (was == "erlebnisse")  // 0139: die letzten zehn aus der Datenbank (Konsole = Welt-Thread)
++        {
++            Player* p = ObjectAccessor::FindPlayerByName(name, false);
++            if (!p)
++                return false;
++            ErlebnisseSchreiben();  // Warteschlange zuerst (asynchron – ganz frische fehlen evtl. noch)
++            if (QueryResult r = CharacterDatabase.Query(
++                    "SELECT FROM_UNIXTIME(zeit), art, wichtig, partner_echt, text FROM sw_bot_erlebnis WHERE guid = " +
++                    std::to_string(p->GetGUID().GetCounter()) + " ORDER BY zeit DESC, id DESC LIMIT 10"))
++                do
++                {
++                    Field* f = r->Fetch();
++                    LOG_INFO("playerbots", "SW Seelenfaden: {} | {} | {} | W{}{} | {}", name, f[0].Get<std::string>(),
++                             f[1].Get<std::string>(), uint32(f[2].Get<uint8>()), f[3].Get<uint8>() ? " echt" : "",
++                             f[4].Get<std::string>());
++                } while (r->NextRow());
++            return true;
++        }
+         Player* bot = ObjectAccessor::FindPlayerByName(name, false);
+         if (!bot || !Betrifft(bot) || !g_geladen)
+         {
+@@ -647,5 +1236,10 @@ namespace SwSeelenfaden
+     {
+         new SeelenfadenPlayerScript();
+         new SeelenfadenWorldScript();
++        new SeelenfadenAuctionScript();
++        new SeelenfadenGroupScript();
++        new SeelenfadenGuildScript();
++        new SeelenfadenBattlegroundScript();
++        new SeelenfadenGameEventScript();
+     }
+ }
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.h b/src/Ai/World/Rpg/SwSeelenfaden.h
+index e0ed796..b4c4a2e 100644
+--- a/src/Ai/World/Rpg/SwSeelenfaden.h
++++ b/src/Ai/World/Rpg/SwSeelenfaden.h
+@@ -9,6 +9,12 @@
+  * Mitte zurückwandern, rechnet Spaß/Geselligkeit aus Lage, Gruppe, Gebietswechsel, Wiederholung und Lebensglut und
+  * zeigt starke Gefühle selten als Emote. mod-pbc liest sw_bot_gemuet für den [GEMÜT]-Block im Bot-Chat (pbc 0017).
+  *
++ * SW 0139 Stufe 2 (SW-467): Erlebnisse in sw_bot_erlebnis (Wichtigkeit 1–9 nach Regeln, Ringpuffer 200 je Bot,
++ * Unwichtiges nach 14 Tagen weg) aus eigenen Haken (Tod/Erzfeind, Stufe, Quest, Boss, Duell, PvP, Beute, Beruf,
++ * Erfolg, Flüstern echter Spieler, Gruppe, Gilde, Schlachtfeld, Auktion, Fest, Nordend, Fahrt) und der
++ * Lebensglut-/Kriminalitäts-Chronik; Zähler für die Lebensziele in sw_bot_zaehler (boss, fahrt, nordend, ah,
++ * schueler, sieg, gilde, nemesis). Die Besinnung der Hüter (CMS) liest die Summe der Wichtigkeiten.
++ *
+  * Sperren: g_sfMx ist eine Blatt-Sperre – darunter wird nichts anderes aufgerufen; Lebensglut-Werte werden vorher
+  * geholt. Anstoss() darf deshalb auch unter fremden Sperren (Lebensglut g_mx, Kriminalität) gerufen werden.
+  * Schalter: Playerbots.BotAuction.Seelenfaden.* bzw. sw_bot_einstellung „Seelenfaden.*“;
+@@ -29,12 +35,16 @@ namespace SwSeelenfaden
+     bool An();
+     // Zufallsbot mit Seelenfaden?
+     bool Betrifft(Player* bot);
+-    // Chronik-Ereignis aus Lebensglut/Kriminalität (art wie sw_lg_ereignis.art) – jeder Thread, nimmt nur g_sfMx
+-    void Anstoss(Player* bot, char const* art);
++    // Chronik-Ereignis aus Lebensglut/Kriminalität (art wie sw_lg_ereignis.art, partner darf fehlen) – jeder Thread,
++    // nimmt nur g_sfMx/g_eMx: Gemüt und Erlebnis
++    void Anstoss(Player* bot, char const* art, Player* partner, std::string const& text);
++    // 0139: Ankunft nach einer Schiffs-, Zeppelin- oder Bahnfahrt (Linie = Name) – Map-Thread des Bots
++    void Fahrt(Player* bot, char const* linie);
+     // Laune −10…+10 (0 = unbekannt) – für spätere Stufen (Wille, Chat)
+     float LauneVon(Player* bot);
+ 
+-    // Konsole: „.playerbots rndbot seelenfaden <Name> [laune <n>|anlass <art>]“ bzw. „seelenfaden status|takt“
++    // Konsole: „.playerbots rndbot seelenfaden <Name> [laune <n>|anlass <art>|erlebnisse]“
++    // bzw. „seelenfaden status|takt“
+     // (Ausgabe im Log)
+     bool Konsole(std::string const& args);
+ 
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenRegeln.h b/src/Ai/World/Rpg/SwSeelenfadenRegeln.h
+index b3f7770..392e7cb 100644
+--- a/src/Ai/World/Rpg/SwSeelenfadenRegeln.h
++++ b/src/Ai/World/Rpg/SwSeelenfadenRegeln.h
+@@ -339,6 +339,61 @@ namespace SwSeelenfaden::Regeln
+             g.gesellig -= 0.12f * min * bedarf;
+         Klemmen(g);
+     }
++    // ---------------------------------------------------------------- Stufe 2: Erlebnisse (SW 0139, SW-467)
++    // Wichtigkeit 1–9 ohne KI (Generative Agents: „poignancy“). Ab 5 kommt es ins Tagebuch, ab 7 ins Gedächtnis des
++    // Hüters; die Summe seit der letzten Besinnung löst sie aus (Schwelle 40, Entscheidung 9).
++    // wert: Stufe bzw. Berufsstufe (sonst 0); echt: ein echter Spieler war beteiligt; erstmals: zum ersten Mal.
++    inline uint8_t Wichtigkeit(std::string const& art, bool echt, bool erstmals, uint32_t wert = 0)
++    {
++        struct Eintrag
++        {
++            char const* art;
++            uint8_t w;
++        };
++        static Eintrag const tabelle[] = {
++            // selbst
++            {"tod", 4}, {"tod_elite", 5}, {"tod_pvp", 6}, {"nemesis_tod", 8}, {"nemesis_besiegt", 8},
++            {"stufe", 5}, {"quest", 2}, {"quest_gruppe", 3}, {"beute_selten", 3}, {"beute_episch", 6},
++            {"beute_legendaer", 9}, {"beruf", 4}, {"erfolg", 3}, {"boss", 5}, {"weltboss", 8},
++            {"fahrt", 4}, {"nordend", 7}, {"ah_verkauf", 4},
++            // mit anderen
++            {"pvp_sieg", 5}, {"duell_sieg", 4}, {"duell_niederlage", 3}, {"schlachtfeld_sieg", 4},
++            {"schlachtfeld_niederlage", 3}, {"gruppe", 4}, {"gilde", 5}, {"gefluestert", 5}, {"schueler", 3},
++            // Welt
++            {"fest", 3},
++            // Lebensglut-/Kriminalitäts-Chronik (sw_lg_ereignis.art)
++            {"spende", 4}, {"almosen_bekommen", 4}, {"almosen_gegeben", 3}, {"gildenhilfe", 5}, {"gluecksfund", 5},
++            {"aus_der_armut", 6}, {"aufstieg", 5}, {"kein_gesindel", 6}, {"pfand", 3}, {"pfand_eingeloest", 4},
++            {"gepfaendet", 6}, {"landstreicher", 6}, {"gesindel", 7}, {"bestohlen", 5}, {"ueberfallen", 6},
++            {"wegezoll", 4}, {"diebstahl", 4}, {"beschuldigt", 6}, {"gefasst", 7}, {"verhaftet", 7}};
++        int w = 0;
++        for (Eintrag const& e : tabelle)
++            if (art == e.art)
++            {
++                w = e.w;
++                break;
++            }
++        if (!w)
++            return 0;  // unbekannte Art: nicht aufnehmen
++        if (art == "stufe" && wert && wert % 10 == 0)
++            ++w;  // runde Stufen
++        if (art == "beruf")
++            w += wert >= 450 ? 2 : wert >= 300 ? 1 : 0;
++        if (echt)
++            w += 2;  // ein echter Spieler war dabei
++        if (erstmals && (art == "boss" || art == "weltboss" || art == "fahrt" || art == "gilde"))
++            ++w;
++        return uint8_t(std::clamp(w, 1, 9));
++    }
++
++    // Berufsstufen, die ein Erlebnis sind (75 Lehrling … 450 Großmeister)
++    inline bool BerufsMeilenstein(uint32_t alt, uint32_t neu)
++    {
++        for (uint32_t m : {75u, 150u, 225u, 300u, 375u, 450u})
++            if (alt < m && neu >= m)
++                return true;
++        return false;
++    }
+ }
+ 
+ #endif
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 9030da8..1dcdb15 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -32,6 +32,7 @@
+ #include "SwBotAuction.h"
+ #include "SwElevator.h"
+ #include "SwPortal.h"
++#include "SwSeelenfaden.h"
+ #include "LastMovementValue.h"
+ #include "Log.h"
+ #include "Map.h"
+@@ -2296,6 +2297,8 @@ namespace
+     {
+         if (nach.map == 571)
+             SwPortal::SchiffAngekommen(bot);
++        if (r.idx < r.legs.size() && r.legs[r.idx].route >= 0)  // SW 0139 (SW-467): Fahrten je Linie
++            SwSeelenfaden::Fahrt(bot, ROUTEN[r.legs[r.idx].route].name);
+         r.idx++;
+         r.fehl = 0;
+         Setze(r, P_LAUF);
+@@ -2832,6 +2835,7 @@ namespace
+                 BahnVerweilen(r, true);
+                 Setze(r, P_ZUM_PLATZ);
+                 BahnLogZeile(bot, BahnVerweilt(r) ? "ist angekommen und bleibt eine Weile" : "ist angekommen", leg);
++                SwSeelenfaden::Fahrt(bot, "der Tiefenbahn");  // SW 0139 (SW-467)
+                 return false;
+             }
+             default:

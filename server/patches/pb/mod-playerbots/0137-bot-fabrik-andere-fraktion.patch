@@ -1,0 +1,33 @@
+SW 0137 Bot-Fabrik: andere Fraktion, wenn die gewürfelte kein Volk für die Klasse hat (SW-488)
+
+Auf 0136. Weltstart Staging 6.12.: 6× „No races are available for class: 2“ und 6× „Charakter konnte nicht
+angelegt werden“. CreateRandomBot würfelt zuerst die Fraktion und nimmt dann nur Völker dieser Fraktion. In Classic
+(Erweiterung 0) fallen Blutelf und Draenei weg, Horde-Paladin und Allianz-Schamane haben dann kein Volk.
+Jetzt: bei leerer Auswahl die Völker der anderen Fraktion. Die 50/50-Verteilung bleibt für alle anderen Fälle.
+
+
+diff --git a/src/Bot/Factory/RandomPlayerbotFactory.cpp b/src/Bot/Factory/RandomPlayerbotFactory.cpp
+index 004878a..99eb33a 100644
+--- a/src/Bot/Factory/RandomPlayerbotFactory.cpp
++++ b/src/Bot/Factory/RandomPlayerbotFactory.cpp
+@@ -134,6 +134,20 @@ Player* RandomPlayerbotFactory::CreateRandomBot(WorldSession* session, uint8 cls
+         }
+     }
+ 
++    // SW 0137 (SW-488): Hat die gewürfelte Fraktion für die Klasse kein Volk (in Classic: Horde-Paladin ohne
++    // Blutelfen, Allianz-Schamane ohne Draenei), die andere Fraktion nehmen statt die Anlage abzubrechen.
++    if (raceOptions.empty())
++    {
++        for (uint8 race = RACE_HUMAN; race < sRaceMgr->GetMaxRaces(); ++race)
++        {
++            if ((1 << (race - 1)) & sWorld->getIntConfig(CONFIG_CHARACTER_CREATING_DISABLED_RACEMASK))
++                continue;
++            if (alliance != IsAlliance(race) &&
++                IsValidRaceClassCombination(race, cls, sWorld->getIntConfig(CONFIG_EXPANSION)))
++                raceOptions.push_back(race);
++        }
++    }
++
+     if (raceOptions.empty())
+     {
+         LOG_ERROR("playerbots", "No races are available for class: {}", cls);

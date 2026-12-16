@@ -1,0 +1,72 @@
+diff -ru a/packages/client/src/interface/channels/text/MemberSidebar.tsx b/packages/client/src/interface/channels/text/MemberSidebar.tsx
+--- a/packages/client/src/interface/channels/text/MemberSidebar.tsx
++++ b/packages/client/src/interface/channels/text/MemberSidebar.tsx
+@@ -12,6 +12,7 @@
+ import { VirtualContainer } from "@minht11/solid-virtual-container";
+ import { Channel, ServerMember, User } from "stoat.js";
+ import { styled } from "styled-system/jsx";
++import { useNavigate } from "@solidjs/router";
+ 
+ import { floatingUserMenus } from "@revolt/app/menus/UserContextMenu";
+ import { useClient } from "@revolt/client";
+@@ -611,17 +612,42 @@
+   e: SwWeltEintrag;
+   freund: (e: SwWeltEintrag) => void;
+ }) {
++  const client = useClient();
++  const navigate = useNavigate();
+   const unter = () =>
+     `Stufe ${props.e.s} ${props.e.k}` +
+     (props.e.o ? (props.e.z ? ` · ${props.e.z}` : " · im Spiel") : "") +
+     (props.e.b ? " · Bot" : "");
++  // Silberwacht SW-814: Klick = flüstern. Mitspieler mit Chat-Konto → Direktnachricht (geht per Brücke auch ins Spiel);
++  // Bots und Spieler ohne Chat-Konto → Flüstern im Chatfenster der Website (nur dort kommen die Antworten aus dem Spiel an).
++  // Die Charakterseite liegt auf der Website (absolute Adresse, sonst biegt der Router sie nach /schankraum/charakter/ um).
++  const seite = () => `${location.origin}/charakter/${encodeURIComponent(props.e.n)}/`;
++  const fluestern = async () => {
++    if (props.e.c) {
++      try {
++        const nutzer = client().users.get(props.e.c) ?? (await client().users.fetch(props.e.c));
++        const kanal = await nutzer.openDM();
++        navigate(kanal.path);
++        return;
++      } catch {
++        /* weiter über die Website */
++      }
++    }
++    window.open(
++      `${location.origin}/#sw-fluestern=${props.e.g}:${encodeURIComponent(props.e.n)}`,
++      "sw-website",
++    );
++  };
+   return (
+     <WeltReihe data-online={props.e.o ? "" : undefined}>
+       <a
+-        href={`/charakter/${encodeURIComponent(props.e.n)}/`}
+-        target="_blank"
+-        rel="noopener"
+-        title={`${props.e.n} – ${props.e.v} ${props.e.k}, ${props.e.fr === "A" ? "Allianz" : "Horde"}`}
++        href={seite()}
++        onClick={(ev) => {
++          if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
++          ev.preventDefault();
++          fluestern();
++        }}
++        title={`${props.e.n} – ${props.e.v} ${props.e.k}, ${props.e.fr === "A" ? "Allianz" : "Horde"}\nKlick: flüstern`}
+       >
+         <span class="bild">
+           <img src={props.e.bild} alt="" loading="lazy" />
+@@ -643,6 +669,13 @@
+       >
+         <Symbol size={18}>{props.e.fd ? "person_remove" : "person_add"}</Symbol>
+       </button>
++      <button
++        type="button"
++        title="Charakterseite auf der Website"
++        onClick={() => window.open(seite(), "_blank", "noopener")}
++      >
++        <Symbol size={18}>person_search</Symbol>
++      </button>
+     </WeltReihe>
+   );
+ }

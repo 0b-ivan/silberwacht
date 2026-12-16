@@ -1,0 +1,43 @@
+SET NAMES utf8mb4;
+-- SW-735 (Nachttest 11./12.12.2026, Prüfung der Übersetzungen): 12 Gossip-Texte, die in gossip_menu stehen, hatten keine
+-- deutsche Fassung – der Client zeigte Englisch. Marschall Windsor (5633), Druide Rayne in Naxxramas (8385–8387),
+-- Freya in Ulduar (14332), Lydros in Düsterbruch zu Quel'Serrar (60040–60046). Übersetzt aus dem Englischen mit den
+-- Platzhaltern $C/$N/$B wie im Original. Vorhandene deutsche Zeilen bleiben unberührt (INSERT IGNORE).
+-- Ohne Neustart: SOAP „reload npc_text_locale“; der Client merkt sich Gossip-Texte (Cache/WDB), ggf. leeren.
+INSERT IGNORE INTO npc_text_locale (ID, Locale, Text0_0, Text0_1) VALUES
+  (5633, 'deDE',
+   'Der Drache verbirgt sich hinter einer königlichen Fassade. Die Tafeln werden sie als das entlarven, was sie ist … Wenn stimmt, was ich gesehen habe, werde ich diese Schlacht nicht überleben, Freund. Ihr müsst vollenden, was ich begonnen habe. Sind Eure Streitkräfte bereit? Seid Ihr bereit? Wir beginnen auf Euren Befehl.',
+   'Der Drache verbirgt sich hinter einer königlichen Fassade. Die Tafeln werden sie als das entlarven, was sie ist … Wenn stimmt, was ich gesehen habe, werde ich diese Schlacht nicht überleben, Freundin. Ihr müsst vollenden, was ich begonnen habe. Sind Eure Streitkräfte bereit? Seid Ihr bereit? Wir beginnen auf Euren Befehl.'),
+  (8385, 'deDE',
+   'Uns alle hat es aus unterschiedlichen Gründen hierher verschlagen, $C.$B$B<Rayne lächelt.>$B$BIch treffe mich hier mit Rimblat vom Irdenen Ring. Er hat einige bemerkenswerte Gedanken dazu, wie man diese Lande läutern kann.',
+   'Uns alle hat es aus unterschiedlichen Gründen hierher verschlagen, $C.$B$B<Rayne lächelt.>$B$BIch treffe mich hier mit Rimblat vom Irdenen Ring. Er hat einige bemerkenswerte Gedanken dazu, wie man diese Lande läutern kann.'),
+  (8386, 'deDE',
+   'Das glaube ich nicht. Rimblat hat bereits bewiesen, dass auf der zerrissenen Erde neues Leben wachsen kann. Nun müssen wir einen Weg finden, dieses Wachstum zu vermehren und – was noch wichtiger ist – zu erhalten.$B$BSolange ich hier bin, biete ich außerdem Abenteurern, die nach Naxxramas aufbrechen, meine Dienste an.',
+   'Das glaube ich nicht. Rimblat hat bereits bewiesen, dass auf der zerrissenen Erde neues Leben wachsen kann. Nun müssen wir einen Weg finden, dieses Wachstum zu vermehren und – was noch wichtiger ist – zu erhalten.$B$BSolange ich hier bin, biete ich außerdem Abenteurern, die nach Naxxramas aufbrechen, meine Dienste an.'),
+  (8387, 'deDE',
+   'Ich bin ein Handwerker von einigem Ruf, $C. Mit den richtigen Materialien kann ich die Rüstung anfertigen, die man Traumwandler nennt. Druiden – und sogar manche Schamanen – schätzen sie wegen ihrer magischen Eigenschaften. Habt Ihr Interesse?',
+   'Ich bin ein Handwerker von einigem Ruf, $C. Mit den richtigen Materialien kann ich die Rüstung anfertigen, die man Traumwandler nennt. Druiden – und sogar manche Schamanen – schätzen sie wegen ihrer magischen Eigenschaften. Habt Ihr Interesse?'),
+  (14332, 'deDE',
+   'Sterbliche, ich stehe in Eurer Schuld, weil Ihr mich von der schrecklichen Verderbnis befreit habt, die diesen Ort heimsucht. Auch wenn ich mich noch nicht ganz erholt habe, kann ich Euch im Kampf gegen Yogg-Saron beistehen.$B$BIch kann Euch und Euren Gefährten die Widerstandskraft der Natur gewähren: Sie erhöht Euren Schaden und die Heilung, die Ihr durch Zauber und Effekte erhaltet. Außerdem kann ich Brunnen des Verstands beschwören, an denen Ihr Euren Verstand zurückgewinnt, wenn Euer Griff um die Wirklichkeit ins Wanken gerät.',
+   'Sterbliche, ich stehe in Eurer Schuld, weil Ihr mich von der schrecklichen Verderbnis befreit habt, die diesen Ort heimsucht. Auch wenn ich mich noch nicht ganz erholt habe, kann ich Euch im Kampf gegen Yogg-Saron beistehen.$B$BIch kann Euch und Euren Gefährten die Widerstandskraft der Natur gewähren: Sie erhöht Euren Schaden und die Heilung, die Ihr durch Zauber und Effekte erhaltet. Außerdem kann ich Brunnen des Verstands beschwören, an denen Ihr Euren Verstand zurückgewinnt, wenn Euer Griff um die Wirklichkeit ins Wanken gerät.'),
+  (60040, 'deDE',
+   '<Lydros greift in seine Robe und reicht Euch eine stumpfe, flache Elfenklinge.>$B$BIn längst vergangenen Zeiten, lange noch vor dem Krieg der Ahnen, gab es diese Klinge bereits.',
+   '<Lydros greift in seine Robe und reicht Euch eine stumpfe, flache Elfenklinge.>$B$BIn längst vergangenen Zeiten, lange noch vor dem Krieg der Ahnen, gab es diese Klinge bereits.'),
+  (60041, 'deDE',
+   'Die Klinge selbst musste in einer Zeremonie mit den Kindern der Aspekte geschmiedet werden. Ein wahrhaft seltenes Ereignis … denn ein Drache musste das verzauberte Metall nicht nur aus freien Stücken mit seinem Atem erhitzen und formen, er musste auch die Wut seiner eigenen Verzauberung bändigen, indem er die Klinge mit seinem Blut härtete.',
+   'Die Klinge selbst musste in einer Zeremonie mit den Kindern der Aspekte geschmiedet werden. Ein wahrhaft seltenes Ereignis … denn ein Drache musste das verzauberte Metall nicht nur aus freien Stücken mit seinem Atem erhitzen und formen, er musste auch die Wut seiner eigenen Verzauberung bändigen, indem er die Klinge mit seinem Blut härtete.'),
+  (60042, 'deDE',
+   'Im Laufe von 8.000 Jahren wurde nur eine Handvoll dieser Klingen geschaffen – jede einzigartig in Macht und Gestalt. Die Klingen von Quel''Serrar nahmen die Eigenschaften ihres Schöpfers an.',
+   'Im Laufe von 8.000 Jahren wurde nur eine Handvoll dieser Klingen geschaffen – jede einzigartig in Macht und Gestalt. Die Klingen von Quel''Serrar nahmen die Eigenschaften ihres Schöpfers an.'),
+  (60043, 'deDE',
+   'Man erzählt sich von einer einzigen legendären Klinge von Quel''Serrar, die für ein unbekanntes Wesen mit der vereinten Macht aller fünf Aspekte geschmiedet wurde. Bevor die Scheusale Nefarians und Todesschwinges über unsere Welt kamen, nannte man solche Zusammenkünfte der Aspekte „prismatisch“. Ich kann nur vermuten, dass die Prismatische Klinge von Quel''Serrar eine überaus prächtige Schöpfung war.',
+   'Man erzählt sich von einer einzigen legendären Klinge von Quel''Serrar, die für ein unbekanntes Wesen mit der vereinten Macht aller fünf Aspekte geschmiedet wurde. Bevor die Scheusale Nefarians und Todesschwinges über unsere Welt kamen, nannte man solche Zusammenkünfte der Aspekte „prismatisch“. Ich kann nur vermuten, dass die Prismatische Klinge von Quel''Serrar eine überaus prächtige Schöpfung war.'),
+  (60044, 'deDE',
+   'Was ich Euch nun anbiete, ist eine solche Klinge – ungebrannt, ungehärtet, unbehandelt, in ihrer rohesten und einfachsten Form.$B$BNun müsst Ihr nur noch einen Drachen finden, der die Klinge bereitwillig verzaubert.$B$BHättet Ihr eine Ewigkeit zu leben, wäre das vielleicht möglich. Da Ihr jedoch sterblich seid und jeden Augenblick aufhören könntet zu sein, rate ich Euch, einen der niederen Drachen zu überreden, Euch zu Diensten zu sein.',
+   'Was ich Euch nun anbiete, ist eine solche Klinge – ungebrannt, ungehärtet, unbehandelt, in ihrer rohesten und einfachsten Form.$B$BNun müsst Ihr nur noch einen Drachen finden, der die Klinge bereitwillig verzaubert.$B$BHättet Ihr eine Ewigkeit zu leben, wäre das vielleicht möglich. Da Ihr jedoch sterblich seid und jeden Augenblick aufhören könntet zu sein, rate ich Euch, einen der niederen Drachen zu überreden, Euch zu Diensten zu sein.'),
+  (60045, 'deDE',
+   'Habt Ihr von der Brutmutter des Schwarzen Drachenschwarms gehört? Ich glaube, man nennt sie Onyxia …',
+   'Habt Ihr von der Brutmutter des Schwarzen Drachenschwarms gehört? Ich glaube, man nennt sie Onyxia …'),
+  (60046, 'deDE',
+   'Ich habe Euer Kommen schon lange gespürt, $N. Es stand im Muster der Sterne geschrieben.',
+   'Ich habe Euer Kommen schon lange gespürt, $N. Es stand im Muster der Sterne geschrieben.');

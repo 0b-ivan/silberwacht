@@ -1,0 +1,47 @@
+SW 0119 Kriminalität: Wachen führen dicht schräg voran, im Tempo des Gefangenen (SW-426)
+
+Auf 0118. Rückmeldung aus der Vorführung 5.12.: Die Wachen liefen seitlich (±90°, 1,6 m), ruckelten und schnitten
+durch den Gefangenen. Neu: Folgen dicht schräg vor dem Dieb (Krimi.EskorteAbstand 12 = 1,2 m, Krimi.EskorteWinkel
+35° nach links/rechts vorn) – sie führen ihn ab; Lauf-/Gehtempo und Gehmodus übernehmen sie beim Erscheinen und in
+jedem Rundentakt vom Dieb (EskorteTempo).
+
+diff --git a/src/Ai/World/Rpg/SwKriminalitaet.cpp b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+index 3c188da..6a24c40 100644
+--- a/src/Ai/World/Rpg/SwKriminalitaet.cpp
++++ b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+@@ -326,6 +326,13 @@ namespace
+             g_haft.erase(guid);
+     }
+ 
++    void EskorteTempo(Player* dieb, Creature* w)
++    {
++        w->SetWalk(dieb->IsWalking());
++        w->SetSpeed(MOVE_RUN, dieb->GetSpeedRate(MOVE_RUN));
++        w->SetSpeed(MOVE_WALK, dieb->GetSpeedRate(MOVE_WALK));
++    }
++
+     // Welt-Thread (Karten ruhen): zwei Wachen der Zielstadt links und rechts, Ketten zu den Händen
+     void EskorteRufen(Player* dieb, Haft& h, uint32 minuten)
+     {
+@@ -345,7 +352,10 @@ namespace
+             w->SetReactState(REACT_PASSIVE);
+             w->SetImmuneToAll(true);
+             w->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
+-            w->GetMotionMaster()->MoveFollow(dieb, 1.6f, (k ? -1.0f : 1.0f) * float(M_PI) / 2.0f);
++            // 0119: dicht schräg vor dem Gefangenen (Folgewinkel 0 = vorn), im selben Tempo – sie führen ihn ab
++            EskorteTempo(dieb, w);
++            w->GetMotionMaster()->MoveFollow(dieb, U("Krimi.EskorteAbstand", 12) / 10.0f,
++                                             (k ? -1.0f : 1.0f) * U("Krimi.EskorteWinkel", 35) * float(M_PI) / 180.0f);
+             if (kette[k])
+             {
+                 w->SetGuidValue(UNIT_FIELD_CHANNEL_OBJECT, dieb->GetGUID());
+@@ -886,6 +896,9 @@ namespace
+                             {
+                                 if (bot->getStandState() != UNIT_STAND_STATE_STAND)
+                                     bot->SetStandState(UNIT_STAND_STATE_STAND);
++                                for (ObjectGuid const& wg : h.wache)  // 0119: Tempo nachführen
++                                    if (Creature* w = wg.IsEmpty() ? nullptr : ObjectAccessor::GetCreature(*bot, wg))
++                                        EskorteTempo(bot, w);
+                                 if (hier)
+                                     if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
+                                         if (!bot->isMoving() || ai->rpgInfo.GetStatus() != RPG_GO_CAMP)

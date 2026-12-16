@@ -1,0 +1,1088 @@
+diff --git a/conf/playerbots.conf.dist b/conf/playerbots.conf.dist
+index fd8bdd7..c7ed7d9 100644
+--- a/conf/playerbots.conf.dist
++++ b/conf/playerbots.conf.dist
+@@ -2790,3 +2790,31 @@ Playerbots.TargetPosRecalcDistance = 0.1
+ 
+ # Allow bots to be summoned near innkeepers
+ Playerbots.SummonAtInnkeepersEnabled = 1
++
++####################################################################################################
++# SW BOT-BUDDY (Patch 0016)
++#
++# Nimmt ein Spieler einen Zufallsbot in seine Freundesliste auf, wird der Bot sein Begleiter; aus der
++# Freundesliste entfernen löst die Bindung. Exklusiv (ein Bot = ein Spieler; beim Zweiten bleibt er ein normaler
++# Freund und sagt, mit wem er reist), höchstens MaxPerAccount pro Account. Der Begleiter steigt nie ab: liegt er
++# LevelRange über dem Spieler, bekommt er keine XP mehr; liegt er weiter darunter, holt er alle CatchUpInterval s
++# um CatchUpLevels Stufen auf. War er beim Aufnehmen zu weit voraus/vergeben/kein Platz frei, bindet er sich von
++# selbst, sobald es passt (Prüfung beim Einloggen und bei jedem Stufenaufstieg des Spielers).
++# Ausgenommen von Level Brackets, ResetBotLevel und der periodischen Neuauswürfelung; online, solange sein
++# Spieler online ist (KeepOnline). Tabelle acore_playerbots.playerbots_buddy legt sich selbst an.
++# Befehle: .buddy (eigene Begleiter), .buddy alle / .buddy loesen <Bot> (Spielleiter, Konsole).
++####################################################################################################
++
++Playerbots.Buddy.Enabled = 1
++Playerbots.Buddy.LevelRange = 5
++Playerbots.Buddy.MaxPerAccount = 4
++Playerbots.Buddy.CheckInterval = 30
++Playerbots.Buddy.CatchUpInterval = 300
++Playerbots.Buddy.CatchUpLevels = 1
++# XP-Faktor, solange der Begleiter unter der Stufe seines Spielers liegt
++Playerbots.Buddy.XPRate = 1.5
++# War der Spieler so viele Tage nicht online, wird der Bot wieder frei (0 = nie)
++Playerbots.Buddy.ExpireDays = 30
++Playerbots.Buddy.KeepOnline = 1
++# Systemnachrichten an den Spieler (Binden, Aufholen, Lösen)
++Playerbots.Buddy.Notify = 1
+diff --git a/src/Bot/SwBotBuddy.cpp b/src/Bot/SwBotBuddy.cpp
+new file mode 100644
+index 0000000..86254fc
+--- /dev/null
++++ b/src/Bot/SwBotBuddy.cpp
+@@ -0,0 +1,812 @@
++/*
++ * SW Bot-Buddy (Patch 0016) – siehe SwBotBuddy.h
++ */
++
++#include "SwBotBuddy.h"
++
++#include <algorithm>
++#include <cctype>
++#include <cmath>
++#include <ctime>
++#include <deque>
++#include <mutex>
++#include <shared_mutex>
++#include <sstream>
++#include <unordered_map>
++#include <vector>
++
++#include "CharacterCache.h"
++#include "Chat.h"
++#include "CommandScript.h"
++#include "Config.h"
++#include "DatabaseEnv.h"
++#include "Group.h"
++#include "Log.h"
++#include "ObjectAccessor.h"
++#include "ObjectMgr.h"
++#include "Opcodes.h"
++#include "Player.h"
++#include "PlayerScript.h"
++#include "PlayerbotAIConfig.h"
++#include "PlayerbotsDatabase.h"
++#include "RandomPlayerbotMgr.h"
++#include "ScriptMgr.h"
++#include "ServerScript.h"
++#include "SocialMgr.h"
++#include "World.h"
++#include "WorldPacket.h"
++#include "WorldScript.h"
++#include "WorldSession.h"
++
++using namespace Acore::ChatCommands;
++
++namespace
++{
++    struct BuddyConfig
++    {
++        bool enabled = true;
++        uint32 levelRange = 5;
++        uint32 maxPerAccount = 4;
++        uint32 checkInterval = 30;      // s
++        uint32 catchUpInterval = 300;   // s zwischen zwei Aufhol-Stufen
++        uint32 catchUpLevels = 1;
++        float xpRate = 1.5f;            // XP-Faktor, solange der Bot unter der Stufe seines Spielers liegt
++        uint32 expireDays = 30;         // Spieler so lange nicht online -> Bot wieder frei (0 = nie)
++        bool keepOnline = true;
++        bool notify = true;
++    };
++
++    struct Bond
++    {
++        uint32 owner = 0;
++        uint32 ownerAccount = 0;
++        uint32 boundAt = 0;
++        uint32 ownerSeen = 0;           // Spieler zuletzt online (Spalte last_together)
++        uint32 ownerSeenSaved = 0;
++        uint32 lastStep = 0;
++        uint32 lastKeepOnline = 0;
++        uint8 ownerLevel = 0;
++        bool ownerOnline = false;
++    };
++
++    // Ereignisse aus Paket-/Spieler-Hooks (beliebiger Thread) -> abgearbeitet im Welt-Thread
++    enum class BuddyEventType
++    {
++        FriendAdded,
++        FriendRemoved,
++        Sync,
++    };
++
++    struct BuddyEvent
++    {
++        BuddyEventType type;
++        uint32 owner;
++        uint32 bot;
++    };
++
++    BuddyConfig buddyCfg;
++    std::shared_mutex buddyLock;
++    std::unordered_map<uint32, Bond> buddyBonds;  // Bot-Low-GUID -> Bindung
++    std::mutex buddyEventLock;
++    std::deque<BuddyEvent> buddyEvents;
++    bool buddyLoaded = false;
++    uint32 buddyTimer = 0;
++
++    char const* BUDDY_PREFIX = "|cff00ccffBegleiter:|r ";
++
++    void LoadConfig()
++    {
++        buddyCfg.enabled = sConfigMgr->GetOption<bool>("Playerbots.Buddy.Enabled", true);
++        buddyCfg.levelRange = sConfigMgr->GetOption<uint32>("Playerbots.Buddy.LevelRange", 5);
++        buddyCfg.maxPerAccount = sConfigMgr->GetOption<uint32>("Playerbots.Buddy.MaxPerAccount", 4);
++        buddyCfg.checkInterval =
++            std::max<uint32>(5, sConfigMgr->GetOption<uint32>("Playerbots.Buddy.CheckInterval", 30));
++        buddyCfg.catchUpInterval = sConfigMgr->GetOption<uint32>("Playerbots.Buddy.CatchUpInterval", 300);
++        buddyCfg.catchUpLevels =
++            std::max<uint32>(1, sConfigMgr->GetOption<uint32>("Playerbots.Buddy.CatchUpLevels", 1));
++        buddyCfg.xpRate = sConfigMgr->GetOption<float>("Playerbots.Buddy.XPRate", 1.5f);
++        buddyCfg.expireDays = sConfigMgr->GetOption<uint32>("Playerbots.Buddy.ExpireDays", 30);
++        buddyCfg.keepOnline = sConfigMgr->GetOption<bool>("Playerbots.Buddy.KeepOnline", true);
++        buddyCfg.notify = sConfigMgr->GetOption<bool>("Playerbots.Buddy.Notify", true);
++    }
++
++    ObjectGuid G(uint32 low) { return ObjectGuid::Create<HighGuid::Player>(low); }
++
++    std::string NameOf(uint32 low)
++    {
++        std::string name;
++        if (!sCharacterCache->GetCharacterNameByGuid(G(low), name))
++            name = "#" + std::to_string(low);
++        return name;
++    }
++
++    bool IsRandomBotChar(uint32 low)
++    {
++        return sPlayerbotAIConfig.IsInRandomAccountList(sCharacterCache->GetCharacterAccountIdByGuid(G(low)));
++    }
++
++    uint8 MaxBotLevel()
++    {
++        return uint8(std::min<uint32>(sPlayerbotAIConfig.RandomBotMaxLevel,
++                                      sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL)));
++    }
++
++    void Notify(uint32 ownerLow, std::string const& text)
++    {
++        if (!buddyCfg.notify)
++            return;
++        if (Player* owner = ObjectAccessor::FindConnectedPlayer(G(ownerLow)))
++            if (owner->GetSession())
++                ChatHandler(owner->GetSession()).SendSysMessage(BUDDY_PREFIX + text);
++    }
++
++    // Bot flüstert seinem (Möchtegern-)Spieler, wenn beide online sind
++    void BotSays(uint32 botLow, Player* to, std::string const& text)
++    {
++        if (text.empty() || !to)
++            return;
++        Player* bot = ObjectAccessor::FindConnectedPlayer(G(botLow));
++        if (bot && bot->IsInWorld())
++            bot->Whisper(text, LANG_UNIVERSAL, to);
++    }
++
++    void PushEvent(BuddyEventType type, uint32 owner, uint32 bot)
++    {
++        std::lock_guard<std::mutex> guard(buddyEventLock);
++        if (buddyEvents.size() < 1000)
++            buddyEvents.push_back({type, owner, bot});
++    }
++
++    void LoadFromDB()
++    {
++        PlayerbotsDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS `playerbots_buddy` ("
++            "`bot` INT UNSIGNED NOT NULL, `owner` INT UNSIGNED NOT NULL, `owner_account` INT UNSIGNED NOT NULL, "
++            "`bound_at` INT UNSIGNED NOT NULL, `last_together` INT UNSIGNED NOT NULL COMMENT 'Spieler zuletzt online', "
++            "PRIMARY KEY (`bot`), KEY `idx_owner` (`owner`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 "
++            "COMMENT='SW Bot-Buddy: Zufallsbot aus der Freundesliste als Begleiter eines Spielers'");
++
++        std::unique_lock<std::shared_mutex> guard(buddyLock);
++        buddyBonds.clear();
++        if (QueryResult result = PlayerbotsDatabase.Query(
++                "SELECT bot, owner, owner_account, bound_at, last_together FROM playerbots_buddy"))
++        {
++            do
++            {
++                Field* f = result->Fetch();
++                Bond b;
++                b.owner = f[1].Get<uint32>();
++                b.ownerAccount = f[2].Get<uint32>();
++                b.boundAt = f[3].Get<uint32>();
++                b.ownerSeen = b.ownerSeenSaved = f[4].Get<uint32>();
++                b.ownerLevel = sCharacterCache->GetCharacterLevelByGuid(G(b.owner));
++                buddyBonds[f[0].Get<uint32>()] = b;
++            } while (result->NextRow());
++        }
++        buddyLoaded = true;
++        LOG_INFO("playerbots", "Bot-Buddy: {} Begleiter-Bindungen geladen (Spanne ±{}, max {} pro Account).",
++                 buddyBonds.size(), buddyCfg.levelRange, buddyCfg.maxPerAccount);
++    }
++
++    // Bindung entfernen. reason leer = still.
++    void Dissolve(uint32 botLow, std::string const& reason)
++    {
++        uint32 owner = 0;
++        {
++            std::unique_lock<std::shared_mutex> guard(buddyLock);
++            auto itr = buddyBonds.find(botLow);
++            if (itr == buddyBonds.end())
++                return;
++            owner = itr->second.owner;
++            buddyBonds.erase(itr);
++        }
++        PlayerbotsDatabase.Execute("DELETE FROM playerbots_buddy WHERE bot = {}", botLow);
++        LOG_INFO("playerbots", "Bot-Buddy: {} begleitet {} nicht mehr ({}).", NameOf(botLow), NameOf(owner),
++                 reason.empty() ? "still" : reason);
++        if (!reason.empty())
++            Notify(owner, NameOf(botLow) + " ist nicht mehr dein Begleiter (" + reason + ").");
++    }
++
++    enum class BindResult
++    {
++        Ok,
++        Ignore,        // kein Fall fürs Buddy-System (abgeschaltet, kein Zufallsbot, unbekannt)
++        AlreadyYours,
++        Taken,
++        NotFriend,
++        TooMany,
++        TooHigh
++    };
++
++    struct BindInfo
++    {
++        BindResult result = BindResult::Ignore;
++        std::string botName;
++        std::string otherOwner;  // Taken
++        uint32 needLevel = 0;    // TooHigh
++    };
++
++    BindInfo Bind(Player* owner, uint32 botLow)
++    {
++        BindInfo info;
++        ObjectGuid botGuid = G(botLow);
++        if (!buddyCfg.enabled || !buddyLoaded || !owner || !owner->GetSession() || botGuid == owner->GetGUID() ||
++            !sCharacterCache->GetCharacterNameByGuid(botGuid, info.botName))
++            return info;
++        uint32 botAccount = sCharacterCache->GetCharacterAccountIdByGuid(botGuid);
++        if (!sPlayerbotAIConfig.IsInRandomAccountList(botAccount) ||
++            botAccount == owner->GetSession()->GetAccountId())
++            return info;
++
++        uint32 now = uint32(time(nullptr));
++        uint32 ownerLow = owner->GetGUID().GetCounter();
++        uint32 account = owner->GetSession()->GetAccountId();
++        uint8 ownerLevel = owner->GetLevel();
++        uint8 botLevel = sCharacterCache->GetCharacterLevelByGuid(botGuid);
++        if (Player* bot = ObjectAccessor::FindConnectedPlayer(botGuid))
++            botLevel = bot->GetLevel();
++
++        {
++            std::unique_lock<std::shared_mutex> guard(buddyLock);
++            auto itr = buddyBonds.find(botLow);
++            if (itr != buddyBonds.end())
++            {
++                if (itr->second.owner == ownerLow)
++                    info.result = BindResult::AlreadyYours;
++                else
++                {
++                    info.result = BindResult::Taken;
++                    info.otherOwner = NameOf(itr->second.owner);
++                }
++                return info;
++            }
++            if (!owner->GetSocial() || !owner->GetSocial()->HasFriend(botGuid))
++            {
++                info.result = BindResult::NotFriend;
++                return info;
++            }
++            uint32 count = 0;
++            for (auto const& [b, bond] : buddyBonds)
++                if (bond.ownerAccount == account)
++                    ++count;
++            if (buddyCfg.maxPerAccount && count >= buddyCfg.maxPerAccount)
++            {
++                info.result = BindResult::TooMany;
++                return info;
++            }
++            if (botLevel > ownerLevel + buddyCfg.levelRange)
++            {
++                info.result = BindResult::TooHigh;
++                info.needLevel = botLevel - buddyCfg.levelRange;
++                return info;
++            }
++
++            Bond b;
++            b.owner = ownerLow;
++            b.ownerAccount = account;
++            b.boundAt = b.ownerSeen = b.ownerSeenSaved = now;
++            b.ownerLevel = ownerLevel;
++            b.ownerOnline = true;
++            buddyBonds[botLow] = b;
++        }
++        info.result = BindResult::Ok;
++        PlayerbotsDatabase.Execute(
++            "REPLACE INTO playerbots_buddy (bot, owner, owner_account, bound_at, last_together) "
++            "VALUES ({}, {}, {}, {}, {})",
++            botLow, ownerLow, account, now, now);
++        LOG_INFO("playerbots", "Bot-Buddy: {} (Stufe {}) begleitet jetzt {} (Stufe {}).", info.botName, botLevel,
++                 owner->GetName(), ownerLevel);
++        if (buddyCfg.keepOnline)
++            sRandomPlayerbotMgr.SwBuddyKeepOnline(botLow, 1800);
++        return info;
++    }
++
++    std::string SystemText(BindInfo const& i)
++    {
++        switch (i.result)
++        {
++            case BindResult::Ok:
++                return i.botName + " ist jetzt dein Begleiter und bleibt in deiner Stufenspanne (±" +
++                       std::to_string(buddyCfg.levelRange) + "). Aus der Freundesliste entfernen = Bindung lösen.";
++            case BindResult::Taken:
++                return i.botName + " reist schon mit " + i.otherOwner + " und bleibt bei dir ein normaler Freund.";
++            case BindResult::TooMany:
++                return "Du hast schon " + std::to_string(buddyCfg.maxPerAccount) +
++                       " Begleiter (mehr gehen pro Account nicht) – " + i.botName + " bleibt ein normaler Freund.";
++            case BindResult::TooHigh:
++                return i.botName + " ist dir zu weit voraus. Ab Stufe " + std::to_string(i.needLevel) +
++                       " wird daraus von selbst ein Begleiter.";
++            default:
++                return "";
++        }
++    }
++
++    std::string BotText(BindInfo const& i, Player* to)
++    {
++        switch (i.result)
++        {
++            case BindResult::Ok:
++                return "Schön, " + to->GetName() + "! Ich reise mit dir und halte mit dir Schritt.";
++            case BindResult::Taken:
++                return "Freunde gern – aber ich reise schon mit " + i.otherOwner + ".";
++            case BindResult::TooMany:
++                return "Freunde gern – du hast aber schon genug Begleiter um dich.";
++            case BindResult::TooHigh:
++                return "Freunde gern! Ich bin dir nur noch zu weit voraus. Ab Stufe " +
++                       std::to_string(i.needLevel) + " komme ich mit.";
++            default:
++                return "";
++        }
++    }
++
++    // Alle Bot-Freunde des Spielers prüfen und freie, passende als Begleiter binden (still bis auf Erfolge).
++    void SyncFriends(Player* owner)
++    {
++        if (!owner || !owner->GetSession())
++            return;
++        QueryResult result = CharacterDatabase.Query(
++            "SELECT friend FROM character_social WHERE guid = {} AND (flags & {}) <> 0", owner->GetGUID().GetCounter(),
++            uint32(SOCIAL_FLAG_FRIEND));
++        if (!result)
++            return;
++        do
++        {
++            uint32 botLow = result->Fetch()[0].Get<uint32>();
++            {
++                std::shared_lock<std::shared_mutex> guard(buddyLock);
++                if (buddyBonds.find(botLow) != buddyBonds.end())
++                    continue;
++            }
++            if (!IsRandomBotChar(botLow))
++                continue;
++            BindInfo info = Bind(owner, botLow);
++            if (info.result == BindResult::TooMany)
++                break;
++            if (info.result == BindResult::Ok)
++            {
++                Notify(owner->GetGUID().GetCounter(), SystemText(info));
++                BotSays(botLow, owner, BotText(info, owner));
++            }
++        } while (result->NextRow());
++    }
++
++    // Bot darf jetzt sicher eine Stufe bekommen?
++    bool SafeForLevel(Player* bot)
++    {
++        return bot && bot->IsInWorld() && bot->GetSession() && !bot->GetSession()->IsLoggingOut() &&
++               !bot->IsDuringRemoveFromWorld() && !bot->IsBeingTeleported() && bot->IsAlive() && !bot->IsInCombat() &&
++               !bot->IsInFlight() && !bot->InBattleground() && !bot->InArena();
++    }
++
++    void ProcessEvents()
++    {
++        std::deque<BuddyEvent> events;
++        {
++            std::lock_guard<std::mutex> guard(buddyEventLock);
++            events.swap(buddyEvents);
++        }
++        for (BuddyEvent const& e : events)
++        {
++            Player* owner = ObjectAccessor::FindConnectedPlayer(G(e.owner));
++            switch (e.type)
++            {
++                case BuddyEventType::FriendAdded:
++                {
++                    if (!owner || !IsRandomBotChar(e.bot))
++                        break;
++                    BindInfo info = Bind(owner, e.bot);
++                    if (info.result == BindResult::Ignore || info.result == BindResult::AlreadyYours ||
++                        info.result == BindResult::NotFriend)
++                        break;
++                    if (owner->GetSession())
++                        ChatHandler(owner->GetSession()).SendSysMessage(BUDDY_PREFIX + SystemText(info));
++                    BotSays(e.bot, owner, BotText(info, owner));
++                    break;
++                }
++                case BuddyEventType::FriendRemoved:
++                {
++                    uint32 boundTo = 0;
++                    {
++                        std::shared_lock<std::shared_mutex> guard(buddyLock);
++                        auto itr = buddyBonds.find(e.bot);
++                        if (itr != buddyBonds.end())
++                            boundTo = itr->second.owner;
++                    }
++                    if (boundTo != e.owner)
++                        break;
++                    Dissolve(e.bot, "aus der Freundesliste entfernt");
++                    BotSays(e.bot, owner, "Schade. Pass auf dich auf – vielleicht kreuzen sich unsere Wege wieder.");
++                    break;
++                }
++                case BuddyEventType::Sync:
++                    if (owner)
++                        SyncFriends(owner);
++                    break;
++            }
++        }
++    }
++
++    void Tick()
++    {
++        uint32 now = uint32(time(nullptr));
++        std::vector<std::pair<uint32, std::string>> dissolve;
++        std::vector<uint32> keepOnline;
++        struct Step
++        {
++            uint32 bot;
++            uint32 owner;
++            uint8 to;
++            uint8 ownerLevel;
++        };
++        std::vector<Step> steps;
++        std::vector<std::pair<uint32, uint32>> saveSeen;
++
++        {
++            std::unique_lock<std::shared_mutex> guard(buddyLock);
++            for (auto& [botLow, b] : buddyBonds)
++            {
++                std::string tmp;
++                if (!sCharacterCache->GetCharacterNameByGuid(G(b.owner), tmp) ||
++                    !sCharacterCache->GetCharacterNameByGuid(G(botLow), tmp))
++                {
++                    dissolve.emplace_back(botLow, "");
++                    continue;
++                }
++
++                Player* owner = ObjectAccessor::FindConnectedPlayer(G(b.owner));
++                Player* bot = ObjectAccessor::FindConnectedPlayer(G(botLow));
++                b.ownerOnline = owner && owner->IsInWorld();
++                b.ownerLevel = owner ? owner->GetLevel() : sCharacterCache->GetCharacterLevelByGuid(G(b.owner));
++
++                if (b.ownerOnline)
++                {
++                    // Rückfallnetz, falls das Entfernen-Paket verpasst wurde
++                    if (owner->GetSocial() && !owner->GetSocial()->HasFriend(G(botLow)))
++                    {
++                        dissolve.emplace_back(botLow, "aus der Freundesliste entfernt");
++                        continue;
++                    }
++                    b.ownerSeen = now;
++                    if (now - b.ownerSeenSaved >= 3600)
++                    {
++                        b.ownerSeenSaved = now;
++                        saveSeen.emplace_back(botLow, now);
++                    }
++                    if (buddyCfg.keepOnline && (!bot || now - b.lastKeepOnline >= 600) &&
++                        now - b.lastKeepOnline >= 60)  // Einloggen höchstens einmal pro Minute anstoßen
++                    {
++                        b.lastKeepOnline = now;
++                        keepOnline.push_back(botLow);
++                    }
++                }
++                else if (buddyCfg.expireDays && now > b.ownerSeen && now - b.ownerSeen > buddyCfg.expireDays * DAY)
++                {
++                    dissolve.emplace_back(botLow, std::to_string(buddyCfg.expireDays) + " Tage nicht online");
++                    continue;
++                }
++
++                // Aufholen: nur nach oben, schrittweise
++                if (bot && b.ownerLevel > buddyCfg.levelRange)
++                {
++                    uint8 target = std::min<uint8>(uint8(b.ownerLevel - buddyCfg.levelRange), MaxBotLevel());
++                    uint8 level = bot->GetLevel();
++                    if (level < target && now - b.lastStep >= buddyCfg.catchUpInterval && SafeForLevel(bot))
++                    {
++                        b.lastStep = now;
++                        steps.push_back({botLow, b.owner,
++                                         uint8(std::min<uint32>(level + buddyCfg.catchUpLevels, target)),
++                                         b.ownerLevel});
++                    }
++                }
++            }
++        }
++
++        for (auto const& [botLow, reason] : dissolve)
++            Dissolve(botLow, reason);
++
++        for (auto const& [botLow, t] : saveSeen)
++            PlayerbotsDatabase.Execute("UPDATE playerbots_buddy SET last_together = {} WHERE bot = {}", t, botLow);
++
++        for (uint32 botLow : keepOnline)
++            sRandomPlayerbotMgr.SwBuddyKeepOnline(botLow, 1800);
++
++        for (Step const& s : steps)
++        {
++            Player* bot = ObjectAccessor::FindConnectedPlayer(G(s.bot));
++            if (!SafeForLevel(bot) || bot->GetLevel() >= s.to)
++                continue;
++            uint8 from = bot->GetLevel();
++            if (bot->IsMounted())
++                bot->Dismount();
++            bot->GiveLevel(s.to);  // SMSG_LEVELUP_INFO -> Bot-KI verteilt Talente, lernt Zauber, rüstet auf
++            bot->SetUInt32Value(PLAYER_XP, 0);
++            LOG_INFO("playerbots", "Bot-Buddy: {} holt auf: Stufe {} -> {} (Spieler {} Stufe {}).", bot->GetName(),
++                     from, s.to, NameOf(s.owner), s.ownerLevel);
++            Notify(s.owner, bot->GetName() + " holt auf und ist jetzt Stufe " + std::to_string(s.to) + ".");
++        }
++    }
++
++    std::string ListFor(uint32 ownerLow)
++    {
++        std::ostringstream out;
++        uint32 n = 0;
++        std::shared_lock<std::shared_mutex> guard(buddyLock);
++        for (auto const& [botLow, b] : buddyBonds)
++        {
++            if (b.owner != ownerLow)
++                continue;
++            Player* bot = ObjectAccessor::FindConnectedPlayer(G(botLow));
++            uint8 level = bot ? bot->GetLevel() : sCharacterCache->GetCharacterLevelByGuid(G(botLow));
++            out << "\n  " << NameOf(botLow) << " – Stufe " << uint32(level) << (bot ? ", online" : ", offline");
++            ++n;
++        }
++        if (!n)
++            return "Du hast keine Begleiter. Nimm einen Bot in deine Freundesliste auf, dann reist er mit dir.";
++        return "Deine Begleiter (" + std::to_string(n) + ", höchstens " + std::to_string(buddyCfg.maxPerAccount) +
++               " pro Account, Spanne ±" + std::to_string(buddyCfg.levelRange) + "):" + out.str();
++    }
++
++    bool HandleBuddyCommand(ChatHandler* handler, char const* args)
++    {
++        std::string a = args ? args : "";
++        std::istringstream in(a);
++        std::string sub, name;
++        in >> sub >> name;
++        std::transform(sub.begin(), sub.end(), sub.begin(), [](unsigned char c) { return std::tolower(c); });
++        Player* me = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
++        bool gm = !handler->GetSession() || handler->GetSession()->GetSecurity() >= SEC_GAMEMASTER;
++
++        if (gm && sub == "alle")
++        {
++            std::shared_lock<std::shared_mutex> guard(buddyLock);
++            handler->PSendSysMessage("Begleiter-Bindungen: {}", buddyBonds.size());
++            for (auto const& [botLow, b] : buddyBonds)
++                handler->PSendSysMessage("  {} -> {} (Account {}, Spieler {})", NameOf(botLow), NameOf(b.owner),
++                                         b.ownerAccount, b.ownerOnline ? "online" : "offline");
++            return true;
++        }
++
++        // Spielleiter: Bindung lösen und den Freundeseintrag gleich mit entfernen (sonst bindet er sich neu)
++        if (gm && (sub == "loesen" || sub == "lösen"))
++        {
++            if (!normalizePlayerName(name))
++            {
++                handler->SendSysMessage("Benutzung: .buddy loesen <Bot>");
++                return true;
++            }
++            ObjectGuid botGuid = sCharacterCache->GetCharacterGuidByName(name);
++            uint32 owner = 0;
++            {
++                std::shared_lock<std::shared_mutex> guard(buddyLock);
++                auto itr = botGuid ? buddyBonds.find(botGuid.GetCounter()) : buddyBonds.end();
++                if (itr != buddyBonds.end())
++                    owner = itr->second.owner;
++            }
++            if (!owner)
++            {
++                handler->SendSysMessage("Kein gebundener Begleiter.");
++                return true;
++            }
++            if (Player* o = ObjectAccessor::FindConnectedPlayer(G(owner)); o && o->GetSocial())
++            {
++                o->GetSocial()->RemoveFromSocialList(botGuid, SOCIAL_FLAG_FRIEND);
++                sSocialMgr->SendFriendStatus(o, FRIEND_REMOVED, botGuid, false);
++            }
++            else
++                CharacterDatabase.Execute("DELETE FROM character_social WHERE guid = {} AND friend = {} AND flags = {}",
++                                          owner, botGuid.GetCounter(), uint32(SOCIAL_FLAG_FRIEND));
++            Dissolve(botGuid.GetCounter(), "von einem Spielleiter gelöst");
++            handler->PSendSysMessage("{} ist frei (Freundeseintrag bei {} entfernt).", name, NameOf(owner));
++            return true;
++        }
++
++        if (!me)
++        {
++            handler->SendSysMessage("Konsole: .buddy alle | .buddy loesen <Bot>");
++            return true;
++        }
++        handler->SendSysMessage(BUDDY_PREFIX + ListFor(me->GetGUID().GetCounter()));
++        return true;
++    }
++
++    class SwBotBuddyCommandScript : public CommandScript
++    {
++    public:
++        SwBotBuddyCommandScript() : CommandScript("SwBotBuddyCommandScript") {}
++
++        ChatCommandTable GetCommands() const override
++        {
++            static ChatCommandTable commandTable = {
++                {"buddy", HandleBuddyCommand, SEC_PLAYER, Console::Yes},
++                {"begleiter", HandleBuddyCommand, SEC_PLAYER, Console::Yes},
++            };
++            return commandTable;
++        }
++    };
++
++    // Freundesliste: SMSG_FRIEND_STATUS an den Spieler sagt, wen er gerade aufgenommen/entfernt hat
++    class SwBotBuddyServerScript : public ServerScript
++    {
++    public:
++        SwBotBuddyServerScript() : ServerScript("SwBotBuddyServerScript", {SERVERHOOK_ON_PACKET_SENT}) {}
++
++        void OnPacketSent(WorldSession* session, WorldPacket const& packet) override
++        {
++            if (packet.GetOpcode() != SMSG_FRIEND_STATUS || !buddyLoaded || !buddyCfg.enabled || !session ||
++                session->IsHeadless() || packet.size() < 9)
++                return;
++            uint8 result = packet.read<uint8>(0);
++            if (result != FRIEND_ADDED_ONLINE && result != FRIEND_ADDED_OFFLINE && result != FRIEND_REMOVED)
++                return;
++            Player* player = session->GetPlayer();
++            if (!player)
++                return;
++            uint32 friendLow = ObjectGuid(packet.read<uint64>(1)).GetCounter();
++            PushEvent(result == FRIEND_REMOVED ? BuddyEventType::FriendRemoved : BuddyEventType::FriendAdded,
++                      player->GetGUID().GetCounter(), friendLow);
++        }
++    };
++
++    class SwBotBuddyWorldScript : public WorldScript
++    {
++    public:
++        SwBotBuddyWorldScript()
++            : WorldScript("SwBotBuddyWorldScript",
++                          {WORLDHOOK_ON_STARTUP, WORLDHOOK_ON_UPDATE, WORLDHOOK_ON_AFTER_CONFIG_LOAD})
++        {
++        }
++
++        void OnStartup() override
++        {
++            LoadConfig();
++            LoadFromDB();
++        }
++
++        void OnAfterConfigLoad(bool reload) override
++        {
++            if (!reload)
++                return;
++            LoadConfig();
++            LOG_INFO("playerbots", "Bot-Buddy: Einstellungen neu geladen (Enabled {}, Spanne ±{}).", buddyCfg.enabled,
++                     buddyCfg.levelRange);
++        }
++
++        void OnUpdate(uint32 diff) override
++        {
++            if (!buddyLoaded || !buddyCfg.enabled)
++                return;
++            ProcessEvents();
++            buddyTimer += diff;
++            if (buddyTimer < buddyCfg.checkInterval * IN_MILLISECONDS)
++                return;
++            buddyTimer = 0;
++            Tick();
++        }
++    };
++
++    class SwBotBuddyPlayerScript : public PlayerScript
++    {
++    public:
++        SwBotBuddyPlayerScript()
++            : PlayerScript("SwBotBuddyPlayerScript",
++                           {PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_LOGOUT, PLAYERHOOK_ON_LEVEL_CHANGED, PLAYERHOOK_ON_DELETE})
++        {
++        }
++
++        void OnPlayerLogin(Player* player) override
++        {
++            if (!buddyLoaded || !buddyCfg.enabled || !player->GetSession() || player->GetSession()->IsHeadless())
++                return;
++            uint32 me = player->GetGUID().GetCounter();
++            bool any = false;
++            {
++                std::unique_lock<std::shared_mutex> guard(buddyLock);
++                for (auto& [botLow, b] : buddyBonds)
++                    if (b.owner == me)
++                    {
++                        b.ownerOnline = true;
++                        b.ownerLevel = player->GetLevel();
++                        b.lastKeepOnline = 0;  // beim nächsten Takt einloggen
++                        any = true;
++                    }
++            }
++            (void)any;  // SW SW-453: die Begleiter nennt die Login-Zeile (lua_scripts/LoginInformation_DE_DerWanderer.lua)
++
++            PushEvent(BuddyEventType::Sync, me, 0);  // Bot-Freunde, die inzwischen passen, binden
++        }
++
++        void OnPlayerLogout(Player* player) override
++        {
++            if (!buddyLoaded || !player->GetSession() || player->GetSession()->IsHeadless())
++                return;
++            uint32 me = player->GetGUID().GetCounter();
++            std::unique_lock<std::shared_mutex> guard(buddyLock);
++            for (auto& [botLow, b] : buddyBonds)
++                if (b.owner == me)
++                    b.ownerOnline = false;
++        }
++
++        void OnPlayerLevelChanged(Player* player, uint8 /*oldLevel*/) override
++        {
++            if (!buddyLoaded || !player->GetSession() || player->GetSession()->IsHeadless())
++                return;
++            uint32 me = player->GetGUID().GetCounter();
++            {
++                std::unique_lock<std::shared_mutex> guard(buddyLock);
++                for (auto& [botLow, b] : buddyBonds)
++                    if (b.owner == me)
++                    {
++                        b.ownerLevel = player->GetLevel();
++                        b.lastStep = 0;  // nach eigenem Stufenaufstieg sofort einen Aufhol-Schritt erlauben
++                    }
++            }
++            PushEvent(BuddyEventType::Sync, me, 0);  // zu weit vorausliegende Bot-Freunde passen evtl. jetzt
++        }
++
++        void OnPlayerDelete(ObjectGuid guid, uint32 /*accountId*/) override
++        {
++            if (!buddyLoaded)
++                return;
++            uint32 low = guid.GetCounter();
++            std::vector<uint32> drop;
++            {
++                std::shared_lock<std::shared_mutex> guard(buddyLock);
++                for (auto const& [botLow, b] : buddyBonds)
++                    if (botLow == low || b.owner == low)
++                        drop.push_back(botLow);
++            }
++            for (uint32 botLow : drop)
++                Dissolve(botLow, "");
++        }
++    };
++}
++
++namespace SwBotBuddy
++{
++    bool IsBound(uint32 botLow)
++    {
++        if (!buddyLoaded)
++            return false;
++        std::shared_lock<std::shared_mutex> guard(buddyLock);
++        return buddyBonds.find(botLow) != buddyBonds.end();
++    }
++
++    bool WantsOnline(uint32 botLow)
++    {
++        if (!buddyLoaded || !buddyCfg.enabled || !buddyCfg.keepOnline)
++            return false;
++        std::shared_lock<std::shared_mutex> guard(buddyLock);
++        auto itr = buddyBonds.find(botLow);
++        return itr != buddyBonds.end() && itr->second.ownerOnline;
++    }
++
++    bool ModifyXP(Player* bot, uint32& amount)
++    {
++        if (!buddyLoaded || !buddyCfg.enabled || !bot)
++            return false;
++        uint8 ownerLevel;
++        {
++            std::shared_lock<std::shared_mutex> guard(buddyLock);
++            auto itr = buddyBonds.find(bot->GetGUID().GetCounter());
++            if (itr == buddyBonds.end())
++                return false;
++            ownerLevel = itr->second.ownerLevel;
++        }
++        if (!ownerLevel)
++            return false;
++        uint8 level = bot->GetLevel();
++        if (level >= ownerLevel + buddyCfg.levelRange)
++            amount = 0;  // oberer Rand der Spanne: warten, bis der Spieler aufholt
++        else if (level < ownerLevel && buddyCfg.xpRate > 0.0f && buddyCfg.xpRate != 1.0f)
++            amount = uint32(std::round(float(amount) * buddyCfg.xpRate));
++        return true;
++    }
++}
++
++void AddSC_sw_bot_buddy()
++{
++    new SwBotBuddyCommandScript();
++    new SwBotBuddyServerScript();
++    new SwBotBuddyWorldScript();
++    new SwBotBuddyPlayerScript();
++}
+diff --git a/src/Bot/SwBotBuddy.h b/src/Bot/SwBotBuddy.h
+new file mode 100644
+index 0000000..21ad7bf
+--- /dev/null
++++ b/src/Bot/SwBotBuddy.h
+@@ -0,0 +1,42 @@
++/*
++ * SW Bot-Buddy (Patch 0016)
++ *
++ * Nimmt ein Spieler einen Zufallsbot in seine Freundesliste auf, wird der Bot sein "Begleiter" – der
++ * Kontakteintrag IST die Bindung, ohne Befehl. Entfernt er ihn aus der Freundesliste, ist die Bindung gelöst.
++ * Der Begleiter bleibt in der Stufenspanne seines Spielers (± LevelRange):
++ *  - nie nach unten: liegt der Bot LevelRange Stufen über dem Spieler, bekommt er keine XP mehr, bis der Spieler
++ *    aufholt;
++ *  - nach oben schrittweise: liegt er mehr als LevelRange darunter, steigt er alle CatchUpInterval Sekunden um
++ *    CatchUpLevels Stufen (normaler Stufenaufstieg, Inventar/Quests bleiben); bis zur Stufe des Spielers gibt es
++ *    zusätzlich XPRate-fache Erfahrung.
++ * Exklusiv: ein Bot hat genau einen Spieler; nimmt ihn ein Zweiter auf, bleibt er dort ein normaler Freund und
++ * sagt, mit wem er reist. Höchstens MaxPerAccount Begleiter pro Account. Ist der Bot beim Aufnehmen zu weit
++ * voraus, Platz voll oder vergeben, wird er automatisch Begleiter, sobald das nicht mehr gilt (geprüft beim
++ * Einloggen und bei jedem Stufenaufstieg des Spielers).
++ * Gebundene Bots sind von Level Brackets, ResetBotLevel und der periodischen Neuauswürfelung ausgenommen und
++ * bleiben online, solange ihr Spieler online ist (Tagesablauf). War der Spieler ExpireDays Tage nicht online,
++ * wird der Bot wieder frei (kommt der Spieler zurück und der Bot ist noch frei, bindet er sich neu).
++ * Einstellungen: Playerbots.Buddy.* in playerbots.conf. Tabelle: acore_playerbots.playerbots_buddy (legt sich
++ * selbst an). Befehle: .buddy (liste), .buddy alle / .buddy loesen <Bot> für Spielleiter und Konsole.
++ */
++
++#ifndef _SW_BOT_BUDDY_H
++#define _SW_BOT_BUDDY_H
++
++#include "Define.h"
++
++class Player;
++
++namespace SwBotBuddy
++{
++    // Ist dieser Charakter (Low-GUID) als Begleiter gebunden?
++    bool IsBound(uint32 botLow);
++
++    // Gebunden, KeepOnline an und sein Spieler gerade online -> Tagesablauf darf ihn nicht ausloggen.
++    bool WantsOnline(uint32 botLow);
++
++    // XP-Regel für Begleiter (Deckel / Aufhol-Bonus). true = Bot ist Begleiter, amount wurde behandelt.
++    bool ModifyXP(Player* bot, uint32& amount);
++}
++
++#endif
+diff --git a/src/Bot/RandomBotLevelMgr.cpp b/src/Bot/RandomBotLevelMgr.cpp
+index e3befa4..5f1bad9 100644
+--- a/src/Bot/RandomBotLevelMgr.cpp
++++ b/src/Bot/RandomBotLevelMgr.cpp
+@@ -9,6 +9,7 @@
+  */
+ 
+ #include "RandomBotLevelMgr.h"
++#include "SwBotBuddy.h"
+ #include "ArenaTeamMgr.h"
+ #include "DatabaseEnv.h"
+ #include "LFGMgr.h"
+@@ -700,6 +701,8 @@ void RandomBotLevelMgr::RunLevelBracketsDistribution()
+             continue;
+         if (sPlayerbotAIConfig.LevelBracketsIgnoreFriendListed && BotInFriendList(player, _socialFriendsList))
+             continue;
++        if (SwBotBuddy::IsBound(player->GetGUID().GetCounter()))  // SW 0016: Begleiter folgen ihrem Spieler
++            continue;
+         if (sPlayerbotAIConfig.LevelBracketsIgnoreArenaTeamBots && BotInArenaTeam(player))
+             continue;
+ 
+@@ -785,7 +788,8 @@ void RandomBotLevelMgr::ProcessPendingLevelResets()
+             continue;
+         }
+ 
+-        if (sPlayerbotAIConfig.LevelBracketsIgnoreFriendListed && BotInFriendList(bot, _socialFriendsList))
++        if ((sPlayerbotAIConfig.LevelBracketsIgnoreFriendListed && BotInFriendList(bot, _socialFriendsList)) ||
++            SwBotBuddy::IsBound(bot->GetGUID().GetCounter()))
+         {
+             it = _pendingLevelResets.erase(it);
+             continue;
+@@ -920,7 +924,8 @@ void RandomBotLevelMgr::RunResetPlayedTimeCheck()
+         if (!sRandomPlayerbotMgr.IsRandomBot(candidate))
+             continue;
+ 
+-        if (IsNameInExcludeList(candidate, sPlayerbotAIConfig.ResetBotLevelExcludeNames))
++        if (IsNameInExcludeList(candidate, sPlayerbotAIConfig.ResetBotLevelExcludeNames) ||
++            SwBotBuddy::IsBound(candidate->GetGUID().GetCounter()))
+             continue;
+ 
+         PlayerbotAI* botAI = GET_PLAYERBOT_AI(candidate);
+@@ -998,7 +1003,8 @@ void RandomBotLevelMgr::OnBotLogin(Player* player)
+     if (!sRandomPlayerbotMgr.IsRandomBot(player))
+         return;
+ 
+-    if (IsNameInExcludeList(player, sPlayerbotAIConfig.ResetBotLevelExcludeNames))
++    if (IsNameInExcludeList(player, sPlayerbotAIConfig.ResetBotLevelExcludeNames) ||
++        SwBotBuddy::IsBound(player->GetGUID().GetCounter()))
+         return;
+ 
+     PlayerbotAI* botAI = GET_PLAYERBOT_AI(player);
+@@ -1055,7 +1061,8 @@ void RandomBotLevelMgr::OnBotLevelChanged(Player* player, uint8 oldLevel)
+     if (player->GetLevel() != oldLevel + 1)
+         return;
+ 
+-    if (IsNameInExcludeList(player, sPlayerbotAIConfig.ResetBotLevelExcludeNames))
++    if (IsNameInExcludeList(player, sPlayerbotAIConfig.ResetBotLevelExcludeNames) ||
++        SwBotBuddy::IsBound(player->GetGUID().GetCounter()))
+         return;
+ 
+     PlayerbotAI* botAI = GET_PLAYERBOT_AI(player);
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 0711ac8..0a0a28c 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "RandomPlayerbotMgr.h"
++#include "SwBotBuddy.h"
+ #include "PlayerbotsDatabase.h"
+ #include "AiFactory.h"
+ #include "Battleground.h"
+@@ -331,6 +332,8 @@ void RandomPlayerbotMgr::ApplyDailyPopulation(uint32 target)
+     candidates.reserve(currentBots.size());
+     for (uint32 bot : currentBots)
+     {
++        if (SwBotBuddy::WantsOnline(bot))  // SW 0016: Begleiter bleiben, solange ihr Spieler da ist
++            continue;
+         Player* player = GetPlayerBot(ObjectGuid::Create<HighGuid::Player>(bot));
+         if (player)
+         {
+@@ -1548,6 +1551,12 @@ bool RandomPlayerbotMgr::ProcessBot(uint32 bot)
+     }
+ 
+     uint32 isValid = GetEventValue(bot, "add");
++    // SW 0016: Sitzung eines Begleiters endet nicht, solange sein Spieler online ist
++    if (!isValid && SwBotBuddy::WantsOnline(bot))
++    {
++        SetEventValue(bot, "add", 1, 1800);
++        isValid = 1;
++    }
+     if (!isValid)
+     {
+         if (!player || !player->GetGroup())
+@@ -1741,7 +1750,9 @@ bool RandomPlayerbotMgr::ProcessBot(Player* bot)
+             // }
+             // if (randomiser)
+             // {
+-            Randomize(bot);
++            // SW 0016: Begleiter nicht neu ausstatten (Ausrüstung/Talente gehören zur gemeinsamen Reise)
++            if (!SwBotBuddy::IsBound(botId))
++                Randomize(bot);
+             LOG_DEBUG("playerbots", "Bot #{} {}:{} <{}>: randomized", botId,
+                       bot->GetTeamId() == TEAM_ALLIANCE ? "A" : "H", bot->GetLevel(), bot->GetName());
+             uint32 randomTime =
+@@ -2452,6 +2463,23 @@ void RandomPlayerbotMgr::Refresh(Player* bot)
+         pmo->finish();
+ }
+ 
++// SW (Patch 0016): Begleiter (Bot-Buddy) eines eingeloggten Spielers online halten: Sitzung ("add") verlängern,
++// Ruhepause aufheben und – falls er gerade nicht in der Welt ist – sofort einloggen (am Tageslimit vorbei).
++void RandomPlayerbotMgr::SwBuddyKeepOnline(uint32 bot, uint32 seconds)
++{
++    ObjectGuid guid = ObjectGuid::Create<HighGuid::Player>(bot);
++    if (!sPlayerbotAIConfig.IsInRandomAccountList(sCharacterCache->GetCharacterAccountIdByGuid(guid)))
++        return;
++    SetEventValue(bot, "add", 1, seconds);
++    SetEventValue(bot, "logout", 0, 0);
++    currentBots.insert(bot);
++    if (!GetPlayerBot(guid))
++    {
++        LOG_INFO("playerbots", "Bot-Buddy: Begleiter #{} wird eingeloggt (Spieler online).", bot);
++        AddPlayerBot(guid, 0);
++    }
++}
++
+ bool RandomPlayerbotMgr::IsRandomBot(Player* bot)
+ {
+     if (bot && GET_PLAYERBOT_AI(bot))
+diff --git a/src/Bot/RandomPlayerbotMgr.h b/src/Bot/RandomPlayerbotMgr.h
+index d12572a..abc2ba3 100644
+--- a/src/Bot/RandomPlayerbotMgr.h
++++ b/src/Bot/RandomPlayerbotMgr.h
+@@ -164,6 +164,8 @@ public:
+     uint32 GetTradeDiscount(Player* bot, Player* master);
+     void Refresh(Player* bot);
+     void RandomTeleportForLevel(Player* bot);
++    // SW (Patch 0016): Begleiter eines eingeloggten Spielers einplanen bzw. einloggen
++    void SwBuddyKeepOnline(uint32 bot, uint32 seconds);
+     void RandomTeleportGrindForLevel(Player* bot);
+     void RandomTeleportForRpg(Player* bot);
+     uint32 GetMaxAllowedBotCount();
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index 7b9a365..425d5ac 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -17,6 +17,7 @@
+ #include <mysqld_error.h>
+ #include "AllMapScript.h"
+ #include "GatherNodeMgr.h"
++#include "SwBotBuddy.h"
+ #include "GlobalScript.h"
+ #include "GuildTaskMgr.h"
+ #include "PlayerScript.h"
+@@ -387,8 +388,15 @@ public:
+ 
+     void OnPlayerGiveXP(Player* player, uint32& amount, Unit* /*victim*/, uint8 /*xpSource*/) override
+     {
++        if (!player)
++            return;
++
++        // SW 0016: Begleiter – Deckel am oberen Rand der Stufenspanne, Bonus beim Aufholen
++        if (player->GetSession()->IsHeadless() && SwBotBuddy::ModifyXP(player, amount))
++            return;
++
+         // early return
+-        if (sPlayerbotAIConfig.RandomBotXPRate == 1.0 || !player)
++        if (sPlayerbotAIConfig.RandomBotXPRate == 1.0)
+             return;
+ 
+         // no XP multiplier, when player is no bot.
+@@ -643,6 +651,7 @@ void AddSC_HyjalBotScripts();
+ void AddSC_IcecrownBotScripts();
+ void AddSC_RubySanctumBotScripts();
+ void AddSC_randombot_level_mgr();
++void AddSC_sw_bot_buddy();
+ 
+ void AddPlayerbotsScripts()
+ {
+@@ -667,4 +676,5 @@ void AddPlayerbotsScripts()
+     AddSC_IcecrownBotScripts();
+     AddSC_RubySanctumBotScripts();
+     AddSC_randombot_level_mgr();
++    AddSC_sw_bot_buddy();
+ }

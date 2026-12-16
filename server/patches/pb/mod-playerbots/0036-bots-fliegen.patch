@@ -1,0 +1,157 @@
+SW 0036: Bots fliegen (Scherbenwelt, Nordend mit Kaltwetterflug)
+
+Staging 20.11. (TBC, Stufe 64): Alle 140 Bots ab Stufe 60 haben Expertenreiten und ein Flugreittier und steigen
+in flugfähigen Gebieten darauf (CheckMountStateAction). Fliegen taten sie trotzdem nicht: Der Weg blieb eine
+Geländeroute bzw. eine gerade Linie knapp über dem Boden (Flugtest: 12 Figuren in der Scherbenwelt, 5–6 beritten,
+keiner wirklich in der Luft).
+Jetzt: MoveFarTo fliegt weite Wege (ab Playerbots.Sw.Fliegen.MinDistanz, 150 yd) durch die Luft, wenn Start und
+Ziel flugfähig sind und unterwegs keine Flugverbotszone liegt: Steigflug auf Reiseflughöhe (höchster Punkt der
+Strecke aus Gelände und Gebäuden + 30–70 m), Reiseflug, Sinkflug, Landung am Ziel. Vor dem Straßennetz.
+Schalter: Playerbots.Sw.Fliegen = 1 | 0.
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index 04b6a51..781c041 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -10,6 +10,8 @@
+ #include <cmath>
+ 
+ #include "SwBotAuction.h"
++#include "Config.h"
++#include "DBCStores.h"
+ #include "BroadcastHelper.h"
+ #include "ChatHelper.h"
+ #include "Creature.h"
+@@ -75,6 +77,13 @@ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
+         botAI->rpgInfo.SetMoveFarTo(dest);
+     }
+ 
++    // SW Fliegen: weite Wege in flugfähigen Gebieten durch die Luft (vor dem Straßennetz)
++    {
++        bool flyResult = false;
++        if (TryFlyTravel(dest, flyResult))
++            return flyResult;
++    }
++
+     // SW Straßennetz: weite Wege über Straßen/Pfade statt querfeldein
+     {
+         bool roadResult = false;
+@@ -307,6 +316,106 @@ static void SwSmoothRoadPath(Player* bot, Movement::PointsArray& pts)
+ 
+ // SW Straßennetz. Liefert true, wenn die Straße diesen Tick übernimmt (Rückgabewert in result);
+ // false = normale MoveFarTo-Logik (kein Netz, Ziel zu nah, Straße lohnt nicht, Route zu Ende/aufgegeben).
++// ---------------------------------------------------------------- SW Fliegen
++// Bots mit Flugreittier (Expertenreiten, in Nordend zusätzlich Kaltwetterflug) fliegen weite Wege in flugfähigen Gebieten:
++// steigen auf Reiseflughöhe über dem höchsten Punkt der Strecke, fliegen geradeaus und landen am Ziel.
++// Ohne das liefen sie mit dem Flugreittier am Boden oder glitten in gerader Linie knapp über das Gelände.
++// Playerbots.Sw.Fliegen = 1 (an) | 0 (aus);  Playerbots.Sw.Fliegen.MinDistanz = 150 (yd)
++namespace
++{
++bool SwFlugGebiet(Player* bot, Map* map, float x, float y, float z)
++{
++    uint32 const areaId = map->GetAreaId(bot->GetPhaseMask(), x, y, z);
++    AreaTableEntry const* area = sAreaTableStore.LookupEntry(areaId);
++    if (!area || !area->IsFlyable() || (area->flags & AREA_FLAG_NO_FLY_ZONE))
++        return false;
++    if (AreaTableEntry const* zone = area->zone ? sAreaTableStore.LookupEntry(area->zone) : nullptr)
++        if (zone->flags & AREA_FLAG_NO_FLY_ZONE)
++            return false;
++    return true;
++}
++}
++
++bool NewRpgBaseAction::TryFlyTravel(WorldPosition const& dest, bool& result)
++{
++    static bool const an = sConfigMgr->GetOption<bool>("Playerbots.Sw.Fliegen", true);
++    static float const minDist = sConfigMgr->GetOption<float>("Playerbots.Sw.Fliegen.MinDistanz", 150.0f);
++    if (!an || dest.GetMapId() != bot->GetMapId() || bot->GetVehicle() || bot->GetTransport() || bot->IsInCombat() ||
++        bot->isSwimming() || bot->IsInFlight())
++        return false;
++    // nur auf dem Flugreittier (aufsteigen übernimmt CheckMountStateAction, sobald das Gebiet flugfähig ist)
++    if (!bot->HasIncreaseMountedFlightSpeedAura() && !bot->HasFlyAura())
++        return false;
++    if (GetVirtualMapForMapAndZone(bot->GetMapId(), bot->GetZoneId()) == MAP_NORTHREND && !bot->HasSpell(54197))
++        return false;
++
++    Map* map = bot->GetMap();
++    float const sx = bot->GetPositionX(), sy = bot->GetPositionY(), sz = bot->GetPositionZ();
++    float const dx = dest.GetPositionX(), dy = dest.GetPositionY(), dz = dest.GetPositionZ();
++    float const dist = std::sqrt((dx - sx) * (dx - sx) + (dy - sy) * (dy - sy));
++
++    // schon unterwegs zu diesem Ziel: weiterfliegen lassen
++    LastMovement& lastMove = AI_VALUE(LastMovement&, "last movement");
++    if (bot->isMoving() && bot->HasUnitMovementFlag(MOVEMENTFLAG_FLYING) && lastMove.lastMoveToMapId == bot->GetMapId() &&
++        std::fabs(lastMove.lastMoveToX - dx) < 5.0f && std::fabs(lastMove.lastMoveToY - dy) < 5.0f)
++    {
++        result = true;
++        return true;
++    }
++    if (dist < minDist || !map || !SwFlugGebiet(bot, map, sx, sy, sz) || !SwFlugGebiet(bot, map, dx, dy, dz))
++        return false;
++
++    // höchster Punkt entlang der Strecke (Gelände + Gebäude/Felsen), alle 20 yd, auch Flugverbotszonen unterwegs meiden
++    uint32 const n = std::max<uint32>(2, uint32(dist / 20.0f));
++    float hoch = std::max(sz, dz);
++    for (uint32 i = 1; i < n; ++i)
++    {
++        float const t = float(i) / n, x = sx + (dx - sx) * t, y = sy + (dy - sy) * t;
++        float const g = map->GetGridHeight(x, y);
++        float const v = map->GetHeight(bot->GetPhaseMask(), x, y, g + 400.0f, true, 500.0f);
++        float const boden = std::max(g, v > INVALID_HEIGHT ? v : g);
++        if (!SwFlugGebiet(bot, map, x, y, boden + 5.0f))
++            return false;
++        hoch = std::max(hoch, boden);
++    }
++    float const reise = hoch + 30.0f + std::min(40.0f, dist * 0.03f);
++
++    // Weg: Start → Steigflug (erste ~15 %) → Reiseflug → Sinkflug (letzte ~15 %) → Ziel
++    Movement::PointsArray weg;
++    weg.emplace_back(sx, sy, sz);
++    auto punkt = [&](float t, float z) { weg.emplace_back(sx + (dx - sx) * t, sy + (dy - sy) * t, z); };
++    float const steig = std::min(0.15f, 120.0f / dist);
++    punkt(steig * 0.5f, sz + (reise - sz) * 0.6f);
++    punkt(steig, reise);
++    for (float t = steig + 0.2f; t < 1.0f - steig; t += 0.2f)
++        punkt(t, reise);
++    punkt(1.0f - steig, reise);
++    punkt(1.0f - steig * 0.5f, dz + (reise - dz) * 0.5f);
++    weg.emplace_back(dx, dy, dz + 0.5f);
++
++    if (bot->IsSitState())
++        bot->SetStandState(UNIT_STAND_STATE_STAND);
++    bot->AddUnitMovementFlag(MOVEMENTFLAG_CAN_FLY);
++    bot->AddUnitMovementFlag(MOVEMENTFLAG_DISABLE_GRAVITY);
++    bot->AddUnitMovementFlag(MOVEMENTFLAG_FLYING);
++    bot->GetMotionMaster()->Clear();
++    bot->GetMotionMaster()->MoveSplinePath(&weg, FORCED_MOVEMENT_FLY);
++
++    float laenge = 0.0f;
++    for (size_t i = 1; i < weg.size(); ++i)
++        laenge += (weg[i] - weg[i - 1]).length();
++    float const speed = std::max(7.0f, bot->GetSpeed(MOVE_FLIGHT));
++    lastMove.Set(dest.GetMapId(), dx, dy, dz, bot->GetOrientation(), IN_MILLISECONDS * laenge / speed, MovementPriority::MOVEMENT_NORMAL);
++
++    NewRpgInfo& info = botAI->rpgInfo;
++    info.nearestMoveFarDis = FLT_MAX;   // kein „steckt fest“ während des Fluges
++    info.stuckTs = getMSTime();
++    info.stuckAttempts = 0;
++    LOG_DEBUG("playerbots", "[SW Fliegen] {} fliegt {:.0f} yd auf {:.0f} m Höhe", bot->GetName(), dist, reise);
++    result = true;
++    return true;
++}
++
+ bool NewRpgBaseAction::TryRoadTravel(WorldPosition const& dest, bool& result)
+ {
+     NewRpgInfo& info = botAI->rpgInfo;
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.h b/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
+index 1d9dd91..3e935a6 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
+@@ -37,6 +37,7 @@ protected:
+     bool MoveFarTo(WorldPosition dest);
+     bool TryRoadTravel(WorldPosition const& dest, bool& result);  // SW Straßennetz
+     bool TryElevator(WorldPosition const& dest, bool& result);    // SW Aufzüge
++    bool TryFlyTravel(WorldPosition const& dest, bool& result);   // SW Fliegen (Scherbenwelt, Nordend)
+     bool MoveWorldObjectTo(ObjectGuid guid, float distance = INTERACTION_DISTANCE);
+     bool MoveRandomNear(float moveStep = 50.0f, MovementPriority priority = MovementPriority::MOVEMENT_NORMAL, WorldObject* center = nullptr);
+     bool ForceToWait(uint32 duration, MovementPriority priority = MovementPriority::MOVEMENT_NORMAL);

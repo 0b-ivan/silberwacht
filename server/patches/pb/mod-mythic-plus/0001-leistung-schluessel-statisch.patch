@@ -1,0 +1,34 @@
+diff --git a/src/mythic_plus.cpp b/src/mythic_plus.cpp
+index 813cb38..9e0cfe9 100644
+--- a/src/mythic_plus.cpp
++++ b/src/mythic_plus.cpp
+@@ -33,20 +33,25 @@ MythicPlus* MythicPlus::instance()
+     return &instance;
+ }
+ 
++// SW SW-446: Schlüssel einmal anlegen. Als Literal baute jeder Aufruf einen std::string (17/22 Zeichen, über dem
++// Kurzstring-Puffer → Heap) – GetMapData läuft in Einheiten-Hooks für jede Kreatur und kostete ~1,5 % Welt-CPU.
++static std::string const MYTHIC_MAP_DATA_KEY = "mythicPlusMapData";
++static std::string const MYTHIC_CREATURE_DATA_KEY = "mythicPlusCreatureData";
++
+ MythicPlus::MapData* MythicPlus::GetMapData(Map* map, bool withDefault) const
+ {
+     if (withDefault)
+-        return map->CustomData.GetDefault<MapData>("mythicPlusMapData");
++        return map->CustomData.GetDefault<MapData>(MYTHIC_MAP_DATA_KEY);
+ 
+-    return map->CustomData.Get<MapData>("mythicPlusMapData");
++    return map->CustomData.Get<MapData>(MYTHIC_MAP_DATA_KEY);
+ }
+ 
+ MythicPlus::CreatureData* MythicPlus::GetCreatureData(Creature* creature, bool withDefault) const
+ {
+     if (withDefault)
+-        return creature->CustomData.GetDefault<CreatureData>("mythicPlusCreatureData");
++        return creature->CustomData.GetDefault<CreatureData>(MYTHIC_CREATURE_DATA_KEY);
+ 
+-    return creature->CustomData.Get<CreatureData>("mythicPlusCreatureData");
++    return creature->CustomData.Get<CreatureData>(MYTHIC_CREATURE_DATA_KEY);
+ }
+ 
+ /*static*/ void MythicPlus::BroadcastToPlayer(const Player* player, const std::string& message)

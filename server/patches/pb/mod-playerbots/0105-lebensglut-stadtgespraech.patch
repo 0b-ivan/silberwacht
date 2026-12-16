@@ -1,0 +1,1311 @@
+SW 0105 Lebensglut 5: Stadtgespräch ohne LLM, belebt wie 2006 (SW-397)
+
+Auf 0104 (Handel). Neu: src/Ai/World/Rpg/SwStadtgespraech.{h,cpp} (Beschreibung im Kopf der .h), registriert in
+src/Script/Playerbots.cpp:
+- Nur wo jemand zuhört: je Fraktion/Zone mit echtem Spieler (Handelskanal: echter Spieler in einer Hauptstadt),
+  Sprecher sind freie Zufallsbots derselben Fraktion dort.
+- Gesprächsfäden mit DB-Fakten: Wegfrage (echter NPC + Teilgebiet), Preisfrage (Link + Börsenwert), Questfrage
+  (Quest-Link + Zone, wer sie geschafft hat, antwortet), Gruppensuche (Dungeon nach Stufe), Gildenwerbung (echte
+  Gilde), Handwerk (Beruf + Fertigkeit), Meinungen, Grüße nach Tageszeit, Lebenslage (pleite/wohlhabend).
+- Schreibstil je Konto aus sw_spieler.spieler.wuerfel.schreibstil (SW-77), sonst nach Spielertyp; Links bleiben.
+- Lautstärke je Ort, Botzahl und Tageszeit (2–7 Uhr Stadt.Nachtruhe %), Tippzeit je Zeile.
+- Kanalweg SwStadtgespraech::Kanal: still beitreten, dann Channel::Say (Bots waren nur im Login-Zonenkanal,
+  SayToChannel fand „Handel - Stadt“ nicht) – auch für die WTB/WTS-Rufe aus 0104.
+- Ohne Chat-Haken: Sagen/Fluestern bauen das Paket selbst (kein LLM-Echo von pbc/ollama-chat), auch für die
+  Handelsgespräche aus 0104; PlayerbotAI antwortet nicht mehr zufällig auf Bot-Kanalgerede, solange das
+  Stadtgespräch an ist.
+- Konsole „rndbot lebensglut stadt“: sofort überall einen Faden. Statistik stadt_faden.
+
+diff --git a/src/Ai/World/Rpg/SwBotHandel.cpp b/src/Ai/World/Rpg/SwBotHandel.cpp
+index db61332..834ad89 100644
+--- a/src/Ai/World/Rpg/SwBotHandel.cpp
++++ b/src/Ai/World/Rpg/SwBotHandel.cpp
+@@ -15,6 +15,7 @@
+ #include "SwBotAuction.h"
+ #include "SwLebensglut.h"
+ #include "SwRetire.h"
++#include "SwStadtgespraech.h"
+ #include "Item.h"
+ #include "Log.h"
+ #include "ObjectAccessor.h"
+@@ -336,10 +337,11 @@ namespace
+ 
+     void Sag(Player* p, Player* an, bool fern, std::string const& text)
+     {
++        // 0105: Schreibstil des Kontos, ohne Chat-Haken (kein LLM-Echo anderer Module)
+         if (fern)
+-            p->Whisper(text, LANG_UNIVERSAL, an);
++            SwStadtgespraech::Fluestern(p, an, text);
+         else
+-            p->Say(text, LANG_UNIVERSAL);
++            SwStadtgespraech::Sagen(p, text);
+     }
+ 
+     template <class... T>
+@@ -542,7 +544,7 @@ namespace
+                                : Eins("Verkaufe " + WareText(p, a.anzahl) + ", " + Geld(g.verlangt / g.anzahl) +
+                                           " das Stück.",
+                                       "WTS " + WareText(p, a.anzahl) + " – /w mit Angebot");
+-                    ai->SayToChannel(ruf, ChatChannelId::TRADE);
++                    SwStadtgespraech::Kanal(bot, ChatChannelId::TRADE, ruf);  // 0105: Handel - Stadt
+                     // die Antwort kommt etwas später per Flüstern: beim Suchen vom Verkäufer (Schritt 1), beim
+                     // Anbieten fragt der Käufer an
+                     g.schritt = suchen ? 1 : 0;
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index 137d2fd..8246f0c 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -17,6 +17,7 @@
+ #include "GridNotifiersImpl.h"
+ #include "SwBotAuction.h"
+ #include "SwRetire.h"
++#include "SwStadtgespraech.h"
+ #include "Item.h"
+ #include "Log.h"
+ #include "ObjectAccessor.h"
+@@ -1493,6 +1494,12 @@ namespace SwLebensglut
+         std::string name, was;
+         uint32 wert = 0;
+         in >> name >> was >> wert;
++        if (name == "stadt")  // 0105 (SW-397): an jedem Ort mit Zuhörern sofort ein Gesprächsfaden
++        {
++            SwStadtgespraech::Konsole();
++            LOG_INFO("playerbots", "SW Stadtgespräch: Fäden beginnen beim nächsten Takt.");
++            return true;
++        }
+         if (name == "status")
+         {
+             uint32 l[7] = {0, 0, 0, 0, 0, 0, 0};
+diff --git a/src/Ai/World/Rpg/SwLebensglut.h b/src/Ai/World/Rpg/SwLebensglut.h
+index 3125e4e..fe11d18 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.h
++++ b/src/Ai/World/Rpg/SwLebensglut.h
+@@ -97,7 +97,7 @@ namespace SwLebensglut
+     // Welt-Thread, Feierabend über den Tagesablauf: glutlose Bots (Low-GUIDs) nach vorn, die müdesten zuerst
+     void MuedeZuerst(std::vector<uint32>& guids);
+ 
+-    // Konsole: „.playerbots rndbot lebensglut <Name> [glut <n>|pleite|tagwerk|takt]“ bzw. „lebensglut status“
++    // Konsole: „.playerbots rndbot lebensglut <Name> [glut <n>|pleite|tagwerk|takt]“ bzw. „lebensglut status|stadt“
+     // (Test, Ausgabe im Log)
+     bool Konsole(std::string const& args);
+ 
+diff --git a/src/Ai/World/Rpg/SwStadtgespraech.cpp b/src/Ai/World/Rpg/SwStadtgespraech.cpp
+new file mode 100644
+index 0000000..b6509bb
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwStadtgespraech.cpp
+@@ -0,0 +1,1112 @@
++/*
++ * SW 0105 Lebensglut 5: Stadtgespräch ohne LLM (SW-397) – Beschreibung im Kopf von SwStadtgespraech.h
++ */
++
++#include "SwStadtgespraech.h"
++
++#include "AuctionHouseMgr.h"
++#include "Bag.h"
++#include "BroadcastHelper.h"
++#include "CellImpl.h"
++#include "Channel.h"
++#include "ChannelMgr.h"
++#include "Chat.h"
++#include "ChatHelper.h"
++#include "Containers.h"
++#include "Creature.h"
++#include "DBCStores.h"
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "GridNotifiers.h"
++#include "GridNotifiersImpl.h"
++#include "SwBotAuction.h"
++#include "SwLebensglut.h"
++#include "SwRetire.h"
++#include "Guild.h"
++#include "GuildMgr.h"
++#include "Item.h"
++#include "Log.h"
++#include "Map.h"
++#include "ObjectAccessor.h"
++#include "ObjectMgr.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "Playerbots.h"
++#include "QuestDef.h"
++#include "Random.h"
++#include "RandomPlayerbotMgr.h"
++#include "ScriptMgr.h"
++#include "Trainer.h"
++#include "Util.h"
++#include "World.h"
++#include "WorldSession.h"
++#include "WorldSessionMgr.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cctype>
++#include <cmath>
++#include <ctime>
++#include <functional>
++#include <initializer_list>
++#include <iterator>
++#include <list>
++#include <mutex>
++#include <unordered_map>
++#include <vector>
++
++namespace
++{
++    uint32 U(char const* key, uint32 def)
++    {
++        return SwBotAuction::Einstellung((std::string("Lebensglut.Stadt.") + key).c_str(), def);
++    }
++    bool An() { return SwLebensglut::An() && U("Enable", 1); }
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++
++    uint32 Stunde()
++    {
++        time_t const t = time_t(GameTime::GetGameTime().count());
++        tm lt{};
++        localtime_r(&t, &lt);
++        return uint32(lt.tm_hour);
++    }
++
++    uint8 Loc() { return BroadcastHelper::GetLocale(); }
++
++    std::string Lokal(char const* const* namen)
++    {
++        char const* n = namen[Loc()];
++        if (!n || !*n)
++            n = namen[LOCALE_enUS];
++        return n ? n : "";
++    }
++
++    std::string Eins(std::initializer_list<std::string> l)
++    {
++        auto it = l.begin();
++        std::advance(it, urand(0, uint32(l.size()) - 1));
++        return *it;
++    }
++
++    std::string Geld(uint64 k)
++    {
++        // gerundet wie im Chat: 1g 20s statt 1g 19s 87k
++        if (k >= 10000)
++            k = (k + 500) / 1000 * 1000;
++        else if (k >= 1000)
++            k = (k + 50) / 100 * 100;
++        else if (k >= 100)
++            k = (k + 5) / 10 * 10;
++        std::string s;
++        if (k >= 10000)
++            s += std::to_string(k / 10000) + "g ";
++        if (k % 10000 >= 100)
++            s += std::to_string(k % 10000 / 100) + "s ";
++        if (k % 100 || s.empty())
++            s += std::to_string(k % 100) + "k ";
++        s.pop_back();
++        return s;
++    }
++
++    std::string KlasseName(uint8 c)
++    {
++        ChrClassesEntry const* e = sChrClassesStore.LookupEntry(c);
++        return e ? Lokal(e->name) : "";
++    }
++    std::string BerufName(uint32 skill)
++    {
++        SkillLineEntry const* e = sSkillLineStore.LookupEntry(skill);
++        return e ? Lokal(e->name) : "";
++    }
++    std::string GebietName(uint32 area) { return PlayerbotAI::GetLocalizedAreaName(sAreaTableStore.LookupEntry(area)); }
++
++    // ---------------------------------------------------------------- Schreibstil (SW-77)
++    struct Schreibstil
++    {
++        uint8 abk = 1;     // 0–3 Abkürzungen
++        uint8 satz = 1;    // 0 kurz, 1 mittel, 2 lang
++        uint8 klein = 0;   // alles klein
++        uint8 ausruf = 1;  // 0–2 Ausrufezeichen
++        uint8 smiley = 1;  // 0–3
++        uint8 tipp = 1;    // 0–3 Tippfehler
++    };
++    std::mutex g_stilMx;
++    std::unordered_map<uint32, Schreibstil> g_stil;  // Konto → Stil
++    uint32 g_stilGeladen = 0;
++
++    int JsonZahl(std::string const& j, char const* key, int def)
++    {
++        size_t p = j.find(std::string("\"") + key + "\"");
++        if (p == std::string::npos || (p = j.find(':', p)) == std::string::npos)
++            return def;
++        ++p;
++        while (p < j.size() && j[p] == ' ')
++            ++p;
++        if (p < j.size() && j[p] == '"')
++        {
++            size_t const e = j.find('"', p + 1);
++            std::string const v = j.substr(p + 1, e == std::string::npos ? std::string::npos : e - p - 1);
++            return v == "kurz" ? 0 : v == "lang" ? 2 : 1;
++        }
++        return p < j.size() ? std::atoi(j.c_str() + p) : def;
++    }
++
++    void StileLaden(uint32 now)
++    {
++        if (g_stilGeladen && now < g_stilGeladen + HOUR)
++            return;
++        g_stilGeladen = now;
++        if (!U("Schreibstil", 1))
++            return;
++        QueryResult da = CharacterDatabase.Query(
++            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'sw_spieler' AND TABLE_NAME = "
++            "'spieler'");
++        if (!da || !da->Fetch()[0].Get<uint64>())
++            return;
++        QueryResult r = CharacterDatabase.Query(
++            "SELECT konto, CAST(JSON_EXTRACT(wuerfel, '$.schreibstil') AS CHAR) FROM sw_spieler.spieler "
++            "WHERE konto IS NOT NULL AND wuerfel IS NOT NULL");
++        if (!r)
++            return;
++        std::unordered_map<uint32, Schreibstil> neu;
++        do
++        {
++            Field* f = r->Fetch();
++            std::string const j = f[1].Get<std::string>();
++            if (j.empty())
++                continue;
++            Schreibstil s;
++            s.abk = uint8(std::clamp(JsonZahl(j, "abk", 1), 0, 3));
++            s.satz = uint8(std::clamp(JsonZahl(j, "satz", 1), 0, 2));
++            s.klein = uint8(std::clamp(JsonZahl(j, "klein", 0), 0, 1));
++            s.ausruf = uint8(std::clamp(JsonZahl(j, "ausruf", 1), 0, 2));
++            s.smiley = uint8(std::clamp(JsonZahl(j, "smiley", 1), 0, 3));
++            s.tipp = uint8(std::clamp(JsonZahl(j, "tippfehler", 1), 0, 3));
++            neu[f[0].Get<uint32>()] = s;
++        } while (r->NextRow());
++        std::lock_guard<std::mutex> lock(g_stilMx);
++        g_stil.swap(neu);
++    }
++
++    // ohne Karte: nach Spielertyp, je Konto fest gewürfelt
++    Schreibstil StilVon(Player* bot)
++    {
++        uint32 const konto = bot->GetSession() ? bot->GetSession()->GetAccountId() : 0;
++        {
++            std::lock_guard<std::mutex> lock(g_stilMx);
++            auto it = g_stil.find(konto);
++            if (it != g_stil.end())
++                return it->second;
++        }
++        uint32 const h = (konto + 1) * 2654435761u;
++        Schreibstil s;
++        switch (SwRetire::SpielerTyp(bot->GetGUID().GetCounter()))
++        {
++            case 1: s = {1, 1, 0, 1, 2, 1}; break;  // Gelegenheit
++            case 3: s = {2, 0, 0, 0, 1, 2}; break;  // Viel
++            case 4: s = {3, 0, 1, 1, 2, 2}; break;  // Twink
++            case 5: s = {1, 0, 0, 0, 0, 1}; break;  // Abbrecher
++            default: s = {1, 1, 0, 1, 1, 1}; break;
++        }
++        s.klein = s.klein || (h >> 3) % 5 == 0;
++        s.smiley = uint8(std::min<uint32>(3, s.smiley + (h >> 7) % 2));
++        s.tipp = uint8((s.tipp + (h >> 11) % 2) % 4);
++        s.satz = uint8(std::min<uint32>(2, s.satz + (h >> 13) % 2));
++        return s;
++    }
++
++    bool Buchstabe(unsigned char c) { return std::isalpha(c) || c >= 0x80; }
++
++    std::string ErsetzeWort(std::string s, std::string const& alt, std::string const& neu)
++    {
++        size_t p = 0;
++        while ((p = s.find(alt, p)) != std::string::npos)
++        {
++            size_t const e = p + alt.size();
++            if ((p == 0 || !Buchstabe(s[p - 1])) && (e >= s.size() || !Buchstabe(s[e])))
++            {
++                s.replace(p, alt.size(), neu);
++                p += neu.size();
++            }
++            else
++                p = e;
++        }
++        return s;
++    }
++
++    std::string Klein(std::string const& s)
++    {
++        std::wstring w;
++        if (!Utf8toWStr(s, w))
++            return s;
++        for (wchar_t& c : w)
++            if ((c >= L'A' && c <= L'Z') || c == 0xC4 || c == 0xD6 || c == 0xDC)
++                c = wchar_t(c + 32);
++        std::string out;
++        return WStrToUtf8(w, out) ? out : s;
++    }
++
++    // nur ASCII-Kleinbuchstaben vertauschen (UTF-8 bleibt heil)
++    std::string Vertippen(std::string s, uint8 stufe)
++    {
++        if (!stufe)
++            return s;
++        for (size_t i = 1; i + 2 < s.size(); ++i)
++        {
++            unsigned char const a = s[i], b = s[i + 1];
++            if (std::islower(a) && std::islower(b) && a != b && urand(0, 999) < uint32(stufe) * 8)
++            {
++                std::swap(s[i], s[i + 1]);
++                i += 3;
++            }
++        }
++        return s;
++    }
++
++    struct Abk
++    {
++        char const* alt;
++        char const* neu;
++    };
++    Abk const ABK[] = {{"ich weiß nicht", "kp"}, {"keine Ahnung", "kA"}, {"vielleicht", "vllt"},
++                       {"nicht", "nich"},       {"danke", "thx"},       {"Danke", "Thx"},
++                       {"bitte", "pls"},        {"Bitte", "Pls"},       {"jemand", "wer"},
++                       {"Jemand", "Wer"},       {"Gruppe", "Grp"},      {"irgendwo", "iwo"},
++                       {"eigentlich", "eig"},   {"übrigens", "btw"},    {"habe", "hab"},
++                       {"gerade", "grad"},      {"Auktionshaus", "AH"}, {"natürlich", "natürl."}};
++
++    std::string Klartext(std::string s, Schreibstil const& st)
++    {
++        if (st.abk)
++            for (Abk const& a : ABK)
++                if (urand(0, 99) < uint32(st.abk) * 25)
++                    s = ErsetzeWort(s, a.alt, a.neu);
++        if (!st.ausruf)
++            std::replace(s.begin(), s.end(), '!', '.');
++        else if (st.ausruf == 2)
++            for (size_t p = 0; (p = s.find('!', p)) != std::string::npos; p += 2)
++                if (urand(0, 1))
++                    s.insert(p, "!");
++        s = Vertippen(s, st.tipp);
++        return st.klein ? Klein(s) : s;
++    }
++
++    std::string StilAnwenden(std::string const& text, Schreibstil const& st)
++    {
++        std::string out;
++        size_t i = 0;
++        while (i < text.size())
++        {
++            size_t const l = text.find("|c", i);
++            out += Klartext(text.substr(i, l == std::string::npos ? std::string::npos : l - i), st);
++            if (l == std::string::npos)
++                break;
++            size_t const r = text.find("|r", l);
++            if (r == std::string::npos)
++            {
++                out += text.substr(l);
++                break;
++            }
++            out += text.substr(l, r + 2 - l);
++            i = r + 2;
++        }
++        if (st.satz == 0 && out.size() > 1 && out.back() == '.' && out[out.size() - 2] != '.')
++            out.pop_back();
++        if (urand(0, 99) < uint32(st.smiley) * 12)
++            out += " " + Eins({":)", ";)", ":D", "^^", "xD", ":P"});
++        return out;
++    }
++
++    // ---------------------------------------------------------------- Orte, Sprecher
++    bool Frei(Player* bot)
++    {
++        if (!bot || !bot->IsInWorld() || !bot->IsAlive() || bot->IsBeingTeleported() || bot->IsInCombat() ||
++            bot->IsInFlight() || !bot->GetSession() || bot->GetSession()->IsLoggingOut())
++            return false;
++        PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
++        Map* m = bot->GetMap();
++        return ai && !ai->HasGameClientMaster() && m && !m->Instanceable() && !bot->InBattleground();
++    }
++
++    struct Ort
++    {
++        uint32 kanal = ChatChannelId::GENERAL;
++        uint8 team = 0;
++        uint32 zone = 0;  // 0 = Handelskanal
++        bool stadt = false;
++        uint32 ohren = 0;
++        std::vector<Player*> bots;
++    };
++    uint64 Schluessel(uint8 team, uint32 zone, bool handel)
++    {
++        return (uint64(handel) << 40) | (uint64(team) << 32) | zone;
++    }
++
++    // ---------------------------------------------------------------- Fäden
++    struct Zeile
++    {
++        uint32 wann;
++        ObjectGuid wer;
++        std::string text;
++        int braucht;   // Index einer Zeile, die gesagt sein muss (-1 = keine)
++        bool pflicht;  // fällt sie aus, endet der Faden
++    };
++    struct Faden
++    {
++        uint64 key = 0;
++        uint32 kanal = ChatChannelId::GENERAL;
++        uint8 team = 0;
++        uint32 zone = 0;
++        std::vector<Zeile> zeilen;
++        std::vector<bool> gesagt;
++        size_t i = 0;
++    };
++    std::vector<Faden> g_faeden;
++    std::unordered_map<uint64, uint32> g_naechster;
++    std::unordered_map<uint32, uint32> g_gildeAb;     // Gilde → nächste Werbung
++    std::unordered_map<uint32, uint32> g_handwerkAb;  // Bot → nächstes Angebot
++    std::atomic<bool> g_sofort{false};
++    std::atomic<bool> g_aktiv{false};  // vom Welt-Thread gesetzt, für Map-Threads (PlayerbotAI)
++    uint32 g_naechsteZeile = 0;
++    uint32 g_naechsteRunde = 0;
++
++    struct Bau
++    {
++        Faden f;
++        uint32 t = 0;
++        int Sag(Player* wer, std::string const& text, uint32 pauseMin, uint32 pauseMax, int braucht = -1,
++                bool pflicht = false)
++        {
++            // Tippzeit: etwa 5 Zeichen je Sekunde
++            t += urand(pauseMin, pauseMax) + uint32(text.size() / 5);
++            f.zeilen.push_back({t, wer->GetGUID(), text, braucht, pflicht});
++            return int(f.zeilen.size()) - 1;
++        }
++        int Eroeffne(Player* wer, std::string const& text)
++        {
++            f.zeilen.push_back({t, wer->GetGUID(), text, -1, true});
++            return int(f.zeilen.size()) - 1;
++        }
++    };
++
++    template <class F>
++    void Taschen(Player* bot, F f)
++    {
++        for (uint8 s = INVENTORY_SLOT_ITEM_START; s < INVENTORY_SLOT_ITEM_END; ++s)
++            if (Item* it = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, s))
++                f(it);
++        for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
++            if (Bag* bag = bot->GetBagByPos(b))
++                for (uint32 j = 0; j < bag->GetBagSize(); ++j)
++                    if (Item* it = bag->GetItemByPos(uint8(j)))
++                        f(it);
++    }
++
++    std::string Danke(Player* an)
++    {
++        return Eins({"danke!", "thx", "ah ok, danke", "danke dir " + an->GetName(), "super, danke"});
++    }
++
++    // ---- Wegfrage: echter NPC in der Nähe, Antwort mit Teilgebiet
++    enum WegArt : uint8
++    {
++        WEG_KLASSE = 0,
++        WEG_BERUF,
++        WEG_BANK,
++        WEG_AH,
++        WEG_FLUG,
++        WEG_GASTHAUS,
++        WEG_ANZAHL
++    };
++
++    struct NpcPruef
++    {
++        WorldObject const* obj;
++        float range;
++        std::function<bool(Creature*)> passt;
++        bool operator()(Creature* c) const
++        {
++            return c && c->IsAlive() && obj->IsWithinDist(c, range, false) && passt(c);
++        }
++    };
++
++    Creature* NpcSuchen(Player* a, uint8 art)
++    {
++        uint8 const klasse = a->getClass();
++        NpcPruef pruef{a, 250.0f, [art, klasse](Creature* c)
++        {
++            switch (art)
++            {
++                case WEG_KLASSE:
++                case WEG_BERUF:
++                {
++                    NPCFlags const flag =
++                        art == WEG_KLASSE ? UNIT_NPC_FLAG_TRAINER_CLASS : UNIT_NPC_FLAG_TRAINER_PROFESSION;
++                    if (!c->HasNpcFlag(flag))
++                        return false;
++                    Trainer::Trainer const* t = sObjectMgr->GetTrainer(c->GetEntry());
++                    if (!t)
++                        return false;
++                    if (art == WEG_KLASSE)
++                        return t->GetTrainerType() == Trainer::Type::Class && t->GetTrainerRequirement() == klasse;
++                    return t->GetTrainerType() == Trainer::Type::Tradeskill && t->GetTrainerRequirement() != 0;
++                }
++                case WEG_BANK: return c->HasNpcFlag(UNIT_NPC_FLAG_BANKER);
++                case WEG_AH: return c->HasNpcFlag(UNIT_NPC_FLAG_AUCTIONEER);
++                case WEG_FLUG: return c->HasNpcFlag(UNIT_NPC_FLAG_FLIGHTMASTER);
++                default: return c->HasNpcFlag(UNIT_NPC_FLAG_INNKEEPER);
++            }
++        }};
++        std::list<Creature*> nah;
++        Acore::CreatureListSearcher<NpcPruef> such(a, nah, pruef);
++        Cell::VisitObjects(a, such, 250.0f);
++        if (nah.empty())
++            return nullptr;
++        auto it = nah.begin();
++        std::advance(it, urand(0, uint32(nah.size()) - 1));
++        return *it;
++    }
++
++    bool Weg(Bau& b, Player* a, std::vector<Player*> const& andere, Ort const& o)
++    {
++        if (!o.stadt || o.kanal != ChatChannelId::GENERAL || andere.empty())
++            return false;
++        uint8 const art = uint8(urand(0, WEG_ANZAHL - 1));
++        Creature* npc = NpcSuchen(a, art);
++        if (!npc)
++            return false;
++        std::string const stadt = GebietName(a->GetZoneId());
++        std::string frage;
++        switch (art)
++        {
++            case WEG_KLASSE:
++                frage = Eins({"wo ist hier der " + KlasseName(a->getClass()) + "lehrer?",
++                              "wo find ich in " + stadt + " meinen Lehrer? bin " + KlasseName(a->getClass())});
++                break;
++            case WEG_BERUF:
++            {
++                Trainer::Trainer const* t = sObjectMgr->GetTrainer(npc->GetEntry());
++                std::string const beruf = t ? BerufName(t->GetTrainerRequirement()) : "";
++                if (beruf.empty())
++                    return false;
++                frage = Eins({"wo lernt man hier " + beruf + "?", "wo ist der Lehrer für " + beruf + "?"});
++                break;
++            }
++            case WEG_BANK: frage = Eins({"wo ist die Bank?", "wo ist hier die Bank?"}); break;
++            case WEG_AH: frage = Eins({"wo ist das Auktionshaus?", "wo is das AH hier?"}); break;
++            case WEG_FLUG: frage = Eins({"wo ist der Flugmeister?", "wo kann man hier fliegen?"}); break;
++            default: frage = Eins({"wo ist das Gasthaus?", "wo kann man hier pennen? ^^"}); break;
++        }
++        if (a->GetLevel() < 15 && urand(0, 2) == 0)
++            frage = Eins({"sorry, bin neu hier – ", "kurze Frage, ", "Frage: "}) + frage;
++        int const f = b.Eroeffne(a, frage);
++        Player* r = andere[0];
++        std::string const gebiet = npc->GetAreaId() != npc->GetZoneId() ? GebietName(npc->GetAreaId()) : "";
++        std::string const name = PlayerbotAI::GetLocalizedCreatureName(npc->GetEntry());
++        std::string const antwort =
++            !gebiet.empty()
++                ? Eins({gebiet, gebiet + ", bei " + name, "Richtung " + gebiet, name + " – " + gebiet,
++                        "geh zu " + name + ", " + gebiet})
++                : Eins({"bei " + name + ", ist nicht weit", name + ", gleich hier in der Nähe",
++                        "frag die Wachen, " + name + " steht gleich hier"});
++        int const ant = b.Sag(r, antwort, 6, 30, f);
++        if (andere.size() > 1 && urand(0, 99) < 30)
++            b.Sag(andere[1], Eins({"jo, " + (gebiet.empty() ? name : gebiet), "frag einfach die Wachen ^^",
++                                   "steht auch auf der Karte :)"}),
++                  3, 15, f);
++        if (urand(0, 99) < 60)
++            b.Sag(a, Danke(r), 3, 10, ant);
++        return true;
++    }
++
++    // ---- Preisfrage: Gegenstand aus der Tasche, Börsenwert
++    bool Preis(Bau& b, Player* a, std::vector<Player*> const& andere, Ort const& /*o*/)
++    {
++        if (andere.empty())
++            return false;
++        std::vector<ItemTemplate const*> waren;
++        Taschen(a, [&](Item* it)
++        {
++            ItemTemplate const* p = it->GetTemplate();
++            if (p && !it->IsSoulBound() && p->Quality >= ITEM_QUALITY_NORMAL && p->Class != ITEM_CLASS_QUEST &&
++                (p->Class == ITEM_CLASS_TRADE_GOODS || p->Quality >= ITEM_QUALITY_UNCOMMON))
++                waren.push_back(p);
++        });
++        if (waren.empty())
++            return false;
++        ItemTemplate const* p = waren[urand(0, uint32(waren.size()) - 1)];
++        uint64 wert = 0;
++        if (AuctionHouseObject* h = sAuctionMgr->GetAuctionsMap(a->GetFaction()))
++            wert = SwBotAuction::SuggestUnitPrice(h, p);
++        std::string const link = ChatHelper::FormatItem(p);
++        int const f = b.Eroeffne(a, Eins({"was ist " + link + " grad wert?", "PC " + link + "?",
++                                          "lohnt sich " + link + " im AH?", "was zahlt man so für " + link + "?"}));
++        Player* r = andere[0];
++        int ant;
++        if (!wert)
++            ant = b.Sag(r, Eins({"verkauf's beim Händler", "kauft dir keiner ab, glaub ich", "kp, nie im AH gesehen"}),
++                        8, 30, f);
++        else
++        {
++            uint64 const w1 = std::max<uint64>(1, uint64(wert * frand(0.85f, 1.15f)));
++            ant = b.Sag(r, Eins({"so " + Geld(w1) + " das Stück", "im AH um die " + Geld(w1),
++                                 Geld(w1) + " würd ich sagen", "hab letztens " + Geld(w1) + " bekommen"}),
++                        8, 30, f);
++            if (andere.size() > 1 && urand(0, 99) < 40)
++            {
++                uint64 const w2 = std::max<uint64>(1, uint64(wert * frand(0.8f, 1.3f)));
++                b.Sag(andere[1],
++                      Eins({"eher " + Geld(w2), "nee, mehr so " + Geld(w2), "kommt drauf an, abends teurer"}), 4,
++                      15, f);
++            }
++        }
++        if (urand(0, 99) < 50)
++            b.Sag(a, Danke(r), 3, 10, ant);
++        return true;
++    }
++
++    // ---- Questfrage: Quest aus dem Log, Antwort mit Zone (wer sie geschafft hat, weiß es)
++    bool Questfrage(Bau& b, Player* a, std::vector<Player*> const& andere, Ort const& /*o*/)
++    {
++        std::vector<Quest const*> offen;
++        for (uint16 s = 0; s < MAX_QUEST_LOG_SIZE; ++s)
++            if (uint32 const id = a->GetQuestSlotQuestId(s))
++                if (Quest const* q = sObjectMgr->GetQuestTemplate(id))
++                    if (a->GetQuestStatus(id) == QUEST_STATUS_INCOMPLETE)
++                        offen.push_back(q);
++        if (offen.empty())
++            return false;
++        Quest const* q = offen[urand(0, uint32(offen.size()) - 1)];
++        std::string const link = ChatHelper::FormatQuest(q);
++        int const f = b.Eroeffne(a, Eins({"hat jemand " + link + " schon gemacht?", "wo find ich das für " + link + "?",
++                                          "komm bei " + link + " nicht weiter, Tipps?"}));
++        Player* kenner = nullptr;
++        for (Player* p : andere)
++            if (p->GetQuestRewardStatus(q->GetQuestId()))
++            {
++                kenner = p;
++                break;
++            }
++        std::string const zone = q->GetZoneOrSort() > 0 ? GebietName(uint32(q->GetZoneOrSort())) : "";
++        int ant = -1;
++        if (kenner)
++            ant = b.Sag(kenner,
++                        zone.empty() ? Eins({"hab ich gemacht, schau auf die Karte", "hab ich gemacht, ist nicht weit"})
++                                     : Eins({"hab ich gemacht, ist in " + zone, zone + ", musst ein bisschen suchen",
++                                             "in " + zone + ", geh am besten zu zweit", "ist easy, " + zone}),
++                        8, 35, f);
++        else if (!andere.empty() && urand(0, 99) < 60)
++            ant = b.Sag(andere[0], Eins({"hab ich auch noch offen", "kp, sorry", "frag mal im Gasthaus"}), 10, 40, f);
++        if (ant < 0)
++        {
++            if (urand(0, 99) < 25)
++                b.Sag(a, Eins({"keiner?", "niemand? :(", "hallo?"}), 40, 90, f);
++            return true;
++        }
++        if (urand(0, 99) < 55)
++            b.Sag(a, Danke(kenner ? kenner : andere[0]), 3, 10, ant);
++        return true;
++    }
++
++    // ---- Gruppensuche: Dungeon passend zur Stufe
++    struct Dungeon
++    {
++        uint32 map;
++        uint8 min;
++        uint8 max;
++        uint8 team;  // 0 beide, 1 Allianz, 2 Horde
++    };
++    Dungeon const DUNGEONS[] = {{389, 13, 18, 2}, {36, 17, 26, 0},  {43, 17, 24, 0},  {33, 22, 30, 0},
++                                {34, 22, 30, 1},  {48, 24, 32, 0},  {90, 29, 38, 0},  {47, 29, 38, 0},
++                                {189, 30, 45, 0}, {129, 40, 50, 0}, {70, 41, 51, 0},  {209, 44, 54, 0},
++                                {349, 46, 55, 0}, {109, 50, 60, 0}, {230, 52, 60, 0}, {229, 55, 60, 0},
++                                {429, 55, 60, 0}, {329, 58, 60, 0}, {289, 58, 60, 0}};
++
++    std::string Rolle(Player* p)
++    {
++        if (PlayerbotAI::IsTank(p))
++            return "Tank";
++        if (PlayerbotAI::IsHeal(p))
++            return "Heiler";
++        return Eins({"DD", "Schaden"});
++    }
++
++    bool Gruppe(Bau& b, Player* a, std::vector<Player*> const& andere, Ort const& /*o*/)
++    {
++        if (!U("Gruppensuche", 1))
++            return false;
++        uint8 const team = a->GetTeamId() == TEAM_ALLIANCE ? 1 : 2;
++        std::vector<Dungeon const*> passend;
++        for (Dungeon const& d : DUNGEONS)
++            if (a->GetLevel() >= d.min && a->GetLevel() <= d.max && (!d.team || d.team == team))
++                passend.push_back(&d);
++        if (passend.empty())
++            return false;
++        Dungeon const* d = passend[urand(0, uint32(passend.size()) - 1)];
++        MapEntry const* m = sMapStore.LookupEntry(d->map);
++        std::string const name = m ? Lokal(m->name) : "";
++        if (name.empty())
++            return false;
++        std::string const klasse = KlasseName(a->getClass());
++        std::string const lvl = std::to_string(a->GetLevel());
++        bool const leitet = urand(0, 1);
++        int const f = b.Eroeffne(
++            a, leitet ? Eins({"LFM " + name + ", brauchen noch " + Eins({"Heiler", "Tank", "1 DD", "2 DD"}),
++                              "Gruppe für " + name + " sucht noch " + Eins({"Heiler", "Tank", "DD"}) + ", /w"})
++                      : Eins({"LFG " + name + ", " + klasse + " " + lvl,
++                              klasse + " " + lvl + " sucht Gruppe für " + name,
++                              "suche Grp für " + name + ", bin " + Rolle(a)}));
++        int letzte = -1;
++        uint32 n = 0;
++        for (Player* r : andere)
++        {
++            if (n >= 2 || r->GetLevel() + 3 < d->min || r->GetLevel() > d->max + 2 || urand(0, 99) >= 45)
++                continue;
++            std::string const rk = KlasseName(r->getClass()) + " " + std::to_string(r->GetLevel());
++            letzte = b.Sag(r, Eins({"/w", rk + ", noch Platz?", "+1 " + Rolle(r), "bin dabei, wenn noch frei", rk}),
++                           6, 25, f);
++            ++n;
++        }
++        if (letzte >= 0 && urand(0, 99) < 50)
++            b.Sag(a, Eins({"voll, danke!", "hab schon, sorry", "/w kommt", "danke, lad ein"}), 5, 20, letzte);
++        return true;
++    }
++
++    // ---- Gildenwerbung: echte Gilde, Mitgliederzahl
++    bool Gilde(Bau& b, Player* a, std::vector<Player*> const& andere, Ort const& /*o*/)
++    {
++        Guild* g = a->GetGuildId() ? sGuildMgr->GetGuildById(a->GetGuildId()) : nullptr;
++        if (!g || b.t < g_gildeAb[g->GetId()])
++            return false;
++        g_gildeAb[g->GetId()] = b.t + 30 * MINUTE;
++        std::string const n = std::to_string(g->GetMemberCount());
++        std::string const name = "<" + g->GetName() + ">";
++        int const f = b.Eroeffne(
++            a, Eins({name + " sucht noch nette Leute, alle Stufen willkommen! /w",
++                     name + " rekrutiert! " + n + " Mitglieder, gemeinsame Instanzen, /w mich",
++                     "Gilde " + name + " sucht Verstärkung, /w"}));
++        if (!andere.empty() && urand(0, 99) < 30)
++        {
++            bool const raid = urand(0, 1);
++            int const q = b.Sag(andere[0], raid ? "macht ihr auch Raids?" : "wie viele seid ihr so?", 10, 40, f);
++            b.Sag(a, raid ? Eins({"noch nicht, aber bald", "ab und zu"}) : n + " im Moment", 4, 15, q);
++        }
++        return true;
++    }
++
++    // ---- Handwerk anbieten: Beruf und Fertigkeit
++    uint32 const HERSTELLER[] = {SKILL_TAILORING,     SKILL_LEATHERWORKING, SKILL_BLACKSMITHING,
++                                 SKILL_ENGINEERING,   SKILL_JEWELCRAFTING,  SKILL_ALCHEMY,
++                                 SKILL_INSCRIPTION,   SKILL_COOKING,        SKILL_ENCHANTING};
++
++    bool Handwerk(Bau& b, Player* a, std::vector<Player*> const& andere, Ort const& /*o*/)
++    {
++        uint32 const key = a->GetGUID().GetCounter();
++        if (b.t < g_handwerkAb[key])
++            return false;
++        uint32 bester = 0, wert = 0;
++        for (uint32 s : HERSTELLER)
++            if (a->GetSkillValue(s) > wert)
++            {
++                bester = s;
++                wert = a->GetSkillValue(s);
++            }
++        std::string const beruf = BerufName(bester);
++        if (wert < 40 || beruf.empty())
++            return false;
++        g_handwerkAb[key] = b.t + HOUR;
++        std::string const w = std::to_string(wert);
++        int const f = b.Eroeffne(a, Eins({beruf + " " + w + " – mache euch was, Mats mitbringen",
++                                          "suche Arbeit als " + beruf + " (" + w + "), /w",
++                                          "biete " + beruf + ", Fertigkeit " + w + ", Trinkgeld gern"}));
++        if (!andere.empty() && urand(0, 99) < 30)
++        {
++            int const q = b.Sag(andere[0], Eins({"was kannst du so?", "machst du auch Taschen?"}), 10, 40, f);
++            b.Sag(a, Eins({"frag einfach, /w", "kommt drauf an, /w mich"}), 4, 15, q);
++        }
++        return true;
++    }
++
++    // ---- Meinungsfragen
++    bool Meinung(Bau& b, Player* a, std::vector<Player*> const& andere, Ort const& /*o*/)
++    {
++        if (andere.empty())
++            return false;
++        uint32 const thema = urand(0, Stunde() >= 17 ? 3 : 2);
++        std::string frage;
++        switch (thema)
++        {
++            case 0:
++                frage = Eins({"welche Klasse levelt am schnellsten?",
++                              "welche Klasse würdet ihr als Zweitchar nehmen?"});
++                break;
++            case 1:
++            {
++                std::string const beruf = BerufName(HERSTELLER[urand(0, 7)]);
++                frage = "lohnt sich " + beruf + " als erster Beruf?";
++                break;
++            }
++            case 2: frage = Eins({"wann kommt eigentlich das nächste Zeitalter?", "steht im Kurier was Neues?"}); break;
++            default: frage = Eins({"was macht ihr heute Abend so?", "wer geht heut noch in ne Instanz?"}); break;
++        }
++        int const f = b.Eroeffne(a, frage);
++        uint32 const n = urand(1, std::min<uint32>(3, uint32(andere.size())));
++        for (uint32 i = 0; i < n; ++i)
++        {
++            Player* r = andere[i];
++            std::string antwort;
++            switch (thema)
++            {
++                case 0:
++                    antwort = Eins({KlasseName(r->getClass()) + ", ganz klar", KlasseName(r->getClass()) + " natürlich",
++                                    "Jäger, da macht der Begleiter die Arbeit", "spiel was dir Spaß macht"});
++                    break;
++                case 1:
++                    antwort = Eins({"nimm Sammelberufe, die bringen Gold", "ja, aber kostet erstmal",
++                                    "nö, lieber " + BerufName(HERSTELLER[urand(0, 7)]), "wenn's dir Spaß macht, klar"});
++                    break;
++                case 2:
++                    antwort = Eins({"keine Ahnung", "steht bestimmt im Kurier", "hoffentlich bald", "abwarten"});
++                    break;
++                default:
++                    antwort = Eins({"Instanz", "farmen...", "angeln", "Twink leveln", "mal sehen", "pennen ^^"});
++                    break;
++            }
++            b.Sag(r, antwort, i ? 3 : 6, i ? 18 : 30, f);
++        }
++        return true;
++    }
++
++    // ---- Grüße nach Tageszeit
++    bool Gruss(Bau& b, Player* a, std::vector<Player*> const& andere, Ort const& o)
++    {
++        uint32 const h = Stunde();
++        std::string const ort = o.zone ? GebietName(o.zone) : "";
++        bool const nacht = h < 5;
++        std::string const gruss = nacht      ? Eins({"noch wer wach?", "so ruhig hier heute"})
++                                  : h < 11 ? Eins({"moin", "guten Morgen", "moin " + ort + "!"})
++                                  : h < 17 ? Eins({"hi", "hallo zusammen", "hallo " + ort})
++                                           : Eins({"nabend", "abend zusammen", "n'abend " + ort});
++        int const f = b.Eroeffne(a, gruss);
++        uint32 const n = andere.empty() ? 0 : urand(0, std::min<uint32>(2, uint32(andere.size())));
++        for (uint32 i = 0; i < n; ++i)
++            b.Sag(andere[i],
++                  nacht ? Eins({"jo", "immer ^^", "kann nich schlafen"})
++                  : h < 11 ? Eins({"moin", "morgen", "jo"})
++                  : h < 17 ? Eins({"hi", "hallo", "jo"})
++                           : Eins({"nabend", "abend", "jo"}),
++                  4, 20, f);
++        return true;
++    }
++
++    // ---- Lebensglut: Armut und Wohlstand
++    bool Lebenslage(Bau& b, Player* a, std::vector<Player*> const& andere, Ort const& /*o*/)
++    {
++        uint8 const lage = SwLebensglut::LageVon(a);
++        int f;
++        if (lage >= SwLebensglut::LAGE_PLEITE)
++            f = b.Eroeffne(a, Eins({"hat jemand was zu essen über? bin blank", "kennt wer Arbeit? bin pleite...",
++                                    "spendet wer nem armen " + KlasseName(a->getClass()) + " ein paar Kupfer? :("}));
++        else if (lage == SwLebensglut::LAGE_WOHLHABEND && a->GetLevel() >= 20)
++            f = b.Eroeffne(a, Eins({"endlich " + Geld(a->GetMoney()) + " zusammen :)", "heut gut verdient im AH ^^"}));
++        else
++            return false;
++        uint32 const n = andere.empty() ? 0 : urand(0, std::min<uint32>(2, uint32(andere.size())));
++        for (uint32 i = 0; i < n; ++i)
++            b.Sag(andere[i],
++                  lage >= SwLebensglut::LAGE_PLEITE
++                      ? Eins({"verkauf dein Grauzeug", "geh angeln, macht satt", "frag im Gasthaus nach Arbeit",
++                              "jeder fängt mal klein an"})
++                      : Eins({"Glückwunsch", "neid", "spendier mal ne Runde"}),
++                  6, 30, f);
++        return true;
++    }
++
++    // ---------------------------------------------------------------- Ablauf
++    using Gen = bool (*)(Bau&, Player*, std::vector<Player*> const&, Ort const&);
++    struct Wahl
++    {
++        Gen gen;
++        uint32 gewicht;
++    };
++
++    bool FadenBeginnen(Ort& o, uint64 key, uint32 now)
++    {
++        std::vector<Player*> bots = o.bots;
++        Acore::Containers::RandomShuffle(bots);
++        Player* a = bots.front();
++        std::vector<Player*> andere(bots.begin() + 1, bots.begin() + std::min<size_t>(bots.size(), 6));
++        uint32 const gruppe = U("Gruppensuche", 1) ? 1 : 0;
++        uint32 const handwerk = SwLebensglut::TagwerkArt(a) == SwLebensglut::TAGWERK_HANDWERK ? 3 : 1;
++        std::vector<Wahl> w;
++        if (o.kanal == ChatChannelId::TRADE)
++            w = {{Preis, 30}, {Handwerk, 25 * handwerk}, {Gilde, 15}, {Gruppe, 10 * gruppe}, {Meinung, 10},
++                 {Lebenslage, 5}};
++        else if (o.stadt)
++            w = {{Weg, 25},  {Preis, 8},         {Questfrage, 10},  {Gruppe, 12 * gruppe},
++                 {Gilde, 6}, {Handwerk, 5 * handwerk}, {Meinung, 12}, {Gruss, 12}, {Lebenslage, 8}};
++        else
++            w = {{Questfrage, 35}, {Gruppe, 12 * gruppe}, {Meinung, 12}, {Gruss, 15}, {Lebenslage, 6}, {Preis, 5}};
++        for (uint32 versuch = 0; versuch < 4 && !w.empty(); ++versuch)
++        {
++            uint32 summe = 0;
++            for (Wahl const& x : w)
++                summe += x.gewicht;
++            if (!summe)
++                return false;
++            uint32 r = urand(0, summe - 1);
++            size_t k = 0;
++            while (r >= w[k].gewicht)
++                r -= w[k++].gewicht;
++            Bau b;
++            b.t = now;
++            b.f.key = key;
++            b.f.kanal = o.kanal;
++            b.f.team = o.team;
++            b.f.zone = o.zone;
++            if (w[k].gen(b, a, andere, o))
++            {
++                b.f.gesagt.assign(b.f.zeilen.size(), false);
++                g_faeden.push_back(std::move(b.f));
++                return true;
++            }
++            w.erase(w.begin() + k);
++        }
++        return false;
++    }
++
++    void Zeilen(uint32 now)
++    {
++        for (auto it = g_faeden.begin(); it != g_faeden.end();)
++        {
++            Faden& f = *it;
++            bool ende = false;
++            while (f.i < f.zeilen.size() && f.zeilen[f.i].wann <= now)
++            {
++                size_t const n = f.i++;
++                Zeile const& z = f.zeilen[n];
++                if (z.braucht >= 0 && !f.gesagt[z.braucht])
++                    continue;
++                Player* p = ObjectAccessor::FindConnectedPlayer(z.wer);
++                bool const da = Frei(p) && p->GetTeamId() == f.team &&
++                                (f.kanal == ChatChannelId::TRADE ? SwStadtgespraech::InHauptstadt(p)
++                                                                 : p->GetZoneId() == f.zone);
++                if (da && SwStadtgespraech::Kanal(p, f.kanal, z.text))
++                    f.gesagt[n] = true;
++                else if (z.pflicht)
++                {
++                    ende = true;
++                    break;
++                }
++            }
++            if (ende || f.i >= f.zeilen.size())
++                it = g_faeden.erase(it);
++            else
++                ++it;
++        }
++    }
++
++    // Lautstärke nach Tageszeit (2–7 Uhr Nachtruhe)
++    float Tagesfaktor()
++    {
++        uint32 const h = Stunde();
++        if (h < 2)
++            return 0.4f;
++        if (h < 7)
++            return float(std::min<uint32>(100, U("Nachtruhe", 15))) / 100.0f;
++        if (h < 12)
++            return 0.5f;
++        if (h < 17)
++            return 0.7f;
++        return 1.0f;
++    }
++
++    // Abstand bis zum nächsten Faden: zufällig um den Mittelwert 3600/rate
++    uint32 Abstand(float rate)
++    {
++        if (rate <= 0.01f)
++            return HOUR;
++        float const mittel = 3600.0f / rate;
++        float const x = -std::log(std::max(0.0001f, frand(0.0f, 1.0f))) * mittel;
++        return uint32(std::clamp(x, 20.0f, 3.0f * mittel + 20.0f));
++    }
++
++    void Runde(uint32 now, bool sofort)
++    {
++        std::unordered_map<uint64, Ort> orte;
++        for (auto const& [id, s] : sWorldSessionMgr->GetAllSessions())
++        {
++            Player* p = s ? s->GetPlayer() : nullptr;
++            if (!p || !p->IsInWorld() || !IsRealPlayer(p) || !p->GetMap() || p->GetMap()->Instanceable())
++                continue;
++            uint8 const team = uint8(p->GetTeamId());
++            Ort& o = orte[Schluessel(team, p->GetZoneId(), false)];
++            o.kanal = ChatChannelId::GENERAL;
++            o.team = team;
++            o.zone = p->GetZoneId();
++            o.stadt = SwStadtgespraech::InHauptstadt(p);
++            ++o.ohren;
++            if (o.stadt)
++            {
++                Ort& h = orte[Schluessel(team, 0, true)];
++                h.kanal = ChatChannelId::TRADE;
++                h.team = team;
++                h.stadt = true;
++                ++h.ohren;
++            }
++        }
++        if (orte.empty())
++            return;
++        for (auto const& [guid, bot] : sRandomPlayerbotMgr.GetAllBots())
++        {
++            if (!Frei(bot))
++                continue;
++            uint8 const team = uint8(bot->GetTeamId());
++            auto it = orte.find(Schluessel(team, bot->GetZoneId(), false));
++            if (it != orte.end())
++                it->second.bots.push_back(bot);
++            if (SwStadtgespraech::InHauptstadt(bot))
++            {
++                auto h = orte.find(Schluessel(team, 0, true));
++                if (h != orte.end())
++                    h->second.bots.push_back(bot);
++            }
++        }
++        uint32 const maxF = std::max<uint32>(1, U("MaxFaeden", 2));
++        float const tag = Tagesfaktor();
++        for (auto& [key, o] : orte)
++        {
++            if (o.bots.size() < 2)
++                continue;  // allein redet keiner
++            uint32& naechster = g_naechster[key];
++            if (!naechster)
++                naechster = now + urand(10, 120);  // nicht alle Orte gleich nach dem Start
++            if (!sofort && now < naechster)
++                continue;
++            uint32 laufend = 0;
++            for (Faden const& f : g_faeden)
++                laufend += f.key == key;
++            if (laufend >= maxF)
++                continue;
++            uint32 const proStunde = o.kanal == ChatChannelId::TRADE ? U("ProStundeHandel", 20)
++                                     : o.stadt                       ? U("ProStundeStadt", 30)
++                                                                     : U("ProStundeZone", 6);
++            float const rate = float(proStunde) * tag * std::clamp(float(o.bots.size()) / 12.0f, 0.3f, 1.5f);
++            naechster = now + Abstand(rate);
++            if (rate > 0.01f && FadenBeginnen(o, key, now))
++                SwBotAuction::Statistik("stadt_faden", 1, 0);
++        }
++    }
++
++    void Takt()
++    {
++        uint32 const now = Now();
++        if (now >= g_naechsteZeile)
++        {
++            g_naechsteZeile = now + 1;
++            Zeilen(now);
++        }
++        bool const sofort = g_sofort.exchange(false);
++        if (now >= g_naechsteRunde || sofort)
++        {
++            g_naechsteRunde = now + 5;
++            StileLaden(now);
++            Runde(now, sofort);
++        }
++    }
++
++    class SwStadtgespraechWorldScript : public WorldScript
++    {
++    public:
++        SwStadtgespraechWorldScript() : WorldScript("SwStadtgespraechWorldScript", {WORLDHOOK_ON_UPDATE}) {}
++
++        void OnUpdate(uint32 /*diff*/) override
++        {
++            bool const an = An();
++            g_aktiv = an;
++            if (an)
++                Takt();
++        }
++    };
++}
++
++namespace SwStadtgespraech
++{
++    std::string Stil(Player* bot, std::string const& text)
++    {
++        if (!bot || text.empty() || !U("Schreibstil", 1))
++            return text;
++        return StilAnwenden(text, StilVon(bot));
++    }
++
++    bool InHauptstadt(Player* bot)
++    {
++        AreaTableEntry const* zone = bot ? sAreaTableStore.LookupEntry(bot->GetZoneId()) : nullptr;
++        return zone && (zone->flags & AREA_FLAG_CAPITAL);
++    }
++
++    bool Kanal(Player* bot, uint32 kanal, std::string const& text, bool stil)
++    {
++        if (!bot || !bot->IsInWorld() || text.empty())
++            return false;
++        ChannelMgr* cMgr = ChannelMgr::forTeam(bot->GetTeamId());
++        if (!cMgr)
++            return false;
++        uint8 const loc = Loc();
++        for (uint32 i = 0; i < sChatChannelsStore.GetNumRows(); ++i)
++        {
++            ChatChannelsEntry const* ch = sChatChannelsStore.LookupEntry(i);
++            if (!ch || ch->ChannelID != kanal)
++                continue;
++            std::string ort;
++            if (kanal == ChatChannelId::TRADE || kanal == ChatChannelId::GUILD_RECRUITMENT)
++            {
++                if (!InHauptstadt(bot))
++                    return false;
++                // 3459 = Gebiet „Stadt“ (nur für den Kanalnamen „Handel - Stadt“), wie beim Login (PlayerbotMgr)
++                ort = PlayerbotAI::GetLocalizedAreaName(sAreaTableStore.LookupEntry(3459));
++            }
++            else
++                ort = PlayerbotAI::GetLocalizedAreaName(sAreaTableStore.LookupEntry(bot->GetZoneId()));
++            char const* muster = ch->pattern[loc] && *ch->pattern[loc] ? ch->pattern[loc] : ch->pattern[LOCALE_enUS];
++            if (!muster)
++                return false;
++            char name[100];
++            snprintf(name, sizeof(name), muster, ort.c_str());
++            Channel* c = cMgr->GetJoinChannel(name, ch->ChannelID);
++            if (!c)
++                return false;
++            c->JoinChannel(bot, "");  // still: konstante Kanäle melden keinen Beitritt
++            c->Say(bot->GetGUID(), stil ? Stil(bot, text) : text, LANG_UNIVERSAL);
++            return true;
++        }
++        return false;
++    }
++
++    void Sagen(Player* bot, std::string const& text)
++    {
++        if (!bot || !bot->IsInWorld() || text.empty())
++            return;
++        WorldPacket data;
++        ChatHandler::BuildChatPacket(data, CHAT_MSG_SAY, LANG_UNIVERSAL, bot, bot, Stil(bot, text));
++        float const weite = sWorld->getFloatConfig(CONFIG_LISTEN_RANGE_SAY);
++        Acore::MessageDistDeliverer notifier(bot, &data, weite, Acore::TeamFilter::All, nullptr, true);
++        Cell::VisitObjects(bot, notifier, weite);
++    }
++
++    void Fluestern(Player* bot, Player* an, std::string const& text)
++    {
++        if (!bot || !an || !an->IsInWorld() || text.empty())
++            return;
++        WorldPacket data;
++        ChatHandler::BuildChatPacket(data, CHAT_MSG_WHISPER, LANG_UNIVERSAL, bot, bot, Stil(bot, text));
++        an->SendDirectMessage(&data);
++    }
++
++    bool Aktiv() { return g_aktiv; }
++
++    void Konsole() { g_sofort = true; }
++
++    void AddScripts() { new SwStadtgespraechWorldScript(); }
++}
+diff --git a/src/Ai/World/Rpg/SwStadtgespraech.h b/src/Ai/World/Rpg/SwStadtgespraech.h
+new file mode 100644
+index 0000000..820ba71
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwStadtgespraech.h
+@@ -0,0 +1,53 @@
++/*
++ * SW 0105 Lebensglut 5: Stadtgespräch ohne LLM, belebt wie 2006 (SW-397)
++ *
++ * Nur wo jemand zuhört: je Fraktion und Zone mit mindestens einem echten Spieler (Handelskanal: echter Spieler in
++ * einer Hauptstadt). Sprecher sind freie Zufallsbots derselben Fraktion dort (nicht im Kampf, keiner Instanz).
++ * Gesprächsfäden aus Textbausteinen: Eröffnung, 0–3 Antworten anderer Bots (mit Tippzeit), ggf. Dank. Fakten aus
++ * der Datenbank: Wegfrage (echter Lehrer/Bank/Auktionshaus/Flugmeister/Gasthaus in der Nähe mit Teilgebiet),
++ * Preisfrage (Gegenstand aus der Tasche als Link, Börsenwert), Questfrage (Quest aus dem Log als Link, Zone; wer sie
++ * abgeschlossen hat, antwortet sicherer), Gruppensuche (Dungeon passend zur Stufe, Rolle), Gildenwerbung (echte
++ * Gilde, Mitgliederzahl), Handwerk (Beruf und Fertigkeit), Meinungsfragen (Antwort nach eigener Klasse), Grüße nach
++ * Tageszeit, Lebensglut (pleite fragt nach Essen, wohlhabend freut sich).
++ * Schreibstil je Konto aus sw_spieler.spieler.wuerfel.schreibstil (SW-77: klein, abk, satz, ausruf, smiley,
++ * tippfehler), sonst nach Spielertyp (0046) gewürfelt. Links bleiben unangetastet.
++ * Lautstärke: Fäden je Stunde nach Ort (Stadt.ProStundeStadt/ProStundeZone/ProStundeHandel), Zahl der Bots dort und
++ * Tageszeit (2–7 Uhr nur Stadt.Nachtruhe Prozent). LLM nur, wenn ein echter Spieler direkt fragt (pbc wie bisher).
++ * Kanalweg: Bots treten Allgemein/Handel nur beim Einloggen bei, darum tritt der Sprecher dem Kanal still bei
++ * (konstante Kanäle melden nichts) und spricht dann – auch für die Rufe des Bot-Handels (0104).
++ * Bots sprechen ohne Chat-Haken (Channel::Say bzw. eigenes Paket): kein LLM-Echo; die Zufallsantworten von
++ * Playerbots auf Bot-Kanalgerede entfallen, solange das Stadtgespräch an ist (PlayerbotAI).
++ * Alles im Welt-Thread (WorldScript::OnUpdate). Schalter Lebensglut.Stadt.* (Enable, ProStundeStadt, ProStundeZone,
++ * ProStundeHandel, Nachtruhe, Gruppensuche, Schreibstil, MaxFaeden). Statistik „stadt_faden“.
++ */
++
++#ifndef SW_STADTGESPRAECH_H
++#define SW_STADTGESPRAECH_H
++
++#include "Define.h"
++
++#include <string>
++
++class Player;
++
++namespace SwStadtgespraech
++{
++    // Text im Schreibstil des Kontos (Links bleiben unverändert)
++    std::string Stil(Player* bot, std::string const& text);
++    // Welt-Thread: in den Kanal der aktuellen Zone sprechen (ChatChannelId GENERAL, TRADE …), vorher still
++    // beitreten. Handel nur in Hauptstädten. false = ging nicht
++    bool Kanal(Player* bot, uint32 kanal, std::string const& text, bool stil = true);
++    // /sagen und Flüstern im Schreibstil, ohne Chat-Haken: kein LLM-Echo anderer Module (pbc, ollama-chat)
++    void Sagen(Player* bot, std::string const& text);
++    void Fluestern(Player* bot, Player* an, std::string const& text);
++    // Stadtgespräch an (Lebensglut und Stadt.Enable) – dann antworten Bots nicht zufällig auf Bot-Kanalgerede
++    bool Aktiv();
++    // Hauptstadt (Handelskanal)
++    bool InHauptstadt(Player* bot);
++    // Konsole „rndbot lebensglut stadt“: an jedem Ort mit Zuhörern sofort einen Faden beginnen
++    void Konsole();
++
++    void AddScripts();
++}
++
++#endif
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index 7e77602..89ae8f9 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -59,6 +59,7 @@
+ #include "SwSchiff.h"
+ #include "SwBotAuction.h"
+ #include "SwPortal.h"
++#include "SwStadtgespraech.h"
+ #include "Unit.h"
+ #include "UpdateTime.h"
+ #include "Vehicle.h"
+@@ -1437,6 +1438,10 @@ void PlayerbotAI::HandleBotOutgoingPacket(WorldPacket const& packet)
+                     isFromFreeBot = sPlayerbotAIConfig.IsInRandomAccountList(accountId);
+                     bool isMentioned = message.find(bot->GetName()) != std::string::npos;
+ 
++                    // SW 0105 (SW-397): Bot-Gerede in Kanälen führt das Stadtgespräch – keine Zufallsantworten
++                    if (isFromFreeBot && msgtype == CHAT_MSG_CHANNEL && SwStadtgespraech::Aktiv())
++                        return;
++
+                     // ChatChannelSource chatChannelSource = GetChatChannelSource(bot, msgtype, chanName);
+ 
+                     // random bot speaks, chat CD
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index 3b500fd..5678eaa 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -8,6 +8,7 @@
+ #include "SwLebensglut.h"
+ #include "SwLebensglutSpieler.h"
+ #include "SwBotHandel.h"
++#include "SwStadtgespraech.h"
+ #include "SwBotWaechter.h"
+ #include "BattleGroundTactics.h"
+ #include "BattlefieldScript.h"
+@@ -672,6 +673,7 @@ void AddPlayerbotsScripts()
+     SwLebensglut::AddScripts();  // SW 0100
+     SwLebensglutSpieler::AddScripts();  // SW 0103 (SW-395)
+     SwBotHandel::AddScripts();          // SW 0104 (SW-396)
++    SwStadtgespraech::AddScripts();     // SW 0105 (SW-397)
+     SwBotWaechter::AddScripts();  // SW 0101 (SW-404)
+     new PlayerbotsMiscScript();
+     new PlayerbotsServerScript();

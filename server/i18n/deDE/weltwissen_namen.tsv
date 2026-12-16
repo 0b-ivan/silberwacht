@@ -1,0 +1,42 @@
+# Namen, die die Bots erst kennen dürfen, wenn ihr Kapitel erreicht ist (SW-1).
+# Eine Zeile je Kapitel: <phase><TAB>Name|Name|…  (Phase wie in lua_scripts/Wissensdatenbank/Kapitel.lua)
+# Vor dieser Phase verwerfen mod-ollama-chat und mod-pbc jede Bot-Antwort, die einen dieser Namen enthält
+# (OllamaChat.WorldState.BlockedTerms, PBC.BlockedTerms – erzeugt von tools/weltwissen.py nach i18n/deDE/weltwissen.tsv).
+#
+# Vergleich: Groß/Klein egal (auch Ä/Ö/Ü), Apostrophe zählen nicht (Zul'Gurub = Zulgurub = Zul’Gurub), der Name muss
+# am Wortanfang stehen und darf weitergehen („raid“ trifft „Raidabend“, nicht „Paraiden“). Gebeugte Formen ausschreiben.
+#
+# Absichtlich NICHT hier: Namen, die schon im Classic-Lore vorkommen und die Bots in Quests und Gebieten wirklich
+# begegnen (Lichkönig, Nordend, Illidan, Kael'thas, Karazhan als Turm, Dalaran, Gnomeregan, Scharlachrotes Kloster,
+# Schwarzfels, Berg Hyjal, Eiskrone). Dungeons derselben Epoche stehen nur im Weltstand, nicht in der Sperrliste –
+# sonst würden Gnome nie mehr von Gnomeregan reden.
+
+50_59_1	Ragnaros|Feuerfürst Ragnaros|Ahn'Qiraj|Ahn Qiraj
+50_59_2	Nefarian|Victor Nefarius
+60_1_2	Geschmolzene Kern|Geschmolzenen Kern|Geschmolzener Kern|Verlassene Kern|Verlassenen Kern|Verlassener Kern|Molten Core|Majordomus|Exekutus|Golemagg|Baron Geddon|Raid|Schlachtzug|Feuerfürsten-Rune
+60_2_1	Onyxia|Onyxias|Kazzak|Azuregos|Große Maskerade|Großen Maskerade
+60_2_2	Pechschwingenhort|Blackwing Lair|Chromaggus|Vaelastrasz
+60_3_1	Zul'Gurub|Seelenschinder|Ysondre|Lethon|Smariss|Emeriss|Taerar|Drachen des Alptraums
+60_3_2	Ossirian|Skarabäusfürst|Brut von Nozdormu
+60_3_3	C'Thun|Zwillingsimperatoren|Zwillingsimperator|Tempel von Ahn'Qiraj
+61_64	Scherbenwelt|Outland|Höllenfeuerhalbinsel|Zangarmarschen|Höllenfeuerbollwerk|Höllenfeuerbollwerke|Blutkessel|Sklavenunterkünfte|Tiefensumpf|Managruft|Ehrenfeste|Thrallmar|Shattrath|Aldor|Naaru|Draenei|Exodar|Azurmythosinsel|Blutmythosinsel|Silbermond|Immersangwald|Geisterlande|Blutelf|Zul'Aman|Expertenreiten
+65_69	Nagrand|Wälder von Terokkar|Terokkar|Auchenaikrypta|Auchindoun|Sethekkhallen|Vorgebirge des Alten Hügellands|Schwarze Morast|Schwarzen Morast|Höhlen der Zeit
+70_1_1	Schergrat|Nethersturm|Schattenmondtal|Zerschmetterte Hallen|Zerschmetterten Hallen|Dampfkammer|Schattenlabyrinth|Mechanar|Botanika|Arkatraz|Festung der Stürme
+70_2_1	Gruul|Magtheridon|Verdammniswandler
+70_2_2	Malchezaar
+70_2_3	Ogri'la
+70_3_1	Schlangenschrein|Vashj
+70_3_2	Himmelswache
+70_4_1	Schlacht um den Berg Hyjal|Netherschwingen
+70_4_2	Schwarze Tempel|Schwarzen Tempel|Black Temple
+70_6_1	Terrasse der Magister|Zerschmetterten Sonne
+70_6_2	Sonnenbrunnenplateau|Kil'jaeden
+71_74	Boreanische Tundra|Boreanischen Tundra|Heulender Fjord|Heulenden Fjord|Drachenöde|Grizzlyhügel|Burg Utgarde|Utgarde|Nexus|Ahn'kahet|Valgarde|Kriegshymnenfeste|Valianzfeste
+75_79	Zul'Drak|Sholazarbecken|Kristallsangwald|Sturmgipfel|Drak'Tharon|Violette Festung|Violetten Festung|Gundrak|Hallen des Steins|Tausendwintersee
+80_1_1	Kaltwetterflug|Oculus|Okulus|Hallen der Blitze|Ausmerzen von Stratholme
+80_1_2	Embleme des Heldentums|Emblem des Heldentums
+80_1_3	Naxxramas|Obsidiansanktum|Auge der Ewigkeit|Archavon|Sartharion
+80_2	Ulduar|Yogg-Saron|Argentumturnier|Prüfung des Champions
+80_3	Prüfung des Kreuzfahrers|Kreuzfahrerkolosseum
+80_4_1	Eiskronenzitadelle|Seelenschmiede|Grube von Saron|Hallen der Reflexion
+80_4_2	Rubinsanktum|Halion

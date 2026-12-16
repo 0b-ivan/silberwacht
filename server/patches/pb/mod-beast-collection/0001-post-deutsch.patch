@@ -1,0 +1,29 @@
+mod-beast-collection (nur pb), Silberwacht SW-230: Belohnungspost der Tiersammlung auf Deutsch.
+Die Meilenstein-Texte (mod_beast_collection_reward.text) übersetzt sql/world/2026-12-01-post-deutsch.sql.
+
+diff --git a/src/BeastDex.cpp b/src/BeastDex.cpp
+index f4a8823..d4105e1 100644
+--- a/src/BeastDex.cpp
++++ b/src/BeastDex.cpp
+@@ -133,9 +133,9 @@ namespace BeastCollection::Dex
+             if (reward.item || reward.money)
+             {
+                 CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+-                MailDraft draft("Beast Collection: " + what,
+-                    "Your beast collection is growing. Well done, hunter. Here's a little something for it.\n\n"
+-                    "- Hemet");
++                MailDraft draft("Tiersammlung: " + what,
++                    "Eure Tiersammlung wächst. Gut gemacht, Jäger! Hier eine kleine Anerkennung dafür.\n\n"
++                    "– Hemet Nesingwary");
+                 if (reward.item)
+                     if (Item* item = Item::CreateItem(reward.item, std::max<uint32>(1, reward.itemCount), player))
+                     {
+@@ -228,7 +228,7 @@ namespace BeastCollection::Dex
+                 CharacterDatabase.Execute("INSERT IGNORE INTO `mod_beast_reward_claim` (`account`, `guid`, `reward_id`, `family`, `time`) "
+                     "VALUES ({}, {}, {}, {}, {})", account, std::get<0>(key), reward->id, family, GameTime::GetGameTime().count());
+ 
+-                std::string what = reward->text.empty() ? "Beast collection milestone" : reward->text;
++                std::string what = reward->text.empty() ? "Meilenstein der Tiersammlung" : reward->text;
+                 if (family)
+                     what += ": " + FamilyName(*catalog, family);
+                 Grant(player, *reward, what);

@@ -1,0 +1,70 @@
+mod-playerbots (nur pb), Silberwacht SW-230: Post der Bots an Spieler auf Deutsch
+(Gold/Gegenstände auf Bitte schicken, versehentlich geschickte Gegenstände zurück).
+
+diff --git a/src/Ai/Base/Actions/CheckMailAction.cpp b/src/Ai/Base/Actions/CheckMailAction.cpp
+index 672cf53..a871855 100644
+--- a/src/Ai/Base/Actions/CheckMailAction.cpp
++++ b/src/Ai/Base/Actions/CheckMailAction.cpp
+@@ -84,14 +84,14 @@ void CheckMailAction::ProcessMail(Mail* mail, Player* owner, CharacterDatabaseTr
+         if (!GuildTaskMgr::instance().CheckItemTask(i->item_template, item->GetCount(), owner, bot, true))
+         {
+             std::ostringstream body;
+-            body << "Hello, " << owner->GetName() << ",\n";
++            body << "Hallo " << owner->GetName() << ",\n";
+             body << "\n";
+-            body << "Here are the item(s) you've sent me by mistake";
++            body << "hier sind die Gegenstände, die Ihr mir versehentlich geschickt habt.";
+             body << "\n";
+-            body << "Thanks,\n";
++            body << "Gruß,\n";
+             body << bot->GetName() << "\n";
+ 
+-            MailDraft draft("Item(s) you've sent me", body.str());
++            MailDraft draft("Gegenstände zurück", body.str());
+             draft.AddItem(item);
+             bot->RemoveMItem(i->item_guid);
+             draft.SendMailTo(trans, MailReceiver(owner), MailSender(bot));
+diff --git a/src/Ai/Base/Actions/SendMailAction.cpp b/src/Ai/Base/Actions/SendMailAction.cpp
+index 8657a1f..5832de1 100644
+--- a/src/Ai/Base/Actions/SendMailAction.cpp
++++ b/src/Ai/Base/Actions/SendMailAction.cpp
+@@ -90,16 +90,16 @@ bool SendMailAction::Execute(Event event)
+         }
+ 
+         std::ostringstream body;
+-        body << "Hello, " << receiver->GetName() << ",\n";
++        body << "Hallo " << receiver->GetName() << ",\n";
+         body << "\n";
+-        body << "Here is the money you asked for";
++        body << "hier ist das Gold, um das Ihr gebeten habt.";
+         body << "\n";
+-        body << "Thanks,\n";
++        body << "Gruß,\n";
+         body << bot->GetName() << "\n";
+ 
+         CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+ 
+-        MailDraft draft("Money you asked for", body.str());
++        MailDraft draft("Gold, um das Ihr gebeten habt", body.str());
+         draft.AddMoney(money);
+         bot->SetMoney(bot->GetMoney() - money);
+         draft.SendMailTo(trans, MailReceiver(receiver), MailSender(bot));
+@@ -115,14 +115,14 @@ bool SendMailAction::Execute(Event event)
+     }
+ 
+     std::ostringstream body;
+-    body << "Hello, " << receiver->GetName() << ",\n";
++    body << "Hallo " << receiver->GetName() << ",\n";
+     body << "\n";
+-    body << "Here are the item(s) you asked for";
++    body << "hier sind die Gegenstände, um die Ihr gebeten habt.";
+     body << "\n";
+-    body << "Thanks,\n";
++    body << "Gruß,\n";
+     body << bot->GetName() << "\n";
+ 
+-    MailDraft draft("Item(s) you asked for", body.str());
++    MailDraft draft("Gegenstände, um die Ihr gebeten habt", body.str());
+     for (ItemIds::iterator i = ids.begin(); i != ids.end(); i++)
+     {
+         FindItemByIdVisitor visitor(*i);

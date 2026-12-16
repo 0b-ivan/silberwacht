@@ -1,0 +1,23 @@
+{
+  "_info": "SW-433: Häufige englische Meldungen aus Kern und Modulen → deutsch (erster Treffer gilt, $1 … $9 = Gruppen). Seltene bleiben im Original. Gilt für die Welt-Konsole; die Verwaltung übernimmt die Tabelle schrittweise.",
+  "regeln": [
+    { "muster": "^Update time diff: (\\d+)ms with (\\d+) players? online", "text": "Takt $1 ms · $2 Spieler online" },
+    { "muster": "^Level (\\d+) specified for dungeon (\\d+) in table `lfg_dungeon_rewards` can never be reached!", "text": "Dungeon $2: Stufe $1 ist in diesem Zeitalter nie erreichbar" },
+    { "muster": "^addToGossipMenuItems: GossipMenuId (\\d+) Item (\\d+) not found", "text": "Gossip-Menü $1: Eintrag $2 fehlt" },
+    { "muster": "^Not handled grouped condition, SourceGroup (\\d+)", "text": "Bedingung SourceGroup $1 wird nicht ausgewertet" },
+    { "muster": "^SourceGroup (\\d+) in `condition` table, does not exist in `(\\w+)`, ignoring\\.", "text": "Bedingung SourceGroup $1: fehlt in $2, übergangen" },
+    { "muster": "^Daily Quest (\\d+) not marked as repeatable in `SpecialFlags`, added\\.", "text": "Tagesquest $1 war nicht als wiederholbar markiert – ergänzt" },
+    { "muster": "^Creature \\(Entry: (\\d+)\\) has assigned gossip menu (\\d+), but npcflag does not include UNIT_NPC_FLAG_GOSSIP.*", "text": "NPC $1 hat Gossip-Menü $2, aber kein Gossip-Flag" },
+    { "muster": "^Script named '(\\S+)' is assigned in the database, but has no code!", "text": "Skript $1 steht in der Datenbank, hat aber keinen Code" },
+    { "muster": "^Script named '(\\S+)' is not assigned in the database\\.", "text": "Skript $1 ist von keinem Datensatz benutzt" },
+    { "muster": "^> Config: Missing property (\\S+) in config file .* add \"\\S+ = (.*?)\" to this file.*", "text": "Einstellung $1 fehlt – es gilt die Vorgabe $2" },
+    { "muster": "^Quest (\\d+) has `RequiredSkillPoints` = (\\d+) but max possible skill is (\\d+), quest can't be done\\.", "text": "Quest $1 braucht Fertigkeit $2, möglich sind $3 – nicht machbar" },
+    { "muster": "^(\\S+) queued (.+?)\\s*$", "text": "$1 meldet sich an: $2" },
+    { "muster": "^(\\S+) leaves Arena\\s*$", "text": "$1 verlässt die Arena" },
+    { "muster": "^(\\S+) leaves BG\\s*$", "text": "$1 verlässt das Schlachtfeld" },
+    { "muster": "^(\\S+) joined (.+?)\\s*$", "text": "$1 betritt $2" },
+    { "muster": "^Found (\\d+) total randombot accounts in database", "text": "$1 Zufallsbot-Konten in der Datenbank" },
+    { "muster": "^No races are available for (.+)$", "text": "Keine Völker verfügbar für $1" },
+    { "muster": "^Fail to create character for (.+)$", "text": "Charakter konnte nicht angelegt werden: $1" }
+  ]
+}

@@ -1,0 +1,474 @@
+SW (15.11.2026): Belagerungs-Ansagen auf Deutsch, Reden beider Seiten, Kampfgeschrei der Bots im lokalen Chat.
+
+Upstream-Texte, die nicht aus der Konfig kommen (Vorankündigung, Countdown, Schlachtbeginn, Lagebericht,
+Sieger), waren englisch ("112 seconds until the siege of Stormwind begins!"). Jetzt deutsch mit deutschen
+Stadtnamen (DisplayCityName aus 0001), Präfix [Stadtbelagerung] wie die Konfig-Meldungen.
+
+Reden: Während der Ansprache wechseln sich der Anführer der Angreifer (CitySiege.RP.*) und der Stadtanführer
+(neu: CitySiege.RPDefend.Alliance/Horde, gleiche Syntax '|' Varianten, ';' Zeilen) ab. Beide über
+Talk mit CitySiege.RP.TalkRange (1200 m), damit die ganze Stadt sie hört. Dazu YellFrequency 15 in der Konfig.
+
+Kampfgeschrei: alle 2 s reden/schreien CitySiege.BotChatter.PerTick (3) zufällige Belagerungs-Bots
+(Sagen/Schreien, nur lokal), passend zu Seite und Phase, 12 Bots brüllen zum Schlachtbeginn, am Ende jubeln
+die Sieger und klagen die Verlierer. Schalter: CitySiege.BotChatter.Enabled (1), .PerTick (3), .Universal (1).
+
+Addon: UPDATE trägt jetzt :KILLS:<gefallene Verteidiger>:<gefallene Angreifer> (NPCs + Bots); ältere Addons überspringen das.
+
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index 3c97398..55375e9 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -216,6 +216,10 @@ static std::string g_YellsCombat = "Your defenses crumble!;This city will burn!;
+ // Use {LEADER} placeholder for city leader's name, {CITY} for city name
+ static std::string g_RPScriptsAlliance = "Citizens of {CITY}, your time has come! We march under the banner of the Alliance!;{LEADER}, your people cry out for mercy, but you have shown none to ours!;We have crossed mountains and seas to bring justice to {CITY}. Surrender now, or face annihilation!;The Light guides our blades, and the might of Stormwind stands behind us. Your defenses will crumble!;This ends today! {LEADER}, come forth and face the Alliance, or watch {CITY} burn!|The Alliance has gathered its greatest heroes for this assault on {CITY}. You cannot stand against us!;{LEADER}, your leadership has made the Horde enemies it cannot defeat! We will tear down these walls!;Too long have you raided our villages and slaughtered our people. Today, we bring the war to {CITY}!;Your shamans' magic cannot protect you. Our priests and paladins have blessed this army!;Prepare to face the wrath of the Alliance! {LEADER}, your reign over {CITY} ends here and now!|By order of King Varian Wrynn, {CITY} is to be taken! Resistance is futile!;{LEADER}! Come forth and face us, or hide like a coward while your people suffer!;The Horde's reign of terror ends here at {CITY}. We will show no mercy to those who threaten peace!;Our siege engines are ready. The walls of {CITY} mean nothing to the might of the Alliance!;For every innocent killed by Horde aggression, {LEADER}, you will pay with your life!";
+ static std::string g_RPScriptsHorde = "The Horde has come to claim {CITY}! Your precious Alliance ends today!;{LEADER}, you have oppressed our people for the last time! Come out and face your fate!;We are not savages - we are warriors! And today, we show {CITY} what true strength means!;Your guards are weak. Your walls are weak. {LEADER} hides in the throne room while we stand at the gates!;Blood and honor! Today we prove that the Horde is the superior force in Azeroth!|Citizens of {CITY}, flee while you can! We have come for your leaders, not for you!;{LEADER}! Your reign of tyranny over {CITY} ends today! The throne will belong to the Horde!;You call us monsters, but it is YOU who started this war! We finish it today at {CITY}!;The spirits of our ancestors guide us. No amount of Light magic will save {CITY} from our wrath!;Lok'tar Ogar! {LEADER}, today you fall, and the Horde claims {CITY}!|The Warchief has sent his finest warriors to end Alliance tyranny at {CITY} once and for all!;Your pitiful city guard cannot stop the Horde war machine! {LEADER}, your time has come!;We march for honor! We march for glory! We march to prove that the Horde will take {CITY}!;Every siege tower, every warrior, every drop of blood spilled today at {CITY} - it all leads to YOUR defeat!;{LEADER}, the Alliance has grown soft under your leadership. Today at {CITY}, the Horde reminds you why you should fear us!";
++// SW (Patch 0004): Gegenrede des Stadtanführers (verteidigende Fraktion), abwechselnd mit der Rede der Angreifer
++static std::string g_RPDefendAlliance = "Bürger von {CITY}, hört mich an! Die Horde steht vor unseren Toren!;Wir haben diese Mauern mit unserem Blut errichtet, und mit unserem Blut werden wir sie halten!;Wachen, auf die Wälle! Heiler, zum Thronsaal! Niemand weicht zurück!;Sie halten uns für schwach. Zeigen wir ihnen, was die Allianz ist!;Für {CITY}! Für die Allianz! Stellt euch ihnen entgegen!|Die Horde wagt es, {CITY} anzugreifen? Dann soll sie unsere Antwort hören!;Ich habe gegen Dämonen und Drachen gestanden. Diese Belagerung wird uns nicht brechen!;Helden von {CITY}! Eure Familien schlafen hinter diesen Mauern, schützt sie!;Das Licht ist mit uns. Keine Klinge der Horde erreicht diesen Thron!;Zu den Waffen! Heute schreiben wir Geschichte!|Späher melden ein Heer der Horde vor {CITY}. Sie kommen, um uns zu brechen.;Doch {CITY} ist nie gefallen, und heute wird es nicht anders sein!;Jeder, der ein Schwert tragen kann, tritt in die Reihen!;Haltet die Brücken, haltet die Tore, haltet die Linie!;Für {CITY} und für die Allianz! Vorwärts!";
++static std::string g_RPDefendHorde = "Krieger von {CITY}! Die Allianz kriecht vor unsere Tore!;Sie nennen uns Wilde. Heute lernen sie, wie Wilde ihre Heimat verteidigen!;Grunzer, auf die Mauern! Schamanen, ruft die Geister! Niemand weicht!;Jeder Fußbreit dieser Stadt wurde mit dem Blut der Horde erkämpft, und wir geben ihn nicht her!;Lok'tar Ogar! Für {CITY}! Für die Horde!|Die Allianz glaubt, sie könne {CITY} nehmen? Soll sie es versuchen!;Unsere Ahnen wachen über uns. Ihre Geister kämpfen an unserer Seite!;Brüder und Schwestern der Horde, steht zusammen, stark wie ein einziger Krieger!;Wer an diesen Mauern fällt, fällt mit Ehre!;Blut und Donner! Zerschmettert sie!|Die Späher haben nicht gelogen. Ein Heer der Allianz steht vor {CITY}.;Sie bringen ihr Licht und ihre Paladine. Wir bringen unsere Äxte!;Haltet die Tore! Kein Mensch, kein Zwerg, kein Elf setzt einen Fuß in diese Halle!;Heute zeigt die Horde, warum man sie fürchtet!;Für die Horde! Für {CITY}!";
++static float g_RPTalkRange = 1200.0f; // Reden sollen in der ganzen Stadt zu hören sein (Schreien reicht nur 300 m)
+ 
+ #ifdef MOD_PLAYERBOTS
+ // Playerbot Integration
+@@ -224,6 +228,10 @@ static uint32 g_PlayerbotsMinLevel = 70;
+ static uint32 g_PlayerbotsMaxDefenders = 20;
+ static uint32 g_PlayerbotsMaxAttackers = 20;
+ static uint32 g_PlayerbotsRespawnDelay = 30; // Seconds before bot respawns after death
++// SW (Patch 0004): Kampfgeschrei der Belagerungs-Bots im lokalen Chat (Sagen/Schreien)
++static bool g_BotChatterEnabled = true;
++static uint32 g_BotChatterPerTick = 3;      // Sprecher je Steuerrunde (alle 2 s)
++static bool g_BotChatterUniversal = true;   // true = beide Fraktionen verstehen es, false = Gemeinsprache/Orcisch
+ #endif
+ 
+ // Weather settings
+@@ -311,6 +319,11 @@ struct SiegeEvent
+     bool countdown25Announced; // 25% time remaining announced
+     uint32 rpScriptIndex; // Current line in the RP script (sequential playback)
+     std::vector<std::string> activeRPScript; // The chosen RP script lines for this siege
++    std::vector<std::string> activeDefendScript; // SW (Patch 0004): Gegenrede des Stadtanführers
++    uint32 defendScriptIndex = 0;
++    bool nextRPDefender = false; // abwechselnd Angreifer / Verteidiger
++    uint32 attackerKills = 0; // SW (Patch 0004): gefallene Verteidiger (NPCs + Bots) fürs Addon
++    uint32 defenderKills = 0; // gefallene Angreifer (NPCs + Bots)
+     std::unordered_map<ObjectGuid, uint32> creatureWaypointProgress; // Tracks which waypoint each creature is on (attackers and defenders)
+     
+     // Playerbot participants
+@@ -426,6 +439,9 @@ void BroadcastSiegeDataToAddon(const SiegeEvent& event, const std::string& messa
+     const std::string& winner = "unknown");
+ void DespawnSiegeCreatures(SiegeEvent& event);
+ void DeactivatePlayerbotsFromSiege(SiegeEvent& event);
++#ifdef MOD_PLAYERBOTS
++static void SwSiegeChatterEnd(SiegeEvent& event, std::string const& winner); // SW (Patch 0004)
++#endif
+ 
+ bool IsAllianceCity(CityId cityId)
+ {
+@@ -576,12 +592,16 @@ void FinalizeSiegeCleanup(SiegeEvent& event, const std::string& winnerForAddon,
+     if (respawnLeader)
+         RespawnCityLeaderIfNeeded(city, event);
+ 
++#ifdef MOD_PLAYERBOTS
++    SwSiegeChatterEnd(event, winnerForAddon);
++#endif
+     DeactivatePlayerbotsFromSiege(event);
+ 
+     event.creatureWaypointProgress.clear();
+     event.deadCreatures.clear();
+     event.deadBots.clear();
+     event.activeRPScript.clear();
++    event.activeDefendScript.clear();
+ }
+ 
+ /**
+@@ -755,6 +775,9 @@ void LoadCitySiegeConfiguration()
+         "Citizens of {CITY}, your time has come! We march under the banner of the Alliance!;{LEADER}, your people cry out for mercy, but you have shown none to ours!;We have crossed mountains and seas to bring justice to {CITY}. Surrender now, or face annihilation!;The Light guides our blades, and the might of Stormwind stands behind us. Your defenses will crumble!;This ends today! {LEADER}, come forth and face the Alliance, or watch {CITY} burn!|The Alliance has gathered its greatest heroes for this assault on {CITY}. You cannot stand against us!;{LEADER}, your leadership has made the Horde enemies it cannot defeat! We will tear down these walls!;Too long have you raided our villages and slaughtered our people. Today, we bring the war to {CITY}!;Your shamans' magic cannot protect you. Our priests and paladins have blessed this army!;Prepare to face the wrath of the Alliance! {LEADER}, your reign over {CITY} ends here and now!|By order of King Varian Wrynn, {CITY} is to be taken! Resistance is futile!;{LEADER}! Come forth and face us, or hide like a coward while your people suffer!;The Horde's reign of terror ends here at {CITY}. We will show no mercy to those who threaten peace!;Our siege engines are ready. The walls of {CITY} mean nothing to the might of the Alliance!;For every innocent killed by Horde aggression, {LEADER}, you will pay with your life!");
+     g_RPScriptsHorde = sConfigMgr->GetOption<std::string>("CitySiege.RP.Horde", 
+         "The Horde has come to claim {CITY}! Your precious Alliance ends today!;{LEADER}, you have oppressed our people for the last time! Come out and face your fate!;We are not savages - we are warriors! And today, we show {CITY} what true strength means!;Your guards are weak. Your walls are weak. {LEADER} hides in the throne room while we stand at the gates!;Blood and honor! Today we prove that the Horde is the superior force in Azeroth!|Citizens of {CITY}, flee while you can! We have come for your leaders, not for you!;{LEADER}! Your reign of tyranny over {CITY} ends today! The throne will belong to the Horde!;You call us monsters, but it is YOU who started this war! We finish it today at {CITY}!;The spirits of our ancestors guide us. No amount of Light magic will save {CITY} from our wrath!;Lok'tar Ogar! {LEADER}, today you fall, and the Horde claims {CITY}!|The Warchief has sent his finest warriors to end Alliance tyranny at {CITY} once and for all!;Your pitiful city guard cannot stop the Horde war machine! {LEADER}, your time has come!;We march for honor! We march for glory! We march to prove that the Horde will take {CITY}!;Every siege tower, every warrior, every drop of blood spilled today at {CITY} - it all leads to YOUR defeat!;{LEADER}, the Alliance has grown soft under your leadership. Today at {CITY}, the Horde reminds you why you should fear us!");
++    g_RPDefendAlliance = sConfigMgr->GetOption<std::string>("CitySiege.RPDefend.Alliance", g_RPDefendAlliance);
++    g_RPDefendHorde = sConfigMgr->GetOption<std::string>("CitySiege.RPDefend.Horde", g_RPDefendHorde);
++    g_RPTalkRange = sConfigMgr->GetOption<float>("CitySiege.RP.TalkRange", 1200.0f);
+ 
+ #ifdef MOD_PLAYERBOTS
+     // Playerbot Integration
+@@ -763,6 +786,9 @@ void LoadCitySiegeConfiguration()
+     g_PlayerbotsMaxDefenders = sConfigMgr->GetOption<uint32>("CitySiege.Playerbots.MaxDefenders", 20);
+     g_PlayerbotsMaxAttackers = sConfigMgr->GetOption<uint32>("CitySiege.Playerbots.MaxAttackers", 20);
+     g_PlayerbotsRespawnDelay = sConfigMgr->GetOption<uint32>("CitySiege.Playerbots.RespawnDelay", 30);
++    g_BotChatterEnabled = sConfigMgr->GetOption<bool>("CitySiege.BotChatter.Enabled", true);
++    g_BotChatterPerTick = sConfigMgr->GetOption<uint32>("CitySiege.BotChatter.PerTick", 3);
++    g_BotChatterUniversal = sConfigMgr->GetOption<bool>("CitySiege.BotChatter.Universal", true);
+ #endif
+ 
+     // Weather settings
+@@ -1074,6 +1100,7 @@ void SendSiegeDataToPlayer(Player* player, const SiegeEvent& event,
+         appendCreaturePositions("DEF", event.spawnedDefenders);
+         appendBotPositions("BATK", event.attackerBots);
+         appendBotPositions("BDEF", event.defenderBots);
++        ss << ":KILLS:" << event.attackerKills << ":" << event.defenderKills; // SW (Patch 0004): ältere Addons überspringen das
+     }
+     else if (messageType == "END")
+     {
+@@ -1708,6 +1735,124 @@ static void SwSiegeMoveBot(Player* bot, Waypoint const& wp)
+ 
+     mm->MovePoint(0, wp.x, wp.y, wp.z);
+ }
++
++// ---------------------------------------------------------------- SW (Patch 0004): Kampfgeschrei
++// Platzhalter: {STADT} belagerte Stadt, {ANFUEHRER} Stadtanführer, {EIGENE} eigene Fraktion, {FEIND} Gegner
++static std::vector<std::string> const kSwChatAngriffWarten = {
++    "Wartet auf das Signal!", "Waffen schärfen, gleich geht's los.", "Ehrlich gesagt hab ich ein bisschen Angst.",
++    "Wer hat noch Verbände übrig?", "Seht euch diese Mauern an... das wird blutig.", "Bleibt zusammen, dann schaffen wir das!",
++    "Ich hab gehört, {ANFUEHRER} kämpft selbst mit.", "Heiler, bleibt hinter uns!", "Wenn ich falle, kriegt meine Schwester mein Reittier.",
++    "{STADT}... endlich stehen wir vor den Toren.", "Noch ein letzter Schluck, dann geht's los.", "Für die {EIGENE}! Gleich ist es so weit!" };
++static std::vector<std::string> const kSwChatVerteidigungWarten = {
++    "Sie sammeln sich vor den Toren!", "Alle Mann auf Position!", "Habt ihr das gesehen? Das ist ein ganzes Heer!",
++    "Schützt {ANFUEHRER}, egal was passiert!", "Wer hat die Tore offen gelassen?!", "Bogenschützen, auf die Mauern!",
++    "Ich hab mein Gold im Bankfach... hoffentlich hält die Bank.", "Ruhig bleiben. Wir haben {STADT} schon oft gehalten.",
++    "Heiler, sammelt euch beim Thron!", "Die {FEIND} wird sich an unseren Mauern die Zähne ausbeißen!",
++    "Kann jemand meinen Platz im Auktionshaus freihalten?", "Für {STADT}! Niemand kommt hier durch!" };
++static std::vector<std::string> const kSwChatAngriffKampf = {
++    "Für die {EIGENE}!", "{STADT} wird brennen!", "Reißt die Tore ein!", "Vorwärts, zum Thronsaal!", "Holt euch {ANFUEHRER}!",
++    "Keine Gnade!", "Ihre Wachen fallen wie die Fliegen!", "Heute gehört {STADT} uns!", "Heiler! Ich brauche Heilung!",
++    "Weiter, nicht stehen bleiben!", "Da vorne, die Brücke!", "Blut und Ehre!", "Ich hab keine Mana mehr!",
++    "Wer zuerst am Thron ist, kriegt die Beute!", "Hinter euch! Wachen!", "Die {FEIND} rennt schon!", "Durchbrechen! Jetzt!" };
++static std::vector<std::string> const kSwChatVerteidigungKampf = {
++    "Haltet die Linie!", "Für {STADT}!", "Schützt {ANFUEHRER}!", "Sie dürfen nicht zum Thron!", "Heiler, hierher!",
++    "Kein Schritt zurück!", "Sie kommen durch das Tor!", "Wo bleiben die Wachen?!", "Ich brauch Mana!",
++    "Die {FEIND} ist in der Stadt!", "Drängt sie zurück!", "Für die {EIGENE}!", "Achtung, links!", "Nicht nachlassen!",
++    "Wer hat die {FEIND} reingelassen?!", "Zu mir! Bildet eine Mauer!", "Sie sind überall!" };
++static std::vector<std::string> const kSwChatSchlachtbeginn = {
++    "ANGRIFF!", "Jetzt geht's los!", "Für die {EIGENE}!", "Zu den Waffen!", "Sie kommen!", "Blut und Donner!" };
++static std::vector<std::string> const kSwChatSieg = {
++    "Sieg! {STADT} ist unser!", "Für die {EIGENE}! Wir haben es geschafft!", "Ha! Das war ein Kampf!", "Ruhm und Ehre!",
++    "Darauf trinken wir heute Abend!", "Habt ihr gesehen, wie die gerannt sind?", "Das erzählen wir noch unseren Enkeln!" };
++static std::vector<std::string> const kSwChatNiederlage = {
++    "Rückzug! Rückzug!", "Das war's... wir haben verloren.", "Beim nächsten Mal kriegen wir sie!", "Verdammt!",
++    "Ich brauch erst mal ein Bier.", "Das war knapp. Zu knapp.", "Wir kommen wieder, {STADT}!" };
++
++static std::string SwSiegeFillLine(std::string line, SiegeEvent const& event, bool attacker)
++{
++    CityData const& city = g_Cities[event.cityId];
++    bool const allianceCity = event.cityId <= CITY_EXODAR;
++    bool const ownAlliance = attacker ? !allianceCity : allianceCity;
++    auto replaceAll = [&line](std::string const& key, std::string const& value)
++    {
++        for (size_t pos = line.find(key); pos != std::string::npos; pos = line.find(key, pos + value.size()))
++            line.replace(pos, key.size(), value);
++    };
++    replaceAll("{STADT}", DisplayCityName(city.name));
++    replaceAll("{ANFUEHRER}", event.cityLeaderName.empty() ? "den Anführer" : event.cityLeaderName);
++    replaceAll("{EIGENE}", ownAlliance ? "Allianz" : "Horde");
++    replaceAll("{FEIND}", ownAlliance ? "Horde" : "Allianz");
++    return line;
++}
++
++static void SwSiegeBotSpeak(Player* bot, std::string const& text, bool yell)
++{
++    Language const lang = g_BotChatterUniversal ? LANG_UNIVERSAL
++        : (bot->GetTeamId() == TEAM_ALLIANCE ? LANG_COMMON : LANG_ORCISH);
++    if (yell)
++        bot->Yell(text, lang);
++    else
++        bot->Say(text, lang);
++}
++
++// Ein zufälliger lebender Bot einer Seite (oder nullptr)
++static Player* SwSiegeRandomBot(std::vector<ObjectGuid> const& bots)
++{
++    if (bots.empty())
++        return nullptr;
++    for (int tries = 0; tries < 4; ++tries)
++    {
++        Player* bot = ObjectAccessor::FindPlayer(bots[urand(0, bots.size() - 1)]);
++        if (bot && bot->IsInWorld() && bot->IsAlive() && !bot->IsBeingTeleported() && !bot->InBattleground())
++            return bot;
++    }
++    return nullptr;
++}
++
++// Pro Steuerrunde: einige Bots reden oder schreien, je nach Phase
++static void SwSiegeChatter(SiegeEvent& event)
++{
++    if (!g_BotChatterEnabled)
++        return;
++    for (uint32 i = 0; i < g_BotChatterPerTick; ++i)
++    {
++        bool const attacker = urand(0, 1) == 0;
++        Player* bot = SwSiegeRandomBot(attacker ? event.attackerBots : event.defenderBots);
++        if (!bot)
++            continue;
++        auto const& pool = event.cinematicPhase
++            ? (attacker ? kSwChatAngriffWarten : kSwChatVerteidigungWarten)
++            : (attacker ? kSwChatAngriffKampf : kSwChatVerteidigungKampf);
++        bool const yell = !event.cinematicPhase && (bot->IsInCombat() ? urand(0, 1) == 0 : urand(0, 3) == 0);
++        SwSiegeBotSpeak(bot, SwSiegeFillLine(pool[urand(0, pool.size() - 1)], event, attacker), yell);
++    }
++}
++
++// Schlachtbeginn: ein Dutzend Bots brüllt gleichzeitig los
++static void SwSiegeChatterBurst(SiegeEvent& event, std::vector<std::string> const& pool, uint32 count, bool yell,
++    int onlyAttackers = -1) // -1 beide, 1 nur Angreifer, 0 nur Verteidiger
++{
++    if (!g_BotChatterEnabled)
++        return;
++    for (uint32 i = 0; i < count; ++i)
++    {
++        bool const attacker = onlyAttackers < 0 ? urand(0, 1) == 0 : onlyAttackers == 1;
++        Player* bot = SwSiegeRandomBot(attacker ? event.attackerBots : event.defenderBots);
++        if (bot)
++            SwSiegeBotSpeak(bot, SwSiegeFillLine(pool[urand(0, pool.size() - 1)], event, attacker), yell);
++    }
++}
++
++// Ende: Sieger jubeln, Verlierer klagen. winner = "Alliance"/"Horde" (GetTeamName), sonst kein Ausgang
++static void SwSiegeChatterEnd(SiegeEvent& event, std::string const& winner)
++{
++    if (winner != "Alliance" && winner != "Horde")
++        return;
++    bool const allianceCity = event.cityId <= CITY_EXODAR;
++    bool const defendersWon = (winner == "Alliance") == allianceCity;
++    SwSiegeChatterBurst(event, kSwChatSieg, 8, true, defendersWon ? 0 : 1);
++    SwSiegeChatterBurst(event, kSwChatNiederlage, 5, false, defendersWon ? 1 : 0);
++}
+ #endif
+ 
+ /**
+@@ -2397,6 +2542,36 @@ void StartSiegeEvent(int targetCityId = -1)
+             newEvent.activeRPScript.push_back(lineStr);
+         }
+         
++        // SW (Patch 0004): Gegenrede der Verteidiger, gleiche Syntax ('|' trennt Varianten, ';' Zeilen)
++        {
++            std::string const& defendConfig = isAllianceCity ? g_RPDefendAlliance : g_RPDefendHorde;
++            std::vector<std::string> variants;
++            for (size_t start = 0; start <= defendConfig.size();)
++            {
++                size_t end = defendConfig.find('|', start);
++                if (end == std::string::npos) end = defendConfig.size();
++                if (end > start) variants.push_back(defendConfig.substr(start, end - start));
++                start = end + 1;
++            }
++            if (!variants.empty())
++            {
++                std::string const& chosen = variants[urand(0, variants.size() - 1)];
++                for (size_t start = 0; start <= chosen.size();)
++                {
++                    size_t end = chosen.find(';', start);
++                    if (end == std::string::npos) end = chosen.size();
++                    std::string line = chosen.substr(start, end - start);
++                    start = end + 1;
++                    if (line.empty()) continue;
++                    for (size_t pos = line.find("{CITY}"); pos != std::string::npos; pos = line.find("{CITY}", pos))
++                        line.replace(pos, 6, DisplayCityName(city->name));
++                    for (size_t pos = line.find("{LEADER}"); pos != std::string::npos; pos = line.find("{LEADER}", pos))
++                        line.replace(pos, 8, newEvent.cityLeaderName.empty() ? "ich" : newEvent.cityLeaderName);
++                    newEvent.activeDefendScript.push_back(line);
++                }
++            }
++        }
++
+         if (g_DebugMode)
+         {
+             LOG_INFO("server.loading", "[City Siege] Selected RP script {} with {} lines for {} (Leader: {})",
+@@ -2406,7 +2581,8 @@ void StartSiegeEvent(int targetCityId = -1)
+     }
+ 
+     // Announce siege is coming (before RP phase)
+-    std::string preAnnounce = "|cffff0000[City Siege]|r |cffFFFF00WARNING!|r A siege force is preparing to attack " + city->name + "! The battle will begin in " + std::to_string(g_CinematicDelay) + " seconds. Defenders, prepare yourselves!";
++    // SW (Patch 0004): Ansagen auf Deutsch
++    std::string preAnnounce = "|cffff0000[Stadtbelagerung]|r |cffFFFF00ACHTUNG!|r Ein Belagerungsheer rüstet sich zum Angriff auf " + DisplayCityName(city->name) + "! Die Schlacht beginnt in " + std::to_string(g_CinematicDelay) + " Sekunden. Verteidiger, macht euch bereit!";
+     SendSiegeScopedMessage(*city, preAnnounce);
+ 
+     g_ActiveSieges.push_back(newEvent);
+@@ -2536,6 +2712,7 @@ void EndSiegeEvent(SiegeEvent& event, int winningTeam = -1)
+ 
+     int resolvedWinningTeam = defendersWon ? defendingTeam : attackingTeam;
+     std::string resolvedWinningFaction = GetTeamName(resolvedWinningTeam);
++    std::string const winnerDe = resolvedWinningTeam == 0 ? "Allianz" : "Horde"; // SW (Patch 0004)
+ 
+     AnnounceSiege(city, false);
+ 
+@@ -2543,11 +2720,11 @@ void EndSiegeEvent(SiegeEvent& event, int winningTeam = -1)
+     std::string winnerAnnouncement;
+     if (defendersWon)
+     {
+-        winnerAnnouncement = "|cff00ff00[City Siege]|r The " + resolvedWinningFaction + " has successfully defended " + city.name + "! Victory to the defenders!";
++        winnerAnnouncement = "|cff00ff00[Stadtbelagerung]|r Die " + winnerDe + " hat " + DisplayCityName(city.name) + " erfolgreich verteidigt! Sieg den Verteidigern!";
+     }
+     else
+     {
+-        winnerAnnouncement = "|cffff0000[City Siege]|r The " + resolvedWinningFaction + " has conquered " + city.name + "! The city has fallen!";
++        winnerAnnouncement = "|cffff0000[Stadtbelagerung]|r Die " + winnerDe + " hat " + DisplayCityName(city.name) + " erobert! Die Stadt ist gefallen!";
+     }
+     
+     // Send announcement (same logic as AnnounceSiege)
+@@ -2750,6 +2927,7 @@ void CheckBotDeaths(SiegeEvent& event)
+                 respawnData.deathTime = currentTime;
+                 respawnData.isDefender = true;
+                 event.deadBots.push_back(respawnData);
++                ++event.attackerKills; // SW (Patch 0004)
+                 
+                 if (g_DebugMode)
+                 {
+@@ -2788,6 +2966,7 @@ void CheckBotDeaths(SiegeEvent& event)
+                 respawnData.deathTime = currentTime;
+                 respawnData.isDefender = false;
+                 event.deadBots.push_back(respawnData);
++                ++event.defenderKills; // SW (Patch 0004)
+                 
+                 if (g_DebugMode)
+                 {
+@@ -2950,6 +3129,8 @@ void UpdateBotWaypointMovement(SiegeEvent& event)
+         else
+             SwSiegeMoveBot(bot, Waypoint{ city.leaderX, city.leaderY, city.leaderZ });
+     }
++
++    SwSiegeChatter(event);
+ }
+ 
+ // SW (Patch 0003): waehrend der Ansprache nur festhalten (keine Gruppen, kein Grinden), noch nicht laufen
+@@ -2967,6 +3148,8 @@ void HoldBotsDuringCinematic(SiegeEvent& event)
+         SwSiegeHoldBot(ObjectAccessor::FindPlayer(botGuid));
+     for (const auto& botGuid : event.attackerBots)
+         SwSiegeHoldBot(ObjectAccessor::FindPlayer(botGuid));
++
++    SwSiegeChatter(event);
+ }
+ #endif
+ 
+@@ -3007,19 +3190,19 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+             if (percentRemaining <= 75.0f && !event.countdown75Announced)
+             {
+                 event.countdown75Announced = true;
+-                std::string countdownMsg = "|cffff0000[City Siege]|r |cffFFFF00" + std::to_string(remaining) + " seconds|r until the siege of " + city.name + " begins! Defenders, prepare!";
++                std::string countdownMsg = "|cffff0000[Stadtbelagerung]|r Noch |cffFFFF00" + std::to_string(remaining) + " Sekunden|r bis zum Angriff auf " + DisplayCityName(city.name) + "! Verteidiger, macht euch bereit!";
+                 SendSiegeScopedMessage(city, countdownMsg);
+             }
+             else if (percentRemaining <= 50.0f && !event.countdown50Announced)
+             {
+                 event.countdown50Announced = true;
+-                std::string countdownMsg = "|cffff0000[City Siege]|r |cffFF8800" + std::to_string(remaining) + " seconds|r until the siege of " + city.name + " begins! Defenders, to your posts!";
++                std::string countdownMsg = "|cffff0000[Stadtbelagerung]|r Noch |cffFF8800" + std::to_string(remaining) + " Sekunden|r bis zum Angriff auf " + DisplayCityName(city.name) + "! Verteidiger, auf eure Posten!";
+                 SendSiegeScopedMessage(city, countdownMsg);
+             }
+             else if (percentRemaining <= 25.0f && !event.countdown25Announced)
+             {
+                 event.countdown25Announced = true;
+-                std::string countdownMsg = "|cffff0000[City Siege]|r |cffFF0000" + std::to_string(remaining) + " seconds|r until the siege of " + city.name + " begins! FINAL WARNING!";
++                std::string countdownMsg = "|cffff0000[Stadtbelagerung]|r Noch |cffFF0000" + std::to_string(remaining) + " Sekunden|r bis zum Angriff auf " + DisplayCityName(city.name) + "! LETZTE WARNUNG!";
+                 SendSiegeScopedMessage(city, countdownMsg);
+             }
+             
+@@ -3028,8 +3211,26 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+             {
+                 event.lastYellTime = currentTime;
+                 
++                // SW (Patch 0004): abwechselnd Gegenrede des Stadtanführers
++                bool defenderSpoke = false;
++                bool const attackerLeft = event.rpScriptIndex < event.activeRPScript.size();
++                bool const defenderLeft = event.defendScriptIndex < event.activeDefendScript.size();
++                if (defenderLeft && (event.nextRPDefender || !attackerLeft) && event.cityLeaderGuid)
++                {
++                    const CityData& city = g_Cities[event.cityId];
++                    if (Map* map = sMapMgr->FindMap(city.mapId, 0))
++                        if (Creature* leader = map->GetCreature(event.cityLeaderGuid))
++                            if (leader->IsAlive())
++                            {
++                                leader->Talk(event.activeDefendScript[event.defendScriptIndex], CHAT_MSG_MONSTER_YELL, LANG_UNIVERSAL, g_RPTalkRange, nullptr);
++                                ++event.defendScriptIndex;
++                                defenderSpoke = true;
++                            }
++                }
++                event.nextRPDefender = !defenderSpoke;
++
+                 // Play through the pre-chosen RP script sequentially
+-                if (!event.activeRPScript.empty() && event.rpScriptIndex < event.activeRPScript.size())
++                if (!defenderSpoke && !event.activeRPScript.empty() && event.rpScriptIndex < event.activeRPScript.size())
+                 {
+                     const CityData& city = g_Cities[event.cityId];
+                     Map* map = sMapMgr->FindMap(city.mapId, 0);
+@@ -3058,7 +3259,7 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+                             // Pick a random creature to say the current line
+                             uint32 randomCreatureIndex = urand(0, rpCreatures.size() - 1);
+                             Creature* yellingCreature = rpCreatures[randomCreatureIndex];
+-                            yellingCreature->Yell(event.activeRPScript[event.rpScriptIndex], LANG_UNIVERSAL);
++                            yellingCreature->Talk(event.activeRPScript[event.rpScriptIndex], CHAT_MSG_MONSTER_YELL, LANG_UNIVERSAL, g_RPTalkRange, nullptr);
+                             
+                             if (g_DebugMode)
+                             {
+@@ -3079,11 +3280,14 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+         if (event.cinematicPhase && (currentTime - event.startTime) >= g_CinematicDelay)
+         {
+             event.cinematicPhase = false;
++#ifdef MOD_PLAYERBOTS
++            SwSiegeChatterBurst(event, kSwChatSchlachtbeginn, 12, true);
++#endif
+             
+             const CityData& city = g_Cities[event.cityId];
+             
+             // Announce battle has begun!
+-            std::string battleStart = "|cffff0000[City Siege]|r |cffFF0000THE BATTLE HAS BEGUN!|r The siege of " + city.name + " is now underway! Defenders, to arms!";
++            std::string battleStart = "|cffff0000[Stadtbelagerung]|r |cffFF0000DIE SCHLACHT HAT BEGONNEN!|r Die Belagerung von " + DisplayCityName(city.name) + " ist im Gange! Verteidiger, zu den Waffen!";
+             SendSiegeScopedMessage(city, battleStart);
+             
+             // Play combat phase music if enabled
+@@ -3379,6 +3583,7 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+                                 respawnData.deathTime = currentTime;
+                                 respawnData.isDefender = false; // This is an attacker
+                                 event.deadCreatures.push_back(respawnData);
++                                ++event.defenderKills; // SW (Patch 0004)
+                                 
+                                 if (g_DebugMode)
+                                 {
+@@ -3629,6 +3834,7 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+                                 respawnData.deathTime = currentTime;
+                                 respawnData.isDefender = true; // This is a defender
+                                 event.deadCreatures.push_back(respawnData);
++                                ++event.attackerKills; // SW (Patch 0004)
+                                 
+                                 if (g_DebugMode)
+                                 {
+@@ -4086,13 +4292,13 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+             }
+             
+             // Build announcement message
+-            std::string statusMsg = "|cffff0000[City Siege]|r |cffFFFF00STATUS UPDATE:|r ";
+-            statusMsg += city.name + " siege - ";
+-            statusMsg += std::to_string(minutesLeft) + " minutes remaining. ";
++            std::string statusMsg = "|cffff0000[Stadtbelagerung]|r |cffFFFF00LAGEBERICHT:|r ";
++            statusMsg += "Belagerung von " + DisplayCityName(city.name) + " – ";
++            statusMsg += "noch " + std::to_string(minutesLeft) + " Minuten. ";
+             
+             if (leaderHealthAvailable)
+             {
+-                statusMsg += "Leader health: |cff";
++                statusMsg += "Gesundheit des Anführers: |cff";
+                 // Color code based on health
+                 if (leaderHealthPct > 75)
+                     statusMsg += "00FF00"; // Green
+@@ -4108,22 +4314,22 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+                 // Add dramatic messages for critical health
+                 if (leaderHealthPct <= 25)
+                 {
+-                    statusMsg += " |cffFF0000CRITICAL!|r The city leader is in grave danger!";
++                    statusMsg += " |cffFF0000KRITISCH!|r Der Stadtanführer schwebt in höchster Gefahr!";
+                 }
+                 else if (leaderHealthPct <= 50)
+                 {
+-                    statusMsg += " The city leader is under heavy assault!";
++                    statusMsg += " Der Stadtanführer steht unter schwerem Angriff!";
+                 }
+             }
+             else
+             {
+-                statusMsg += "Leader status: Unknown (not in combat yet)";
++                statusMsg += "Zustand des Anführers: unbekannt (noch nicht im Kampf)";
+             }
+             
+             // Add time warning if less than 10 minutes left
+             if (minutesLeft <= 5 && minutesLeft > 0)
+             {
+-                statusMsg += " |cffFFFF00FINAL MINUTES!|r";
++                statusMsg += " |cffFFFF00LETZTE MINUTEN!|r";
+             }
+             
+             SendSiegeScopedMessage(city, statusMsg);

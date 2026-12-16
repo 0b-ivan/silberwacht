@@ -1,0 +1,57 @@
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -51,6 +51,7 @@
+ #include "Playerbots.h"
+ #include "Random.h"
+ #include "RandomPlayerbotMgr.h"
++#include "World.h"
+ #include "WorldPacket.h"
+ #include "WorldSession.h"
+ 
+@@ -576,11 +577,23 @@
+         return std::clamp(std::pow((d.sold + 1.0) / (d.expired + 1.0), 0.6), lo, hi);
+     }
+ 
++    // SW 0050: Ware über der aktuellen Phase? Höchststufe = MaxPlayerLevel (das Startskript setzt ihn je Phase, z. B. 19 im Prolog).
++    // Wie das Handelskontor (lua_scripts/AHBot.lua): Stufenanforderung über der Höchststufe, oder ohne Stufenanforderung
++    // (Stoff, Erz, Kräuter, Essenzen, Rezepte) eine Gegenstandsstufe über Höchststufe + 6. Solche Ware geht nicht ins
++    // Auktionshaus – mit dem nächsten Kapitel steigt die Höchststufe, dann darf sie wieder hinein.
++    bool AbovePhase(ItemTemplate const* p)
++    {
++        uint32 const cap = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
++        return p->RequiredLevel > cap || (!p->RequiredLevel && p->ItemLevel > cap + Opt<uint32>("PhaseItemLevelMargin", 6));
++    }
++
+     // Lohnt das Auktionshaus? Erwarteter Erlös = Marktwert × Nachfrage, abzüglich ~7 % Auktionsgebühr und der
+     // Einstellgebühr (~30 % des Händlerpreises für 24 Std). Er muss den Händlerpreis um AHWorthPercent übertreffen und
+     // mindestens AHMinGainCopper mehr bringen; bei Überangebot und schwacher Nachfrage 15 % Abschlag.
+     bool WorthAuction(ItemTemplate const* p, uint32 count, MarketInfo const& mi, double demand)
+     {
++        if (AbovePhase(p))
++            return false;  // SW 0050: über der Phase – zum Händler (ohne Händlerpreis bleibt sie in der Tasche)
+         if (!p->SellPrice)
+             return true;  // der Händler nimmt die Ware nicht – dann bleibt nur das Auktionshaus
+         double const vendor = double(p->SellPrice) * count;
+@@ -2073,6 +2086,12 @@
+             bool const spec = SpecGet(me, proto->ItemId, si);
+             uint64 const paid = si.unitPaid;
+             // Ware ohne Händlerpreis (z. B. Essenzen) nur, wenn sie zum Spekulieren gekauft wurde
++            // SW 0050: Ware über der Phase nie ins Auktionshaus, auch keine Spekulationsware
++            if (AbovePhase(proto))
++            {
++                ++r.vendorOnly;
++                continue;
++            }
+             if (!proto->SellPrice && !spec)
+                 continue;
+             if (!spec)
+@@ -2381,7 +2400,7 @@
+             if (!a || !a->itemCount || a->owner == me || a->bidder == me)
+                 continue;
+             ItemTemplate const* proto = sObjectMgr->GetItemTemplate(a->item_template);
+-            if (!proto || !proto->SellPrice || proto->RequiredLevel > bot->GetLevel() || !WorthEvaluating(bot, proto))
++            if (!proto || !proto->SellPrice || proto->RequiredLevel > bot->GetLevel() || AbovePhase(proto) || !WorthEvaluating(bot, proto))
+                 continue;
+ 
+             // Vorauswahl mit der großzügigsten Grenze (Ausrüstung), genaue Schmerzgrenze nach der Bewertung

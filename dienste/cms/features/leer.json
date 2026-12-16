@@ -1,0 +1,221 @@
+{
+ "_hinweis": "Leere Seiten (features/_leer.php): Titel und Text fürs Bild, Bildauftrag für tools/leer-bilder.py. Bild = theme-sw/features/leer/<thema>.jpg. Nur anhängen/umformulieren – die Schlüssel stehen im PHP. SW-725: je Thema sechs Bilder <thema>[-tbc|-wotlk]-<allianz|horde>.jpg (Zusätze unter „zeitalter“ und „fraktion“), <thema>.jpg bleibt Rückfall. SW-4: dazu vier Volks- bzw. Stadtfassungen (nur Classic) unter „volk“; _leer.php nimmt sie nach dem Volk des Spielers (SW_LEER_VOLK).",
+ "stile": {
+  "gemaelde": "Painterly digital illustration in the style of classic World of Warcraft concept art (2004-2008): hand-painted, warm dusky palette, soft rim light, atmospheric depth, slightly stylised Warcraft proportions and architecture. Wide 16:9 composition: the subject sits in the upper two thirds, the lower third is calm, simple and dark so a caption can be laid over it. An empty, quiet, slightly melancholic and humorous scene. No text, no letters, no numbers, no logos, no frame, no UI. Strictly pre-Cataclysm Warcraft (2004-2010) architecture: no East Asian pagodas, no curved tiered Chinese roofs, no Pandaren or Pandaria buildings anywhere, not even far in the background.",
+  "stich": "Antique 19th-century newspaper wood engraving / copperplate etching, World of Warcraft setting: black engraved lines, hatching and cross-hatching, tones only from line density, printed on warm aged cream paper with a soft dark vignette towards the bottom edge. One thin hand-tinted watercolour accent. Natural proportions, not a cartoon. Wide 16:9 composition, subject in the upper two thirds, lower third calm and darker so a caption can be laid over it. No text, no letters, no numbers, no frame. Strictly pre-Cataclysm Warcraft (2004-2010) architecture: no East Asian pagodas, no curved tiered Chinese roofs, no Pandaren or Pandaria buildings anywhere, not even far in the background."
+ },
+ "zeitalter": {
+  "tbc": {
+   "datei": "-tbc",
+   "gemaelde": "Burning Crusade era version of the same scene, same place and composition: corrupted by the Burning Legion's fel magic – sickly fel-green light and glowing green embers, cracked and scorched stone, violet twilight sky with drifting fel smoke, jagged Outland rocks and floating debris in the far distance; the warm palette shifts towards deep violet and toxic green.",
+   "stich": "Burning Crusade era version of the same scene, same place and composition: keep the engraving style; the single hand-tinted accent is fel green, add engraved fel cracks, drifting smoke and jagged Outland rocks in the background."
+  },
+  "wotlk": {
+   "datei": "-wotlk",
+   "gemaelde": "Wrath of the Lich King era version of the same scene, same place and composition: frozen by the Scourge – everything rimed with frost and icicles, snow drifting in, cold ice-blue light and pale moonlight, deep night-blue sky, faint Northrend glaciers in the far distance; the warm palette shifts towards ice blue and silver.",
+   "stich": "Wrath of the Lich King era version of the same scene, same place and composition: keep the engraving style; the single hand-tinted accent is ice blue, add engraved frost, icicles, falling snow and glaciers in the background."
+  }
+ },
+ "fraktion": {
+  "allianz": {
+   "datei": "-allianz",
+   "text": "Alliance version: the place belongs to the Alliance – human, dwarven or night elf architecture as fits the scene, blue-and-gold Alliance lion banners and heraldry, Stormwind-style pale stonework and slate roofs; if the scene shows both factions, view it from the Alliance side."
+  },
+  "horde": {
+   "datei": "-horde",
+   "text": "Horde version: the place belongs to the Horde – orcish, troll or tauren architecture as fits the scene, spiked timber, hide and rusty iron, red-and-black Horde banners and heraldry, Orgrimmar-style red earth; if the scene shows both factions, view it from the Horde side."
+  }
+ },
+ "volk": {
+  "eisenschmiede": {
+   "datei": "-eisenschmiede",
+   "fraktion": "allianz",
+   "text": "Dwarven version for Ironforge: the same place built into a mountain hall of carved grey granite, heavy stone arches with dwarven knotwork, bronze and brass fittings, glowing forge light and distant molten metal, blue-and-gold Alliance banners with the Ironforge anvil; warm orange forge glow."
+  },
+  "nachtelfen": {
+   "datei": "-nachtelfen",
+   "fraktion": "allianz",
+   "text": "Night elf version for Darnassus: the same place made of living wood and pale moonstone, curved organic arches, hanging vines and glowing wisps, silver-violet moonlight through giant tree canopy, purple-and-silver night elf banners with the Alliance lion; cool violet and teal palette."
+  },
+  "untote": {
+   "datei": "-untote",
+   "fraktion": "horde",
+   "text": "Forsaken version for the Undercity: the same place in a gloomy Lordaeron crypt beneath a ruined city, gothic stone vaults, iron grates and chains, green bubbling sewer light, dusty cobwebs and grave candles, purple-and-black Forsaken banners with the Horde emblem; sickly green and dark purple palette."
+  },
+  "trolle": {
+   "datei": "-trolle",
+   "fraktion": "horde",
+   "text": "Darkspear troll version for the Echo Isles / Sen'jin: the same place as a jungle-island hut of bamboo, thatch and carved tiki masks, voodoo fetishes and bones, sea and palm trees outside, torches and teal-orange tropical light, red Horde banners with troll tusks and tribal patterns."
+  }
+ },
+ "themen": {
+  "gedenkstaette": {
+   "titel": "Totenstill.",
+   "text": "Die Leichenhallen von Azeroth sind leer – noch ist niemand gefallen. Der Geistheiler wartet geduldig.",
+   "icon": "spell_holy_resurrection",
+   "stil": "gemaelde",
+   "bild": "A quiet moonlit graveyard beside a small chapel at the edge of a Warcraft forest: rows of blank, unmarked tombstones, untouched grass, a tall translucent winged spirit healer standing alone and waiting patiently, glowing faintly blue, mist drifting between the stones, a single lantern on a gate post. No bodies, no skeletons, no blood."
+  },
+  "ehrenhalle": {
+   "titel": "Die Sockel warten.",
+   "text": "Noch ist niemand in den Ruhestand gegangen. Der erste Name, der hier eingemeißelt wird, bleibt für immer.",
+   "icon": "inv_misc_statue_02",
+   "stil": "gemaelde",
+   "bild": "A solemn hall of honour in a Warcraft citadel: two rows of empty stone plinths under tall arches, blank bronze plaques set into the walls, Alliance blue and Horde red banners hanging on opposite sides, a stonemason's chisel and hammer resting on the first plinth, warm torchlight and dust in the air."
+  },
+  "bestenliste": {
+   "titel": "Der Ruhmessaal ist noch leer.",
+   "text": "Kein Name an der Wand, kein Rekord im Buch. Wer jetzt loslegt, steht morgen ganz oben.",
+   "icon": "achievement_level_80",
+   "stil": "gemaelde",
+   "bild": "A grand stone hall of heroes inside a Warcraft keep: empty marble pedestals without statues, blank gold-trimmed banners hanging from the rafters, a giant ledger lying open on a lectern with empty pages, braziers and torches, golden light falling through high windows, dust in the air."
+  },
+  "bestiarium": {
+   "titel": "Keine Fährte, keine Spur.",
+   "text": "Noch hat kein Jäger einen seltenen Gegner gemeldet. Lauern tun sie trotzdem.",
+   "icon": "ability_hunter_markedfordeath",
+   "stil": "gemaelde",
+   "bild": "The inside of a Warcraft hunter's lodge: a wooden wall with empty trophy mounts and blank wooden plaques, an open bestiary book on a table with empty sketch pages, a bow and quiver leaning against the wall, an open window to a misty dark forest where two glowing eyes peer out of the darkness."
+  },
+  "boerse": {
+   "titel": "Die Wölfe wittern noch.",
+   "text": "Die Kurstafel ist leer – an der Börse von Azeroth ist noch kein Geschäft gelaufen.",
+   "icon": "inv_misc_coin_02",
+   "stil": "gemaelde",
+   "bild": "A goblin trading hall in a tropical pirate harbour town (Booty Bay style): a huge blank chalkboard for prices, empty brass scales, closed coin chests, a lone small green goblin clerk asleep with his feet on the counter, warm harbour light through round windows."
+  },
+  "fraktionskrieg": {
+   "titel": "Waffenruhe – vorerst.",
+   "text": "Die Banner hängen schlaff, die Punktetafel steht auf null. Die Woche ist noch jung.",
+   "icon": "inv_bannerpvp_01",
+   "stil": "gemaelde",
+   "bild": "A misty grassy battlefield at dawn between two low hills: on the left hill a blue-and-gold Alliance lion banner, on the right hill a red-and-black Horde banner, both hanging limp on their poles in windless air, a crude wooden tally board standing unmarked in the middle, crows on a fence, no soldiers."
+  },
+  "stadtwache": {
+   "titel": "Ruhe vor dem Sturm.",
+   "text": "Noch hat niemand eine Hauptstadt angegriffen. Die Wachen dösen auf den Mauern.",
+   "icon": "ability_townwatch",
+   "stil": "gemaelde",
+   "bild": "The battlements of a great white-stone Warcraft capital city wall at sunset: a city guard in blue tabard leaning on his halberd, half asleep, a large bronze alarm bell hanging unrung beside him, a peaceful sky and distant fields beyond the wall."
+  },
+  "tippspiel": {
+   "titel": "Noch liegt kein Einsatz auf dem Tisch.",
+   "text": "Die Buchmacher warten. Tipp, ob die nächste belagerte Stadt standhält.",
+   "icon": "inv_misc_dice_01",
+   "stil": "gemaelde",
+   "bild": "A goblin bookmaker's table in the back room of a tavern: an empty betting slate, stacked dice, unopened coin purses, playing cards face down, a guttering candle, an empty chair pushed back, smoky warm light."
+  },
+  "taverne": {
+   "titel": "Die Taverne hat gerade erst geöffnet.",
+   "text": "Die Stühle stehen noch auf den Tischen. Sei die erste Stimme am Schwarzen Brett.",
+   "icon": "inv_drink_05",
+   "stil": "gemaelde",
+   "bild": "Interior of a cosy timber-framed Warcraft inn in the early morning: chairs turned upside down on the tables, a fire crackling in the stone hearth, an empty notice board with a few blank parchment notes pinned to it, a barkeeper's rag and an empty tankard on the counter, warm golden light."
+  },
+  "beziehungen": {
+   "titel": "Noch kennt hier keiner keinen.",
+   "text": "Die Bots sind neu in der Welt. Freundschaften und Feindschaften brauchen ein paar Tage.",
+   "icon": "spell_holy_prayerofspirit",
+   "stil": "gemaelde",
+   "bild": "A crossroads in the barren Warcraft savanna with a wooden signpost pointing in four directions, two cold unlit campfires on either side of the dusty road, a single sealed letter lying on a stone, warm evening light, long shadows, no people."
+  },
+  "zeitung": {
+   "titel": "Die Druckerpresse läuft warm.",
+   "text": "Der Azeroth-Kurier erscheint sonntags um 6 Uhr, mit dem Rückblick auf die Woche. Montags bis samstags gibt es den Azeroth-Build.",
+   "icon": "inv_scroll_03",
+   "stil": "stich",
+   "bild": "An old printing workshop at night: a heavy iron hand press, stacks of blank paper, trays of metal type, an ink roller, a small gnome apprentice asleep on a stool beside the press, lamplight. Hand-tint: warm amber lamplight."
+  },
+  "build": {
+   "titel": "Die Goblins heizen die Presse an.",
+   "text": "Die erste Ausgabe des Azeroth-Build erscheint am nächsten Werktag um 6 Uhr. Zeit ist Geld, Freund!",
+   "icon": "inv_misc_coin_03",
+   "stil": "stich",
+   "bild": "A cluttered goblin print shop in a harbour town: a smoking steam-powered printing machine with pipes and gears, rolls of blank paper, a small goblin with goggles shovelling coal into the boiler, a crate of gold coins. Hand-tint: red-orange glow of the furnace."
+  },
+  "kopfgeld": {
+   "titel": "Das Brett ist leer.",
+   "text": "Noch hat kein Gegner einen Abenteurer erwischt. Kein Erzfeind, kein Kopfgeld – genießt die Ruhe.",
+   "icon": "inv_misc_note_06",
+   "stil": "gemaelde",
+   "bild": "A weathered wooden bounty board in a dusty frontier town square: only empty nails and torn corners of removed parchment, a hammer and a stack of blank wanted posters lying beside it, a tumbleweed, harsh midday sun."
+  },
+  "turnier": {
+   "titel": "Die Ränge sind noch leer.",
+   "text": "Noch hat kein Team genug Kämpen beisammen, um ins Turnier zu ziehen. Der Turniermeister poliert derweil die Trophäe.",
+   "icon": "inv_misc_trophy_argent",
+   "stil": "gemaelde",
+   "bild": "An empty gladiator arena in the Warcraft world at dusk, seen from the stands: a round sand pit ringed by weathered stone pillars and torches, empty wooden spectator benches, a blank wooden tournament bracket board on an easel at the edge of the sand with only empty slots, a gleaming silver trophy on a small stone pedestal beside it, a lone goblin announcer asleep on a stool. No fighters, no crowd."
+  },
+  "arena": {
+   "titel": "Noch klirrt kein Stahl.",
+   "text": "In dieser Saison hat noch kein Team in der Arena gekämpft. Wer die erste Wertung holt, steht hier ganz oben.",
+   "icon": "achievement_arena_2v2_7",
+   "stil": "gemaelde",
+   "bild": "The inside of a Warcraft arena fighters' gate at dawn: a raised iron portcullis opening onto a sunlit empty sand pit, two practice swords and a round shield leaning against the stone wall, a weapon rack with empty hooks, an unmarked chalk scoreboard on the wall, dust motes in the light. No people."
+  },
+  "belauscht": {
+   "titel": "Gerade ist es still in Azeroth.",
+   "text": "Niemand plaudert, niemand flucht, niemand neckt. Neue Zeilen erscheinen hier von selbst.",
+   "icon": "inv_misc_ear_human_01",
+   "stil": "gemaelde",
+   "bild": "A quiet Warcraft town square at night after closing time: an empty market stall with a cloth half drawn, a lantern burning low on a post, a sleeping cat on a barrel, an open window above with a curtain moving slightly, a single goblet left on a bench. No people."
+  },
+  "umfragen": {
+   "titel": "Die Urne ist leer.",
+   "text": "Gerade läuft keine Umfrage. Schau bald wieder vorbei!",
+   "icon": "inv_letter_17",
+   "stil": "gemaelde",
+   "bild": "A town hall notice table inside a Warcraft town: a wooden ballot box with an open lid and nothing inside, a quill resting in an inkwell, a stack of blank voting slips, a candle, a notice board behind with empty pins. No people."
+  },
+  "inserate": {
+   "titel": "Das Anschlagbrett ist frisch gehobelt.",
+   "text": "Noch keine Kleinanzeigen – deine wäre die erste.",
+   "icon": "inv_scroll_03",
+   "stil": "gemaelde",
+   "bild": "A freshly planed wooden notice board outside a Warcraft tavern in daylight: only empty nails and a few loose tacks, a hammer and a small pot of nails on a crate beside it, a goblin-shaped weather vane on the roof. No paper notices, no people."
+  },
+  "lebensglut": {
+   "titel": "Kein Bettler weit und breit.",
+   "text": "Gerade bettelt niemand, und niemand ist in Not.",
+   "icon": "inv_misc_coin_01",
+   "stil": "gemaelde",
+   "bild": "A cobbled Warcraft city street corner at dusk: an empty beggar's spot by a stone wall with a dented tin cup standing alone, a folded ragged blanket, a warm lit bakery window across the street. No people."
+  },
+  "krug": {
+   "titel": "Die Krüge stehen sauber im Regal.",
+   "text": "Noch greift niemand zu oft zum Krug.",
+   "icon": "inv_drink_04",
+   "stil": "gemaelde",
+   "bild": "Behind the bar of a cosy Warcraft tavern: rows of clean empty tankards on a wooden shelf, a polished counter, a full untapped keg, a cloth folded neatly, warm firelight. No people."
+  },
+  "held": {
+   "titel": "Noch kein Held auf deinem Konto.",
+   "text": "Erstelle im Spiel deinen ersten Helden – dann füllt sich diese Seite.",
+   "icon": "achievement_character_human_male",
+   "stil": "gemaelde",
+   "bild": "An empty character-creation scene in Warcraft style: a round stone pedestal in a quiet torch-lit hall, an unclaimed sword leaning against it, a folded cloak and an empty adventurer's backpack at its foot, a map of Azeroth pinned to a wooden stand, soft light falling on the empty spot where a hero should stand. No people."
+  },
+  "postfach": {
+   "titel": "Der Briefkasten ist leer.",
+   "text": "Gerade wartet keine Post auf diesen Helden.",
+   "icon": "inv_letter_15",
+   "stil": "gemaelde",
+   "bild": "A Warcraft town mailbox at a quiet street corner: the iron lid of the round post box stands open and it is empty inside, a single feather and a broken wax seal lie on the cobblestones, a gryphon-roost post station in the background with an empty perch. No people, no letters."
+  },
+  "briefe": {
+   "titel": "Die Feder ist noch trocken.",
+   "text": "Du hast noch keinen Brief an einen Bot geschrieben.",
+   "icon": "inv_feather_05",
+   "stil": "gemaelde",
+   "bild": "A writing desk by an inn window in Warcraft style: a blank sheet of parchment, a quill resting in a full inkwell, an unlit candle, a stick of red sealing wax and a brass seal, a small stack of blank envelopes tied with string. No people, no writing on the paper."
+  },
+  "steckbriefe": {
+   "titel": "Das Karteikästchen ist noch leer.",
+   "text": "Noch hat kein Bot seinen Steckbrief geschrieben. Wer viel erlebt, bekommt hier bald seine Karte.",
+   "icon": "inv_misc_book_09",
+   "stil": "gemaelde",
+   "bild": "A quiet records office in a Warcraft town hall at dusk: a tall wooden card-index cabinet with its many small drawers pulled slightly open and empty, a cork board with a few blank parchment cards pinned up and connected by loose red thread but no writing on them, a leather-topped desk with an inkwell, a resting quill and a brass magnifying glass, a half-melted candle, warm lamplight, dust motes in the air. No people."
+  }
+ }
+}

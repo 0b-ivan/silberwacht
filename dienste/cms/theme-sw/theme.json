@@ -1,0 +1,86 @@
+{
+	"$schema": "https://schemas.wp.org/wp/6.7/theme.json",
+	"version": 3,
+	"settings": {
+		"color": {
+			"palette": [
+				{ "color": "#14110E", "name": "Grund", "slug": "base" },
+				{ "color": "#F1E6CF", "name": "Pergament", "slug": "contrast" },
+				{ "color": "#E2B04A", "name": "Gold", "slug": "accent-1" },
+				{ "color": "#8F1D14", "name": "Blutrot", "slug": "accent-2" },
+				{ "color": "#2A231B", "name": "Leder", "slug": "accent-3" },
+				{ "color": "#CDBFA4", "name": "Text", "slug": "accent-4" },
+				{ "color": "#1C1813", "name": "Fläche", "slug": "accent-5" },
+				{ "color": "#F1E6CF22", "name": "Linie", "slug": "accent-6" }
+			]
+		},
+		"typography": {
+			"fontFamilies": [
+				{
+					"name": "Vollkorn", "slug": "vollkorn", "fontFamily": "Vollkorn, Georgia, serif",
+					"fontFace": [
+						{ "src": ["file:./assets/fonts/Vollkorn-VariableFont_wght-latin.woff2"], "fontWeight": "400 700", "unicodeRange": "U+0000-017F, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2199, U+2212, U+2215, U+2248, U+2260-2265, U+25A0-27BF, U+FEFF, U+FFFD", "fontStyle": "normal", "fontFamily": "Vollkorn" },
+						{ "src": ["file:./assets/fonts/Vollkorn-Italic-VariableFont_wght-latin.woff2"], "fontWeight": "400 700", "unicodeRange": "U+0000-017F, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2199, U+2212, U+2215, U+2248, U+2260-2265, U+25A0-27BF, U+FEFF, U+FFFD", "fontStyle": "italic", "fontFamily": "Vollkorn" }
+					]
+				},
+				{
+					"name": "Fira Sans", "slug": "fira-sans", "fontFamily": "\"Fira Sans\", system-ui, sans-serif",
+					"fontFace": [
+						{ "src": ["file:./assets/fonts/FiraSans-Regular-latin.woff2"], "unicodeRange": "U+0000-017F, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2199, U+2212, U+2215, U+2248, U+2260-2265, U+25A0-27BF, U+FEFF, U+FFFD", "fontWeight": "400", "fontStyle": "normal", "fontFamily": "\"Fira Sans\"" },
+						{ "src": ["file:./assets/fonts/FiraSans-Italic-latin.woff2"], "unicodeRange": "U+0000-017F, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2199, U+2212, U+2215, U+2248, U+2260-2265, U+25A0-27BF, U+FEFF, U+FFFD", "fontWeight": "400", "fontStyle": "italic", "fontFamily": "\"Fira Sans\"" },
+						{ "src": ["file:./assets/fonts/FiraSans-SemiBold-latin.woff2"], "unicodeRange": "U+0000-017F, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2199, U+2212, U+2215, U+2248, U+2260-2265, U+25A0-27BF, U+FEFF, U+FFFD", "fontWeight": "600", "fontStyle": "normal", "fontFamily": "\"Fira Sans\"" },
+						{ "src": ["file:./assets/fonts/FiraSans-Bold-latin.woff2"], "unicodeRange": "U+0000-017F, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2199, U+2212, U+2215, U+2248, U+2260-2265, U+25A0-27BF, U+FEFF, U+FFFD", "fontWeight": "700", "fontStyle": "normal", "fontFamily": "\"Fira Sans\"" }
+					]
+				},
+				{
+					"name": "Fira Code", "slug": "fira-code", "fontFamily": "\"Fira Code\", monospace",
+					"fontFace": [
+						{ "src": ["file:./assets/fonts/FiraCode-VariableFont_wght-latin.woff2"], "unicodeRange": "U+0000-017F, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2199, U+2212, U+2215, U+2248, U+2260-2265, U+25A0-27BF, U+FEFF, U+FFFD", "fontWeight": "300 700", "fontStyle": "normal", "fontFamily": "\"Fira Code\"" }
+					]
+				}
+			]
+		}
+	},
+	"styles": {
+		"color": { "background": "var:preset|color|base", "text": "var:preset|color|accent-4" },
+		"typography": { "fontFamily": "var:preset|font-family|fira-sans", "fontSize": "var:preset|font-size|medium", "lineHeight": "1.6", "letterSpacing": "0" },
+		"elements": {
+			"link": {
+				"color": { "text": "var:preset|color|accent-1" },
+				":hover": { "color": { "text": "var:preset|color|contrast" } }
+			},
+			"heading": {
+				"color": { "text": "var:preset|color|contrast" },
+				"typography": { "fontFamily": "var:preset|font-family|vollkorn", "fontWeight": "600", "letterSpacing": "0" }
+			},
+			"button": {
+				"color": { "background": "var:preset|color|accent-1", "text": "var:preset|color|base" },
+				"typography": { "fontFamily": "var:preset|font-family|fira-sans", "fontWeight": "600", "fontSize": "var:preset|font-size|medium" },
+				"border": { "radius": "4px" },
+				":hover": { "color": { "background": "var:preset|color|contrast", "text": "var:preset|color|base" } }
+			}
+		},
+		"blocks": {
+			"core/site-title": {
+				"typography": { "fontFamily": "var:preset|font-family|vollkorn", "fontWeight": "700", "fontSize": "var:preset|font-size|large" },
+				"elements": { "link": { "color": { "text": "var:preset|color|accent-1" } } }
+			},
+			"core/navigation": {
+				"typography": { "fontSize": "var:preset|font-size|small", "fontWeight": "600" },
+				"elements": { "link": { "color": { "text": "var:preset|color|contrast" }, ":hover": { "color": { "text": "var:preset|color|accent-1" } } } }
+			},
+			"core/post-title": { "color": { "text": "var:preset|color|contrast" } },
+			"core/post-date": { "color": { "text": "var:preset|color|accent-1" } },
+			"core/separator": { "color": { "text": "var:preset|color|accent-6" } },
+			"core/code": { "color": { "background": "var:preset|color|accent-5", "text": "var:preset|color|contrast" } },
+			"core/button": {
+				"variations": {
+					"outline": {
+						"border": { "color": "var:preset|color|accent-1", "width": "1px" },
+						"color": { "background": "transparent", "text": "var:preset|color|accent-1" }
+					}
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,901 @@
+diff --git a/conf/mod_nemesis_system.conf.dist b/conf/mod_nemesis_system.conf.dist
+index 03a9a36..68295ed 100644
+--- a/conf/mod_nemesis_system.conf.dist
++++ b/conf/mod_nemesis_system.conf.dist
+@@ -459,3 +459,62 @@ NemesisSystem.Contract.BonusPct = 50
+ #
+ 
+ NemesisSystem.Contract.MapFlag = 1
++
++#
++#    NemesisSystem.KillLog.Enable
++#        Description: SW – Kill-Protokoll. Jeder erlegte Erzfeind wird mit Erleger,
++#                     belohnter Gruppe, Rang, Eigenschaften, Ort, Belohnung und
++#                     Auftragsbonus in character_nemesis_kill_log festgehalten
++#                     (Tabelle wird beim Start angelegt).
++#        Default:     1
++#
++
++NemesisSystem.KillLog.Enable = 1
++
++#
++#    NemesisSystem.Learning.Enable
++#        Description: SW – gelernte Eigenschaften. Tötet eine Kreatur einen Spieler,
++#                     lernt sie aus dem Kampf genau eine passende Eigenschaft
++#                     (vor gewürfelten): überwiegend eine Magieschule -> <Schule>fest,
++#                     überwiegend Waffen -> Dickhäutig, viel Magie gemischt ->
++#                     Zauberschild, wiederholt festgesetzt -> Koloss, weit verfolgt ->
++#                     Flink, fast besiegt -> Wütend, langer Kampf -> Regenerierend,
++#                     sehr kurzer Kampf -> Wild. Dazu ein Beiname („genannt Flammenhaut“).
++#        Default:     1
++#
++
++NemesisSystem.Learning.Enable = 1
++
++#
++#    NemesisSystem.Learning.ResistPct
++#        Description: Weniger Schaden in Prozent aus der gelernten Magieschule.
++#        Default:     50
++#
++
++NemesisSystem.Learning.ResistPct = 50
++
++#
++#    NemesisSystem.Learning.ThickSkinPct
++#        Description: Weniger körperlicher Schaden in Prozent bei „Dickhäutig“.
++#        Default:     25
++#
++
++NemesisSystem.Learning.ThickSkinPct = 25
++
++#
++#    NemesisSystem.Learning.MaxExtraAffixes
++#        Description: Wie viele Eigenschaften eine Nemesis über die übliche Zahl
++#                     (Rang 1-2: 1, Rang 3-4: 2, Rang 5: 3) hinaus lernen darf.
++#        Default:     1
++#
++
++NemesisSystem.Learning.MaxExtraAffixes = 1
++
++#
++#    NemesisSystem.Learning.FleeDistance
++#        Description: Ab dieser Entfernung (Meter) vom Ausgangspunkt der Kreatur
++#                     gilt das Opfer als geflohen (-> Flink).
++#        Default:     30
++#
++
++NemesisSystem.Learning.FleeDistance = 30
+diff --git a/src/NemesisSystem.cpp b/src/NemesisSystem.cpp
+index add298c..c6f1a92 100644
+--- a/src/NemesisSystem.cpp
++++ b/src/NemesisSystem.cpp
+@@ -15,6 +15,9 @@
+ #include "Player.h"
+ #include "Random.h"
+ #include "ScriptMgr.h"
++#include "SpellAuras.h"
++#include "SpellInfo.h"
++#include "Timer.h"
+ #include "UnitScript.h"
+ #include "WorldPacket.h"
+ #include "WorldSessionMgr.h"
+@@ -54,8 +57,36 @@ namespace
+         NEMESIS_AFFIX_SPELLWARD  = 1 << 4,
+         NEMESIS_AFFIX_ENRAGED    = 1 << 5,
+         NEMESIS_AFFIX_REGEN      = 1 << 6,
++        // SW: gelernte Eigenschaften (entstehen aus dem Kampf, in dem die Nemesis ihr Opfer getötet hat)
++        NEMESIS_AFFIX_FIREWARD   = 1 << 7,
++        NEMESIS_AFFIX_FROSTWARD  = 1 << 8,
++        NEMESIS_AFFIX_SHADOWWARD = 1 << 9,
++        NEMESIS_AFFIX_ARCANEWARD = 1 << 10,
++        NEMESIS_AFFIX_NATUREWARD = 1 << 11,
++        NEMESIS_AFFIX_HOLYWARD   = 1 << 12,
++        NEMESIS_AFFIX_THICKSKIN  = 1 << 13,
+     };
+ 
++    // SW: Bits 0-15 = wirksame Eigenschaften, Bits 16-31 = dieselben Bits, wenn die Eigenschaft
++    // gelernt (nicht gewürfelt) wurde – so bleibt affix_mask eine einzige Spalte ohne Schemaänderung.
++    uint32 constexpr NEMESIS_AFFIX_ACTIVE_MASK = 0xFFFFu;
++    uint32 constexpr NEMESIS_AFFIX_LEARNED_SHIFT = 16;
++
++    uint32 ActiveAffixes(uint32 affixMask)
++    {
++        return affixMask & NEMESIS_AFFIX_ACTIVE_MASK;
++    }
++
++    uint32 LearnedAffixes(uint32 affixMask)
++    {
++        return (affixMask >> NEMESIS_AFFIX_LEARNED_SHIFT) & NEMESIS_AFFIX_ACTIVE_MASK;
++    }
++
++    uint32 AffixCount(uint32 affixMask)
++    {
++        return static_cast<uint32>(std::popcount(ActiveAffixes(affixMask)));
++    }
++
+     struct NemesisState
+     {
+         uint32 creatureEntry = 0;
+@@ -162,6 +193,67 @@ namespace
+         return sConfigMgr->GetOption<bool>("NemesisSystem.Contract.MapFlag", true);
+     }
+ 
++    // SW: Kill-Protokoll (wer hat welchen Erzfeind erlegt)
++    bool IsKillLogEnabled()
++    {
++        return sConfigMgr->GetOption<bool>("NemesisSystem.KillLog.Enable", true);
++    }
++
++    // SW: gelernte Eigenschaften
++    bool IsLearningEnabled()
++    {
++        return sConfigMgr->GetOption<bool>("NemesisSystem.Learning.Enable", true);
++    }
++
++    float GetLearnedResistMultiplier()
++    {
++        return 1.0f - std::clamp(sConfigMgr->GetOption<float>("NemesisSystem.Learning.ResistPct", 50.0f), 0.0f, 90.0f) / 100.0f;
++    }
++
++    float GetThickSkinMultiplier()
++    {
++        return 1.0f - std::clamp(sConfigMgr->GetOption<float>("NemesisSystem.Learning.ThickSkinPct", 25.0f), 0.0f, 90.0f) / 100.0f;
++    }
++
++    uint32 GetLearningMaxExtraAffixes()
++    {
++        return sConfigMgr->GetOption<uint32>("NemesisSystem.Learning.MaxExtraAffixes", 1);
++    }
++
++    float GetLearningFleeDistance()
++    {
++        return std::max(5.0f, sConfigMgr->GetOption<float>("NemesisSystem.Learning.FleeDistance", 30.0f));
++    }
++
++    // Kampfgedächtnis: was Spieler (und ihre Begleiter) einer Kreatur im laufenden Kampf angetan haben.
++    // Nur Kreaturen, die gerade von Spielern getroffen werden; wird beim Kampfende/Tod verworfen.
++    enum NemesisFightSchool : uint8
++    {
++        FIGHT_SCHOOL_PHYSICAL = 0,
++        FIGHT_SCHOOL_HOLY,
++        FIGHT_SCHOOL_FIRE,
++        FIGHT_SCHOOL_NATURE,
++        FIGHT_SCHOOL_FROST,
++        FIGHT_SCHOOL_SHADOW,
++        FIGHT_SCHOOL_ARCANE,
++        FIGHT_SCHOOL_COUNT
++    };
++
++    struct NemesisFightMemory
++    {
++        std::array<uint64, FIGHT_SCHOOL_COUNT> damage{};
++        uint32 crowdControls = 0;
++        uint32 startedAtMs = 0;
++        uint32 lastHitAtMs = 0;
++        float lowestHealthPct = 100.0f;
++        bool ended = false; // Kampf vorbei: bleibt lesbar (der Nemesis-Hook kommt erst nach dem Kampfende), der nächste Treffer beginnt neu
++    };
++
++    std::unordered_map<ObjectGuid, NemesisFightMemory> FightMemories;
++    std::mutex FightMemoryMutex;
++    size_t constexpr NEMESIS_FIGHT_MEMORY_SOFT_LIMIT = 4000;
++    uint32 constexpr NEMESIS_FIGHT_MEMORY_STALE_MS = 3u * 60u * 1000u;
++
+     bool IsEnabled()
+     {
+         return sConfigMgr->GetOption<bool>("NemesisSystem.Enable", true);
+@@ -558,12 +650,72 @@ namespace
+         if (affixMask & NEMESIS_AFFIX_REGEN)
+             append("Regenerierend");
+ 
++        if (affixMask & NEMESIS_AFFIX_FIREWARD)
++            append("Feuerfest");
++
++        if (affixMask & NEMESIS_AFFIX_FROSTWARD)
++            append("Frostfest");
++
++        if (affixMask & NEMESIS_AFFIX_SHADOWWARD)
++            append("Schattenfest");
++
++        if (affixMask & NEMESIS_AFFIX_ARCANEWARD)
++            append("Arkanfest");
++
++        if (affixMask & NEMESIS_AFFIX_NATUREWARD)
++            append("Naturfest");
++
++        if (affixMask & NEMESIS_AFFIX_HOLYWARD)
++            append("Lichtfest");
++
++        if (affixMask & NEMESIS_AFFIX_THICKSKIN)
++            append("Dickhäutig");
++
+         if (first)
+             return "None";
+ 
+         return stream.str();
+     }
+ 
++    // SW: Beiname aus der ersten gelernten Eigenschaft („Grauschnauze, genannt Flammenhaut“)
++    char const* GetEpithetForAffix(uint32 affix)
++    {
++        switch (affix)
++        {
++            case NEMESIS_AFFIX_FIREWARD:   return "Flammenhaut";
++            case NEMESIS_AFFIX_FROSTWARD:  return "Frostherz";
++            case NEMESIS_AFFIX_SHADOWWARD: return "Schattenfell";
++            case NEMESIS_AFFIX_ARCANEWARD: return "Zauberfresser";
++            case NEMESIS_AFFIX_NATUREWARD: return "Giftblut";
++            case NEMESIS_AFFIX_HOLYWARD:   return "Lichtverächter";
++            case NEMESIS_AFFIX_THICKSKIN:  return "Narbenhaut";
++            case NEMESIS_AFFIX_JUGGERNAUT: return "Kettenbrecher";
++            case NEMESIS_AFFIX_SWIFT:      return "Fährtenhetzer";
++            case NEMESIS_AFFIX_REGEN:      return "Zähfleisch";
++            case NEMESIS_AFFIX_ENRAGED:    return "Todtrotzer";
++            case NEMESIS_AFFIX_SAVAGE:     return "Schlächter";
++            case NEMESIS_AFFIX_SPELLWARD:  return "Bannbrecher";
++            default:                       return "";
++        }
++    }
++
++    std::string GetNemesisEpithet(uint32 affixMask)
++    {
++        uint32 const learned = LearnedAffixes(affixMask);
++        if (!learned)
++            return "";
++
++        return GetEpithetForAffix(learned & (~learned + 1)); // niedrigstes gelerntes Bit: bleibt stabil, wenn später weitere dazukommen
++    }
++
++    std::string WithEpithet(std::string name, uint32 affixMask)
++    {
++        std::string const epithet = GetNemesisEpithet(affixMask);
++        if (!epithet.empty())
++            name += ", genannt " + epithet;
++        return name;
++    }
++
+     std::string SanitizeAddonField(std::string value)
+     {
+         std::replace(value.begin(), value.end(), ':', ';');
+@@ -731,7 +883,7 @@ namespace
+     std::string GetThreatClassForPlayer(Player* player, NemesisState const& state, uint8 creatureLevel)
+     {
+         uint32 score = state.rank;
+-        if (std::popcount(state.affixMask) >= 2)
++        if (AffixCount(state.affixMask) >= 2)
+             ++score;
+ 
+         if (player)
+@@ -780,7 +932,7 @@ namespace
+ 
+         if (Creature* liveCreature = FindLoadedCreatureBySpawnId(playerMap, spawnId))
+         {
+-            view.name = SanitizeAddonField(GetGermanCreatureName(liveCreature->GetEntry(), liveCreature->GetName()));
++            view.name = SanitizeAddonField(WithEpithet(GetGermanCreatureName(liveCreature->GetEntry(), liveCreature->GetName()), state.affixMask));
+             view.zoneId = liveCreature->GetZoneId();
+             view.zoneName = SanitizeAddonField(GetZoneName(view.zoneId));
+             view.x = liveCreature->GetPositionX();
+@@ -1047,10 +1199,10 @@ namespace
+     std::string GetNemesisDisplayName(Map* map, ObjectGuid::LowType spawnId, NemesisState const& state)
+     {
+         if (Creature* liveCreature = FindLoadedCreatureBySpawnId(map, spawnId))
+-            return GetGermanCreatureName(liveCreature->GetEntry(), liveCreature->GetName());
++            return WithEpithet(GetGermanCreatureName(liveCreature->GetEntry(), liveCreature->GetName()), state.affixMask);
+ 
+         if (CreatureTemplate const* creatureTemplate = sObjectMgr->GetCreatureTemplate(state.creatureEntry))
+-            return GetGermanCreatureName(state.creatureEntry, creatureTemplate->Name);
++            return WithEpithet(GetGermanCreatureName(state.creatureEntry, creatureTemplate->Name), state.affixMask);
+ 
+         return Acore::StringFormat("entry {}", state.creatureEntry);
+     }
+@@ -1097,12 +1249,53 @@ namespace
+         return expiresAt - now;
+     }
+ 
++    // SW: Kill-Protokoll – eine Zeile pro erlegtem Erzfeind (für Kopfgeldbrett, Zeitung, Profile)
++    void EnsureKillLogTable()
++    {
++        if (!IsKillLogEnabled())
++            return;
++
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS `character_nemesis_kill_log` ("
++            "`id` INT UNSIGNED NOT NULL AUTO_INCREMENT, "
++            "`killed_at` INT UNSIGNED NOT NULL COMMENT 'Unix-Zeit des Todesstoßes', "
++            "`spawn_id` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'character_nemesis.guid (0 = temporäre Belagerungs-Nemesis)', "
++            "`creature_entry` INT UNSIGNED NOT NULL, "
++            "`nemesis_name` VARCHAR(120) NOT NULL COMMENT 'Deutscher Name samt Beiname', "
++            "`rank` TINYINT UNSIGNED NOT NULL, "
++            "`affix_mask` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Bits 0-15 Eigenschaften, 16-31 davon gelernt', "
++            "`affix_text` VARCHAR(255) NOT NULL DEFAULT '', "
++            "`map_id` INT UNSIGNED NOT NULL, "
++            "`zone_id` INT UNSIGNED NOT NULL DEFAULT 0, "
++            "`pos_x` FLOAT NOT NULL, `pos_y` FLOAT NOT NULL, `pos_z` FLOAT NOT NULL, "
++            "`target_guid` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Spieler, dessen Erzfeind es war', "
++            "`target_name` VARCHAR(12) NOT NULL DEFAULT '', "
++            "`killer_guid` INT UNSIGNED NOT NULL COMMENT 'Todesstoß (bei Begleitern: deren Besitzer)', "
++            "`killer_account` INT UNSIGNED NOT NULL DEFAULT 0, "
++            "`killer_name` VARCHAR(12) NOT NULL, "
++            "`killer_level` TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++            "`killer_is_bot` TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++            "`is_revenge` TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++            "`recipients` TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT 'Belohnte Gruppenmitglieder', "
++            "`recipient_guids` VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'Komma-Liste der belohnten GUIDs', "
++            "`reward_gold` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Kupfer, Summe über alle Belohnten', "
++            "`contract_holders` TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++            "`contract_gold` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Kupfer, Auftragsbonus gesamt', "
++            "PRIMARY KEY (`id`), "
++            "KEY `idx_nemesis_kill_log_time` (`killed_at`), "
++            "KEY `idx_nemesis_kill_log_killer` (`killer_guid`, `killed_at`), "
++            "KEY `idx_nemesis_kill_log_spawn` (`spawn_id`), "
++            "KEY `idx_nemesis_kill_log_target` (`target_guid`)"
++            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='SW: Kill-Protokoll der Erzfeinde'");
++    }
++
+     void EnsureCacheLoaded()
+     {
+         if (CacheLoaded)
+             return;
+ 
+         CacheLoaded = true;
++        EnsureKillLogTable();
+ 
+         QueryResult result = CharacterDatabase.Query(
+             "SELECT `guid`, `creature_entry`, `map_id`, `zone_id`, `pos_x`, `pos_y`, `pos_z`, `rank`, `affix_mask`, `base_health`, `base_scale`, `base_melee_min_damage`, "
+@@ -1641,13 +1834,18 @@ namespace
+         return state;
+     }
+ 
++    uint32 GetDesiredAffixCount(uint8 rank)
++    {
++        return rank >= 5 ? 3u : (rank >= 3 ? 2u : 1u);
++    }
++
+     void RollAffixes(NemesisState& state)
+     {
+         std::array<uint32, 7> const affixes = { NEMESIS_AFFIX_VAMPIRIC, NEMESIS_AFFIX_SWIFT, NEMESIS_AFFIX_JUGGERNAUT, NEMESIS_AFFIX_SAVAGE, NEMESIS_AFFIX_SPELLWARD, NEMESIS_AFFIX_ENRAGED, NEMESIS_AFFIX_REGEN };
+         uint32 affixMask = state.affixMask;
+-        uint32 const desiredAffixCount = state.rank >= 5 ? 3u : (state.rank >= 3 ? 2u : 1u);
++        uint32 const desiredAffixCount = GetDesiredAffixCount(state.rank);
+ 
+-        while (static_cast<uint32>(std::popcount(affixMask)) < desiredAffixCount)
++        while (AffixCount(affixMask) < desiredAffixCount)
+             affixMask |= affixes[urand(0, affixes.size() - 1)];
+ 
+         state.affixMask = affixMask;
+@@ -1842,10 +2040,17 @@ namespace
+     }
+ 
+     // SW: Auftragsbonus für alle Belohnten, die genau diesen Erzfeind als Auftrag hatten
+-    void CompleteContracts(ObjectGuid::LowType spawnId, NemesisState const& state, std::vector<Player*> const& recipients, bool revenge, float rewardMultiplier)
++    struct ContractPayout
++    {
++        uint32 holders = 0;
++        uint32 gold = 0;
++    };
++
++    ContractPayout CompleteContracts(ObjectGuid::LowType spawnId, NemesisState const& state, std::vector<Player*> const& recipients, bool revenge, float rewardMultiplier)
+     {
++        ContractPayout payout;
+         if (!spawnId || !IsContractEnabled())
+-            return;
++            return payout;
+ 
+         float const bonusMultiplier = rewardMultiplier * (GetContractBonusPct() / 100.0f);
+         std::string const name = GetNemesisDisplayName(nullptr, spawnId, state);
+@@ -1861,6 +2066,8 @@ namespace
+ 
+             EraseContract(playerGuid);
+             uint32 const gold = bonusMultiplier > 0.0f ? GrantReward(recipient, revenge, state.rank, bonusMultiplier) : 0;
++            ++payout.holders;
++            payout.gold += gold;
+ 
+             NotifyContract(recipient, gold
+                 ? Acore::StringFormat("|cff00ff00Auftrag erfüllt:|r {} (Rang {}) ist erlegt! Auftragsbonus: {}.", name, state.rank, FormatMoneyGerman(gold))
+@@ -1868,6 +2075,8 @@ namespace
+             SendAddonPayload(recipient, Acore::StringFormat("V2:CONTRACT_DONE:{}:{}", uint64(spawnId), gold));
+             SendContractMapFlag(recipient, nullptr, "");
+         }
++
++        return payout;
+     }
+ 
+     void RecordNemesisKill(Player* killer, NemesisState const& state, bool revenge)
+@@ -1893,6 +2102,75 @@ namespace
+             uint32(state.rank));
+     }
+ 
++    void LogNemesisKill(Player* killer, Creature* killed, NemesisState const& state, bool revenge,
++        std::vector<Player*> const& recipients, uint32 rewardGold, ContractPayout const& contracts)
++    {
++        if (!killer || !killed || !IsKillLogEnabled())
++            return;
++
++        std::string nemesisName = WithEpithet(GetGermanCreatureName(killed->GetEntry(), killed->GetName()), state.affixMask);
++        std::string affixText = GetAffixList(state.affixMask);
++        std::string targetName = state.targetGuid ? GetPlayerNameByGuidLow(state.targetGuid) : std::string();
++        std::string killerName = killer->GetName();
++
++        std::string recipientGuids;
++        for (Player* recipient : recipients)
++        {
++            if (!recipient)
++                continue;
++            std::string const guid = std::to_string(recipient->GetGUID().GetCounter());
++            if (recipientGuids.size() + guid.size() + 1 > 255)
++                break;
++            if (!recipientGuids.empty())
++                recipientGuids += ',';
++            recipientGuids += guid;
++        }
++
++        if (nemesisName.size() > 120)
++            nemesisName.resize(120);
++        if (affixText.size() > 255)
++            affixText.resize(255);
++        if (targetName.size() > 12)
++            targetName.resize(12);
++
++        CharacterDatabase.EscapeString(nemesisName);
++        CharacterDatabase.EscapeString(affixText);
++        CharacterDatabase.EscapeString(targetName);
++        CharacterDatabase.EscapeString(killerName);
++
++        CharacterDatabase.Execute(
++            "INSERT INTO `character_nemesis_kill_log` "
++            "(`killed_at`, `spawn_id`, `creature_entry`, `nemesis_name`, `rank`, `affix_mask`, `affix_text`, `map_id`, `zone_id`, `pos_x`, `pos_y`, `pos_z`, "
++            "`target_guid`, `target_name`, `killer_guid`, `killer_account`, `killer_name`, `killer_level`, `killer_is_bot`, `is_revenge`, "
++            "`recipients`, `recipient_guids`, `reward_gold`, `contract_holders`, `contract_gold`) "
++            "VALUES ({}, {}, {}, '{}', {}, {}, '{}', {}, {}, {}, {}, {}, {}, '{}', {}, {}, '{}', {}, {}, {}, {}, '{}', {}, {}, {})",
++            uint32(GameTime::GetGameTime().count()),
++            uint64(killed->GetSpawnId()),
++            killed->GetEntry(),
++            nemesisName,
++            uint32(state.rank),
++            state.affixMask,
++            affixText,
++            killed->GetMapId(),
++            killed->GetZoneId(),
++            killed->GetPositionX(),
++            killed->GetPositionY(),
++            killed->GetPositionZ(),
++            state.targetGuid,
++            targetName,
++            killer->GetGUID().GetCounter(),
++            killer->GetSession() ? killer->GetSession()->GetAccountId() : 0,
++            killerName,
++            uint32(killer->GetLevel()),
++            IsPlayerbotVictim(killer) ? 1u : 0u,
++            revenge ? 1u : 0u,
++            uint32(std::min<size_t>(recipients.size(), 255)),
++            recipientGuids,
++            rewardGold,
++            std::min<uint32>(contracts.holders, 255),
++            contracts.gold);
++    }
++
+     bool IsEligibleNemesisKill(Creature* killer, Player* killed)
+     {
+         if (!IsEnabled() || !killer || !killed)
+@@ -2053,6 +2331,234 @@ namespace
+         return healthPct <= GetEnragedHealthPctThreshold();
+     }
+ 
++    // ---------------------------------------------------------------------
++    // SW: Kampfgedächtnis und gelernte Eigenschaften
++    // ---------------------------------------------------------------------
++    bool IsFightMemorySubject(Unit* target, Unit* attacker)
++    {
++        if (!target || !attacker || !target->IsCreature() || !IsEnabled() || !IsLearningEnabled())
++            return false;
++
++        if (!attacker->GetCharmerOrOwnerPlayerOrPlayerItself())
++            return false;
++
++        Creature* creature = target->ToCreature();
++        if (creature->IsPet() || creature->IsCritter() || creature->IsControlledByPlayer())
++            return false;
++
++        Map* map = creature->GetMap();
++        return map && !map->Instanceable();
++    }
++
++    uint8 GetFightSchool(SpellSchoolMask schoolMask)
++    {
++        // Mischschulen (z. B. Frostfeuer) zählen für die erste magische Schule
++        if (schoolMask & SPELL_SCHOOL_MASK_HOLY)   return FIGHT_SCHOOL_HOLY;
++        if (schoolMask & SPELL_SCHOOL_MASK_FIRE)   return FIGHT_SCHOOL_FIRE;
++        if (schoolMask & SPELL_SCHOOL_MASK_NATURE) return FIGHT_SCHOOL_NATURE;
++        if (schoolMask & SPELL_SCHOOL_MASK_FROST)  return FIGHT_SCHOOL_FROST;
++        if (schoolMask & SPELL_SCHOOL_MASK_SHADOW) return FIGHT_SCHOOL_SHADOW;
++        if (schoolMask & SPELL_SCHOOL_MASK_ARCANE) return FIGHT_SCHOOL_ARCANE;
++        return FIGHT_SCHOOL_PHYSICAL;
++    }
++
++    void PruneFightMemoriesLocked(uint32 now)
++    {
++        for (auto itr = FightMemories.begin(); itr != FightMemories.end();)
++        {
++            if (getMSTimeDiff(itr->second.lastHitAtMs, now) > NEMESIS_FIGHT_MEMORY_STALE_MS)
++                itr = FightMemories.erase(itr);
++            else
++                ++itr;
++        }
++    }
++
++    NemesisFightMemory& TouchFightMemoryLocked(Creature* creature, uint32 now)
++    {
++        if (FightMemories.size() >= NEMESIS_FIGHT_MEMORY_SOFT_LIMIT)
++            PruneFightMemoriesLocked(now);
++
++        NemesisFightMemory& memory = FightMemories[creature->GetGUID()];
++        if (memory.ended)
++            memory = NemesisFightMemory();
++        if (!memory.startedAtMs)
++            memory.startedAtMs = now ? now : 1;
++        memory.lastHitAtMs = now;
++        return memory;
++    }
++
++    void RememberHit(Unit* target, Unit* attacker, uint32 damage, SpellSchoolMask schoolMask)
++    {
++        if (!damage || !IsFightMemorySubject(target, attacker))
++            return;
++
++        Creature* creature = target->ToCreature();
++        std::lock_guard<std::mutex> lock(FightMemoryMutex);
++        NemesisFightMemory& memory = TouchFightMemoryLocked(creature, getMSTime());
++        memory.damage[GetFightSchool(schoolMask)] += damage;
++    }
++
++    uint64 constexpr NEMESIS_CROWD_CONTROL_MECHANICS =
++        (1ULL << MECHANIC_CHARM) | (1ULL << MECHANIC_DISORIENTED) | (1ULL << MECHANIC_FEAR) | (1ULL << MECHANIC_ROOT) |
++        (1ULL << MECHANIC_SLEEP) | (1ULL << MECHANIC_STUN) | (1ULL << MECHANIC_FREEZE) |
++        (1ULL << MECHANIC_KNOCKOUT) | (1ULL << MECHANIC_POLYMORPH) | (1ULL << MECHANIC_BANISH) | (1ULL << MECHANIC_SHACKLE) |
++        (1ULL << MECHANIC_HORROR) | (1ULL << MECHANIC_SAPPED); // ohne Verlangsamung/Benommenheit: Frostblitz & Co. sind kein Festsetzen
++
++    void RememberCrowdControl(Unit* target, Aura* aura)
++    {
++        if (!target || !aura || !target->IsCreature())
++            return;
++
++        SpellInfo const* spellInfo = aura->GetSpellInfo();
++        if (!spellInfo || !(spellInfo->GetAllEffectsMechanicMask() & NEMESIS_CROWD_CONTROL_MECHANICS))
++            return;
++
++        Unit* caster = aura->GetCaster();
++        if (!IsFightMemorySubject(target, caster))
++            return;
++
++        std::lock_guard<std::mutex> lock(FightMemoryMutex);
++        ++TouchFightMemoryLocked(target->ToCreature(), getMSTime()).crowdControls;
++    }
++
++    void RememberHealthAfterHit(Unit* victim, uint32 damage)
++    {
++        if (!victim || !victim->IsCreature() || !victim->GetMaxHealth())
++            return;
++
++        std::lock_guard<std::mutex> lock(FightMemoryMutex);
++        auto itr = FightMemories.find(victim->GetGUID());
++        if (itr == FightMemories.end())
++            return;
++
++        uint32 const health = victim->GetHealth() > damage ? victim->GetHealth() - damage : 0;
++        float const pct = 100.0f * float(health) / float(victim->GetMaxHealth());
++        itr->second.lowestHealthPct = std::min(itr->second.lowestHealthPct, pct);
++    }
++
++    void EndFight(Unit* unit)
++    {
++        if (!unit || !unit->IsCreature())
++            return;
++
++        std::lock_guard<std::mutex> lock(FightMemoryMutex);
++        auto itr = FightMemories.find(unit->GetGUID());
++        if (itr != FightMemories.end())
++            itr->second.ended = true;
++    }
++
++    void ForgetFight(Unit* unit)
++    {
++        if (!unit || !unit->IsCreature())
++            return;
++
++        std::lock_guard<std::mutex> lock(FightMemoryMutex);
++        FightMemories.erase(unit->GetGUID());
++    }
++
++    bool TryGetFightMemory(Creature* creature, NemesisFightMemory& memory)
++    {
++        std::lock_guard<std::mutex> lock(FightMemoryMutex);
++        auto itr = FightMemories.find(creature->GetGUID());
++        if (itr == FightMemories.end())
++            return false;
++
++        memory = itr->second;
++        return true;
++    }
++
++    struct NemesisLesson
++    {
++        uint32 affix = 0;
++        std::string reason;
++    };
++
++    NemesisLesson DetermineLesson(Creature* killer, NemesisState const& state)
++    {
++        NemesisLesson lesson;
++        if (!killer || !IsLearningEnabled())
++            return lesson;
++
++        if (AffixCount(state.affixMask) >= GetDesiredAffixCount(state.rank) + GetLearningMaxExtraAffixes())
++            return lesson;
++
++        uint32 const active = ActiveAffixes(state.affixMask);
++        std::vector<NemesisLesson> candidates;
++        auto offer = [&](uint32 affix, std::string reason)
++        {
++            if (!(active & affix))
++                candidates.push_back({ affix, std::move(reason) });
++        };
++
++        NemesisFightMemory memory;
++        bool const remembered = TryGetFightMemory(killer, memory);
++
++        if (remembered)
++        {
++            uint64 total = 0;
++            for (uint64 amount : memory.damage)
++                total += amount;
++
++            uint64 const magic = total - memory.damage[FIGHT_SCHOOL_PHYSICAL];
++            bool const significant = total > 0 && total * 10 >= uint64(std::max<uint32>(1, killer->GetMaxHealth()));
++
++            if (significant)
++            {
++                uint8 dominant = FIGHT_SCHOOL_PHYSICAL;
++                for (uint8 school = 0; school < FIGHT_SCHOOL_COUNT; ++school)
++                    if (memory.damage[school] > memory.damage[dominant])
++                        dominant = school;
++
++                if (memory.damage[dominant] * 2 >= total)
++                {
++                    switch (dominant)
++                    {
++                        case FIGHT_SCHOOL_PHYSICAL: offer(NEMESIS_AFFIX_THICKSKIN, "ihr habt es vor allem mit Klingen und Fäusten bearbeitet"); break;
++                        case FIGHT_SCHOOL_FIRE:     offer(NEMESIS_AFFIX_FIREWARD, "ihr habt vor allem auf Feuer gesetzt"); break;
++                        case FIGHT_SCHOOL_FROST:    offer(NEMESIS_AFFIX_FROSTWARD, "ihr habt vor allem auf Frost gesetzt"); break;
++                        case FIGHT_SCHOOL_SHADOW:   offer(NEMESIS_AFFIX_SHADOWWARD, "ihr habt vor allem auf Schattenmagie gesetzt"); break;
++                        case FIGHT_SCHOOL_ARCANE:   offer(NEMESIS_AFFIX_ARCANEWARD, "ihr habt vor allem auf Arkanmagie gesetzt"); break;
++                        case FIGHT_SCHOOL_NATURE:   offer(NEMESIS_AFFIX_NATUREWARD, "ihr habt vor allem auf Naturmagie und Gift gesetzt"); break;
++                        case FIGHT_SCHOOL_HOLY:     offer(NEMESIS_AFFIX_HOLYWARD, "ihr habt vor allem auf das Heilige Licht gesetzt"); break;
++                        default: break;
++                    }
++                }
++                else if (magic * 10 >= total * 6)
++                    offer(NEMESIS_AFFIX_SPELLWARD, "ihr habt es mit vielerlei Magie bekämpft");
++            }
++
++            if (memory.crowdControls >= 2)
++                offer(NEMESIS_AFFIX_JUGGERNAUT, "ihr habt es immer wieder festgesetzt");
++        }
++
++        if (killer->GetExactDist2d(&killer->GetHomePosition()) >= GetLearningFleeDistance())
++            offer(NEMESIS_AFFIX_SWIFT, "ihr wolltet ihm davonlaufen");
++
++        if (remembered)
++        {
++            uint32 const durationMs = getMSTimeDiff(memory.startedAtMs, memory.lastHitAtMs);
++
++            if (memory.lowestHealthPct <= 25.0f)
++                offer(NEMESIS_AFFIX_ENRAGED, "ihr hättet es beinahe besiegt");
++
++            if (durationMs >= 90000u)
++                offer(NEMESIS_AFFIX_REGEN, "der Kampf hat lange gedauert");
++            else if (durationMs <= 12000u)
++                offer(NEMESIS_AFFIX_SAVAGE, "es hat kurzen Prozess gemacht");
++        }
++
++        if (!candidates.empty())
++            lesson = candidates.front();
++
++        return lesson;
++    }
++
++    void LearnLesson(NemesisState& state, NemesisLesson const& lesson)
++    {
++        if (lesson.affix)
++            state.affixMask |= lesson.affix | (lesson.affix << NEMESIS_AFFIX_LEARNED_SHIFT);
++    }
++
+     void PromoteNemesis(Creature* killer, Player* killed)
+     {
+         NemesisState state;
+@@ -2076,6 +2582,8 @@ namespace
+         state.lastVictimGuid = killed->GetGUID().GetCounter();
+         state.createdAt = now;
+         state.lastSeenAt = now;
++        NemesisLesson const lesson = DetermineLesson(killer, state);
++        LearnLesson(state, lesson);
+         RollAffixes(state);
+ 
+         SaveNemesisState(killer, state);
+@@ -2088,12 +2596,21 @@ namespace
+         }
+         BroadcastRankFiveNemesisIfPersistent(killer, state);
+ 
++        std::string const nemesisName = WithEpithet(killer->GetNameForLocaleIdx(LOCALE_deDE), state.affixMask);
++        std::string const learnedText = lesson.affix ? Acore::StringFormat(" Gelernt: {}.", GetAffixList(lesson.affix)) : std::string();
++
++        // SW: dem Opfer sagen, was die Nemesis aus dem Kampf mitgenommen hat (Bots bekommen nichts)
++        if (lesson.affix && killed->GetSession() && !IsPlayerbotVictim(killed))
++            ChatHandler(killed->GetSession()).SendSysMessage(Acore::StringFormat(
++                "|cffff4040[Nemesis]|r {} hat aus dem Kampf gelernt und ist jetzt |cffffd100{}|r – {}.",
++                nemesisName, GetAffixList(lesson.affix), lesson.reason));
++
+         if (ShouldAnnounceCreate() && state.rank >= GetAnnounceMinRank())
+         {
+             bool const reachedRankFive = existed && previousRank < 5 && state.rank >= 5;
+             std::string message = existed
+-                ? Acore::StringFormat("[Nemesis]: {} hat Rang {} erreicht ({}). Eigenschaften: {}.", killer->GetNameForLocaleIdx(LOCALE_deDE), state.rank, GetNemesisCoordinates(killer), GetAffixList(state.affixMask))
+-                : Acore::StringFormat("[Nemesis]: {} hat {} getötet und ist zur Nemesis geworden ({}). Eigenschaften: {}.", killer->GetNameForLocaleIdx(LOCALE_deDE), killed->GetName(), GetNemesisCoordinates(killer), GetAffixList(state.affixMask));
++                ? Acore::StringFormat("[Nemesis]: {} hat Rang {} erreicht ({}). Eigenschaften: {}.{}", nemesisName, state.rank, GetNemesisCoordinates(killer), GetAffixList(state.affixMask), learnedText)
++                : Acore::StringFormat("[Nemesis]: {} hat {} getötet und ist zur Nemesis geworden ({}). Eigenschaften: {}.{}", nemesisName, killed->GetName(), GetNemesisCoordinates(killer), GetAffixList(state.affixMask), learnedText);
+             BroadcastNemesisMessage(killer, message, reachedRankFive);
+         }
+     }
+@@ -2136,17 +2653,19 @@ public:
+         RewardRecipients const recipients = CollectRewardRecipients(killer, killed);
+         float const rewardMultiplier = GetRewardMultiplier(killed->GetLevel(), recipients.highestLevel);
+ 
++        uint32 rewardGold = 0;
+         if (rewardMultiplier > 0.0f)
+             for (Player* recipient : recipients.players)
+-                GrantReward(recipient, revenge, state.rank, rewardMultiplier);
++                rewardGold += GrantReward(recipient, revenge, state.rank, rewardMultiplier);
+ 
+-        CompleteContracts(killed->GetSpawnId(), state, recipients.players, revenge, rewardMultiplier);
++        ContractPayout const contracts = CompleteContracts(killed->GetSpawnId(), state, recipients.players, revenge, rewardMultiplier);
++        LogNemesisKill(killer, killed, state, revenge, recipients.players, rewardGold, contracts);
+ 
+         if (ShouldAnnounceKill() && state.rank >= GetAnnounceMinRank())
+         {
+             std::string message = revenge
+-                ? Acore::StringFormat("[Nemesis]: {} hat sich an {} (Rang {}) gerächt ({}).", killer->GetName(), killed->GetNameForLocaleIdx(LOCALE_deDE), state.rank, GetNemesisCoordinates(killed))
+-                : Acore::StringFormat("[Nemesis]: {} hat das Kopfgeld auf {} (Rang {}) eingestrichen ({}).", killer->GetName(), killed->GetNameForLocaleIdx(LOCALE_deDE), state.rank, GetNemesisCoordinates(killed));
++                ? Acore::StringFormat("[Nemesis]: {} hat sich an {} (Rang {}) gerächt ({}).", killer->GetName(), WithEpithet(killed->GetNameForLocaleIdx(LOCALE_deDE), state.affixMask), state.rank, GetNemesisCoordinates(killed))
++                : Acore::StringFormat("[Nemesis]: {} hat das Kopfgeld auf {} (Rang {}) eingestrichen ({}).", killer->GetName(), WithEpithet(killed->GetNameForLocaleIdx(LOCALE_deDE), state.affixMask), state.rank, GetNemesisCoordinates(killed));
+             BroadcastNemesisMessage(killed, message);
+         }
+     }
+@@ -2212,10 +2731,85 @@ public:
+ class NemesisSystemUnitScript : public UnitScript
+ {
+ public:
+-    NemesisSystemUnitScript() : UnitScript("NemesisSystemUnitScript", true, { UNITHOOK_ON_DAMAGE, UNITHOOK_MODIFY_SPELL_DAMAGE_TAKEN, UNITHOOK_ON_UNIT_UPDATE }) { }
++    NemesisSystemUnitScript() : UnitScript("NemesisSystemUnitScript", true, { UNITHOOK_ON_DAMAGE, UNITHOOK_MODIFY_SPELL_DAMAGE_TAKEN, UNITHOOK_ON_UNIT_UPDATE,
++        UNITHOOK_MODIFY_MELEE_DAMAGE, UNITHOOK_MODIFY_PERIODIC_DAMAGE_AURAS_TICK, UNITHOOK_ON_AURA_APPLY, UNITHOOK_ON_UNIT_EXIT_COMBAT, UNITHOOK_ON_UNIT_DEATH }) { }
+ 
+-    void OnDamage(Unit* attacker, Unit* /*victim*/, uint32& damage) override
++    // SW: Schulresistenzen und Dickhäutig gegen den Schaden von Spielern
++    static void ApplyLearnedMitigation(Creature* creature, SpellSchoolMask schoolMask, float& multiplier)
+     {
++        NemesisState state;
++        if (!TryGetNemesisState(creature, state))
++            return;
++
++        uint32 const active = ActiveAffixes(state.affixMask);
++        if (!(active & (NEMESIS_AFFIX_FIREWARD | NEMESIS_AFFIX_FROSTWARD | NEMESIS_AFFIX_SHADOWWARD | NEMESIS_AFFIX_ARCANEWARD |
++                        NEMESIS_AFFIX_NATUREWARD | NEMESIS_AFFIX_HOLYWARD | NEMESIS_AFFIX_THICKSKIN)))
++            return;
++
++        bool warded = false;
++        warded |= (active & NEMESIS_AFFIX_FIREWARD) && (schoolMask & SPELL_SCHOOL_MASK_FIRE);
++        warded |= (active & NEMESIS_AFFIX_FROSTWARD) && (schoolMask & SPELL_SCHOOL_MASK_FROST);
++        warded |= (active & NEMESIS_AFFIX_SHADOWWARD) && (schoolMask & SPELL_SCHOOL_MASK_SHADOW);
++        warded |= (active & NEMESIS_AFFIX_ARCANEWARD) && (schoolMask & SPELL_SCHOOL_MASK_ARCANE);
++        warded |= (active & NEMESIS_AFFIX_NATUREWARD) && (schoolMask & SPELL_SCHOOL_MASK_NATURE);
++        warded |= (active & NEMESIS_AFFIX_HOLYWARD) && (schoolMask & SPELL_SCHOOL_MASK_HOLY);
++
++        if (warded)
++            multiplier *= GetLearnedResistMultiplier();
++        else if ((active & NEMESIS_AFFIX_THICKSKIN) && (schoolMask & SPELL_SCHOOL_MASK_NORMAL))
++            multiplier *= GetThickSkinMultiplier();
++    }
++
++    void ModifyMeleeDamage(Unit* target, Unit* attacker, uint32& damage) override
++    {
++        if (!target || !attacker || !damage || !target->IsCreature())
++            return;
++
++        RememberHit(target, attacker, damage, SPELL_SCHOOL_MASK_NORMAL);
++
++        float multiplier = 1.0f;
++        ApplyLearnedMitigation(target->ToCreature(), SPELL_SCHOOL_MASK_NORMAL, multiplier);
++        if (multiplier < 1.0f)
++            damage = std::max<uint32>(1, uint32(float(damage) * multiplier));
++    }
++
++    void ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* spellInfo) override
++    {
++        // wird auch für periodische Heilung aufgerufen – nur schädliche Effekte zählen
++        if (!target || !attacker || !damage || !spellInfo || !target->IsCreature() || spellInfo->IsPositive())
++            return;
++
++        if (!target->IsHostileTo(attacker))
++            return;
++
++        RememberHit(target, attacker, damage, spellInfo->GetSchoolMask());
++
++        float multiplier = 1.0f;
++        ApplyLearnedMitigation(target->ToCreature(), spellInfo->GetSchoolMask(), multiplier);
++        if (multiplier < 1.0f)
++            damage = std::max<uint32>(1, uint32(float(damage) * multiplier));
++    }
++
++    void OnAuraApply(Unit* unit, Aura* aura) override
++    {
++        RememberCrowdControl(unit, aura);
++    }
++
++    void OnUnitExitCombat(Unit* unit) override
++    {
++        EndFight(unit);
++    }
++
++    void OnUnitDeath(Unit* unit, Unit* /*killer*/) override
++    {
++        ForgetFight(unit);
++    }
++
++    void OnDamage(Unit* attacker, Unit* victim, uint32& damage) override
++    {
++        if (damage)
++            RememberHealthAfterHit(victim, damage);
++
+         if (!attacker || !damage || !attacker->IsCreature())
+             return;
+ 
+@@ -2238,21 +2832,26 @@ public:
+         creature->ModifyHealth(int32(healAmount));
+     }
+ 
+-    void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage, SpellInfo const* /*spellInfo*/) override
++    void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo) override
+     {
+         if (!target || !attacker || damage <= 0 || !target->IsCreature())
+             return;
+ 
+         Creature* creature = target->ToCreature();
++        SpellSchoolMask const schoolMask = spellInfo ? spellInfo->GetSchoolMask() : SPELL_SCHOOL_MASK_NORMAL;
++        RememberHit(target, attacker, uint32(damage), schoolMask);
+ 
+         NemesisState state;
+         if (!TryGetNemesisState(creature, state))
+             return;
+ 
+-        if (!HasAffix(state, NEMESIS_AFFIX_SPELLWARD))
+-            return;
++        float multiplier = 1.0f;
++        if (HasAffix(state, NEMESIS_AFFIX_SPELLWARD))
++            multiplier *= GetSpellwardDamageMultiplier();
+ 
+-        damage = std::max<int32>(1, int32(float(damage) * GetSpellwardDamageMultiplier()));
++        ApplyLearnedMitigation(creature, schoolMask, multiplier);
++        if (multiplier < 1.0f)
++            damage = std::max<int32>(1, int32(float(damage) * multiplier));
+     }
+ 
+     void OnUnitUpdate(Unit* unit, uint32 diff) override
+@@ -2643,7 +3242,9 @@ public:
+             return true;
+         }
+ 
+-        state.affixMask = 0;
++        // SW: Gelerntes bleibt, nur Gewürfeltes wird neu gewürfelt
++        uint32 const learned = LearnedAffixes(state.affixMask);
++        state.affixMask = learned | (learned << NEMESIS_AFFIX_LEARNED_SHIFT);
+         RollAffixes(state);
+         state.lastSeenAt = uint32(GameTime::GetGameTime().count());
+         SaveNemesisState(target, state);

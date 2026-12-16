@@ -1,0 +1,26 @@
+diff --git a/src/Util/BroadcastHelper.cpp b/src/Util/BroadcastHelper.cpp
+index e005aab..4bdea61 100644
+--- a/src/Util/BroadcastHelper.cpp
++++ b/src/Util/BroadcastHelper.cpp
+@@ -633,6 +633,10 @@ bool BroadcastHelper::BroadcastGuildMemberPromotion(PlayerbotAI* botAI, Player*
+ 
+ bool BroadcastHelper::BroadcastGuildMemberDemotion(PlayerbotAI* botAI, Player* /* bot */, Player* player)
+ {
++    // Silberwacht SW-811: Bei EnableBroadcasts = 0 ist BroadcastChanceMaxValue = 0, und urand(1, 0) bricht per ASSERT ab
++    // (Weltabsturz 13.12.2026). Alle anderen Broadcast-Funktionen prüfen den Schalter schon vorher.
++    if (!sPlayerbotAIConfig.EnableBroadcasts)
++        return false;
+     if (urand(1, sPlayerbotAIConfig.BroadcastChanceMaxValue) <= sPlayerbotAIConfig.BroadcastChanceGuildManagement)
+     {
+         std::map<std::string, std::string> placeholders;
+@@ -947,6 +951,10 @@ bool BroadcastHelper::BroadcastSuggestToxicLinks(PlayerbotAI* botAI, Player* bot
+ 
+ bool BroadcastHelper::BroadcastSuggestThunderfury(PlayerbotAI* botAI, Player* bot)
+ {
++    // Silberwacht SW-811: Bei EnableBroadcasts = 0 ist BroadcastChanceMaxValue = 0, und urand(1, 0) bricht per ASSERT ab
++    // (Weltabsturz 13.12.2026). Alle anderen Broadcast-Funktionen prüfen den Schalter schon vorher.
++    if (!sPlayerbotAIConfig.EnableBroadcasts)
++        return false;
+     if (urand(1, sPlayerbotAIConfig.BroadcastChanceMaxValue) <= sPlayerbotAIConfig.BroadcastChanceSuggestThunderfury)
+     {
+         std::map<std::string, std::string> placeholders;

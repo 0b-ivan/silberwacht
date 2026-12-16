@@ -1,0 +1,15 @@
+diff --git a/crates/core/permissions/src/impl.rs b/crates/core/permissions/src/impl.rs
+index d6d547d..b6f4c7b 100644
+--- a/crates/core/permissions/src/impl.rs
++++ b/crates/core/permissions/src/impl.rs
+@@ -26,7 +26,9 @@ pub async fn calculate_user_permissions<P: PermissionQuery>(query: &mut P) -> Pe
+         permissions = UserPermission::Access as u64 + UserPermission::ViewProfile as u64;
+     };
+ 
+-    if query.have_mutual_connection().await && (query.are_we_a_bot().await || query.user_is_bot().await) {
++    // Silberwacht (SW-721): alle sind über die Website bestätigt und teilen die Haupthalle – wer sich dort begegnet,
++    // darf sich schreiben (Direktnachrichten sind der private Weg, eigene Hallen/Gruppen gibt es nicht). Blockieren wirkt weiter.
++    if query.have_mutual_connection().await {
+         permissions += UserPermission::SendMessage as u64;
+     };
+ 

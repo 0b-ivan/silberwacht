@@ -1,0 +1,87 @@
+SW 0032: Vorrat nur bis Vorrat.Min sperren
+
+Patch 0029 sperrt jeden unbeschriebenen Charakter (Stufe 1, keine Spielzeit, keine Geschichte) für das normale
+Einloggen – er bleibt den Neulingen vorbehalten. Nach einer Stunde null ist aber JEDER Bot unbeschrieben: der ganze
+Pool war gesperrt, „Random Bots Stats: 0 online“, „Can't log-in all the requested bots … more accounts needed“.
+Jetzt sind nur die neuesten Playerbots.Sw.Retire.Vorrat.Min (60) gesperrt, je Fraktion die Hälfte; der Rest loggt
+ein und wird wie gewohnt ausgewürfelt. Die Auswahl der Neulinge (IsVorratLocked) bleibt unverändert.
+
+diff --git a/src/Bot/SwRetire.cpp b/src/Bot/SwRetire.cpp
+--- a/src/Bot/SwRetire.cpp
++++ b/src/Bot/SwRetire.cpp
+@@ -56,6 +56,7 @@
+         uint32 neulingStartZoneUpTo = 5;
+         uint32 neulingMaxPerDay = 60;
+         uint32 neulingPendingTimeout = 7200;
++        uint32 vorratMax = 60;          // SW 0032: höchstens so viele unbeschriebene Charaktere für Neulinge sperren
+         uint32 loginChance = 25;        // % – sonst lange Pause
+         uint32 sessionFactor = 50;      // % der normalen Sitzungsdauer
+         uint32 restFactor = 300;        // % der normalen Pause
+@@ -143,6 +144,8 @@
+         cfg.neulingMaxPerDay = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.MaxPerDay", 60);
+         cfg.neulingPendingTimeout =
+             std::max<uint32>(600, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.PendingTimeout", 7200));
++        // derselbe Schlüssel, nach dem sw den Vorrat auffüllt (setup: Playerbots.Sw.Retire.Vorrat.Min)
++        cfg.vorratMax = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Retire.Vorrat.Min", 60);
+         cfg.loginChance = std::min<uint32>(100, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Retire.LoginChance", 25));
+         cfg.sessionFactor = std::max<uint32>(1, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Retire.SessionFactor", 50));
+         cfg.restFactor = std::max<uint32>(1, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Retire.RestFactor", 300));
+@@ -937,15 +940,56 @@
+         std::shared_lock<std::shared_mutex> guard(retireLock);
+         auto n = neulinge.find(bot->GetGUID().GetCounter());
+         return n != neulinge.end() && !n->second.platziert;
++    }
++
++    // SW 0032: Gesperrt (für normales Einloggen) sind nur die neuesten Vorrat.Min unbeschriebenen Charaktere, je
++    // Fraktion die Hälfte – nicht jeder. Nach einer Stunde null ist sonst JEDER Bot unbeschrieben, der ganze Pool den
++    // Neulingen vorbehalten (höchstens drei je Aufruf, MaxPerDay) und es loggt kein Bot ein. Neu berechnet höchstens
++    // einmal pro Minute; wer in der Zwischenzeit nicht mehr unbeschrieben ist, fällt über IsVorratLocked heraus.
++    std::unordered_set<uint32> vorratGesperrt;
++    time_t vorratStand = 0;
++
++    // Aufrufer hält retireLock exklusiv
++    void VorratNeuBerechnen(time_t now)
++    {
++        std::vector<std::pair<uint32, TeamId>> frisch;
++        for (auto const& [guid, pc] : pool)
++            if (pc.team != TEAM_NEUTRAL && IsVorratLocked(guid, pc))
++                frisch.emplace_back(guid, pc.team);
++        std::sort(frisch.begin(), frisch.end(), [](auto const& x, auto const& y) { return x.first > y.first; });
++        uint32 const je = (cfg.vorratMax + 1) / 2;
++        uint32 n[2] = {0, 0};
++        vorratGesperrt.clear();
++        for (auto const& [guid, team] : frisch)
++        {
++            uint32& z = n[team == TEAM_HORDE ? 1 : 0];
++            if (z < je)
++            {
++                vorratGesperrt.insert(guid);
++                ++z;
++            }
++        }
++        vorratStand = now;
+     }
+ 
+     bool IsVorrat(uint32 guid)
+     {
+         if (!NeulingEnabled())
+             return false;
+-        std::shared_lock<std::shared_mutex> guard(retireLock);
++        time_t const now = time(nullptr);
++        {
++            std::shared_lock<std::shared_mutex> guard(retireLock);
++            if (now - vorratStand < MINUTE)
++            {
++                auto p = pool.find(guid);
++                return p != pool.end() && vorratGesperrt.count(guid) && IsVorratLocked(guid, p->second);
++            }
++        }
++        std::unique_lock<std::shared_mutex> guard(retireLock);
++        if (now - vorratStand >= MINUTE)
++            VorratNeuBerechnen(now);
+         auto p = pool.find(guid);
+-        return p != pool.end() && IsVorratLocked(guid, p->second);
++        return p != pool.end() && vorratGesperrt.count(guid) && IsVorratLocked(guid, p->second);
+     }
+ 
+     bool LoginListe(std::vector<uint32> const& accounts, std::vector<LoginChar>& out)

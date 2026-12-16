@@ -1,0 +1,177 @@
+AzerothCore (nur pb), Silberwacht SW-433: kanonisches Weltlog als JSON Lines nach dem OpenTelemetry-Logs-Datenmodell.
+AppenderFile mit Flag 0x40 schreibt je Meldung ein JSON-Objekt (timestamp RFC 3339 mit ms und Zone, severity_text/number,
+body, attributes.logger, attributes.bereich aus „[SW Bereich] “). Konsole, Verwaltung und Tests lesen diese Datei;
+Server.log/Errors.log laufen im Übergang weiter.
+
+diff --git a/src/common/Logging/AppenderFile.cpp b/src/common/Logging/AppenderFile.cpp
+index 997210e..5603d39 100644
+--- a/src/common/Logging/AppenderFile.cpp
++++ b/src/common/Logging/AppenderFile.cpp
+@@ -21,6 +21,121 @@
+ #include "StringConvert.h"
+ #include "Timer.h"
+ #include <algorithm>
++#include <chrono>
++#include <cstdio>
++#include <ctime>
++#include <string_view>
++
++// Silberwacht SW-433: kanonisches Weltlog als JSON Lines (ein Objekt je Zeile) nach dem OpenTelemetry-Logs-Datenmodell:
++// timestamp (RFC 3339, ms, Zeitzone), severity_text, severity_number, body, attributes{logger, bereich}. Eigene Meldungen
++// beginnen mit „[SW Bereich] “ – der Bereich wandert in attributes.bereich, body ist der Rest. Ungültiges UTF-8 wird
++// zu U+FFFD, damit jede Zeile gültiges JSON bleibt. Einschalten: Appender-Flag 0x40 (64), z. B. Flags 80 = 64 + 16.
++namespace
++{
++    constexpr uint8 SW_APPENDER_FLAGS_JSON = 0x40;
++
++    void SwJsonText(std::string& out, std::string_view s)
++    {
++        out += '"';
++        std::size_t i = 0;
++        std::size_t const n = s.size();
++        while (i < n)
++        {
++            unsigned char const c = static_cast<unsigned char>(s[i]);
++            if (c < 0x80)
++            {
++                switch (c)
++                {
++                    case '"': out += "\\\""; break;
++                    case '\\': out += "\\\\"; break;
++                    case '\n': out += "\\n"; break;
++                    case '\r': out += "\\r"; break;
++                    case '\t': out += "\\t"; break;
++                    default:
++                        if (c < 0x20)
++                        {
++                            char b[8];
++                            std::snprintf(b, sizeof(b), "\\u%04x", c);
++                            out += b;
++                        }
++                        else
++                            out += static_cast<char>(c);
++                }
++                ++i;
++                continue;
++            }
++
++            std::size_t const len = (c >= 0xC2 && c <= 0xDF) ? 2 : (c >= 0xE0 && c <= 0xEF) ? 3 : (c >= 0xF0 && c <= 0xF4) ? 4 : 0;
++            bool ok = len && i + len <= n;
++            for (std::size_t k = 1; ok && k < len; ++k)
++                ok = (static_cast<unsigned char>(s[i + k]) & 0xC0) == 0x80;
++            if (ok)
++            {
++                out.append(s.substr(i, len));
++                i += len;
++            }
++            else
++            {
++                out += "\xEF\xBF\xBD";
++                ++i;
++            }
++        }
++        out += '"';
++    }
++
++    std::string SwJsonZeile(LogMessage const* m)
++    {
++        static char const* const STUFE[] = { "", "FATAL", "ERROR", "WARN", "INFO", "DEBUG", "TRACE" };
++        static int const NUMMER[] = { 0, 21, 17, 13, 9, 5, 1 };
++        uint8 const stufe = (m->level >= LOG_LEVEL_FATAL && m->level <= LOG_LEVEL_TRACE) ? uint8(m->level) : uint8(LOG_LEVEL_INFO);
++
++        auto const jetzt = std::chrono::system_clock::now();
++        std::time_t const t = std::chrono::system_clock::to_time_t(jetzt);
++        int const ms = int(std::chrono::duration_cast<std::chrono::milliseconds>(jetzt.time_since_epoch()).count() % 1000);
++        std::tm tm{};
++        localtime_r(&t, &tm);
++        char datum[32];
++        char zone[8];
++        std::strftime(datum, sizeof(datum), "%Y-%m-%dT%H:%M:%S", &tm);
++        std::strftime(zone, sizeof(zone), "%z", &tm);   // +0100
++        char ts[48];
++        std::snprintf(ts, sizeof(ts), "%s.%03d%.3s:%.2s", datum, ms, zone, zone + 3);
++
++        std::string_view body(m->text);
++        std::string_view bereich;
++        if (body.substr(0, 4) == "[SW ")
++        {
++            std::size_t const zu = body.find(']');
++            if (zu != std::string_view::npos && zu > 4 && zu <= 44)
++            {
++                bereich = body.substr(4, zu - 4);
++                body.remove_prefix(zu + 1);
++                if (!body.empty() && body.front() == ' ')
++                    body.remove_prefix(1);
++            }
++        }
++
++        std::string z;
++        z.reserve(body.size() + 192);
++        z += "{\"timestamp\":\"";
++        z += ts;
++        z += "\",\"severity_text\":\"";
++        z += STUFE[stufe];
++        z += "\",\"severity_number\":";
++        z += std::to_string(NUMMER[stufe]);
++        z += ",\"body\":";
++        SwJsonText(z, body);
++        z += ",\"attributes\":{\"logger\":";
++        SwJsonText(z, m->type);
++        if (!bereich.empty())
++        {
++            z += ",\"bereich\":";
++            SwJsonText(z, bereich);
++        }
++        z += "}}";
++        return z;
++    }
++}
+ 
+ AppenderFile::AppenderFile(uint8 id, std::string const& name, LogLevel level, AppenderFlags flags, std::vector<std::string_view> const& args) :
+     Appender(id, name, level, flags),
+@@ -69,6 +184,7 @@ AppenderFile::AppenderFile(uint8 id, std::string const& name, LogLevel level, Ap
+ 
+     _dynamicName = std::string::npos != _fileName.find("%s");
+     _backup = (flags & APPENDER_FLAGS_MAKE_FILE_BACKUP) != 0;
++    _json = (uint8(flags) & SW_APPENDER_FLAGS_JSON) != 0;
+ 
+     if (!_dynamicName)
+     {
+@@ -97,9 +213,10 @@ void AppenderFile::_write(LogMessage const* message)
+             return;
+         }
+ 
+-        fprintf(file, "%s%s\n", message->prefix.c_str(), message->text.c_str());
++        std::string const zeile = _json ? SwJsonZeile(message) : message->prefix + message->text;
++        fprintf(file, "%s\n", zeile.c_str());
+         fflush(file);
+-        _fileSize += uint64(message->Size());
++        _fileSize += uint64(zeile.size() + 1);
+         fclose(file);
+ 
+         return;
+@@ -114,9 +231,10 @@ void AppenderFile::_write(LogMessage const* message)
+         return;
+     }
+ 
+-    fprintf(logfile, "%s%s\n", message->prefix.c_str(), message->text.c_str());
++    std::string const zeile = _json ? SwJsonZeile(message) : message->prefix + message->text;
++    fprintf(logfile, "%s\n", zeile.c_str());
+     fflush(logfile);
+-    _fileSize += uint64(message->Size());
++    _fileSize += uint64(zeile.size() + 1);
+ }
+ 
+ FILE* AppenderFile::OpenFile(std::string const& filename, std::string const& mode, bool backup)
+diff --git a/src/common/Logging/AppenderFile.h b/src/common/Logging/AppenderFile.h
+index 47c5102..229e863 100644
+--- a/src/common/Logging/AppenderFile.h
++++ b/src/common/Logging/AppenderFile.h
+@@ -40,6 +40,7 @@ private:
+     std::string _logDir;
+     bool _dynamicName;
+     bool _backup;
++    bool _json;   // Silberwacht SW-433: Flag 0x40 = JSON Lines nach OpenTelemetry statt Textzeile
+     uint64 _maxFileSize;
+     std::atomic<uint64> _fileSize;
+ };

@@ -1,0 +1,168 @@
+From d708e5de48e6f8a1d6b4dcf7d3717d1b60b2d533 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sat, 5 Dec 2026 13:05:35 +0100
+Subject: [PATCH] =?UTF-8?q?Marktlage=20wirkt=20st=C3=A4rker=20auf=20Preise?=
+ =?UTF-8?q?,=20Schlachtzugswoche=20nur=20mit=20Raidstufe=20(SW-419)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Silberwacht SW-419: Live 05.12. hoben Ereignisse vor allem die Menge, kaum den Preis (Dunkelmond: Lederkäufe +60 %,
+Preis +12 %; Kriegsgerüchte: Verbände fielen weiter). Die Lage hob nur die Zahlungsbereitschaft der Käufer, die Verkäufer
+unterboten weiter das billigste Angebot (Herdentrieb), bei rund 20.000 Angeboten kauften die Bots einfach mehr zum alten Preis.
+- Events.StrengthPercent (200): alle Zuschläge der Lage (Zahlungsbereitschaft, Kaufchance, Einkaufsliste) verstärkt.
+- Events.AskSharePercent (75, vorher fest 50): Anteil des Aufschlags im Angebotspreis.
+- Gefragte Ware halten Verkäufer zum Teil zurück: Chance (Angebotsfaktor − 1) × Events.HoldPercent (150), höchstens
+  Events.HoldMaxPercent (50) – nicht in der Panik, nicht bei Spekulationsware.
+- Kein Herden-Unterbieten und keine Panikverkäufe bei gefragter Ware (Belagerung 30.11.: Verbände fielen in der Panik
+  4 % stärker als der übrige Markt).
+- Schlachtzugswoche nur, wenn MaxPlayerLevel ≥ Rhythm.RaidMinLevel (55): im Prolog (Höchststufe 19) wirkte sie nicht,
+  wurde aber jede Woche gemeldet.
+---
+ src/Ai/World/Rpg/SwBotAuction.cpp | 55 ++++++++++++++++++++++--------
+ 1 file changed, 41 insertions(+), 14 deletions(-)
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 7580fef..64889dd 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -1638,6 +1638,10 @@ namespace
+     {
+         if (!Opt<bool>("Rhythm.RaidWeek", true))
+             return 0.0;
++        // SW SW-419: Fläschchen, Elixiere und Verzauberungsmaterial der Raider gibt es erst ab Stufe 55 – im Prolog
++        // (Höchststufe 19) wirkte die Schlachtzugswoche gar nicht, wurde aber jede Woche gemeldet.
++        if (sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL) < Opt<uint32>("Rhythm.RaidMinLevel", 55))
++            return 0.0;
+         int const resetDay = int(Opt<uint32>("Rhythm.RaidResetWeekday", 3)) % 7;
+         int const resetHour = int(Opt<uint32>("Rhythm.RaidResetHour", 4)) % 24;
+         LocalTime const lt = NowLocal();
+@@ -1992,10 +1996,14 @@ namespace
+         return m.panic * (m.cityZone && bot->GetZoneId() == m.cityZone ? 1.0 : 0.6);
+     }
+ 
++    // SW SW-419: Stärke der Lage in Prozent (100 = Stand 0019). Live 05.12.: Dunkelmond hob Lederkäufe um 60 %, den Preis
++    // nur um 12 %; Kriegsgerüchte ließen Verbände weiter fallen. Gilt für Zahlungsbereitschaft, Angebotspreis und Einkaufsliste.
++    double EventStrength() { return Opt<uint32>("Events.StrengthPercent", 200) / 100.0; }
++
+     // Zahlungsbereitschaft nach Lage und Warenart (≥ 1): Kriegsgüter, Schlachtzugsware, Wiederaufbau, Feste
+     double WantFactor(Mood const& m, Ware w, uint32 level, double raid)
+     {
+-        double f = 1.0;
++        double f = 0.0;
+         if (w == Ware::Bandage || w == Ware::Potion)
+             f += 0.25 * m.war + 0.12 * m.risk;
+         if (level >= 55 && (w == Ware::Flask || w == Ware::Elixir || w == Ware::EnchantMat))
+@@ -2008,11 +2016,14 @@ namespace
+             f += 0.2;
+         if (m.feast && w == Ware::Meat)
+             f += 0.15;
+-        return f;
++        return 1.0 + f * EventStrength();
+     }
+ 
+-    // Verkäufer wissen, was gefragt ist: dieselben Waren etwas teurer anbieten (halber Aufschlag)
+-    double AskFactor(Mood const& m, Ware w, double raid) { return 1.0 + (WantFactor(m, w, 60, raid) - 1.0) * 0.5; }
++    // Verkäufer wissen, was gefragt ist: dieselben Waren teurer anbieten (Anteil Events.AskSharePercent am Aufschlag, vorher fest 50)
++    double AskFactor(Mood const& m, Ware w, double raid)
++    {
++        return 1.0 + (WantFactor(m, w, 60, raid) - 1.0) * Opt<uint32>("Events.AskSharePercent", 75) / 100.0;
++    }
+ 
+     // ---------------------------------------------------------------- SW Börse: Steuerung (Verkäufer und Bieter)
+ 
+@@ -2357,6 +2368,7 @@ namespace
+         uint32 mailsDeleted = 0;
+         uint32 speculated = 0;
+         uint32 vendorOnly = 0;  // Waren, die sich im Auktionshaus nicht lohnen (gehen an den Händler)
++        uint32 held = 0;        // SW SW-419: gefragte Ware zurückgehalten (Lage)
+         uint32 crafted = 0;     // SW Handwerkerkette: hergestellte Stück
+         uint32 enchanted = 0;   // SW 0065: verzauberte Teile (als Kunde)
+         uint32 disenchanted = 0;  // SW 0065: entzauberte Teile
+@@ -2682,16 +2694,26 @@ namespace
+                     unit = std::max(unit, mi.cheapest);
+             }
+             // Marktleben: Gefragtes (Kriegsgüter, Schlachtzugsware, Wiederaufbau) etwas teurer anbieten
++            double const ask = AskFactor(mood, WareOf(proto), raid);
+             if (duelFam.empty())
+-                unit = uint64(double(unit) * AskFactor(mood, WareOf(proto), raid));
++                unit = uint64(double(unit) * ask);
++            // SW SW-419: Gefragte Ware halten die Verkäufer zum Teil zurück (sie wissen, dass morgen mehr geboten wird) –
++            // je stärker die Lage, desto öfter. Sonst kauften die Bots bei rund 20.000 Angeboten nur mehr zum alten Preis.
++            if (!spec && panicMe <= 0.0 && ask >= 1.05 &&
++                roll_chance_f(float(std::min<double>(Opt<uint32>("Events.HoldMaxPercent", 50), (ask - 1.0) * Opt<uint32>("Events.HoldPercent", 150)))))
++            {
++                ++r.held;
++                continue;
++            }
+             // Herdentrieb: fällt der Kurs seit Stunden, unterbieten Verkäufer kräftig (keiner will der Letzte sein);
+             // steigt er, verlangen sie mehr. Spekulationsware folgt ihrem eigenen Kursziel.
++            // SW SW-419: nicht bei gefragter Ware (Lage) – sonst machte das Unterbieten den Aufschlag sofort wieder zunichte.
+             if (house && !spec && duelFam.empty())
+             {
+                 Trend const t = TrendOf(house, proto->ItemId);
+                 if (t.n >= 6 && t.mean24 > 0.0)
+                 {
+-                    if (mi.offers && t.mean6 < t.mean24 * 0.95)
++                    if (mi.offers && t.mean6 < t.mean24 * 0.95 && ask < 1.05)
+                         unit = std::min(unit, mi.cheapest * urand(90, 96) / 100);
+                     // SW Börse H3: nach oben nur, wenn auch echte Abschlüsse den Anstieg tragen (Kurs mindestens
+                     // auf dem Tagesmittel), und nie über das billigste Angebot – sonst treiben sich Verkäufer
+@@ -2709,7 +2731,9 @@ namespace
+             if (craft && mi.offers)
+                 unit = std::min(unit, mi.cheapest * urand(95, 99) / 100);
+             // Panik: losschlagen, was geht – unter dem billigsten Angebot
+-            if (panicMe > 0.05 && !spec)
++            // SW SW-419: nicht die gefragten Kriegsgüter (Verbände, Tränke) – Belagerung Sturmwind 30.11.: Verbände fielen 4 % stärker
++            // als der übrige Markt, obwohl die Meldung „nur Verbände und Tränke werden knapp“ sagte.
++            if (panicMe > 0.05 && !spec && ask < 1.05)
+             {
+                 uint64 const ref = mi.offers ? mi.cheapest : mi.anchor;
+                 unit = std::min(unit, uint64(double(ref) * (1.0 - 0.15 * panicMe) * double(urand(95, 100)) / 100.0));
+@@ -3098,26 +3122,27 @@ namespace
+         Mood const mood = MoodOf(r.house);
+         double const raid = lvl >= 55 ? RaidWeek() : 0.0;
+         double const panicMe = PanicOf(bot, mood, wolf);
+-        double chance = double(Opt<uint32>("Need.Chance", 30)) * Activity() * (1.0 + 0.1 * mood.holiday) *
+-                        (1.0 + 0.8 * mood.war + 0.4 * mood.risk) * (1.0 + 0.6 * raid) * (1.0 - 0.5 * panicMe);
++        double const es = EventStrength();
++        double chance = double(Opt<uint32>("Need.Chance", 30)) * Activity() * (1.0 + 0.1 * es * mood.holiday) *
++                        (1.0 + es * (0.8 * mood.war + 0.4 * mood.risk)) * (1.0 + 0.6 * raid) * (1.0 - 0.5 * panicMe);
+         if (wolf || !roll_chance_f(float(std::min(95.0, chance))))
+             return;
+ 
+         // Einkaufsliste: Gewicht je Warenart nach Stufe und Lage
+         std::vector<std::pair<Ware, double>> list = {
+-            {Ware::Potion, 1.0 * (1.0 + 1.5 * mood.war + 0.8 * mood.risk) * (1.0 + 0.5 * raid) +
++            {Ware::Potion, 1.0 * (1.0 + es * (1.5 * mood.war + 0.8 * mood.risk)) * (1.0 + 0.5 * raid) +
+                                (NeedsPotions(bot) ? double(Opt<uint32>("Supplies.PotionWeight", 300)) / 100.0 : 0.0)},
+             // SW 0059: Munition im Auktionshaus, wenn der Vorrat zur Neige geht (Händlerware kauft der Bot beim Händler)
+             {Ware::Ammo, SuppliesOn() && AmmoLow(bot) ? double(Opt<uint32>("Supplies.AmmoAhWeight", 150)) / 100.0 : 0.0},
+-            {Ware::Bandage, 0.6 * (1.0 + 2.0 * mood.war + 1.0 * mood.risk) +
++            {Ware::Bandage, 0.6 * (1.0 + es * (2.0 * mood.war + 1.0 * mood.risk)) +
+                                 (SuppliesOn() && BandageLow(bot) ? double(Opt<uint32>("Supplies.BandageWeight", 150)) / 100.0 : 0.0)},
+             {Ware::Elixir, lvl >= 20 ? 0.35 * (1.0 + 2.5 * raid) : 0.0},
+             {Ware::Flask, lvl >= 50 ? 0.12 * (1.0 + 3.0 * raid) : 0.0},
+             {Ware::Scroll, 0.2},
+             {Ware::EnchantMat, lvl >= 55 ? 0.3 * raid : 0.0},
+-            {Ware::MetalStone, 0.8 * mood.rebuild},
+-            {Ware::Leather, mood.faire ? 0.5 : 0.0},
+-            {Ware::Meat, mood.feast ? 0.4 : 0.0},
++            {Ware::MetalStone, 0.8 * es * mood.rebuild},
++            {Ware::Leather, mood.faire ? 0.5 * es : 0.0},
++            {Ware::Meat, mood.feast ? 0.4 * es : 0.0},
+             // SW 0033: Gekochtes/Getränke, wenn der Vorrat zur Neige geht (Händlerware kauft der Bot beim Händler)
+             {Ware::Food, Opt<bool>("Food.Enable", false) && (FoodLow(bot, 11) || (WantsDrink(bot) && FoodLow(bot, 59)))
+                              ? double(Opt<uint32>("Food.AhWeight", 150)) / 100.0 : 0.0},
+@@ -6583,6 +6608,8 @@ namespace
+                     notes += (notes.empty() ? "" : "; ") + n;
+                 if (r.vendorOnly)
+                     notes += (notes.empty() ? "" : "; ") + std::to_string(r.vendorOnly) + " Waren lohnen nur beim Händler";
++                if (r.held)
++                    notes += (notes.empty() ? "" : "; ") + std::to_string(r.held) + " gefragte Waren zurückgehalten";
+                 LOG_INFO("playerbots",
+                          "[BotAuction] {}{} (Stufe {}, {}g): {} eingestellt, {} gekauft, {} Gebote, {} spekuliert, {}c ausgegeben, "
+                          "Post: {}c / {} Gegenstände / {} gelöscht{}{}",
+-- 
+2.43.0
+

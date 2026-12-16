@@ -1,0 +1,49 @@
+SW (Spieltest TBC 20.11.2026): „rti cc“ allein setzte das Zeichen auf „cc“. Jetzt zeigt es das cc-Zeichen an,
+unbekannte Zeichen werden mit einer Liste der möglichen abgelehnt. Baut auf 0039 auf.
+
+diff --git a/src/Ai/Base/Actions/RtiAction.cpp b/src/Ai/Base/Actions/RtiAction.cpp
+index c8e728b..775a754 100644
+--- a/src/Ai/Base/Actions/RtiAction.cpp
++++ b/src/Ai/Base/Actions/RtiAction.cpp
+@@ -47,7 +47,7 @@ namespace
+         for (RtiName const& n : RtiNames)
+             if (lower == n.deLower || lower == n.en)
+                 return n.en;
+-        return text;
++        return "";  // SW: unbekanntes Zeichen (vorher wurde jedes Wort, z. B. „cc“, als Zeichen gesetzt)
+     }
+ }
+ 
+@@ -55,6 +55,15 @@ bool RtiAction::Execute(Event event)
+ {
+     std::string text = event.getParam();
+     std::string type = "rti";
++    // SW: „rti cc“ allein zeigt das cc-Zeichen an (vorher wurde „cc“ selbst als Zeichen gesetzt)
++    if (text == "cc")
++    {
++        std::ostringstream outRtiCc;
++        outRtiCc << "rti cc: ";
++        AppendRti(outRtiCc, "rti cc");
++        botAI->TellMaster(outRtiCc);
++        return true;
++    }
+     if (text.find("cc ") == 0)
+     {
+         type = "rti cc";
+@@ -77,7 +86,15 @@ bool RtiAction::Execute(Event event)
+         return true;
+     }
+ 
+-    context->GetValue<std::string>(type)->Set(RtiFromInput(text));
++    std::string const rti = RtiFromInput(text);
++    if (rti.empty())
++    {
++        std::ostringstream err;
++        err << "Unbekanntes Zeichen: " << text << ". Möglich: Stern, Kreis, Diamant, Dreieck, Mond, Quadrat, Kreuz, Totenschädel";
++        botAI->TellMaster(err);
++        return false;
++    }
++    context->GetValue<std::string>(type)->Set(rti);
+ 
+     std::ostringstream out;
+     out << type << " gesetzt auf: ";

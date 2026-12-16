@@ -1,0 +1,64 @@
+SW 0086: Aufzug – Fahrt übersteht das Zurücksetzen der KI, Fahrgäste nicht mitten im Schacht entlassen (SW-110)
+
+Live 28.11.: Unterstadt Nord, zwei Bots standen bei z 9,9 und 14,8 genau über der Kabinenmitte (1596,2 / 291,8) in der
+Luft, elevState NONE, ohne Bewegung; erst der kurze Sprung aus 0082 holte sie heraus.
+Ursache: PlayerbotAI::Reset(full) setzt rpgInfo komplett neu (rpgInfo = NewRpgInfo()) – mitten in der Fahrt verlor der
+Bot damit seinen Aufzugszustand. Die Transport-Prüfung in UpdateAI (jede Sekunde GetTransportForPos) trifft Aufzüge
+nicht zuverlässig (Staging-Test 29.11.: ein auf die Kabine gesetzter Bot wurde in 47 s nie aufgenommen), entließ den
+Fahrgast, und ein entlassener Bot fällt serverseitig nicht. Hinweis auf die Transport-Prüfung von der Sitzung SW-106.
+
+Jetzt:
+- Reset(full) behält einen laufenden Aufzugszustand (Zustand, Aufzug, Richtung, Versuche, Zeitstempel) und die
+  Aufzugssperre nach Fehlschlägen; SwElevator::Step führt Einsteigen/Fahren/Aussteigen aus UpdateAI zu Ende.
+- Findet GetTransportForPos nichts, bleibt ein Fahrgast eines StaticTransport (Aufzug, Gondel) an Bord, solange er
+  waagerecht weniger als 8 yd von der Kabinenmitte und weniger als 12 yd über/unter ihr steht. Wer aussteigt
+  (Warteplätze in Unterstadt ~13 yd von der Mitte), wird wie bisher entlassen.
+
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index f7e6c3a..477d33e 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -456,8 +456,19 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
+             GetMSTimeDiffToNow(rpgInfo.elevLastTick) > 60 * IN_MILLISECONDS)
+             SwElevator::Rescue(bot, this, false);
+         else if (!elevActive)
++        {
+             newTransport = bot->GetMap()->GetTransportForPos(bot->GetPhaseMask(), bot->GetPositionX(),
+                                                              bot->GetPositionY(), bot->GetPositionZ(), bot);
++            // SW 0084: Fahrgast eines Aufzugs (StaticTransport) nicht entlassen, solange er waagerecht in der Kabine
++            // steht und mit ihr fährt. Der Strahl von GetTransportForPos verfehlt die schnell fahrende Kabine mitten
++            // im Schacht; ein entlassener Bot fällt serverseitig nicht und blieb in der Luft stehen (Live 28.11.:
++            // Unterstadt Nord, zwei Bots bei z 9,9 und 14,8 über der Kabinenmitte, ohne SwElevator mitgefahren).
++            if (!newTransport)
++                if (Transport* alt = bot->GetTransport())
++                    if (alt->IsStaticTransport() && bot->GetExactDist2d(alt->GetPositionX(), alt->GetPositionY()) < 8.0f &&
++                        std::fabs(bot->GetPositionZ() - alt->GetPositionZ()) < 12.0f)
++                        newTransport = alt;
++        }
+ 
+         if (!elevActive && newTransport != bot->GetTransport())
+         {
+@@ -1034,7 +1045,23 @@ void PlayerbotAI::Reset(bool full)
+             ->setTarget(TravelMgr::instance().nullTravelDestination, TravelMgr::instance().nullWorldPosition, true);
+         aiObjectContext->GetValue<TravelTarget*>("travel target")->Get()->setStatus(TRAVEL_STATUS_EXPIRED);
+         aiObjectContext->GetValue<TravelTarget*>("travel target")->Get()->setExpireIn(1000);
++        // SW 0086: eine laufende Aufzugfahrt übersteht das Zurücksetzen. Vorher stand der Bot danach ohne
++        // Aufzugszustand auf der Kabine; die Transport-Prüfung unten fand die Kabine nicht (GetTransportForPos trifft
++        // Aufzüge nicht zuverlässig), entließ ihn, und er blieb mitten im Schacht in der Luft stehen (Live 28.11.,
++        // Unterstadt Nord). SwElevator::Step führt Einsteigen/Fahren/Aussteigen aus UpdateAI zu Ende; ein Warten ohne
++        // MoveFarTo-Takt beendet die Prüfung nach 60 s wie bisher.
++        NewRpgInfo const alt = rpgInfo;
+         rpgInfo = NewRpgInfo();
++        if (alt.elevState != SwElevator::NONE)
++        {
++            rpgInfo.elevState = alt.elevState;
++            rpgInfo.elevIdx = alt.elevIdx;
++            rpgInfo.elevTries = alt.elevTries;
++            rpgInfo.elevUp = alt.elevUp;
++            rpgInfo.elevStateTs = alt.elevStateTs;
++            rpgInfo.elevLastTick = alt.elevLastTick;
++        }
++        rpgInfo.elevFailUntil = alt.elevFailUntil;
+     }
+ 
+     aiObjectContext->GetValue<GuidSet&>("ignore rpg target")->Get().clear();

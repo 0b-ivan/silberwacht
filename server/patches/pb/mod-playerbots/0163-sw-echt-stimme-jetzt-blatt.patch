@@ -1,0 +1,964 @@
+Silberwacht SW-651 (Epic SW-647): Eine Stimme – Jetzt-Blatt je Zufallsbot (Schalter „echt-stimme“)
+
+Neu SwJetzt.{h,cpp}: bündelt im Welt-Thread (Jetzt.TaktSekunden 20) je Bot Ort (Gebiet, Unterzone), Tätigkeit
+(RPG-Status des Körpers, Begründung aus der Wille-Absicht 0141), Laune (0138), offene Zusage/Termin
+(mod-sw-verbindlichkeiten, neuer Haken „kurz“), Tagesziel (Hüter-Vorhaben 0144, sonst Wochenziel 0140), Gruppe,
+letzte drei wichtige Erlebnisse (0139, nur Speicher), Lebensglut (Lage, Glut) und im Chat Gesagtes.
+- [JETZT]-Block für pbc (0025) und ollama-chat (0013): SwJetzt::Block(), höchstens Jetzt.MaxBytes 380 (≈ 105–120 Token),
+  nur Auffälliges, Teile nach Vorrang.
+- Wort: SwJetzt::Gesagt() liest jede gesendete Bot-Zeile („bin gleich in IF“, „gehe nach Orgrimmar“ – Hauptstädte,
+  Bewegungswort, keine Verneinung/Frage/Vergangenheit); SwWille::Absicht fragt vor jeder Entscheidung WortFolgen():
+  offenes Wort → Reise dorthin (Lager-Status wie ReiseZu), laufender Schritt wird unterbrochen; nach Frist
+  (Jetzt.WortMinuten 45) oder drei vergeblichen Anläufen steht „nicht hingekommen“ im Block (ehrlich statt treiben).
+- Hüter: acore_characters.sw_bot_jetzt (CREATE IF NOT EXISTS beim ersten Takt mit Schalter ≠ aus), alle
+  Jetzt.SchreibSekunden 300 nur geänderte Zeilen der Bots mit Schalter; älter als 1 Std. wird gelöscht.
+- Konsole: „.playerbots rndbot jetzt status“, „jetzt <Name> [sag <Text>]“.
+Schalter aus: nur ein Flag wird geprüft (einmal je Minute StufeVon) – kein Blatt, kein Block, kein Wort, keine Tabelle.
+beta: Bot-Anteil an der GUID (sw_schalter.bot_anteil, Vorgabe 10 %) oder ein Baumeister als Gesprächspartner.
+Kein Eingriff in RandomPlayerbotMgr.h. Baut auf 0161 (Wirtshauslärm) auf. Gegenstücke: patches/pb/mod-pbc/0025, patches/pb/mod-ollama-chat/0013,
+modules/pb/mod-sw-verbindlichkeiten (Kurz()).
+
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.cpp b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+index 28fe1e3..c3b60bc 100644
+--- a/src/Ai/World/Rpg/SwSeelenfaden.cpp
++++ b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+@@ -6,6 +6,7 @@
+ #include "SwSeelenfaden.h"
+ #include "SwSeelenfadenIntern.h"
+ #include "SwWille.h"
++#include "SwJetzt.h"
+ #include "SwSeelenfadenRegeln.h"
+ 
+ #include "AuctionHouseMgr.h"
+@@ -356,6 +357,7 @@ namespace
+     {
+         if (!wichtig || wichtig < U("Erlebnis.MinWichtig", 2))
+             return;
++        SwJetzt::Erlebnis(guid, wichtig, art, text);  // SW-651: „Zuletzt“ im Jetzt-Blatt (bei Schalter aus nichts)
+         std::ostringstream q;
+         q << "(" << guid << "," << (zeit ? zeit : Now()) << ",'" << art << "'," << uint32(wichtig) << "," << g.guid
+           << "," << g.konto << "," << (g.echt ? 1 : 0) << "," << map << "," << zone << ",'" << Esc(text.substr(0, 160))
+@@ -968,6 +970,7 @@ namespace
+         void OnPlayerBeforeLogout(Player* player) override
+         {
+             SwWille::Abmelden(player->GetGUID().GetCounter());  // 0141: Baum und Zustand des Willens freigeben
++            SwJetzt::Abmelden(player->GetGUID().GetCounter());   // SW-651: Jetzt-Blatt freigeben
+             if (!SwSeelenfaden::Betrifft(player))
+                 return;
+             uint32 const guid = player->GetGUID().GetCounter();
+diff --git a/src/Ai/World/Rpg/SwWille.cpp b/src/Ai/World/Rpg/SwWille.cpp
+index c0889bd..4d9463e 100644
+--- a/src/Ai/World/Rpg/SwWille.cpp
++++ b/src/Ai/World/Rpg/SwWille.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include "SwVerbindlichkeitHaken.h"
+ #include "SwWille.h"
++#include "SwJetzt.h"
+ 
+ #include "SwLebensglut.h"
+ #include "SwSeelenfaden.h"
+@@ -880,6 +881,25 @@ namespace SwWille
+             return true;
+         }
+ 
++        // SW-651 (Schalter echt-stimme): Der Bot hat im Chat gesagt, wohin er geht („bin gleich in IF“) – der Körper
++        // folgt dem Wort, ein laufender Schritt wird unterbrochen (keine Sperre). Bei Schalter aus: false, alter Weg.
++        {
++            std::string satz;
++            if (SwJetzt::WortFolgen(bot, botAI, satz))
++            {
++                if (z.baum)
++                {
++                    z.groot.reset();
++                    z.baum.reset();
++                    z.schritt = 0xFFFF;
++                }
++                z.lernArt = 0xFF;
++                Merken(z, "wort", "wort:stadt", satz, 0, "", jetzt);
++                z.naechsteEntscheidung = 0;
++                return true;
++            }
++        }
++
+         if (z.baum)
+         {
+             GrootPruefen(z);
+diff --git b/src/Ai/World/Rpg/SwJetzt.cpp b/src/Ai/World/Rpg/SwJetzt.cpp
+new file mode 100644
+index 0000000..34a6171
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwJetzt.cpp
+@@ -0,0 +1,740 @@
++/*
++ * Silberwacht SW-651: Eine Stimme – Jetzt-Blatt je Zufallsbot. Beschreibung im Kopf von SwJetzt.h.
++ */
++
++#include "SwJetzt.h"
++
++#include "SwVerbindlichkeitHaken.h"
++#include "SwBotAuction.h"
++#include "SwLebensglut.h"
++#include "SwSchiff.h"
++#include "SwSeelenfaden.h"
++#include "SwSfZiele.h"
++#include "SwWille.h"
++#include "NewRpgInfo.h"
++#include "TravelMgr.h"
++
++#include "DBCStores.h"
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "Group.h"
++#include "Log.h"
++#include "ObjectAccessor.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "Playerbots.h"
++#include "RandomPlayerbotMgr.h"
++#include "ScriptMgr.h"
++#include "SwSchalter.h"
++#include "World.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cctype>
++#include <cstring>
++#include <deque>
++#include <functional>
++#include <mutex>
++#include <sstream>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++namespace
++{
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++
++    uint32 U(char const* key, uint32 def)
++    {
++        return SwBotAuction::Einstellung((std::string("Seelenfaden.Jetzt.") + key).c_str(), def);
++    }
++
++    // ---------------------------------------------------------------- Hauptstädte (Ziele eines Worts)
++    struct Stadt
++    {
++        char const* name;
++        uint8 ab;     // Zeitalter (Erweiterung)
++        uint8 seite;  // 0 Allianz, 1 Horde, 2 beide
++        uint32 zone, map;
++        float x, y, z;  // Mitte nahe Auktionshaus (wie SwWilleKnoten STAEDTE / game_tele)
++        char const* namen[3];   // klein geschrieben, Teilwort-Suche
++        char const* kuerzel;    // groß geschrieben, nur als eigenes Wort (nullptr = keins)
++    };
++    Stadt const STADT[] = {
++        {"Sturmwind", 0, 0, 1519, 0, -8833.4f, 628.6f, 94.0f, {"sturmwind", "stormwind", nullptr}, "SW"},
++        {"Eisenschmiede", 0, 0, 1537, 0, -4981.3f, -881.5f, 501.7f, {"eisenschmiede", "ironforge", nullptr}, "IF"},
++        {"Darnassus", 0, 0, 1657, 1, 9949.6f, 2284.2f, 1341.4f, {"darnassus", nullptr, nullptr}, nullptr},
++        {"Die Exodar", 1, 0, 3557, 530, -3965.7f, -11653.6f, -138.8f, {"exodar", nullptr, nullptr}, nullptr},
++        {"Orgrimmar", 0, 1, 1637, 1, 1629.4f, -4373.4f, 31.3f, {"orgrimmar", nullptr, nullptr}, "OG"},
++        {"Unterstadt", 0, 1, 1497, 0, 1584.1f, 242.0f, -52.2f, {"unterstadt", "undercity", nullptr}, "UC"},
++        {"Donnerfels", 0, 1, 1638, 1, -1277.4f, 124.8f, 131.3f, {"donnerfels", "thunder bluff", nullptr}, "TB"},
++        {"Silbermond", 1, 1, 3487, 530, 9487.7f, -7279.2f, 14.3f, {"silbermond", "silvermoon", nullptr}, nullptr},
++        {"Shattrath", 1, 2, 3703, 530, -1838.2f, 5301.8f, -12.4f, {"shattrath", "shatt", nullptr}, nullptr},
++    };
++    constexpr uint8 STAEDTE = uint8(sizeof(STADT) / sizeof(STADT[0]));
++
++    // ---------------------------------------------------------------- Blatt
++    enum WortStand : uint8
++    {
++        WORT_KEINS = 0,
++        WORT_OFFEN,      // gesagt, Wille hat noch nicht entschieden
++        WORT_UNTERWEGS,  // Reise läuft
++        WORT_DA,         // angekommen (bleibt bis zur Frist im Block: „bist in X“ ist dann ohnehin wahr)
++        WORT_VERFEHLT,   // nicht hingekommen (Frist, kein Weg) – der Chat soll es ehrlich sagen
++    };
++
++    struct Erl
++    {
++        uint32 zeit = 0;
++        uint8 wichtig = 0;
++        std::string text;
++    };
++
++    // was der Takt aus den anderen Teilen holt (ohne Sperre gefüllt)
++    struct Stand
++    {
++        std::string name;
++        uint32 zone = 0, area = 0;
++        std::string ort, tun, warum, heute, zusage, gruppe, glut;
++        float laune = 0.0f;
++    };
++
++    struct Blatt
++    {
++        Stand s;
++        bool gilt = false;          // Bot-Anteil (für die Tabelle)
++        uint32 gesehen = 0;         // letzter Takt mit dem Bot im Spiel
++        std::deque<Erl> erl;        // neueste vorne, höchstens 3
++        // Wort
++        uint8 wort = WORT_KEINS, wortStadt = 0, wortVersuche = 0;
++        uint32 wortSeit = 0, wortBis = 0;
++        // Tabelle
++        size_t geschrieben = 0;     // Hash des zuletzt geschriebenen Stands
++    };
++
++    std::mutex g_jMx;                                 // Blatt-Sperre
++    std::unordered_map<uint32, Blatt> g_b;            // Low-GUID → Blatt (unter g_jMx)
++    std::atomic<bool> g_aktiv{false};                 // Schalter nicht „aus“ (Welt-Thread setzt, alle lesen)
++    std::atomic<uint32> g_maxBytes{380};
++    std::atomic<uint32> g_wortMinuten{45};
++    uint32 g_naechsterTakt = 0, g_naechsterSchalter = 0, g_naechstesSchreiben = 0, g_naechstesAufraeumen = 0;
++    bool g_tabelle = false;                           // nur Welt-Thread
++    // Stunde (unter g_jMx)
++    uint32 g_worte = 0, g_folgen = 0, g_da = 0, g_verfehlt = 0, g_bloecke = 0;
++
++    std::string Klein(std::string s)
++    {
++        for (char& c : s)
++            c = char(std::tolower(static_cast<unsigned char>(c)));
++        return s;
++    }
++
++    bool Wortzeichen(char c) { return std::isalnum(static_cast<unsigned char>(c)) || (static_cast<unsigned char>(c) & 0x80); }
++
++    // UTF-8-sicher kürzen
++    std::string Kurz(std::string s, size_t max)
++    {
++        if (s.size() <= max)
++            return s;
++        size_t n = max;
++        while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80)
++            --n;
++        s.resize(n);
++        return s;
++    }
++
++    std::string AreaName(uint32 id)
++    {
++        AreaTableEntry const* a = id ? sAreaTableStore.LookupEntry(id) : nullptr;
++        return a ? PlayerbotAI::GetLocalizedAreaName(a) : std::string();
++    }
++
++    char const* StatusWort(NewRpgStatus s)
++    {
++        switch (s)
++        {
++            case RPG_GO_GRIND: return "zieht auf die Jagd";
++            case RPG_GO_CAMP: return "ist unterwegs";
++            case RPG_WANDER_NPC: return "ist unter Leuten";
++            case RPG_WANDER_RANDOM: return "streift umher";
++            case RPG_DO_QUEST: return "erledigt Aufträge";
++            case RPG_REST: return "rastet";
++            case RPG_TRAVEL_FLIGHT: return "fliegt";
++            case RPG_OUTDOOR_PVP: return "kämpft um einen Turm";
++            case RPG_DO_GATHER: return "sammelt";
++            default: return "";
++        }
++    }
++
++    char const* LauneWort(float l)
++    {
++        return l >= 6.0f ? "bester Laune" : l >= 2.5f ? "gut gelaunt" : l <= -6.0f ? "niedergeschlagen"
++             : l <= -2.5f ? "schlecht gelaunt" : "";
++    }
++
++    // ---------------------------------------------------------------- Blatt füllen (Welt-Thread, Maps ruhen)
++    void Fuellen(Player* bot, Stand& b)
++    {
++        uint32 const guid = bot->GetGUID().GetCounter();
++        b.name = bot->GetName();
++        b.zone = bot->GetZoneId();
++        b.area = bot->GetAreaId();
++        std::string const zn = AreaName(b.zone), an = b.area != b.zone ? AreaName(b.area) : std::string();
++        b.ort = an.empty() ? zn : zn + ", " + an;
++
++        // Tun: zuerst die Wahrheit des Körpers, dann (wenn passend) die Absicht des Willens
++        std::string wille = SwWille::AbsichtVon(guid), was, warum;
++        size_t const strich = wille.find(" – ");
++        was = strich == std::string::npos ? wille : wille.substr(0, strich);
++        warum = strich == std::string::npos ? std::string() : wille.substr(strich + 5);  // " – " = 5 Byte
++        if (was == "lebt wie gewohnt")
++            was.clear();
++        PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
++        NewRpgStatus const st = ai ? ai->rpgInfo.GetStatus() : RPG_IDLE;
++        if (!bot->IsAlive())
++        {
++            b.tun = "ist tot, als Geist unterwegs";
++            warum.clear();
++        }
++        else if (bot->IsInCombat())
++            b.tun = "kämpft gerade";
++        else if (SwSchiff::Unterwegs(bot))
++            b.tun = was.empty() ? "ist auf Reise" : was;
++        else if (!was.empty() && (st == RPG_IDLE || st == RPG_GO_CAMP || st == RPG_WANDER_NPC))
++            b.tun = was;  // Planschritte („geht zum Reitlehrer“) sagen mehr als der Lager-Status
++        else
++            b.tun = StatusWort(st);
++        if (b.tun.empty())
++            warum.clear();
++        b.warum = warum;
++
++        b.laune = SwSeelenfaden::LauneVon(bot);
++
++        // Tagesziel: Vorhaben des Hüters (0144), sonst das Wochenziel (0140)
++        b.heute.clear();
++        if (uint8 const vh = SwSeelenfaden::HueterVorhaben(guid))
++            b.heute = SwSeelenfaden::VorhabenSatz(vh);
++        if (b.heute.empty())
++        {
++            std::string id, angabe;
++            uint8 pz = 0;
++            if (SwSeelenfaden::ZielVon(guid, true, id, angabe, pz))
++                if (SwSeelenfaden::Ziele::Ziel const* k = SwSeelenfaden::Ziele::Finde(id))
++                    b.heute = std::string("Wochenziel ") + k->name;
++        }
++
++        b.zusage = SwVerbindlichkeitHaken::Kurz(guid);
++
++        b.gruppe.clear();
++        if (Group* g = bot->GetGroup())
++        {
++            std::vector<std::string> n;
++            uint32 mehr = 0;
++            for (GroupReference* r = g->GetFirstMember(); r; r = r->next())
++                if (Player* m = r->GetSource(); m && m != bot)
++                {
++                    if (n.size() < 2)
++                        n.push_back(m->GetName());
++                    else
++                        ++mehr;
++                }
++            if (!n.empty())
++                b.gruppe = "mit " + n[0] + (n.size() > 1 ? ", " + n[1] : "") +
++                           (mehr ? " (+" + std::to_string(mehr) + ")" : "");
++        }
++
++        // Lebensglut: nur Auffälliges (knapp oder schlechter, Glut unter 30)
++        b.glut.clear();
++        if (SwLebensglut::Betrifft(bot))
++        {
++            static char const* const LAGE[] = {"", "", "knapp bei Kasse", "pleite", "verschuldet", "Landstreicher",
++                                               "Gesindel"};
++            uint8 const lage = SwLebensglut::LageVon(bot);
++            float const glut = SwLebensglut::GlutVon(bot);
++            if (lage < 7 && *LAGE[lage])
++                b.glut = LAGE[lage];
++            if (glut >= 0.0f && glut < 30.0f)
++                b.glut += (b.glut.empty() ? "" : ", ") + std::string(glut < 10.0f ? "am Ende deiner Kräfte" : "erschöpft");
++        }
++
++    }
++
++    // Wort angekommen / verfallen, alte Erlebnisse weg (unter g_jMx, ruft nichts anderes)
++    void Nachfuehren(Blatt& b, uint32 jetzt)
++    {
++        if (b.wort == WORT_OFFEN || b.wort == WORT_UNTERWEGS)
++        {
++            if (b.s.zone == STADT[b.wortStadt].zone)
++            {
++                b.wort = WORT_DA;
++                b.wortBis = jetzt + 15 * MINUTE;
++                ++g_da;
++            }
++            else if (jetzt > b.wortBis)
++            {
++                b.wort = WORT_VERFEHLT;
++                b.wortBis = jetzt + 15 * MINUTE;  // so lange steht „nicht hingekommen“ im Block
++                ++g_verfehlt;
++            }
++        }
++        else if ((b.wort == WORT_DA || b.wort == WORT_VERFEHLT) && jetzt > b.wortBis)
++            b.wort = WORT_KEINS;
++        while (!b.erl.empty() && b.erl.back().zeit + 6 * HOUR < jetzt)
++            b.erl.pop_back();
++    }
++
++    std::string WortText(Blatt const& b, bool mitDa = false)
++    {
++        char const* s = STADT[b.wortStadt].name;
++        switch (b.wort)
++        {
++            case WORT_OFFEN:
++            case WORT_UNTERWEGS: return std::string("du willst gleich nach ") + s + ", bist auf dem Weg";
++            case WORT_DA: return mitDa ? std::string("wolltest nach ") + s + ", bist angekommen" : std::string();
++            case WORT_VERFEHLT:
++                return std::string("wolltest nach ") + s + ", bist nicht hingekommen – sag das ehrlich, wenn man fragt";
++            default: return "";
++        }
++    }
++
++    // [JETZT]-Block (unter g_jMx). Teile nach Vorrang, solange sie in maxBytes passen.
++    std::string Rendern(Blatt const& b, bool mitOrt, uint32 maxBytes)
++    {
++        std::string out = "[JETZT] Notiz über dich, so ist es gerade (nicht widersprechen):";
++        std::vector<std::string> teile;
++        if (mitOrt && !b.s.ort.empty())
++            teile.push_back(" Ort: " + Kurz(b.s.ort, 60) + ".");
++        if (!b.s.tun.empty())
++            teile.push_back(" Tut: " + Kurz(b.s.tun, 70) + (b.s.warum.empty() ? "" : " (" + Kurz(b.s.warum, 50) + ")") + ".");
++        if (!b.s.zusage.empty())
++            teile.push_back(" Zugesagt: " + Kurz(b.s.zusage, 70) + ".");
++        if (std::string const w = WortText(b); !w.empty())
++            teile.push_back(" Gesagt: " + w + ".");
++        if (!b.s.gruppe.empty())
++            teile.push_back(" Gruppe: " + Kurz(b.s.gruppe, 50) + ".");
++        if (char const* l = LauneWort(b.s.laune); *l)
++            teile.push_back(std::string(" Laune: ") + l + ".");
++        if (!b.s.heute.empty())
++            teile.push_back(" Heute: " + Kurz(b.s.heute, 50) + ".");
++        if (!b.s.glut.empty())
++            teile.push_back(" Lage: " + b.s.glut + ".");
++        if (!b.erl.empty())
++        {
++            std::string z = " Zuletzt: ";
++            for (size_t i = 0; i < b.erl.size(); ++i)
++                z += (i ? "; " : "") + Kurz(b.erl[i].text, 60);
++            teile.push_back(z + ".");
++        }
++        if (teile.empty())
++            return std::string();
++        for (std::string const& t : teile)
++            if (out.size() + t.size() + 1 <= maxBytes)
++                out += t;
++        return out + "\n";
++    }
++
++    bool Gilt1(Player const* p) { return p && SwSchalter::Gilt(SwJetzt::SCHALTER, p); }
++
++    bool RandomBot(Player* p)
++    {
++        return p && p->IsInWorld() && sRandomPlayerbotMgr.IsRandomBot(p) && SwSeelenfaden::Betrifft(p);
++    }
++
++    // ---------------------------------------------------------------- Wort aus einer Chatzeile
++    // „bin gleich in IF“, „gehe jetzt nach Orgrimmar“, „mach mich auf den Weg nach Sturmwind“ → Stadt-Index, sonst −1
++    int WortStadt(std::string const& text)
++    {
++        std::string const k = Klein(text);
++        static char const* const RICHTUNG[] = {" nach ", " in ", " ins ", " in die ", " in den ", " richtung ", " zur ",
++                                               " zum ", " zu "};
++        static char const* const BEWEGUNG[] = {"geh", "reis", "reit", "flieg", "flug", "lauf", "muss", "mach mich",
++                                               "auf dem weg", "unterwegs", "gleich", "bald", "sofort", "jetzt",
++                                               "komm", "zieh", "zurück", "heim", "ab nach", "weiter nach"};
++        static char const* const NEIN[] = {"nicht", "kein", "nie ", "war ", "warst", "gestern", "aus ", "von ",
++                                           "wollte", "würde", "?"};
++        int best = -1;
++        size_t bestPos = std::string::npos;
++        auto pruefe = [&](int i, size_t pos, size_t len)
++        {
++            if ((pos > 0 && Wortzeichen(text[pos - 1])) || (pos + len < text.size() && std::isalpha(static_cast<unsigned char>(text[pos + len]))))
++                return;
++            // Satzanfang bis zur Fundstelle, höchstens 48 Byte
++            size_t von = pos > 48 ? pos - 48 : 0;
++            for (size_t p = pos; p > von; --p)
++                if (k[p - 1] == '.' || k[p - 1] == '!' || k[p - 1] == ';' || k[p - 1] == '\n')
++                {
++                    von = p;
++                    break;
++                }
++            std::string const fenster = " " + k.substr(von, pos - von);
++            bool richtung = false;
++            for (char const* r : RICHTUNG)
++            {
++                size_t const n = std::strlen(r);
++                if (fenster.size() >= n && fenster.compare(fenster.size() - n, n, r) == 0)
++                    richtung = true;
++            }
++            if (!richtung)
++                return;
++            bool bewegung = false;
++            for (char const* b : BEWEGUNG)
++                if (fenster.find(b) != std::string::npos)
++                    bewegung = true;
++            if (!bewegung)
++                return;
++            // Satz bis zum Ende (Frage, Verneinung, Vergangenheit) – auch hinter der Stadt („… nach IF, oder?“)
++            size_t bis = k.find_first_of(".!;\n", pos);
++            std::string const satz = fenster + k.substr(pos, bis == std::string::npos ? std::string::npos : bis - pos);
++            for (char const* n : NEIN)
++                if (satz.find(n) != std::string::npos)
++                    return;
++            if (pos < bestPos)  // die erste genannte Stadt zählt
++            {
++                best = i;
++                bestPos = pos;
++            }
++        };
++        for (int i = 0; i < int(STAEDTE); ++i)
++        {
++            for (char const* n : STADT[i].namen)
++                if (n)
++                    for (size_t p = k.find(n); p != std::string::npos; p = k.find(n, p + 1))
++                        pruefe(i, p, std::strlen(n));
++            if (char const* kz = STADT[i].kuerzel)
++                for (size_t p = text.find(kz); p != std::string::npos; p = text.find(kz, p + 1))
++                    pruefe(i, p, std::strlen(kz));
++        }
++        return best;
++    }
++
++    // ---------------------------------------------------------------- Tabelle (Hüter)
++    void TabelleAnlegen()
++    {
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_bot_jetzt (guid INT UNSIGNED NOT NULL, name VARCHAR(12) NOT NULL DEFAULT '', "
++            "zone INT UNSIGNED NOT NULL DEFAULT 0, area INT UNSIGNED NOT NULL DEFAULT 0, "
++            "ort VARCHAR(100) NOT NULL DEFAULT '', tun VARCHAR(200) NOT NULL DEFAULT '', "
++            "laune TINYINT NOT NULL DEFAULT 0, heute VARCHAR(100) NOT NULL DEFAULT '', "
++            "zusage VARCHAR(150) NOT NULL DEFAULT '', gesagt VARCHAR(150) NOT NULL DEFAULT '', "
++            "gruppe VARCHAR(80) NOT NULL DEFAULT '', glut VARCHAR(80) NOT NULL DEFAULT '', "
++            "zuletzt VARCHAR(255) NOT NULL DEFAULT '', block VARCHAR(600) NOT NULL DEFAULT '', "
++            "aktualisiert INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (guid), KEY (aktualisiert)) "
++            "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 "
++            "COMMENT='SW-651 Jetzt-Blatt je Bot (Schalter echt-stimme), für Hüter und Website'");
++    }
++
++    std::string Esc(std::string s, size_t max)
++    {
++        s = Kurz(s, max);
++        CharacterDatabase.EscapeString(s);
++        return s;
++    }
++
++    void Schreiben(uint32 jetzt)
++    {
++        struct Zeile
++        {
++            uint32 guid;
++            Blatt b;
++            std::string block;
++        };
++        std::vector<Zeile> zeilen;
++        {
++            std::lock_guard<std::mutex> lock(g_jMx);
++            for (auto& [guid, b] : g_b)
++            {
++                if (!b.gilt || b.gesehen + 5 * MINUTE < jetzt)
++                    continue;
++                std::string block = Rendern(b, true, 600);
++                size_t const h = std::hash<std::string>()(block);
++                if (h == b.geschrieben)
++                    continue;
++                b.geschrieben = h;
++                zeilen.push_back({guid, b, std::move(block)});
++            }
++        }
++        for (size_t i = 0; i < zeilen.size(); i += 100)
++        {
++            std::ostringstream q;
++            q << "REPLACE INTO sw_bot_jetzt (guid, name, zone, area, ort, tun, laune, heute, zusage, gesagt, gruppe, "
++                 "glut, zuletzt, block, aktualisiert) VALUES ";
++            for (size_t j = i; j < zeilen.size() && j < i + 100; ++j)
++            {
++                Blatt const& b = zeilen[j].b;
++                std::string zuletzt;
++                for (size_t e = 0; e < b.erl.size(); ++e)
++                    zuletzt += (e ? "; " : "") + b.erl[e].text;
++                std::string const tun = b.s.warum.empty() ? b.s.tun : b.s.tun + " (" + b.s.warum + ")";
++                q << (j > i ? "," : "") << "(" << zeilen[j].guid << ",'" << Esc(b.s.name, 12) << "'," << b.s.zone << ","
++                  << b.s.area << ",'" << Esc(b.s.ort, 100) << "','" << Esc(tun, 200) << "',"
++                  << int(std::clamp(b.s.laune, -10.0f, 10.0f)) << ",'" << Esc(b.s.heute, 100) << "','"
++                  << Esc(b.s.zusage, 150) << "','" << Esc(WortText(b, true), 150) << "','" << Esc(b.s.gruppe, 80) << "','"
++                  << Esc(b.s.glut, 80) << "','" << Esc(zuletzt, 255) << "','" << Esc(zeilen[j].block, 600) << "',"
++                  << jetzt << ")";
++            }
++            CharacterDatabase.Execute(q.str());
++        }
++    }
++
++    // ---------------------------------------------------------------- Takt (Welt-Thread)
++    void Takt()
++    {
++        uint32 const jetzt = Now();
++        if (jetzt >= g_naechsterSchalter)
++        {
++            g_naechsterSchalter = jetzt + MINUTE;
++            bool const an = !SwSchalter::Notbremse() && SwSchalter::StufeVon(SwJetzt::SCHALTER) != SwSchalter::Stufe::Aus;
++            if (an != g_aktiv.load())
++            {
++                LOG_INFO("playerbots", "[SW Jetzt] Schalter {} → Jetzt-Blatt {}", SwJetzt::SCHALTER, an ? "an" : "aus");
++                if (!an)
++                {
++                    std::lock_guard<std::mutex> lock(g_jMx);
++                    g_b.clear();
++                }
++                g_aktiv = an;
++            }
++            if (an)
++            {
++                g_maxBytes = std::clamp<uint32>(U("MaxBytes", 380), 120, 600);
++                g_wortMinuten = std::clamp<uint32>(U("WortMinuten", 45), 5, 180);
++            }
++        }
++        if (!g_aktiv)
++            return;
++        if (!g_tabelle)
++        {
++            g_tabelle = true;
++            TabelleAnlegen();
++        }
++        if (jetzt >= g_naechsterTakt)
++        {
++            g_naechsterTakt = jetzt + std::clamp<uint32>(U("TaktSekunden", 20), 5, 300);
++            for (auto const& [og, bot] : sRandomPlayerbotMgr.GetAllBots())
++            {
++                if (!RandomBot(bot) || bot->IsBeingTeleported())
++                    continue;
++                bool const gilt = Gilt1(bot);
++                // außerhalb der Sperre: Wille, Seelenfaden, Lebensglut, Verbindlichkeiten nehmen eigene Sperren
++                Stand neu;
++                Fuellen(bot, neu);
++                std::lock_guard<std::mutex> lock(g_jMx);
++                Blatt& bl = g_b[bot->GetGUID().GetCounter()];
++                bl.s = std::move(neu);
++                bl.gilt = gilt;
++                bl.gesehen = jetzt;
++                Nachfuehren(bl, jetzt);
++            }
++        }
++        if (jetzt >= g_naechstesSchreiben)
++        {
++            g_naechstesSchreiben = jetzt + std::clamp<uint32>(U("SchreibSekunden", 300), 60, 3600);
++            Schreiben(jetzt);
++        }
++        if (jetzt >= g_naechstesAufraeumen)
++        {
++            g_naechstesAufraeumen = jetzt + HOUR;
++            uint32 bloecke = 0, worte = 0, folgen = 0, da = 0, verfehlt = 0;
++            size_t n = 0;
++            {
++                std::lock_guard<std::mutex> lock(g_jMx);
++                for (auto it = g_b.begin(); it != g_b.end();)
++                    it = it->second.gesehen + 10 * MINUTE < jetzt ? g_b.erase(it) : std::next(it);
++                n = g_b.size();
++                std::swap(bloecke, g_bloecke);
++                std::swap(worte, g_worte);
++                std::swap(folgen, g_folgen);
++                std::swap(da, g_da);
++                std::swap(verfehlt, g_verfehlt);
++            }
++            CharacterDatabase.Execute("DELETE FROM sw_bot_jetzt WHERE aktualisiert < UNIX_TIMESTAMP() - 3600");
++            LOG_INFO("playerbots",
++                     "[SW Jetzt] Stunde – {} Blätter, {} Blöcke im Chat, {} Worte gemerkt, {} Reisen nach dem Wort, {} "
++                     "angekommen, {} verfehlt",
++                     n, bloecke, worte, folgen, da, verfehlt);
++        }
++    }
++
++    class SwJetztWorldScript : public WorldScript
++    {
++    public:
++        SwJetztWorldScript() : WorldScript("SwJetztWorldScript", {WORLDHOOK_ON_UPDATE}) {}
++
++        void OnUpdate(uint32 /*diff*/) override { Takt(); }
++    };
++}
++
++namespace SwJetzt
++{
++    bool Aktiv() { return g_aktiv.load(std::memory_order_relaxed); }
++
++    bool Gilt(Player const* bot, Player const* partner)
++    {
++        if (!Aktiv())
++            return false;
++        return Gilt1(bot) || (partner && partner != bot && Gilt1(partner));
++    }
++
++    std::string Block(Player const* bot, Player const* partner, bool mitOrt)
++    {
++        if (!bot || !Gilt(bot, partner))
++            return std::string();
++        std::lock_guard<std::mutex> lock(g_jMx);
++        auto it = g_b.find(bot->GetGUID().GetCounter());
++        if (it == g_b.end())
++            return std::string();
++        std::string s = Rendern(it->second, mitOrt, g_maxBytes);
++        if (!s.empty())
++            ++g_bloecke;
++        return s;
++    }
++
++    void Gesagt(Player* bot, Player const* partner, std::string const& text)
++    {
++        if (!Aktiv() || !bot || text.empty() || !RandomBot(bot) || !Gilt(bot, partner))
++            return;
++        int const i = WortStadt(text);
++        if (i < 0)
++            return;
++        Stadt const& s = STADT[i];
++        uint8 const seite = bot->GetTeamId() == TEAM_ALLIANCE ? 0 : 1;
++        // feindliche Stadt (Spaß, Drohung) oder Zeitalter noch nicht da: kein Wort; schon dort: nichts zu tun
++        if ((s.seite != 2 && s.seite != seite) || s.ab > sWorld->getIntConfig(CONFIG_EXPANSION) ||
++            bot->GetZoneId() == s.zone)
++            return;
++        uint32 const jetzt = Now();
++        std::lock_guard<std::mutex> lock(g_jMx);
++        Blatt& b = g_b[bot->GetGUID().GetCounter()];
++        if ((b.wort == WORT_OFFEN || b.wort == WORT_UNTERWEGS) && b.wortStadt == uint8(i))
++            return;  // dasselbe noch einmal gesagt: Frist bleibt
++        b.wort = WORT_OFFEN;
++        b.wortStadt = uint8(i);
++        b.wortVersuche = 0;
++        b.wortSeit = jetzt;
++        b.wortBis = jetzt + g_wortMinuten * MINUTE;
++        if (!b.gesehen)
++            b.gesehen = jetzt;
++        ++g_worte;
++    }
++
++    bool WortFolgen(Player* bot, PlayerbotAI* botAI, std::string& satz)
++    {
++        if (!Aktiv() || !bot || !botAI)
++            return false;
++        uint32 const jetzt = Now();
++        Stadt const* s = nullptr;
++        {
++            std::lock_guard<std::mutex> lock(g_jMx);
++            auto it = g_b.find(bot->GetGUID().GetCounter());
++            if (it == g_b.end())
++                return false;
++            Blatt& b = it->second;
++            if (b.wort != WORT_OFFEN && b.wort != WORT_UNTERWEGS)
++                return false;
++            s = &STADT[b.wortStadt];
++            if (bot->GetZoneId() == s->zone)
++            {
++                b.wort = WORT_DA;
++                b.wortBis = jetzt + 15 * MINUTE;
++                ++g_da;
++                return false;
++            }
++            // Frist vorbei oder dreimal ohne Ankunft wieder untätig (kein Weg, Hänger): ehrlich bleiben statt treiben
++            if (jetzt > b.wortBis || b.wortVersuche >= 3)
++            {
++                b.wort = WORT_VERFEHLT;
++                b.wortBis = jetzt + 15 * MINUTE;
++                ++g_verfehlt;
++                return false;
++            }
++            ++b.wortVersuche;
++            if (b.wort == WORT_OFFEN)
++                ++g_folgen;
++            b.wort = WORT_UNTERWEGS;
++            b.s.tun = std::string("geht nach ") + s->name;
++            b.s.warum = "hat es im Chat gesagt";
++        }
++        // Lager-Status: NewRpgGoCampAction läuft mit MoveFarTo hin (Schiff, Zeppelin, Navi, Flugmeister) – wie ReiseZu
++        botAI->rpgInfo.ChangeToGoCamp(WorldPosition(s->map, s->x, s->y, s->z, 0.0f));
++        satz = std::string("geht nach ") + s->name + " – hat es im Chat gesagt";
++        return true;
++    }
++
++    void Erlebnis(uint32 guid, uint8 wichtig, char const* art, std::string const& text)
++    {
++        // Flüstern echter Spieler bleibt draußen (fremder Text im Prompt), Unwichtiges ebenso
++        if (!Aktiv() || wichtig < 4 || text.empty() || (art && std::strcmp(art, "gefluestert") == 0))
++            return;
++        uint32 const jetzt = Now();
++        std::lock_guard<std::mutex> lock(g_jMx);
++        auto it = g_b.find(guid);
++        if (it == g_b.end())
++            return;  // nur Bots, die der Takt kennt (keine Blätter für Ausgeloggte)
++        std::deque<Erl>& e = it->second.erl;
++        e.push_front({jetzt, wichtig, Kurz(text, 90)});
++        while (e.size() > 3)
++            e.pop_back();
++    }
++
++    void Abmelden(uint32 guid)
++    {
++        if (!Aktiv())
++            return;
++        std::lock_guard<std::mutex> lock(g_jMx);
++        g_b.erase(guid);
++    }
++
++    bool Konsole(std::string const& args)
++    {
++        if (args.empty() || args == "status")
++        {
++            std::lock_guard<std::mutex> lock(g_jMx);
++            uint32 gilt = 0, worte = 0;
++            for (auto const& [g, b] : g_b)
++            {
++                gilt += b.gilt;
++                worte += b.wort != WORT_KEINS;
++            }
++            LOG_INFO("playerbots", "[SW Jetzt] {} – {} Blätter, {} mit Bot-Anteil, {} mit Wort, Block höchstens {} Byte",
++                     Aktiv() ? "aktiv" : "aus", g_b.size(), gilt, worte, g_maxBytes.load());
++            return true;
++        }
++        std::string name = args;
++        std::string probe;
++        if (size_t const sp = args.find(' '); sp != std::string::npos)
++        {
++            name = args.substr(0, sp);
++            probe = args.substr(sp + 1);
++        }
++        Player* bot = ObjectAccessor::FindPlayerByName(name, false);
++        if (!bot)
++        {
++            LOG_INFO("playerbots", "[SW Jetzt] jetzt status | jetzt <Name> [sag <Text>] – {} nicht im Spiel", name);
++            return false;
++        }
++        // „jetzt <Name> sag <Text>“: Wort-Erkennung prüfen, ohne dass der Bot etwas sagt
++        if (probe.rfind("sag ", 0) == 0)
++        {
++            int const i = WortStadt(probe.substr(4));
++            LOG_INFO("playerbots", "[SW Jetzt] „{}“ → {}", probe.substr(4), i < 0 ? "kein Wort" : STADT[i].name);
++            if (i >= 0)
++                Gesagt(bot, nullptr, probe.substr(4));
++        }
++        std::lock_guard<std::mutex> lock(g_jMx);
++        auto it = g_b.find(bot->GetGUID().GetCounter());
++        if (it == g_b.end())
++        {
++            LOG_INFO("playerbots", "[SW Jetzt] {}: kein Blatt ({})", bot->GetName(), Aktiv() ? "noch kein Takt" : "Schalter aus");
++            return true;
++        }
++        std::string const block = Rendern(it->second, true, 600);
++        std::string const chat = Rendern(it->second, false, g_maxBytes);
++        LOG_INFO("playerbots", "[SW Jetzt] {} (Bot-Anteil {}): {} Byte Tabelle, {} Byte Chat", bot->GetName(),
++                 it->second.gilt ? "ja" : "nein", block.size(), chat.size());
++        LOG_INFO("playerbots", "[SW Jetzt]   {}", block);
++        LOG_INFO("playerbots", "[SW Jetzt]   Chat: {}", chat);
++        return true;
++    }
++
++    void AddScripts() { new SwJetztWorldScript(); }
++}
+diff --git b/src/Ai/World/Rpg/SwJetzt.h b/src/Ai/World/Rpg/SwJetzt.h
+new file mode 100644
+index 0000000..6066f25
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwJetzt.h
+@@ -0,0 +1,62 @@
++/*
++ * Silberwacht SW-651 (Epic SW-647 Echtheit N3): Eine Stimme – das Jetzt-Blatt je Zufallsbot (Schalter „echt-stimme“)
++ *
++ * Chat (mod-pbc, mod-ollama-chat), Körper (Playerbots, Wille 0141) und Hüter (CMS) sollen dasselbe vom Bot wissen. Das
++ * Blatt bündelt, was es schon gibt, zu einem Zustand im Speicher (Welt-Thread, alle Jetzt.TaktSekunden):
++ *   Ort (Gebiet, Unterzone) · Tätigkeit (RPG-Status des Körpers) + Begründung (Wille-Absicht) · Laune (Seelenfaden) ·
++ *   offene Zusage (mod-sw-verbindlichkeiten, Haken „kurz“) · Tagesziel (Hüter-Vorhaben, sonst Wochenziel) · Gruppe ·
++ *   letzte drei wichtige Erlebnisse (Seelenfaden 0139, nur im Speicher) · Lebensglut (Lage, Glut) · im Chat Gesagtes.
++ * (a) Chat: Block() liefert einen [JETZT]-Block, höchstens Jetzt.MaxBytes (Vorgabe 380 Byte ≈ 105–120 Token); nur
++ *     Auffälliges, Teile nach Vorrang (Tun, Zusage, Gesagt, Gruppe, Laune, Heute, Glut, Zuletzt). Den Ort lassen
++ *     pbc und ollama-chat weg (ihr Prompt hat ihn schon).
++ * (b) Körper: Gesagt() liest jede gesendete Bot-Zeile; „bin gleich in IF“, „gehe nach Orgrimmar“ … (Hauptstädte,
++ *     Bewegungswort davor, keine Verneinung/Vergangenheit) wird ein Wort mit Frist (Jetzt.WortMinuten). Der Wille
++ *     (SwWille::Absicht) fragt WortFolgen() vor jeder Entscheidung: offenes Wort → Reise in die Stadt (Lager-Status,
++ *     MoveFarTo/Navi), laufender Schritt wird unterbrochen. Nicht erreichbar → „nicht hingekommen“ steht im Block.
++ * (c) Hüter: acore_characters.sw_bot_jetzt, alle Jetzt.SchreibSekunden (Vorgabe 300) geänderte Zeilen der Bots, für
++ *     die der Schalter gilt; Zeilen älter als eine Stunde fliegen raus (ausgeloggt).
++ *
++ * Schalter „echt-stimme“ (docs/schalter.md): aus = keine Pflege, kein Block, kein Wort, keine Tabelle (exakt der alte
++ * Weg; geprüft wird nur ein Flag). beta = Bot-Anteil (GUID % 100 < bot_anteil, Vorgabe 10) oder ein Baumeister als
++ * Gesprächspartner. an = alle. Stellschrauben über sw_bot_einstellung „Seelenfaden.Jetzt.*“ (ohne Neustart).
++ * Konsole: „.playerbots rndbot jetzt <Name>“ (Blatt und Block ins Log), „jetzt status“.
++ *
++ * Fäden: Takt und Gesagt() im Welt-Thread (Maps ruhen dann), alle Abfragen aus jedem Thread. g_jMx ist eine
++ * Blatt-Sperre – darunter wird nichts anderes aufgerufen.
++ */
++
++#ifndef SW_JETZT_H
++#define SW_JETZT_H
++
++#include "Define.h"
++
++#include <string>
++
++class Player;
++class PlayerbotAI;
++
++namespace SwJetzt
++{
++    constexpr char const* SCHALTER = "echt-stimme";
++
++    // Schalter nicht „aus“ (Flag, aus jedem Thread) – sonst tut keine der Funktionen etwas
++    bool Aktiv();
++    // gilt die Stimme für diesen Bot (Bot-Anteil) bzw. dieses Gespräch (Baumeister als Partner)? – jeder Thread
++    bool Gilt(Player const* bot, Player const* partner = nullptr);
++    // [JETZT]-Block mit Zeilenende, leer = gilt nicht oder noch kein Blatt – jeder Thread
++    std::string Block(Player const* bot, Player const* partner, bool mitOrt);
++    // eine gesendete Zeile des Bots (Welt-Thread, nach dem Senden); partner = Angesprochener, darf fehlen
++    void Gesagt(Player* bot, Player const* partner, std::string const& text);
++    // Wille (Map-Thread des Bots, RPG_IDLE): true = der Bot reist zu seinem Wort, satz = Begründung
++    bool WortFolgen(Player* bot, PlayerbotAI* botAI, std::string& satz);
++    // Seelenfaden 0139 (jeder Thread): Erlebnis für „Zuletzt“ merken
++    void Erlebnis(uint32 guid, uint8 wichtig, char const* art, std::string const& text);
++    // Ausloggen (jeder Thread)
++    void Abmelden(uint32 guid);
++    // Konsole „jetzt <Name>“ / „jetzt status“ (Welt-Thread)
++    bool Konsole(std::string const& args);
++
++    void AddScripts();
++}
++
++#endif
+diff --git a/src/Ai/World/Rpg/SwVerbindlichkeitHaken.h b/src/Ai/World/Rpg/SwVerbindlichkeitHaken.h
+index c3bbec8..be7580e 100644
+--- a/src/Ai/World/Rpg/SwVerbindlichkeitHaken.h
++++ b/src/Ai/World/Rpg/SwVerbindlichkeitHaken.h
+@@ -52,6 +52,8 @@ namespace SwVerbindlichkeitHaken
+         bool (*mussOnline)(uint32 botGuid) = nullptr;
+         // SW-587: Termin in Kürze – keine Schlachtfeld-Anmeldung (anderer 0) bzw. keine Einladung von anderer – jeder Thread
+         bool (*freihalten)(uint32 botGuid, uint32 andererGuid) = nullptr;
++        // SW-651: laufende Zusage bzw. nächster Termin in wenigen Worten („Duell mit Arnus“), leer = keine – jeder Thread
++        std::string (*kurz)(uint32 botGuid) = nullptr;
+     };
+ 
+     inline Funktionen& Tafel()
+@@ -96,6 +98,8 @@ namespace SwVerbindlichkeitHaken
+     {
+         return Tafel().freihalten && Tafel().freihalten(botGuid, andererGuid);
+     }
++
++    inline std::string Kurz(uint32 botGuid) { return Tafel().kurz ? Tafel().kurz(botGuid) : std::string(); }
+ }
+ 
+ #endif
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 2dce27f..383d2b4 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "SwVerbindlichkeitHaken.h"
++#include "SwJetzt.h"
+ #include "RandomPlayerbotMgr.h"
+ #include "SwTeleLog.h"
+ #include "SwPortal.h"
+@@ -3408,6 +3409,9 @@ bool RandomPlayerbotMgr::HandlePlayerbotConsoleCommand(ChatHandler* /*handler*/,
+     // SW-585 (mod-sw-verbindlichkeiten): „wort status“ / „wort <Bot> <Spieler> kommen|helfen|duell|treffen:<Ort>|absage“
+     if (cmd.rfind("wort", 0) == 0)
+         return SwVerbindlichkeitHaken::Konsole(cmd.size() > 5 ? cmd.substr(5) : std::string());
++    // SW-651 (Schalter echt-stimme): „jetzt status“ / „jetzt <Name> [sag <Text>]“ – Jetzt-Blatt und [JETZT]-Block ins Log
++    if (cmd.rfind("jetzt", 0) == 0)
++        return SwJetzt::Konsole(cmd.size() > 6 ? cmd.substr(6) : std::string());
+     // SW 0138 (SW-466): „seelenfaden <Name> [laune <n>|anlass <art>]“ / „seelenfaden status|takt“
+     if (cmd.rfind("seelenfaden ", 0) == 0)
+         return SwSeelenfaden::Konsole(cmd.substr(12));
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index 509a2bc..33e2ba7 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -12,6 +12,7 @@
+ #include "SwGasthaus.h"
+ #include "SwTrunksucht.h"
+ #include "SwWirtshaus.h"
++#include "SwJetzt.h"
+ #include "SwKriminalitaet.h"
+ #include "SwStadtgespraech.h"
+ #include "SwBotWaechter.h"
+@@ -689,6 +690,7 @@ void AddPlayerbotsScripts()
+     SwGasthaus::AddScripts();           // SW 0147 (SW-549)
+     SwTrunksucht::AddScripts();          // SW-631 Trunksucht (Schalter trunksucht)
+     SwWirtshaus::AddScripts();           // SW-658 Wirtshauslärm (Schalter gasthaus-laut)
++    SwJetzt::AddScripts();               // SW-651 Jetzt-Blatt (Schalter echt-stimme)
+     SwBotWaechter::AddScripts();  // SW 0101 (SW-404)
+     SwSchwerkraft::AddScripts();  // SW 0122 (SW-404)
+     new PlayerbotsMiscScript();

@@ -1,0 +1,425 @@
+diff -ru a/packages/client/src/interface/channels/text/MemberSidebar.tsx b/packages/client/src/interface/channels/text/MemberSidebar.tsx
+--- a/packages/client/src/interface/channels/text/MemberSidebar.tsx
++++ b/packages/client/src/interface/channels/text/MemberSidebar.tsx
+@@ -1,4 +1,12 @@
+-import { createMemo, Match, Show, Switch } from "solid-js";
++import {
++  createMemo,
++  createResource,
++  createSignal,
++  Match,
++  onCleanup,
++  Show,
++  Switch,
++} from "solid-js";
+ 
+ import { Trans, useLingui } from "@lingui/solid/macro";
+ import { VirtualContainer } from "@minht11/solid-virtual-container";
+@@ -71,8 +79,13 @@
+ 
+   type MemberRoleElement =
+     | { t: 0; name: string; count: number; icon?: string | null }
+-    | { t: 1; member: ServerMember; icon?: never; isOnline: boolean };
++    | { t: 1; member: ServerMember; icon?: never; isOnline: boolean }
++    | { t: 2; e: SwWeltEintrag; icon?: never }
++    | { t: 3; text: string; icon?: never };
+ 
++  // Silberwacht (SW-779): alle Charaktere der Welt (auch Bots) – Freunde aus der Kontaktliste im Spiel, Online, Offline
++  const welt = swWelt();
++
+   const elements = createMemo(() => {
+     const hoistedRoles = props.channel.server!.orderedRoles.filter(
+       (role) => role.hoist,
+@@ -83,8 +96,18 @@
+       new Map();
+     byRole.set("default", []);
+     byRole.set("offline", []);
++    byRole.set("freunde", []);
+     hoistedRoles.forEach((role) => byRole.set(role.id, []));
+ 
++    const daten = welt.daten();
++    const suche = welt.suche().trim().toLowerCase();
++    // Chat-Konto → Charaktere in der Welt (echte Spieler); Mitglied im Chat ersetzt seine Charakter-Zeilen
++    const nachChat = new Map<string, SwWeltEintrag[]>();
++    for (const gruppe of Object.values(daten?.gruppen ?? {}))
++      for (const e of gruppe)
++        if (e.c) nachChat.set(e.c, [...(nachChat.get(e.c) ?? []), e]);
++    const gezeigt = new Set<string>();
++
+     for (const member of client().serverMembers.values()) {
+       if (member.id.server !== props.channel.serverId) {
+         continue;
+@@ -98,8 +121,15 @@
+       // If you need to access anything on the member in a loop define a const here.
+       const memberRoles = member.roles;
+       const memberName = member.nickname ?? member.user?.displayName ?? "";
++      if (suche && !memberName.toLowerCase().includes(suche)) continue;
++      const chars = nachChat.get(member.id.user) ?? [];
++      if (chars.length) gezeigt.add(member.id.user);
++      if (chars.some((e) => e.fd)) {
++        byRole.get("freunde")!.push({ member, displayName: memberName });
++        continue;
++      }
+ 
+-      if (!member.user?.online) {
++      if (!member.user?.online && !chars.some((e) => e.o)) {
+         byRole.get("offline")!.push({
+           member,
+           displayName: memberName,
+@@ -140,15 +170,29 @@
+         icon: role.icon?.previewUrl,
+       });
+     }
++    roles.unshift({ id: "freunde", name: "Freunde" });
+     roles.push({ id: "default", name: "Online" });
+     roles.push({ id: "offline", name: "Offline" });
+ 
++    const weltGruppe: Record<string, "freunde" | "online" | "offline"> = {
++      freunde: "freunde",
++      default: "online",
++      offline: "offline",
++    };
++
++    if (welt.hinweis()) elements.push({ t: 3, text: welt.hinweis() });
++
+     for (const role of roles) {
+       const roleMembers = byRole
+         .get(role.id)!
+         .sort((a, b) => a.displayName?.localeCompare(b.displayName) || 0);
++      const g = weltGruppe[role.id];
++      const weltZeilen = g
++        ? (daten?.gruppen[g] ?? []).filter((e) => !e.c || !gezeigt.has(e.c))
++        : [];
++      const mehr = g ? (daten?.zahl[g] ?? 0) - (daten?.gruppen[g]?.length ?? 0) : 0;
+ 
+-      if (!roleMembers?.length) {
++      if (!roleMembers?.length && !weltZeilen.length) {
+         continue;
+       }
+ 
+@@ -156,7 +200,7 @@
+         t: 0,
+         name: role.name,
+         icon: role.icon,
+-        count: roleMembers.length,
++        count: roleMembers.length + weltZeilen.length + Math.max(0, mehr),
+       });
+ 
+       for (const member of roleMembers) {
+@@ -166,13 +210,19 @@
+           isOnline: role.id !== "offline",
+         });
+       }
++      for (const e of weltZeilen) elements.push({ t: 2, e });
++      if (mehr > 0)
++        elements.push({ t: 3, text: `… und ${mehr} weitere – Namen suchen` });
+     }
+ 
+     return elements;
+   });
+ 
+   const onlineMembers = createMemo(
+-    () => elements().filter((ele) => ele.t === 1 && ele.isOnline).length,
++    () =>
++      elements().filter((ele) => ele.t === 1 && ele.isOnline).length +
++      (welt.daten()?.zahl.online ?? 0) +
++      (welt.daten()?.gruppen.freunde.filter((e) => e.o).length ?? 0),
+   );
+ 
+   return (
+@@ -185,6 +235,22 @@
+           </Row>
+         </MemberTitle>
+       </Show>
++      <WeltFilter>
++        <input
++          type="search"
++          placeholder="Namen suchen …"
++          value={welt.suche()}
++          onInput={(ev) => welt.setSuche(ev.currentTarget.value)}
++        />
++        <label title="Bots der Welt zeigen oder ausblenden">
++          <input
++            type="checkbox"
++            checked={welt.bots()}
++            onChange={(ev) => welt.setBots(ev.currentTarget.checked)}
++          />
++          Bots
++        </label>
++      </WeltFilter>
+ 
+       <Deferred>
+         <VirtualContainer
+@@ -216,8 +282,19 @@
+                 <Match when={item.item.t === 1}>
+                   <Member
+                     member={(item.item as { member: ServerMember }).member}
++                  />
++                </Match>
++                <Match when={item.item.t === 2}>
++                  <WeltZeile
++                    e={(item.item as { e: SwWeltEintrag }).e}
++                    freund={welt.freund}
+                   />
+                 </Match>
++                <Match when={item.item.t === 3}>
++                  <WeltHinweis>
++                    {(item.item as { text: string }).text}
++                  </WeltHinweis>
++                </Match>
+               </Switch>
+             </div>
+           )}
+@@ -425,5 +502,252 @@
+         </NameStatusStack>
+       </MenuButton>
+     </div>
++  );
++}
++
++/**
++ * Silberwacht (SW-779): Welt-Liste in der Mitgliederliste – alle Charaktere der Welt (auch Bots) von der Website
++ * (GET /wp-json/sw/v1/schankraum-welt, gleiche Herkunft, Website-Cookie). Freunde = Kontaktliste im Spiel; Freund
++ * hinzufügen schreibt sie (POST /wp-json/sw/v1/schankraum-freund) für alle eigenen Charaktere der Fraktion.
++ */
++type SwWeltEintrag = {
++  g: number;
++  n: string;
++  s: number;
++  k: string;
++  f: string;
++  v: string;
++  fr: "A" | "H";
++  b: boolean;
++  o: boolean;
++  bild: string;
++  z?: string;
++  c?: string;
++  fd: boolean;
++};
++type SwWelt = {
++  gruppen: Record<"freunde" | "online" | "offline", SwWeltEintrag[]>;
++  zahl: Record<"freunde" | "online" | "offline" | "bots", number>;
++  hinweis: string;
++};
++
++function swWelt() {
++  const [suche, setSucheRoh] = createSignal("");
++  const [frage, setFrage] = createSignal("");
++  const [bots, setBotsRoh] = createSignal(
++    localStorage.getItem("sw-welt-bots") !== "0",
++  );
++  const [hinweis, setHinweis] = createSignal("");
++  let warte: ReturnType<typeof setTimeout> | undefined;
++  let hinweisWeg: ReturnType<typeof setTimeout> | undefined;
++
++  const [daten, { refetch }] = createResource(
++    () => ({ q: frage(), bots: bots() }),
++    async ({ q, bots }): Promise<SwWelt | undefined> => {
++      try {
++        const antwort = await fetch(
++          `/wp-json/sw/v1/schankraum-welt?q=${encodeURIComponent(q)}&bots=${bots ? 1 : 0}&offline=150`,
++          { credentials: "same-origin" },
++        );
++        return antwort.ok ? await antwort.json() : undefined;
++      } catch {
++        return undefined;
++      }
++    },
++  );
++  const takt = setInterval(() => refetch(), 60_000);
++  onCleanup(() => {
++    clearInterval(takt);
++    clearTimeout(warte);
++    clearTimeout(hinweisWeg);
++  });
++
++  const zeige = (text: string) => {
++    setHinweis(text);
++    clearTimeout(hinweisWeg);
++    hinweisWeg = setTimeout(() => setHinweis(""), 8000);
++  };
++
++  return {
++    daten: () => daten.latest,
++    suche,
++    setSuche(q: string) {
++      setSucheRoh(q);
++      clearTimeout(warte);
++      warte = setTimeout(() => setFrage(q.trim()), 300);
++    },
++    bots,
++    setBots(an: boolean) {
++      localStorage.setItem("sw-welt-bots", an ? "1" : "0");
++      setBotsRoh(an);
++    },
++    hinweis,
++    async freund(e: SwWeltEintrag) {
++      try {
++        const antwort = await fetch("/wp-json/sw/v1/schankraum-freund", {
++          method: "POST",
++          credentials: "same-origin",
++          headers: { "Content-Type": "application/json", "X-Sw-Schankraum": "1" },
++          body: JSON.stringify({ guid: e.g, an: !e.fd }),
++        });
++        const r = await antwort.json();
++        if (r.fehler || r.message) zeige(r.fehler ?? r.message);
++        else
++          zeige(
++            (e.fd
++              ? `${e.n} ist nicht mehr dein Freund im Spiel.`
++              : `${e.n} steht jetzt in der Kontaktliste von ${r.charaktere.join(", ")}.`) +
++              (r.hinweis ? " " + r.hinweis : ""),
++          );
++      } catch {
++        zeige("Die Website ist gerade nicht erreichbar.");
++      }
++      refetch();
++    },
++  };
++}
++
++function WeltZeile(props: {
++  e: SwWeltEintrag;
++  freund: (e: SwWeltEintrag) => void;
++}) {
++  const unter = () =>
++    `Stufe ${props.e.s} ${props.e.k}` +
++    (props.e.o ? (props.e.z ? ` · ${props.e.z}` : " · im Spiel") : "") +
++    (props.e.b ? " · Bot" : "");
++  return (
++    <WeltReihe data-online={props.e.o ? "" : undefined}>
++      <a
++        href={`/charakter/${encodeURIComponent(props.e.n)}/`}
++        target="_blank"
++        rel="noopener"
++        title={`${props.e.n} – ${props.e.v} ${props.e.k}, ${props.e.fr === "A" ? "Allianz" : "Horde"}`}
++      >
++        <span class="bild">
++          <img src={props.e.bild} alt="" loading="lazy" />
++          <i data-an={props.e.o ? "" : undefined} />
++        </span>
++        <span class="text">
++          <b style={{ color: props.e.f }}>{props.e.n}</b>
++          <small>{unter()}</small>
++        </span>
++      </a>
++      <button
++        type="button"
++        title={
++          props.e.fd
++            ? "Aus der Kontaktliste im Spiel entfernen"
++            : "Als Freund im Spiel hinzufügen"
++        }
++        onClick={() => props.freund(props.e)}
++      >
++        <Symbol size={18}>{props.e.fd ? "person_remove" : "person_add"}</Symbol>
++      </button>
++    </WeltReihe>
+   );
+ }
++
++const WeltFilter = styled("div", {
++  base: {
++    display: "flex",
++    alignItems: "center",
++    gap: "8px",
++    margin: "22px 8px 0 14px",
++    "& input[type=search]": {
++      flex: 1,
++      minWidth: 0,
++      padding: "5px 9px",
++      borderRadius: "8px",
++      border: "1px solid rgba(226, 176, 74, .35)",
++      background: "rgba(0, 0, 0, .25)",
++      color: "inherit",
++      font: "inherit",
++      fontSize: "13px",
++    },
++    "& label": {
++      display: "flex",
++      alignItems: "center",
++      gap: "4px",
++      fontSize: "12px",
++      opacity: 0.85,
++      cursor: "pointer",
++      whiteSpace: "nowrap",
++    },
++  },
++});
++
++const WeltHinweis = styled("div", {
++  base: {
++    height: "100%",
++    display: "flex",
++    alignItems: "center",
++    padding: "0 12px",
++    fontSize: "11px",
++    lineHeight: 1.25,
++    opacity: 0.75,
++    overflow: "hidden",
++  },
++});
++
++const WeltReihe = styled("div", {
++  base: {
++    height: "100%",
++    display: "flex",
++    alignItems: "center",
++    margin: "0 8px",
++    borderRadius: "8px",
++    opacity: 0.55,
++    "&[data-online]": { opacity: 1 },
++    "&:hover": { background: "rgba(255, 255, 255, .06)", opacity: 1 },
++    "& a": {
++      flex: 1,
++      minWidth: 0,
++      display: "flex",
++      alignItems: "center",
++      gap: "10px",
++      padding: "0 6px",
++      color: "inherit",
++      textDecoration: "none",
++    },
++    "& .bild": { position: "relative", flexShrink: 0, width: "32px", height: "32px" },
++    "& .bild img": { width: "32px", height: "32px", borderRadius: "50%", objectFit: "cover" },
++    "& .bild i": {
++      position: "absolute",
++      right: "-1px",
++      bottom: "-1px",
++      width: "11px",
++      height: "11px",
++      borderRadius: "50%",
++      background: "#8b8b8b",
++      border: "2px solid #1a1714",
++    },
++    "& .bild i[data-an]": { background: "#3fb950" },
++    "& .text": { minWidth: 0, display: "flex", flexDirection: "column" },
++    "& .text b": {
++      fontWeight: 500,
++      fontSize: "14px",
++      overflow: "hidden",
++      textOverflow: "ellipsis",
++      whiteSpace: "nowrap",
++    },
++    "& .text small": {
++      fontSize: "11px",
++      opacity: 0.7,
++      overflow: "hidden",
++      textOverflow: "ellipsis",
++      whiteSpace: "nowrap",
++    },
++    "& button": {
++      flexShrink: 0,
++      display: "none",
++      padding: "4px",
++      border: 0,
++      borderRadius: "6px",
++      background: "transparent",
++      color: "inherit",
++      cursor: "pointer",
++    },
++    "&:hover button": { display: "flex" },
++    "& button:hover": { background: "rgba(226, 176, 74, .2)" },
++  },
++});

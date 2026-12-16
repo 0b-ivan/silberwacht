@@ -1,0 +1,61 @@
+diff --git a/src/LuaEngine/LuaFunctions.cpp b/src/LuaEngine/LuaFunctions.cpp
+index 2c9c4a9..43edcd5 100644
+--- a/src/LuaEngine/LuaFunctions.cpp
++++ b/src/LuaEngine/LuaFunctions.cpp
+@@ -187,6 +187,7 @@ luaL_Reg GlobalMethods[] =
+     { "Ban", &LuaGlobalFunctions::Ban },
+     { "SaveAllPlayers", &LuaGlobalFunctions::SaveAllPlayers },
+     { "SendMail", &LuaGlobalFunctions::SendMail },
++    { "SendCreatureMail", &LuaGlobalFunctions::SendCreatureMail },
+     { "AddTaxiPath", &LuaGlobalFunctions::AddTaxiPath },
+     { "CreateInt64", &LuaGlobalFunctions::CreateLongLong },
+     { "CreateUint64", &LuaGlobalFunctions::CreateULongLong },
+diff --git a/src/LuaEngine/methods/GlobalMethods.h b/src/LuaEngine/methods/GlobalMethods.h
+index f381732..9801a65 100644
+--- a/src/LuaEngine/methods/GlobalMethods.h
++++ b/src/LuaEngine/methods/GlobalMethods.h
+@@ -2161,7 +2161,35 @@ namespace LuaGlobalFunctions
+      * @param uint32 amount = 0 : amount of the [Item] to send with mail
+      * @return uint32 itemGUIDlow : low GUID of the item. Up to 12 values returned, returns nil if no further items are sent
+      */
++    int SendMailAs(lua_State* L, MailMessageType messageType);   // SW: gemeinsamer Teil von SendMail und SendCreatureMail
++
+     int SendMail(lua_State* L)
++    {
++        return SendMailAs(L, MAIL_NORMAL);
++    }
++
++    /**
++     * Sends mail to a [Player] from a creature (SW): like [SendMail], but the 4th argument is the creature entry and the
++     * client shows the creature's name as sender (MAIL_CREATURE, no reply).
++     *
++     * @param string subject : title (subject) of the mail
++     * @param string text : contents of the mail
++     * @param uint32 receiverGUIDLow : low GUID of the receiver
++     * @param uint32 creatureEntry : entry of the sending creature
++     * @param [MailStationery] stationary = MAIL_STATIONERY_DEFAULT
++     * @param uint32 delay = 0
++     * @param uint32 money = 0
++     * @param uint32 cod = 0
++     * @param uint32 entry = 0
++     * @param uint32 amount = 0
++     * @return uint32 itemGUIDlow : low GUID of the item, as [SendMail]
++     */
++    int SendCreatureMail(lua_State* L)
++    {
++        return SendMailAs(L, MAIL_CREATURE);
++    }
++
++    int SendMailAs(lua_State* L, MailMessageType messageType)
+     {
+         int i = 0;
+         std::string subject = ALE::CHECKVAL<std::string>(L, ++i);
+@@ -2174,7 +2202,7 @@ namespace LuaGlobalFunctions
+         uint32 cod = ALE::CHECKVAL<uint32>(L, ++i, 0);
+         int argAmount = lua_gettop(L);
+ 
+-        MailSender sender(MAIL_NORMAL, senderGUIDLow, (MailStationery)stationary);
++        MailSender sender(messageType, senderGUIDLow, (MailStationery)stationary);
+         MailDraft draft(subject, text);
+ 
+         if (cod)

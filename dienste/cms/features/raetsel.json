@@ -1,0 +1,662 @@
+[
+ {
+  "q": "Welches Volk lebt in Unterstadt?",
+  "a": [
+   "Die Verlassenen (Untote)",
+   "Trolle",
+   "Orcs",
+   "Blutelfen"
+  ],
+  "c": 0,
+  "e": "Unterstadt liegt unter den Ruinen von Lordaeron und ist die Hauptstadt der Verlassenen."
+ },
+ {
+  "q": "Bei welchem Fest kämpft man in den Schwarzfelstiefen gegen Coren Düsterbräu?",
+  "a": [
+   "Winterhauchfest",
+   "Braufest",
+   "Schlotternächte",
+   "Sonnenwendfest"
+  ],
+  "c": 1,
+  "e": "Coren Düsterbräu ist der Festtagsboss des Braufests."
+ },
+ {
+  "q": "Welcher Blutelfenprinz wird in der Festung der Stürme besiegt?",
+  "a": [
+   "Lor'themar Theron",
+   "Großmagister Rommath",
+   "Kael'thas Sonnenwanderer",
+   "Anasterian Sonnenwanderer"
+  ],
+  "c": 2,
+  "e": "Kael'thas Sonnenwanderer ist der Endgegner der Festung der Stürme."
+ },
+ {
+  "q": "Wo beginnen Menschen ihr Abenteuer?",
+  "a": [
+   "In Tirisfal",
+   "Im Rotkammgebirge",
+   "Im Wald von Elwynn",
+   "In Dun Morogh"
+  ],
+  "c": 2,
+  "e": "Menschen starten in der Abtei von Nordhain im Wald von Elwynn bei Sturmwind."
+ },
+ {
+  "q": "Wo beginnen Nachtelfen ihr Abenteuer?",
+  "a": [
+   "Eschental",
+   "Mulgore",
+   "Dun Morogh",
+   "Teldrassil"
+  ],
+  "c": 3,
+  "e": "Nachtelfen starten auf Teldrassil, dem Weltenbaum vor der Küste Kalimdors."
+ },
+ {
+  "q": "Welches Volk wurde von der Horde auf Draenor fast ausgelöscht?",
+  "a": [
+   "Die Oger",
+   "Die Gronn",
+   "Die Arakkoa",
+   "Die Draenei"
+  ],
+  "c": 3,
+  "e": "Die Draenei waren die Hauptopfer der Horde, bevor sie nach Azeroth einfiel."
+ },
+ {
+  "q": "Wie heißt Arthas' Pferd, das er später als untotes Schlachtross reitet?",
+  "a": [
+   "Frostmähne",
+   "Mitternacht",
+   "Schattenfell",
+   "Unbesiegbar"
+  ],
+  "c": 3,
+  "e": "Arthas' Pferd Unbesiegbar starb und kehrte als untotes Ross zurück."
+ },
+ {
+  "q": "Mit welcher Kraftquelle erweckte Arthas Kel'Thuzad wieder zum Leben?",
+  "a": [
+   "Dem Brunnen der Ewigkeit",
+   "Dem Sonnenbrunnen",
+   "Dem Dunklen Portal",
+   "Dem Auge von Sargeras"
+  ],
+  "c": 1,
+  "e": "Arthas fiel in Quel'Thalas ein und nutzte den Sonnenbrunnen, um Kel'Thuzad als Lich auferstehen zu lassen."
+ },
+ {
+  "q": "Welche Stadt ließ Arthas läutern, bevor die Seuche ihre Bewohner in Untote verwandeln konnte?",
+  "a": [
+   "Andorhal",
+   "Stratholme",
+   "Süderstade",
+   "Dalaran"
+  ],
+  "c": 1,
+  "e": "Die Läuterung von Stratholme war der Wendepunkt in Arthas' Fall."
+ },
+ {
+  "q": "Wo stellen sich die Helden Illidan Sturmgrimm zum letzten Kampf?",
+  "a": [
+   "In der Höhle des Schlangenschreins",
+   "In der Festung der Stürme",
+   "Im Schwarzen Tempel",
+   "In Karazhan"
+  ],
+  "c": 2,
+  "e": "Illidan herrschte vom Schwarzen Tempel im Schattenmondtal aus."
+ },
+ {
+  "q": "Welcher Alte Gott ist in Ulduar gefangen?",
+  "a": [
+   "Y'Shaarj",
+   "N'Zoth",
+   "C'Thun",
+   "Yogg-Saron"
+  ],
+  "c": 3,
+  "e": "Yogg-Saron liegt tief unter Ulduar und flüstert den Wahnsinn in die Welt."
+ },
+ {
+  "q": "Wer ist der Endgegner im Geschmolzenen Kern?",
+  "a": [
+   "Nefarian",
+   "Onyxia",
+   "Magtheridon",
+   "Ragnaros"
+  ],
+  "c": 3,
+  "e": "Der Feuerfürst Ragnaros wartet am Ende des Geschmolzenen Kerns."
+ },
+ {
+  "q": "Was war Arthas Menethil, bevor er zum Lichkönig wurde?",
+  "a": [
+   "Magier aus Dalaran",
+   "Ritter von Sturmwind",
+   "Waldläufer aus Quel'Thalas",
+   "Prinz von Lordaeron und Paladin"
+  ],
+  "c": 3,
+  "e": "Arthas war der Sohn von König Terenas und ein Paladin der Silbernen Hand."
+ },
+ {
+  "q": "Wer ist der Endgegner der Eiskronenzitadelle?",
+  "a": [
+   "Valithria Traumwandler",
+   "Der Lichkönig",
+   "Sindragosa",
+   "Professor Seuchenmord"
+  ],
+  "c": 1,
+  "e": "Auf dem Frostthron wartet der Lichkönig selbst."
+ },
+ {
+  "q": "Wer führt die Tauren in Donnerfels an?",
+  "a": [
+   "Cairne Bluthuf",
+   "Vol'jin",
+   "Thrall",
+   "Hamuul Runentotem"
+  ],
+  "c": 0,
+  "e": "Häuptling Cairne Bluthuf ist der Anführer der Tauren."
+ },
+ {
+  "q": "Welches Volk hat seine Hauptstadt in der Exodar?",
+  "a": [
+   "Zwerge",
+   "Draenei",
+   "Gnome",
+   "Nachtelfen"
+  ],
+  "c": 1,
+  "e": "Die Exodar ist ein abgestürztes Dimensionsschiff der Draenei."
+ },
+ {
+  "q": "Welcher Beruf stellt Lederrüstung her?",
+  "a": [
+   "Lederverarbeitung",
+   "Kürschnerei",
+   "Schneiderei",
+   "Schmiedekunst"
+  ],
+  "c": 0,
+  "e": "Kürschner ziehen das Leder ab – verarbeitet wird es von Lederern."
+ },
+ {
+  "q": "Wer war der Lichkönig, bevor Arthas mit ihm verschmolz?",
+  "a": [
+   "Mal'Ganis",
+   "Ner'zhul",
+   "Anub'arak",
+   "Kel'Thuzad"
+  ],
+  "c": 1,
+  "e": "Der Orc-Schamane Ner'zhul wurde von Kil'jaeden zum ersten Lichkönig gemacht."
+ },
+ {
+  "q": "Wer ist der Endgegner im Pechschwingenhort?",
+  "a": [
+   "Chromaggus",
+   "Nefarian",
+   "Onyxia",
+   "Ragnaros"
+  ],
+  "c": 1,
+  "e": "Nefarian, Sohn von Todesschwinge, herrscht über den Pechschwingenhort."
+ },
+ {
+  "q": "Welches Volk hat seine Hauptstadt in Silbermond?",
+  "a": [
+   "Trolle",
+   "Draenei",
+   "Nachtelfen",
+   "Blutelfen"
+  ],
+  "c": 3,
+  "e": "Silbermond ist die Hauptstadt der Blutelfen im Immersangwald, Quel'Thalas."
+ },
+ {
+  "q": "Zu welchem Fest verteilt Altvater Winter Geschenke?",
+  "a": [
+   "Braufest",
+   "Winterhauchfest",
+   "Mondfest",
+   "Schlotternächte"
+  ],
+  "c": 1,
+  "e": "Zum Winterhauchfest stehen Geschenke unter dem Baum in Eisenschmiede und Orgrimmar."
+ },
+ {
+  "q": "Wer führt die Kirin Tor in Dalaran zur Zeit von Wrath of the Lich King an?",
+  "a": [
+   "Khadgar",
+   "Antonidas",
+   "Rhonin",
+   "Jaina Prachtmeer"
+  ],
+  "c": 2,
+  "e": "Rhonin ist Anführer der Kirin Tor; Antonidas fiel schon im Dritten Krieg."
+ },
+ {
+  "q": "Welcher Orc-Häuptling lehnte die dämonische Macht von Gul'dan ab?",
+  "a": [
+   "Durotan",
+   "Kilrogg Totauge",
+   "Kargath Messerfaust",
+   "Schwarzfaust"
+  ],
+  "c": 0,
+  "e": "Durotan, Häuptling des Frostwolfklans, widersetzte sich Gul'dan – er ist Thralls Vater."
+ },
+ {
+  "q": "In welchem Gebiet beginnen Orcs ihr Abenteuer?",
+  "a": [
+   "Durotar",
+   "Mulgore",
+   "Brachland",
+   "Tirisfal"
+  ],
+  "c": 0,
+  "e": "Orcs starten im Tal der Prüfungen in Durotar."
+ },
+ {
+  "q": "Bei welchem Fest erscheint der Kopflose Reiter im Scharlachroten Kloster?",
+  "a": [
+   "Braufest",
+   "Winterhauchfest",
+   "Tag der Toten",
+   "Schlotternächte"
+  ],
+  "c": 3,
+  "e": "Zu den Schlotternächten lässt sich der Kopflose Reiter auf dem Friedhof des Klosters beschwören."
+ },
+ {
+  "q": "Welche Klasse hat den Talent-Angriff „Blutdurst“?",
+  "a": [
+   "Jäger",
+   "Schurke",
+   "Paladin",
+   "Krieger"
+  ],
+  "c": 3,
+  "e": "Blutdurst ist ein Angriff aus dem Furor-Baum des Kriegers."
+ },
+ {
+  "q": "Wer regiert die schwebende Stadt Dalaran in Nordend?",
+  "a": [
+   "Die Geißel",
+   "Die Allianz",
+   "Die Kirin Tor",
+   "Der Argentumkreuzzug"
+  ],
+  "c": 2,
+  "e": "Die Magier der Kirin Tor regieren Dalaran, das sie nach Nordend versetzt haben."
+ },
+ {
+  "q": "Wessen Geist hatte von Medivh Besitz ergriffen?",
+  "a": [
+   "Mannoroth",
+   "Sargeras",
+   "Archimonde",
+   "Kil'jaeden"
+  ],
+  "c": 1,
+  "e": "Sargeras, der gefallene Titan, verbarg sich in Medivh und trieb ihn in den Wahnsinn."
+ },
+ {
+  "q": "Wer setzte sich nach Arthas' Niederlage den Helm der Herrschaft auf?",
+  "a": [
+   "Darion Mograine",
+   "Bolvar Fordragon",
+   "Tirion Fordring",
+   "Varian Wrynn"
+  ],
+  "c": 1,
+  "e": "Bolvar Fordragon wurde zum neuen Kerkermeister der Verdammten."
+ },
+ {
+  "q": "Welche Klasse beginnt direkt auf Stufe 55?",
+  "a": [
+   "Schamane",
+   "Druide",
+   "Paladin",
+   "Todesritter"
+  ],
+  "c": 3,
+  "e": "Todesritter sind die Heldenklasse von Wrath of the Lich King und starten auf Stufe 55."
+ },
+ {
+  "q": "Welcher Schamane war der Lehrmeister von Gul'dan?",
+  "a": [
+   "Kargath Messerfaust",
+   "Ner'zhul",
+   "Grommash Höllschrei",
+   "Drek'Thar"
+  ],
+  "c": 1,
+  "e": "Ner'zhul lehrte Gul'dan – und wurde von seinem Schüler verraten und gestürzt."
+ },
+ {
+  "q": "Welchen Titel trägt Thrall als Anführer der Horde?",
+  "a": [
+   "Großmagister",
+   "Kriegshäuptling",
+   "Hochkönig",
+   "Erzdruide"
+  ],
+  "c": 1,
+  "e": "Thrall ist Kriegshäuptling der Horde und regiert von Orgrimmar aus."
+ },
+ {
+  "q": "Welche Klasse wirkt „Schattenwort: Tod“?",
+  "a": [
+   "Priester",
+   "Hexenmeister",
+   "Magier",
+   "Todesritter"
+  ],
+  "c": 0,
+  "e": "Schattenwort: Tod ist ein Priesterzauber."
+ },
+ {
+  "q": "Wer ermordete König Llane Wrynn von Sturmwind?",
+  "a": [
+   "Schwarzfaust",
+   "Garona",
+   "Gul'dan",
+   "Orgrim Schicksalshammer"
+  ],
+  "c": 1,
+  "e": "Die Halb-Orcin Garona tötete König Llane im Ersten Krieg."
+ },
+ {
+  "q": "Wer ist König von Sturmwind zur Zeit von Wrath of the Lich King?",
+  "a": [
+   "Varian Wrynn",
+   "Anduin Wrynn",
+   "Llane Wrynn",
+   "Bolvar Fordragon"
+  ],
+  "c": 0,
+  "e": "Varian Wrynn kehrte zurück und regiert Sturmwind; Anduin ist sein Sohn."
+ },
+ {
+  "q": "In welcher Zone von Nordend liegt die Eiskronenzitadelle?",
+  "a": [
+   "Zul'Drak",
+   "Eiskrone",
+   "Sturmgipfel",
+   "Grizzlyhügel"
+  ],
+  "c": 1,
+  "e": "Die Eiskronenzitadelle erhebt sich in der Zone Eiskrone im Norden Nordends."
+ },
+ {
+  "q": "Wie hieß das Bündnis, das König Terenas im Zweiten Krieg gegen die Horde schmiedete?",
+  "a": [
+   "Allianz von Azeroth",
+   "Bund der Sieben",
+   "Allianz von Lordaeron",
+   "Liga von Arathor"
+  ],
+  "c": 2,
+  "e": "Nach dem Fall Sturmwinds gründete Terenas Menethil II. die Allianz von Lordaeron."
+ },
+ {
+  "q": "Welche Fraktion veranstaltet das Argentumturnier in Eiskrone?",
+  "a": [
+   "Der Argentumkreuzzug",
+   "Der Wyrmruhpakt",
+   "Die Ritter der Schwarzen Klinge",
+   "Die Kirin Tor"
+  ],
+  "c": 0,
+  "e": "Tirion Fordrings Argentumkreuzzug richtet das Turnier vor den Toren der Eiskronenzitadelle aus."
+ },
+ {
+  "q": "Welcher Heerführer der Allianz fiel im Zweikampf gegen Orgrim Schicksalshammer?",
+  "a": [
+   "Turalyon",
+   "Terenas Menethil II.",
+   "Anduin Lothar",
+   "Uther der Lichtbringer"
+  ],
+  "c": 2,
+  "e": "Anduin Lothar fiel am Schwarzfels; Turalyon führte die Allianz danach zum Sieg."
+ },
+ {
+  "q": "Wie heißt das Runenschwert, das Arthas in Nordend fand?",
+  "a": [
+   "Aschbringer",
+   "Blutgeheul",
+   "Frostgram",
+   "Schattengram"
+  ],
+  "c": 2,
+  "e": "Frostgram verschlang Arthas' Seele und band ihn an den Lichkönig."
+ },
+ {
+  "q": "Welches Volk hat seine Hauptstadt in Eisenschmiede?",
+  "a": [
+   "Draenei",
+   "Menschen",
+   "Zwerge",
+   "Nachtelfen"
+  ],
+  "c": 2,
+  "e": "Eisenschmiede in Dun Morogh ist die Stadt der Zwerge – seit dem Fall von Gnomeregan leben dort auch die Gnome."
+ },
+ {
+  "q": "Auf welcher Insel liegt die Exodar?",
+  "a": [
+   "Teldrassil",
+   "Insel von Quel'Danas",
+   "Blutmythosinsel",
+   "Azurmythosinsel"
+  ],
+  "c": 3,
+  "e": "Die Exodar stürzte auf der Azurmythosinsel vor der Küste Kalimdors ab."
+ },
+ {
+  "q": "Welche Klasse kann sich in einen Geisterwolf verwandeln?",
+  "a": [
+   "Hexenmeister",
+   "Jäger",
+   "Schamane",
+   "Druide"
+  ],
+  "c": 2,
+  "e": "Geisterwolf ist ein Zauber des Schamanen, mit dem er schneller vorankommt."
+ },
+ {
+  "q": "Wie heißt die Hauptstadt der Nachtelfen?",
+  "a": [
+   "Auberdine",
+   "Mondlichtung",
+   "Darnassus",
+   "Astranaar"
+  ],
+  "c": 2,
+  "e": "Darnassus liegt in der Krone des Weltenbaums Teldrassil."
+ },
+ {
+  "q": "Welcher Beruf stellt Plattenrüstung her?",
+  "a": [
+   "Schmiedekunst",
+   "Schneiderei",
+   "Lederverarbeitung",
+   "Juwelenschleifen"
+  ],
+  "c": 0,
+  "e": "Plattenrüstung kommt aus der Schmiede."
+ },
+ {
+  "q": "Welche Klasse setzt das „Totem der Erdung“?",
+  "a": [
+   "Schamane",
+   "Krieger",
+   "Druide",
+   "Jäger"
+  ],
+  "c": 0,
+  "e": "Das Totem der Erdung lenkt einen feindlichen Zauber auf sich – ein Schamanen-Totem."
+ },
+ {
+  "q": "Welche Klasse wirkt den Zauber „Arkane Geschosse“?",
+  "a": [
+   "Hexenmeister",
+   "Jäger",
+   "Schamane",
+   "Magier"
+  ],
+  "c": 3,
+  "e": "Arkane Geschosse ist ein Zauber des Magiers."
+ },
+ {
+  "q": "Wer führt die Verlassenen in Unterstadt an?",
+  "a": [
+   "Sylvanas Windläufer",
+   "Varimathras",
+   "Kel'Thuzad",
+   "Apotheker Putress"
+  ],
+  "c": 0,
+  "e": "Die Bansheekönigin Sylvanas befreite sich vom Lichkönig und gründete die Verlassenen."
+ },
+ {
+  "q": "Wer leitet den Dunkelmond-Jahrmarkt?",
+  "a": [
+   "Kapitän DeMeza",
+   "Coren Düsterbräu",
+   "Silas Dunkelmond",
+   "Altvater Winter"
+  ],
+  "c": 2,
+  "e": "Silas Dunkelmond ist der Besitzer des Jahrmarkts."
+ },
+ {
+  "q": "Wer ist der Endgegner von Naxxramas?",
+  "a": [
+   "Kel'Thuzad",
+   "Maexxna",
+   "Die Vier Reiter",
+   "Saphiron"
+  ],
+  "c": 0,
+  "e": "Der Lich Kel'Thuzad ist Herr der Nekropole Naxxramas."
+ },
+ {
+  "q": "Wie heißt die schwebende Nekropole, in der Todesritter ihr Abenteuer beginnen?",
+  "a": [
+   "Kel'Thuzads Turm",
+   "Naxxramas",
+   "Acherus",
+   "Utgarde"
+  ],
+  "c": 2,
+  "e": "Die Schwarze Festung Acherus schwebt über der Scharlachroten Enklave."
+ },
+ {
+  "q": "Wer war vor Medivh Wächter von Tirisfal?",
+  "a": [
+   "Nielas Aran",
+   "Antonidas",
+   "Khadgar",
+   "Aegwynn"
+  ],
+  "c": 3,
+  "e": "Aegwynn war Medivhs Mutter und vor ihm Wächterin von Tirisfal."
+ },
+ {
+  "q": "Wo wurde Archimonde am Ende des Dritten Krieges besiegt?",
+  "a": [
+   "Am Berg Hyjal",
+   "In Dalaran",
+   "In Silbermond",
+   "Auf Teldrassil"
+  ],
+  "c": 0,
+  "e": "Malfurion entfesselte die Kraft des Weltenbaums Nordrassil – tausende Irrwische vernichteten Archimonde am Berg Hyjal."
+ },
+ {
+  "q": "Mit welchem Beruf verzaubert man Ausrüstung dauerhaft?",
+  "a": [
+   "Juwelenschleifen",
+   "Alchemie",
+   "Verzauberkunst",
+   "Schmiedekunst"
+  ],
+  "c": 2,
+  "e": "Verzauberer können Gegenstände verzaubern und entzaubern."
+ },
+ {
+  "q": "Wer ist König von Eisenschmiede?",
+  "a": [
+   "Brann Bronzebart",
+   "Falstad Wildhammer",
+   "Muradin Bronzebart",
+   "Magni Bronzebart"
+  ],
+  "c": 3,
+  "e": "Magni Bronzebart regiert Eisenschmiede; Muradin und Brann sind seine Brüder."
+ },
+ {
+  "q": "Wer wurde Kriegshäuptling, nachdem er Schwarzfaust im Zweikampf getötet hatte?",
+  "a": [
+   "Durotan",
+   "Ner'zhul",
+   "Orgrim Schicksalshammer",
+   "Grommash Höllschrei"
+  ],
+  "c": 2,
+  "e": "Orgrim Schicksalshammer stürzte Schwarzfaust und führte die Horde in den Zweiten Krieg."
+ },
+ {
+  "q": "Wer tötete Erzmagier Antonidas beim Angriff auf Dalaran?",
+  "a": [
+   "Arthas",
+   "Archimonde",
+   "Kel'Thuzad",
+   "Illidan Sturmgrimm"
+  ],
+  "c": 0,
+  "e": "Arthas erschlug Antonidas; danach zerstörte Archimonde die Stadt."
+ },
+ {
+  "q": "Welche Hauptstadt der Horde liegt in Durotar?",
+  "a": [
+   "Orgrimmar",
+   "Unterstadt",
+   "Donnerfels",
+   "Silbermond"
+  ],
+  "c": 0,
+  "e": "Orgrimmar ist die Hauptstadt der Horde in Durotar, Kalimdor."
+ },
+ {
+  "q": "Welche Stadt versetzten die Kirin Tor nach Nordend?",
+  "a": [
+   "Stratholme",
+   "Gilneas",
+   "Silbermond",
+   "Dalaran"
+  ],
+  "c": 3,
+  "e": "Die Magier ließen ganz Dalaran über Kristallsangwald schweben."
+ },
+ {
+  "q": "Wer ist der Endgegner von Karazhan?",
+  "a": [
+   "Moroes",
+   "Prinz Malchezaar",
+   "Schrecken der Nacht",
+   "Der Kurator"
+  ],
+  "c": 1,
+  "e": "Prinz Malchezaar hat sich ganz oben in Medivhs Turm eingenistet."
+ }
+]

@@ -1,0 +1,1179 @@
+SW 0149 Seelenfaden: Gerüchteküche – Bots tauschen Gefahr, Markt und Gesuch als Daten (SW-548, B1–B4 = SW-553–556)
+
+Auf 0148 (braucht 0145 Lernen; 0147 ändert ebenfalls SwBotAuction.cpp). Konzept repo/docs/bot-nachrichtenbus.md.
+Entscheidungen User 7.12.: Gerüchteküche auf der Website, Lügen erlaubt (B5), Fraktionen getrennt mit Umschlagplätzen,
+Start mit Gefahr, Markt, Gesuch.
+Neu: src/Ai/World/Rpg/SwSeelenfadenGeruecht.cpp, Tabelle sw_bot_geruecht (legt sich selbst an).
+- Ausbreitung im Welt-Takt (Geruecht.TaktSekunden 60): Begegnung an Rastorten (Gasthaus/Stadt), Schwarzes Brett je
+  Rastort, Gilde über jede Entfernung; Umschlagplätze Beutebucht/Gadgetzan/Ratschet/Ewige Warte verbinden Horde und
+  Allianz (ungenauer). Eigene Erfahrung (Stationen 0) wird von keinem Gerücht verdrängt.
+- Gefahr: aus der eigenen Angst (0145) ab Geruecht.GefahrAb; Wille: Angst vom Hörensagen höchstens ein Drittel einer
+  eigenen, Begründung „geruecht – hier soll es gefährlich sein“; wer Geruecht.PruefMinuten im Gebiet war, erzählt die
+  eigene Erfahrung weiter (Gerücht korrigiert).
+- Markt: Bots in Hauptstädten vergleichen eine Ware aus der Tasche mit dem Grundwert (neu SwBotAuction::Grundwert);
+  wer gehört hat, dass seine Ware hier teuer ist, will ins Auktionshaus (WantsVisit).
+- Gesuch: bei Angst im Gebiet oder geselligem Vorhaben; ein passender Hörer (gleiche Fraktion, Stufe ±3, selbes Gebiet,
+  ohne Gruppe) schließt sich an, die Gruppe löst sich nach Geruecht.GruppeMinuten wieder auf; Erlebnis „gruppe“.
+- Konsole: rndbot seelenfaden geruecht | <Name> geruecht. Schalter Seelenfaden.Geruecht.* (Enable = 0 = alt).
+- Mitlesen (SW-560): jedes neue Gerücht, Weitererzählen, Aushang, Nachprüfung und jede Bus-Gruppe als Zeile
+  „SW Gerücht: …“ im Weltlog (Konsolen-Filter „Gerüchte“), Geruecht.Log 1, höchstens Geruecht.LogMax je Takt;
+  wird es eng, gehen Gruppen, Fraktionssprünge und Nachprüfungen vor, Lesen am Brett zuletzt.
+  Gebiete auf Deutsch (DBC-Sprache), Waren als „[[i<Nr>:<deutscher Name>]]“ – die Verwaltung verlinkt Wissens-DB und Börse.
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 5d0bd25..77aa9cd 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -6,6 +6,7 @@
+ #include "SwGasthaus.h"
+ #include "SwKriminalitaet.h"
+ #include "SwLebensglut.h"
++#include "SwSeelenfaden.h"
+ #include "SwTeleLog.h"
+ #include "SwGuildAdmin.h"
+ #include "SwSchiff.h"
+@@ -6706,6 +6707,9 @@ namespace SwBotAuction
+         // sonst nur ein Viertel der PreferChance – wer nichts zu handeln hat, geht seltener hin.
+         int32 const chance = Opt<int32>("PreferChance", 35);
+         bool reason = IsTraderBot(bot) || bot->GetMoney() >= uint64(Opt<uint32>("SpeculateMinGold", 20)) * SW_GOLD;
++        // SW 0149: gehört, dass eine eigene Ware hier gerade teuer ist (Gerüchteküche, SW-555)
++        if (!reason && SwSeelenfaden::GeruechtVerkaufen(bot))
++            reason = true;
+         if (!reason)
+             for (Item* item : BagItems(bot))
+                 if (PreferAuction(bot, item) || IsSpeculation(bot, item->GetEntry()))
+@@ -6771,6 +6775,8 @@ namespace SwBotAuction
+ 
+     bool IsWolfCharacter(ObjectGuid guid) { return !WolfFamilyOf(guid).empty(); }
+ 
++    uint64 Grundwert(ItemTemplate const* p) { return p ? BaseValue(p) : 0; }  // SW 0149
++
+     uint64 SuggestUnitPrice(AuctionHouseObject* house, ItemTemplate const* p)
+     {
+         if (!p)
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+index c271c58..d6201cd 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -135,6 +135,8 @@ namespace SwBotAuction
+     // SW Gildenverwaltung (0020): Sofortkaufpreis je Stück, den der Schatzmeister ansetzt, wenn der Auftrag keinen
+     // Preis nennt – Marktwert × Nachfrage, knapp unter dem billigsten glaubwürdigen Angebot. Nur World-Thread.
+     uint64 SuggestUnitPrice(AuctionHouseObject* house, ItemTemplate const* proto);
++    // SW 0149: Grundwert je Stück (Händlerpreis × Faktor nach Warenart/Qualität) – für die Gerüchteküche
++    uint64 Grundwert(ItemTemplate const* proto);
+ }
+ 
+ #endif
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.cpp b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+index ec448a1..28fe1e3 100644
+--- a/src/Ai/World/Rpg/SwSeelenfaden.cpp
++++ b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+@@ -711,6 +711,7 @@ namespace
+         SwSeelenfaden::Intern::ZieleTakt(now);  // 0140: eigener Takt (Ziel.TaktSekunden)
+         SwSeelenfaden::Intern::HueterTakt(now);  // 0144: Tagespläne der Hüter (Hueter.TaktSekunden)
+         SwSeelenfaden::Intern::LernenTakt(now);  // 0145: Gelerntes laden und speichern (Lernen.TaktSekunden)
++        SwSeelenfaden::Intern::GeruechtTakt(now);  // 0149: Gerüchteküche (Geruecht.TaktSekunden)
+         ErlebnisseSchreiben();
+         // Welt-Thread, nicht parallel zu den Map-Updates
+         for (auto const& [bot, emote] : emotes)
+@@ -1214,6 +1215,8 @@ namespace SwSeelenfaden
+             return g_geladen && Intern::HueterKonsole(name);
+         if (name == "lernen" || was == "lernen")  // 0145
+             return g_geladen && Intern::LernenKonsole(name);
++        if (name == "geruecht" || was == "geruecht")  // 0149
++            return g_geladen && Intern::GeruechtKonsole(name);
+         if (name == "wille" || name == "laden" || was == "wille")  // 0141
+             return g_geladen && SwWille::Konsole(name, was, wert);
+         if (name == "ziele" || name == "zieltakt" || was == "ziel")  // 0140
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.h b/src/Ai/World/Rpg/SwSeelenfaden.h
+index 82db95c..493e327 100644
+--- a/src/Ai/World/Rpg/SwSeelenfaden.h
++++ b/src/Ai/World/Rpg/SwSeelenfaden.h
+@@ -25,6 +25,9 @@
+  * SW 0145 Stufe 7 (SW-472): Lernen aus Erfahrung (SwSeelenfadenLernen.cpp) – Angst je Gebiet aus Toden,
+  * Lieblingsplätze und Erfolg je Tätigkeit aus den Ergebnissen des Willens (sw_bot_lernen); Sperre g_lMx ist ein Blatt.
+  *
++ * SW 0149 (SW-548): Gerüchteküche (SwSeelenfadenGeruecht.cpp) – Bots tauschen Gefahr, Markt und Gesuch als Daten an
++ * Rastorten, an Brettern und in der Gilde; Umschlagplätze verbinden die Fraktionen; Sperre g_gMx ist ein Blatt.
++ *
+  * Sperren: g_sfMx ist eine Blatt-Sperre – darunter wird nichts anderes aufgerufen; Lebensglut-Werte werden vorher
+  * geholt. Anstoss() darf deshalb auch unter fremden Sperren (Lebensglut g_mx, Kriminalität) gerufen werden.
+  * Schalter: Playerbots.BotAuction.Seelenfaden.* bzw. sw_bot_einstellung „Seelenfaden.*“;
+@@ -78,7 +81,10 @@ namespace SwSeelenfaden
+     void LernenTaetigkeit(uint32 guid, uint8 art, uint32 zone, float erfolg, bool vorOrt);
+     // Wille (Map-Thread): Angst/Gern im Gebiet (0…20), Erfolg je Tätigkeit; meldet den Bot zum Laden an
+     bool LernenVon(uint32 guid, uint32 zone, float& angst, float& gern, float (&taet)[LERN_ARTEN]);
+-    // Konsole: „.playerbots rndbot seelenfaden <Name> hueter|lernen“ bzw. „seelenfaden hueter|lernen“;
++    // 0149: Gerüchteküche (SwSeelenfadenGeruecht.cpp, SW-548) – nimmt nur g_gMx
++    float GeruechtGefahr(uint32 guid, uint32 zone);  // Wille: Angst vom Hörensagen (0…6,7, schon gedämpft)
++    bool GeruechtVerkaufen(Player* bot);             // Börse (Map-Thread): eigene Ware ist hier laut Gerücht teuer
++    // Konsole: „.playerbots rndbot seelenfaden <Name> hueter|lernen|geruecht“ bzw. „seelenfaden hueter|lernen“;
+     // „.playerbots rndbot seelenfaden <Name> [laune <n>|anlass <art>|erlebnisse|ziel [<ID> [<Angabe>|woche]]
+     // |wille [groot|aus]]“ bzw. „seelenfaden status|takt|ziele|zieltakt|wille|laden“
+     // (Ausgabe im Log)
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenGeruecht.cpp b/src/Ai/World/Rpg/SwSeelenfadenGeruecht.cpp
+new file mode 100644
+index 0000000..5495cee
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwSeelenfadenGeruecht.cpp
+@@ -0,0 +1,969 @@
++/*
++ * SW 0149 Seelenfaden: Gerüchteküche – Bots tauschen Wissen als Daten (SW-548, Stufen B1–B4: SW-553 bis SW-556)
++ *
++ * Ohne Chat und ohne KI: Eine Nachricht ist ein kleiner Datensatz (Art, Bezug, Wert, Stationen, Genauigkeit, echt,
++ * Fraktion, Ablauf). Text entsteht erst, wenn jemand zuhört (spätere Stufen: Website, Zuhörer, Zeitung).
++ *
++ * Arten (B2–B4):
++ *   gefahr  Bezug = Gebiet, Wert 0–10. Quelle: eigene Angst aus dem Lernen (0145) ab Geruecht.GefahrAb. Wirkung: Angst
++ *           vom Hörensagen im Gebiet, höchstens ein Drittel einer eigenen (SwWille). Wer selbst
++ *           Geruecht.PruefMinuten im Gebiet war, ersetzt das Gerücht durch die eigene Erfahrung und erzählt die weiter.
++ *   markt   Bezug = Ware, Ort = Hauptstadt, Wert = Preis in Kupfer (+ teuer, − billig). Quelle: Bots in einer
++ *           Hauptstadt vergleichen eine Ware aus der Tasche mit dem Grundwert der Börse. Wirkung: Wer die Ware hat und
++ *           in dieser Stadt ist, will ins Auktionshaus (SwBotAuction::WantsVisit).
++ *   gesuch  Bezug = Gebiet, Ort = Suchender, Wert = Stufe. Quelle: Angst im eigenen Gebiet ab Geruecht.GesuchAngstAb oder
++ *           Vorhaben „gesellig“/„Instanz“ der Hüter. Wirkung: Ein passender Hörer (gleiche Fraktion, Stufe ±3, selbes
++ *           Gebiet, ohne Gruppe) schließt sich an – Gruppe für Geruecht.GruppeMinuten, danach löst sie sich auf.
++ *
++ * Ausbreitung (B1), alle Geruecht.TaktSekunden im Welt-Takt (nicht parallel zu den Map-Updates):
++ *   Begegnung  Bots, die am selben Ort rasten (Gasthaus, Stadt), tauschen je Ort bis Geruecht.TauschJeOrt Paare.
++ *   Brett      Jeder Rastort hat ein Schwarzes Brett (Geruecht.BrettMax Einträge): Bots hinterlassen und lesen dort.
++ *   Gilde      Mit Geruecht.GildeProzent je Takt erzählt ein Bot einem Gildenmitglied irgendwo seine beste Nachricht.
++ *   Fraktion   Nachrichten bleiben in ihrer Fraktion. Nur die Bretter der Umschlagplätze (Beutebucht, Gadgetzan,
++ *              Ratschet, Ewige Warte) nehmen beide auf; wer dort liest, bekommt auch Gerüchte der anderen Seite
++ *              (ungenauer).
++ * Glauben: Jede Station kostet Genauigkeit (Gilde weniger, Umschlagplatz mehr). Was jemand selbst erlebt hat (Stationen
++ * 0), ersetzt kein Gerücht.
++ *
++ * Speicher: sw_bot_geruecht (wo 0 = Bot, 1 = Brett; besitzer = GUID bzw. Gebiets-ID des Rastorts). Die Website
++ * (Gerüchteküche, Stufe B6) liest diese Tabelle. Geladen einmal beim Start, gespeichert nach Änderungen höchstens alle
++ * Geruecht.SpeichernSekunden. Sperre g_gMx ist ein Blatt: Lernen, Wesen, Erlebnisse und Spielerzugriffe außerhalb.
++ * Schalter sw_bot_einstellung „Seelenfaden.Geruecht.*“, Enable = 0 schaltet alles ab.
++ */
++
++#include "SwSeelenfaden.h"
++#include "SwSeelenfadenIntern.h"
++
++#include "AuctionHouseMgr.h"
++#include "Bag.h"
++#include "DBCStores.h"
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "Group.h"
++#include "GroupMgr.h"
++#include "SwBotAuction.h"
++#include "Item.h"
++#include "Log.h"
++#include "Map.h"
++#include "ObjectAccessor.h"
++#include "ObjectMgr.h"
++#include "Player.h"
++#include "Playerbots.h"
++#include "Random.h"
++#include "RandomPlayerbotMgr.h"
++#include "World.h"
++
++#include <algorithm>
++#include <cmath>
++#include <map>
++#include <mutex>
++#include <unordered_map>
++#include <vector>
++
++using SwSeelenfaden::Intern::Einstellung;
++
++namespace
++{
++    enum Art : uint8
++    {
++        A_GEFAHR = 0,
++        A_MARKT = 1,
++        A_GESUCH = 2,
++        A_ANZAHL
++    };
++    char const* const ART_NAME[A_ANZAHL] = {"gefahr", "markt", "gesuch"};
++
++    constexpr uint8 TEAM_NEUTRAL_G = 2;
++    // Rastorte der Umschlagplätze (Gebiets-IDs aus AreaTable): Beutebucht, Gadgetzan, Ratschet, Ewige Warte
++    constexpr uint32 UMSCHLAG[] = {35, 976, 392, 2255};
++
++    struct Nachricht
++    {
++        uint8 art = 0;
++        uint32 bezug = 0, ort = 0;
++        int32 wert = 0;
++        uint32 ursprung = 0;
++        uint8 kette = 0;
++        float genau = 1.0f;
++        bool wahr = true;
++        uint8 team = 0;
++        uint32 seit = 0, ablauf = 0;
++
++        bool Gleich(Nachricht const& o) const { return art == o.art && bezug == o.bezug && ort == o.ort; }
++        // Gewicht zum Erzählen und Behalten: deutliche, genaue, frische Nachrichten zuerst
++        float Gewicht(uint32 now) const
++        {
++            float const staerke = art == A_MARKT ? 5.0f : art == A_GESUCH ? 6.0f : float(std::abs(wert));
++            float const alter = now > seit ? float(now - seit) / 86400.0f : 0.0f;
++            return staerke * genau / (1.0f + alter) + (kette == 0 ? 1.0f : 0.0f);
++        }
++    };
++
++    struct BotDaten
++    {
++        std::vector<Nachricht> n;
++        uint32 zone = 0, zoneSeit = 0;  // für die Nachprüfung (Gefahr)
++        uint32 naechsteQuelle = 0;
++    };
++
++    struct BusGruppe
++    {
++        uint32 suchender = 0, mit = 0, bis = 0;
++    };
++
++    std::mutex g_gMx;
++    std::unordered_map<uint32, BotDaten> g_bots;
++    std::unordered_map<uint32, std::vector<Nachricht>> g_bretter;  // Gebiets-ID des Rastorts → Brett
++    std::vector<BusGruppe> g_gruppen;
++    std::map<std::string, uint32> g_zahl;  // Zähler für die Konsole (seit dem Start)
++    uint32 g_naechster = 0, g_gespeichert = 0;
++    bool g_geladen = false, g_dirty = false;
++
++    uint32 Jetzt() { return uint32(GameTime::GetGameTime().count()); }
++    bool GeruechtAn() { return SwSeelenfaden::An() && Einstellung("Geruecht.Enable", 1); }
++    bool Umschlag(uint32 area) { return std::find(std::begin(UMSCHLAG), std::end(UMSCHLAG), area) != std::end(UMSCHLAG); }
++
++    // Gebiet in der Sprache des Servers (DBC deDE), sonst englisch (SW-560)
++    std::string GebietName(uint32 id)
++    {
++        AreaTableEntry const* a = sAreaTableStore.LookupEntry(id);
++        if (!a)
++            return std::to_string(id);
++        char const* n = a->area_name[sWorld->GetDefaultDbcLocale()];
++        if (!n || !*n)
++            n = a->area_name[0];
++        return n && *n ? std::string(n) : std::to_string(id);
++    }
++
++    // Ware für die Konsole: „[[i<Nr>:<deutscher Name>]]“ – die Verwaltung macht daraus Links in Wissens-DB und Börse
++    std::string WareMarke(uint32 entry)
++    {
++        ItemTemplate const* t = sObjectMgr->GetItemTemplate(entry);
++        std::string n = t ? t->Name1 : "Ware " + std::to_string(entry);
++        if (ItemLocale const* l = sObjectMgr->GetItemLocale(entry))
++            ObjectMgr::GetLocaleString(l->Name, LOCALE_deDE, n);
++        return "[[i" + std::to_string(entry) + ":" + n + "]]";
++    }
++
++    uint32 Ablauf(uint8 art, uint32 now)
++    {
++        switch (art)
++        {
++            case A_GEFAHR: return now + Einstellung("Geruecht.GefahrStunden", 72) * HOUR;
++            case A_MARKT: return now + Einstellung("Geruecht.MarktStunden", 24) * HOUR;
++            default: return now + Einstellung("Geruecht.GesuchMinuten", 120) * MINUTE;
++        }
++    }
++
++    // unter g_gMx: Nachricht in eine Liste aufnehmen. Eigene Erfahrung (Stationen 0) bleibt; sonst mischen.
++    // true = neu oder verändert
++    bool Einreihen(std::vector<Nachricht>& liste, Nachricht const& m, size_t max, uint32 now)
++    {
++        for (Nachricht& h : liste)
++            if (h.Gleich(m))
++            {
++                if (h.kette == 0 && m.kette > 0)
++                    return false;  // eigene Erfahrung schlägt Gerücht
++                if (m.kette == 0 && h.kette > 0)
++                {
++                    h = m;
++                    return true;
++                }
++                if (m.seit <= h.seit && m.kette >= h.kette)
++                    return false;  // nichts Neues
++                float const gw = m.genau / (h.genau + m.genau);
++                h.wert = int32(std::lround(float(h.wert) * (1.0f - gw) + float(m.wert) * gw));
++                h.genau = std::max(h.genau, m.genau);
++                h.kette = std::min(h.kette, m.kette);
++                h.seit = std::max(h.seit, m.seit);
++                h.ablauf = std::max(h.ablauf, m.ablauf);
++                h.wahr = h.wahr && m.wahr;
++                return true;
++            }
++        if (liste.size() >= max)
++        {
++            auto schwach = std::min_element(liste.begin(), liste.end(), [now](Nachricht const& a, Nachricht const& b)
++                                            { return a.Gewicht(now) < b.Gewicht(now); });
++            if (schwach->Gewicht(now) >= m.Gewicht(now))
++                return false;
++            *schwach = m;
++            return true;
++        }
++        liste.push_back(m);
++        return true;
++    }
++
++    // unter g_gMx: weitergeben (Station + 1, Genauigkeit sinkt; Gefahr wird manchmal übertrieben)
++    Nachricht Weiter(Nachricht m, float faktor, uint8 hoererTeam, bool ueberLaeufer)
++    {
++        m.kette = uint8(std::min(9, m.kette + 1));
++        m.genau = std::max(0.1f, m.genau * faktor);
++        if (m.art == A_GEFAHR && roll_chance_i(int32(Einstellung("Geruecht.UebertreibenProzent", 15))))
++            m.wert = std::clamp(m.wert + (urand(0, 2) ? 1 : -1), 0, 10);
++        if (ueberLaeufer)
++            m.team = hoererTeam;  // ab jetzt ein Gerücht dieser Fraktion
++        return m;
++    }
++
++    // unter g_gMx: die beste Nachricht, die der andere noch nicht (oder schlechter) kennt
++    Nachricht const* Beste(std::vector<Nachricht> const& von, std::vector<Nachricht> const* kennt, uint32 now,
++                           int team)
++    {
++        Nachricht const* best = nullptr;
++        float bw = 0.0f;
++        for (Nachricht const& m : von)
++        {
++            if (m.ablauf <= now || (team >= 0 && m.team != uint8(team) && m.team != TEAM_NEUTRAL_G))
++                continue;
++            if (kennt)
++            {
++                bool bekannt = false;
++                for (Nachricht const& k : *kennt)
++                    if (k.Gleich(m) && k.kette <= m.kette + 1)
++                        bekannt = true;
++                if (bekannt)
++                    continue;
++            }
++            float const w = m.Gewicht(now) * frand(0.7f, 1.3f);
++            if (!best || w > bw)
++            {
++                best = &m;
++                bw = w;
++            }
++        }
++        return best;
++    }
++
++    void Zaehle(char const* was, uint32 n = 1) { g_zahl[was] += n; }  // unter g_gMx
++
++    // Konsole (SW-560): den Bus mitlesen. Zeilen sammeln sich im Takt (nur Welt-Thread) und gehen am Ende als
++    // „SW Gerücht: …“ ins Weltlog, höchstens Geruecht.LogMax je Takt. Rang: wird es eng, gehen die wichtigen vor
++    // (0 Gruppen, Fraktionssprung, Nachprüfung; 1 neues Gerücht, Weitererzählen, Gilde; 2 Aushang; 3 Lesen am Brett).
++    enum Rang : uint8
++    {
++        R_WICHTIG = 0,
++        R_ERZAEHLT = 1,
++        R_AUSHANG = 2,
++        R_GELESEN = 3
++    };
++    std::vector<std::pair<uint8, std::string>> g_log;
++    bool g_logAn = false;
++    void Notiere(uint8 rang, std::string s)
++    {
++        if (g_logAn)
++            g_log.emplace_back(rang, std::move(s));
++    }
++
++    std::string Geld(int64 c)
++    {
++        c = std::abs(c);
++        std::string s;
++        if (c >= 10000)
++            s += std::to_string(c / 10000) + " g";
++        if (c % 10000 >= 100)
++            s += (s.empty() ? "" : " ") + std::to_string(c % 10000 / 100) + " s";
++        if (c % 100 || s.empty())
++            s += (s.empty() ? "" : " ") + std::to_string(c % 100) + " k";
++        return s;
++    }
++
++    std::string NameVon(uint32 guid)
++    {
++        Player* p = ObjectAccessor::FindPlayerByLowGUID(guid);
++        return p ? p->GetName() : std::string("jemand");
++    }
++
++    // Inhalt als Satz: selbst = eigene Erfahrung („ist“), sonst Hörensagen („sei“)
++    std::string Satz(Nachricht const& m, bool selbst)
++    {
++        std::string const ist = selbst ? " ist" : " sei";
++        switch (m.art)
++        {
++            case A_GEFAHR:
++                return m.wert > 0 ? GebietName(m.bezug) + ist + " gefährlich (" + std::to_string(m.wert) + "/10)"
++                                  : "in " + GebietName(m.bezug) + ist + " es ruhig";
++            case A_MARKT:
++            {
++                return WareMarke(m.bezug) + ist + " in " + GebietName(m.ort) +
++                       (m.wert > 0 ? " teuer (" : " billig (") + Geld(m.wert) + ")";
++            }
++            default:
++                return NameVon(m.ort) + " (" + std::to_string(m.wert) + ") suche Begleitung in " + GebietName(m.bezug);
++        }
++    }
++
++    std::string Herkunft(Nachricht const& m)
++    {
++        return " [" + std::to_string(m.kette) + ". Station, " + std::to_string(int(std::lround(m.genau * 100.0f))) +
++               " % genau" + (m.wahr ? "" : ", gelogen") + "]";
++    }
++
++    // Momentaufnahme eines Bots im Welt-Takt (Player-Zugriffe nur hier, außerhalb von g_gMx)
++    struct Lage
++    {
++        Player* bot = nullptr;
++        uint32 guid = 0, zone = 0, area = 0, gilde = 0;
++        uint8 team = 0, stufe = 0;
++        bool rastet = false, gruppe = false, frei = false;
++    };
++
++    // eine Ware aus der Tasche, die sich zum Preisvergleich eignet (Handelswaren, Verbrauchsgüter, Reagenzien)
++    ItemTemplate const* WareAusTasche(Player* bot)
++    {
++        std::vector<ItemTemplate const*> waren;
++        auto pruefen = [&waren](Item* it)
++        {
++            if (!it || it->IsSoulBound())
++                return;
++            ItemTemplate const* p = it->GetTemplate();
++            if (p && p->Quality >= ITEM_QUALITY_NORMAL && p->Quality <= ITEM_QUALITY_RARE &&
++                (p->Class == ITEM_CLASS_TRADE_GOODS || p->Class == ITEM_CLASS_CONSUMABLE || p->Class == ITEM_CLASS_REAGENT))
++                waren.push_back(p);
++        };
++        for (uint8 i = INVENTORY_SLOT_ITEM_START; i < INVENTORY_SLOT_ITEM_END; ++i)
++            pruefen(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, i));
++        for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
++            if (Bag* bag = bot->GetBagByPos(b))
++                for (uint32 j = 0; j < bag->GetBagSize(); ++j)
++                    pruefen(bag->GetItemByPos(uint8(j)));
++        return waren.empty() ? nullptr : waren[urand(0, uint32(waren.size() - 1))];
++    }
++
++    // Welt-Thread: Gruppe aus Suchendem und Hörer (Muster wie die Karawane, SwBotAuction)
++    bool GruppeBilden(Player* suchender, Player* mit)
++    {
++        if (!suchender || !mit || suchender == mit || mit->GetGroup() || suchender->GetTeamId() != mit->GetTeamId())
++            return false;
++        Group* g = suchender->GetGroup();
++        if (!g)
++        {
++            g = new Group();
++            if (!g->Create(suchender))
++            {
++                delete g;
++                return false;
++            }
++            sGroupMgr->AddGroup(g);
++        }
++        else if (!g->IsLeader(suchender->GetGUID()) || g->IsFull())
++            return false;
++        return g->AddMember(mit);
++    }
++
++    // Welt-Thread: abgelaufene Bus-Gruppen auflösen (nicht im Kampf, nicht in einer Instanz)
++    void GruppenLoesen(uint32 now)
++    {
++        std::vector<BusGruppe> faellig;
++        {
++            std::lock_guard<std::mutex> lock(g_gMx);
++            for (auto it = g_gruppen.begin(); it != g_gruppen.end();)
++                if (now >= it->bis)
++                {
++                    faellig.push_back(*it);
++                    it = g_gruppen.erase(it);
++                }
++                else
++                    ++it;
++        }
++        uint32 geloest = 0;
++        for (BusGruppe const& b : faellig)
++        {
++            Player* s = ObjectAccessor::FindPlayerByLowGUID(b.suchender);
++            Player* m = ObjectAccessor::FindPlayerByLowGUID(b.mit);
++            if (!s || !m || !m->GetGroup() || m->GetGroup() != s->GetGroup())
++                continue;  // schon getrennt oder offline
++            if (s->IsInCombat() || m->IsInCombat() || m->GetMap()->Instanceable())
++            {
++                std::lock_guard<std::mutex> lock(g_gMx);
++                g_gruppen.push_back({b.suchender, b.mit, now + 5 * MINUTE});  // später noch einmal
++                continue;
++            }
++            m->GetGroup()->RemoveMember(m->GetGUID());
++            ++geloest;
++            Notiere(R_WICHTIG, m->GetName() + " und " + s->GetName() + " gehen wieder getrennte Wege");
++        }
++        if (geloest)
++        {
++            std::lock_guard<std::mutex> lock(g_gMx);
++            Zaehle("gruppe_geloest", geloest);
++        }
++    }
++
++    void Laden()
++    {
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_bot_geruecht (wo TINYINT UNSIGNED NOT NULL COMMENT '0 Bot, 1 Brett', "
++            "besitzer INT UNSIGNED NOT NULL COMMENT 'GUID bzw. Gebiets-ID des Rastorts', "
++            "art TINYINT UNSIGNED NOT NULL COMMENT '0 gefahr, 1 markt, 2 gesuch', bezug INT UNSIGNED NOT NULL, "
++            "ort INT UNSIGNED NOT NULL DEFAULT 0, wert INT NOT NULL DEFAULT 0, ursprung INT UNSIGNED NOT NULL DEFAULT 0, "
++            "kette TINYINT UNSIGNED NOT NULL DEFAULT 0, genau FLOAT NOT NULL DEFAULT 1, "
++            "wahr TINYINT UNSIGNED NOT NULL DEFAULT 1, team TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0 Allianz, 1 Horde, "
++            "2 neutral', seit INT UNSIGNED NOT NULL DEFAULT 0, ablauf INT UNSIGNED NOT NULL DEFAULT 0, "
++            "PRIMARY KEY (wo, besitzer, art, bezug, ort), KEY (art, bezug)) ENGINE=InnoDB "
++            "COMMENT='Seelenfaden 0149: Gerüchteküche (SW-548)'");
++        uint32 const now = Jetzt();
++        QueryResult r = CharacterDatabase.Query("SELECT wo, besitzer, art, bezug, ort, wert, ursprung, kette, genau, wahr, "
++                                                "team, seit, ablauf FROM sw_bot_geruecht WHERE ablauf > " +
++                                                std::to_string(now));
++        size_t n = 0;
++        std::lock_guard<std::mutex> lock(g_gMx);
++        if (r)
++            do
++            {
++                Field* f = r->Fetch();
++                Nachricht m;
++                m.art = f[2].Get<uint8>();
++                if (m.art >= A_ANZAHL)
++                    continue;
++                m.bezug = f[3].Get<uint32>();
++                m.ort = f[4].Get<uint32>();
++                m.wert = f[5].Get<int32>();
++                m.ursprung = f[6].Get<uint32>();
++                m.kette = f[7].Get<uint8>();
++                m.genau = f[8].Get<float>();
++                m.wahr = f[9].Get<uint8>() != 0;
++                m.team = f[10].Get<uint8>();
++                m.seit = f[11].Get<uint32>();
++                m.ablauf = f[12].Get<uint32>();
++                if (f[0].Get<uint8>() == 0)
++                    g_bots[f[1].Get<uint32>()].n.push_back(m);
++                else
++                    g_bretter[f[1].Get<uint32>()].push_back(m);
++                ++n;
++            } while (r->NextRow());
++        g_geladen = true;
++        LOG_INFO("playerbots", "SW Seelenfaden: Gerüchteküche geladen – {} Nachrichten", n);
++    }
++
++    void Speichern(uint32 now)
++    {
++        std::vector<std::string> werte;
++        {
++            std::lock_guard<std::mutex> lock(g_gMx);
++            if (!g_dirty)
++                return;
++            g_dirty = false;
++            auto zeile = [&werte](uint8 wo, uint32 besitzer, Nachricht const& m)
++            {
++                werte.push_back("(" + std::to_string(wo) + "," + std::to_string(besitzer) + "," + std::to_string(m.art) +
++                                "," + std::to_string(m.bezug) + "," + std::to_string(m.ort) + "," +
++                                std::to_string(m.wert) + "," + std::to_string(m.ursprung) + "," +
++                                std::to_string(m.kette) + "," + std::to_string(m.genau) + "," + (m.wahr ? "1" : "0") +
++                                "," + std::to_string(m.team) + "," + std::to_string(m.seit) + "," +
++                                std::to_string(m.ablauf) + ")");
++            };
++            for (auto const& [guid, d] : g_bots)
++                for (Nachricht const& m : d.n)
++                    zeile(0, guid, m);
++            for (auto const& [area, b] : g_bretter)
++                for (Nachricht const& m : b)
++                    zeile(1, area, m);
++        }
++        CharacterDatabaseTransaction t = CharacterDatabase.BeginTransaction();
++        t->Append("DELETE FROM sw_bot_geruecht");
++        for (size_t i = 0; i < werte.size(); i += 200)
++        {
++            std::string q = "INSERT IGNORE INTO sw_bot_geruecht (wo, besitzer, art, bezug, ort, wert, ursprung, kette, "
++                            "genau, wahr, team, seit, ablauf) VALUES ";
++            for (size_t j = i; j < werte.size() && j < i + 200; ++j)
++                q += (j > i ? "," : "") + werte[j];
++            t->Append(q.c_str());
++        }
++        CharacterDatabase.CommitTransaction(t);
++        g_gespeichert = now;
++    }
++}
++
++namespace SwSeelenfaden
++{
++    // Wille (Map-Thread): Angst vom Hörensagen im Gebiet (0…20, schon auf höchstens ein Drittel gedämpft)
++    float GeruechtGefahr(uint32 guid, uint32 zone)
++    {
++        if (!GeruechtAn())
++            return 0.0f;
++        uint32 const now = Jetzt();
++        std::lock_guard<std::mutex> lock(g_gMx);
++        auto it = g_bots.find(guid);
++        if (it == g_bots.end())
++            return 0.0f;
++        float best = 0.0f;
++        for (Nachricht const& m : it->second.n)
++            if (m.art == A_GEFAHR && m.bezug == zone && m.kette > 0 && m.ablauf > now)
++                best = std::max(best, float(m.wert) * 2.0f * m.genau / 3.0f);
++        return std::min(best, 20.0f / 3.0f);
++    }
++
++    // Börse (Map-Thread des Bots): Hat der Bot gehört, dass eine seiner Waren hier gerade teuer ist?
++    bool GeruechtVerkaufen(Player* bot)
++    {
++        if (!bot || !GeruechtAn() || !Betrifft(bot))
++            return false;
++        uint32 const now = Jetzt(), zone = bot->GetZoneId();
++        std::vector<uint32> waren;
++        {
++            std::lock_guard<std::mutex> lock(g_gMx);
++            auto it = g_bots.find(bot->GetGUID().GetCounter());
++            if (it == g_bots.end())
++                return false;
++            for (Nachricht const& m : it->second.n)
++                if (m.art == A_MARKT && m.wert > 0 && m.ort == zone && m.ablauf > now)
++                    waren.push_back(m.bezug);
++        }
++        for (uint32 w : waren)
++            if (bot->GetItemCount(w) > 0)
++                return true;
++        return false;
++    }
++
++    namespace Intern
++    {
++        void GeruechtTakt(uint32 now)
++        {
++            if (!GeruechtAn())
++                return;
++            if (!g_geladen)
++                Laden();
++            if (now < g_naechster)
++                return;
++            g_naechster = now + std::max<uint32>(15, Einstellung("Geruecht.TaktSekunden", 60));
++            g_logAn = Einstellung("Geruecht.Log", 1) != 0;
++            g_log.clear();
++            size_t const maxBot = std::clamp<uint32>(Einstellung("Geruecht.MaxJeBot", 10), 3, 30);
++            size_t const maxBrett = std::clamp<uint32>(Einstellung("Geruecht.BrettMax", 20), 5, 60);
++
++            // 1. Lage aller Seelenfaden-Bots (Player-Zugriffe nur hier)
++            std::vector<Lage> lagen;
++            for (auto const& [g, bot] : sRandomPlayerbotMgr.GetAllBots())
++            {
++                if (!bot || !bot->IsInWorld() || !Betrifft(bot) || bot->IsBeingTeleported() || !bot->IsAlive() ||
++                    bot->GetMap()->Instanceable())
++                    continue;
++                Lage l;
++                l.bot = bot;
++                l.guid = bot->GetGUID().GetCounter();
++                l.zone = bot->GetZoneId();
++                l.area = bot->GetAreaId();
++                l.gilde = bot->GetGuildId();
++                l.team = bot->GetTeamId() == TEAM_HORDE ? 1 : 0;
++                l.stufe = bot->GetLevel();
++                l.rastet = bot->HasPlayerFlag(PLAYER_FLAGS_RESTING) && !bot->IsInFlight();
++                l.gruppe = bot->GetGroup() != nullptr;
++                l.frei = !bot->IsInCombat() && !l.gruppe;
++                lagen.push_back(l);
++            }
++
++            // 2. Quellen (je Bot höchstens alle Geruecht.QuelleMinuten): Gefahr aus dem Lernen, Markt in Hauptstädten,
++            //    Gesuch bei Angst oder geselligem Vorhaben
++            uint32 const quelleAb = Einstellung("Geruecht.QuelleMinuten", 10) * MINUTE;
++            std::vector<std::pair<size_t, Nachricht>> neu;
++            std::vector<size_t> quelleFaellig;
++            {
++                std::lock_guard<std::mutex> lock(g_gMx);
++                for (size_t i = 0; i < lagen.size(); ++i)
++                {
++                    BotDaten& d = g_bots[lagen[i].guid];
++                    if (d.zone != lagen[i].zone)
++                    {
++                        d.zone = lagen[i].zone;
++                        d.zoneSeit = now;
++                    }
++                    if (now >= d.naechsteQuelle)
++                    {
++                        d.naechsteQuelle = now + quelleAb + urand(0, quelleAb / 2);
++                        quelleFaellig.push_back(i);
++                    }
++                }
++            }
++            uint32 const gefahrAb = Einstellung("Geruecht.GefahrAb", 8);
++            uint32 const pruefSek = Einstellung("Geruecht.PruefMinuten", 10) * MINUTE;
++            std::vector<std::pair<size_t, Nachricht>> korrektur;
++            for (size_t i : quelleFaellig)
++            {
++                Lage const& l = lagen[i];
++                Nachricht basis;
++                basis.ursprung = l.guid;
++                basis.team = l.team;
++                basis.seit = now;
++                // Gefahr (B2): eigene Angst je Gebiet
++                std::vector<std::pair<uint32, float>> angst;
++                LernenGefahren(l.guid, angst);
++                float angstHier = 0.0f;
++                for (auto const& [zone, a] : angst)
++                {
++                    if (zone == l.zone)
++                        angstHier = a;
++                    if (a >= float(gefahrAb))
++                    {
++                        Nachricht m = basis;
++                        m.art = A_GEFAHR;
++                        m.bezug = zone;
++                        m.wert = std::clamp(int32(std::lround(a / 2.0f)), 1, 10);
++                        m.ablauf = Ablauf(A_GEFAHR, now);
++                        neu.emplace_back(i, m);
++                    }
++                }
++                // Nachprüfung: wer lange genug im Gebiet war, kennt es selbst – die eigene Erfahrung wird zur Nachricht
++                {
++                    std::lock_guard<std::mutex> lock(g_gMx);
++                    BotDaten const& d = g_bots[l.guid];
++                    if (now >= d.zoneSeit + pruefSek)
++                        for (Nachricht const& h : d.n)
++                            if (h.art == A_GEFAHR && h.bezug == l.zone && h.kette > 0 && h.ablauf > now)
++                            {
++                                Nachricht m = basis;
++                                m.art = A_GEFAHR;
++                                m.bezug = l.zone;
++                                m.wert = std::clamp(int32(std::lround(angstHier / 2.0f)), 0, 10);
++                                m.wahr = true;
++                                m.ablauf = Ablauf(A_GEFAHR, now);
++                                korrektur.emplace_back(i, m);
++                            }
++                }
++                // Markt (B3): in einer Hauptstadt eine Ware aus der Tasche mit dem Grundwert vergleichen
++                AreaTableEntry const* z = sAreaTableStore.LookupEntry(l.zone);
++                if (l.rastet && z && (z->flags & AREA_FLAG_CAPITAL) && SwBotAuction::Enabled() &&
++                    roll_chance_i(int32(Einstellung("Geruecht.MarktProzent", 30))))
++                    if (ItemTemplate const* p = WareAusTasche(l.bot))
++                        if (uint64 const grund = SwBotAuction::Grundwert(p))
++                            if (AuctionHouseObject* h = sAuctionMgr->GetAuctionsMapByHouseId(
++                                    l.team == 1 ? AuctionHouseId::Horde : AuctionHouseId::Alliance))
++                            {
++                                uint64 const preis = SwBotAuction::SuggestUnitPrice(h, p);
++                                uint64 const pct = preis * 100 / grund;
++                                bool const teuer = pct >= Einstellung("Geruecht.TeuerProzent", 140);
++                                bool const billig = pct <= Einstellung("Geruecht.BilligProzent", 70);
++                                if (teuer || billig)
++                                {
++                                    Nachricht m = basis;
++                                    m.art = A_MARKT;
++                                    m.bezug = p->ItemId;
++                                    m.ort = l.zone;
++                                    m.wert = int32(std::min<uint64>(preis, 100000000)) * (teuer ? 1 : -1);
++                                    m.ablauf = Ablauf(A_MARKT, now);
++                                    neu.emplace_back(i, m);
++                                }
++                            }
++                // Gesuch (B4): Angst im eigenen Gebiet oder geselliges Vorhaben, nur ohne Gruppe
++                if (l.frei && l.stufe >= 10)
++                {
++                    uint8 const vh = HueterVorhaben(l.guid);
++                    bool const will = angstHier >= float(Einstellung("Geruecht.GesuchAngstAb", 10)) ||
++                                      ((vh == VH_GESELLIG || vh == VH_INSTANZ) &&
++                                       roll_chance_i(int32(Einstellung("Geruecht.GesuchGeselligProzent", 20))));
++                    if (will)
++                    {
++                        Nachricht m = basis;
++                        m.art = A_GESUCH;
++                        m.bezug = l.zone;
++                        m.ort = l.guid;
++                        m.wert = l.stufe;
++                        m.ablauf = Ablauf(A_GESUCH, now);
++                        neu.emplace_back(i, m);
++                    }
++                }
++            }
++
++            // 3. Austausch unter g_gMx; Gesuche, die angenommen werden, danach im Welt-Thread bilden
++            std::vector<std::pair<uint32, uint32>> anschluss;  // Suchender, Hörer
++            std::vector<std::pair<uint32, uint32>> gesuchPruefen;  // Hörer-Index, Suchender
++            {
++                std::lock_guard<std::mutex> lock(g_gMx);
++                for (auto const& [i, m] : neu)
++                {
++                    std::vector<Nachricht>& liste = g_bots[lagen[i].guid].n;
++                    bool const kannte = std::any_of(liste.begin(), liste.end(),
++                                                    [&m](Nachricht const& h) { return h.Gleich(m); });
++                    if (Einreihen(liste, m, maxBot, now))
++                    {
++                        Zaehle(m.art == A_GEFAHR ? "quelle_gefahr" : m.art == A_MARKT ? "quelle_markt" : "quelle_gesuch");
++                        g_dirty = true;
++                        if (!kannte)
++                        {
++                            std::string const wer =
++                                lagen[i].bot->GetName() + " (" + std::to_string(lagen[i].stufe) + ") ";
++                            Notiere(R_ERZAEHLT, m.art == A_GESUCH ? wer + "sucht Begleitung in " + GebietName(m.bezug)
++                                    : m.art == A_MARKT ? wer + "sieht in " + GebietName(m.ort) + ": " + Satz(m, true)
++                                                       : wer + "hat erlebt: " + Satz(m, true));
++                        }
++                    }
++                }
++                for (auto const& [i, m] : korrektur)
++                {
++                    std::vector<Nachricht>& liste = g_bots[lagen[i].guid].n;
++                    for (Nachricht& h : liste)
++                        if (h.Gleich(m))
++                        {
++                            std::string const vorher = Satz(h, false);
++                            bool const stimmt = std::abs(h.wert - m.wert) <= 1;
++                            h = m;
++                            Notiere(R_WICHTIG, lagen[i].bot->GetName() + " war selbst in " + GebietName(m.bezug) + ": „" + vorher +
++                                    "“ – " + (stimmt ? "stimmt" : "stimmt nicht, " + std::to_string(m.wert) + "/10"));
++                        }
++                    Zaehle("korrigiert");
++                    g_dirty = true;
++                }
++
++                auto geben = [&](size_t von, size_t an, float faktor, bool ueber, char const* weg, uint32 area)
++                {
++                    BotDaten& dv = g_bots[lagen[von].guid];
++                    BotDaten& da = g_bots[lagen[an].guid];
++                    Nachricht const* m = Beste(dv.n, &da.n, now, ueber ? -1 : lagen[an].team);
++                    if (!m)
++                        return;
++                    Nachricht const w = Weiter(*m, faktor, lagen[an].team, ueber && m->team != lagen[an].team);
++                    if (Einreihen(da.n, w, maxBot, now))
++                    {
++                        Zaehle(weg);
++                        g_dirty = true;
++                        Notiere(ueber ? R_WICHTIG : R_ERZAEHLT, lagen[von].bot->GetName() +
++                                (area ? " erzählt " + lagen[an].bot->GetName() + " in " + GebietName(area) + ": "
++                                      : " schreibt " + lagen[an].bot->GetName() + " (Gilde): ") +
++                                Satz(w, false) + Herkunft(w) + (ueber ? " – über die Fraktionsgrenze" : ""));
++                        if (w.art == A_GESUCH)
++                            gesuchPruefen.emplace_back(uint32(an), w.ort);
++                    }
++                };
++
++                // Begegnung und Brett an Rastorten
++                std::unordered_map<uint32, std::vector<size_t>> orte;
++                for (size_t i = 0; i < lagen.size(); ++i)
++                    if (lagen[i].rastet)
++                        orte[lagen[i].area].push_back(i);
++                uint32 const paare = Einstellung("Geruecht.TauschJeOrt", 3);
++                int32 const brettPct = int32(Einstellung("Geruecht.BrettProzent", 40));
++                for (auto& [area, wer] : orte)
++                {
++                    bool const neutral = Umschlag(area);
++                    for (uint32 p = 0; p < paare && wer.size() >= 2; ++p)
++                    {
++                        size_t const a = wer[urand(0, uint32(wer.size() - 1))];
++                        size_t const b = wer[urand(0, uint32(wer.size() - 1))];
++                        if (a == b || (lagen[a].team != lagen[b].team && !neutral))
++                            continue;
++                        bool const ueber = lagen[a].team != lagen[b].team;
++                        geben(a, b, ueber ? 0.7f : 0.85f, ueber, ueber ? "tausch_umschlag" : "tausch", area);
++                        geben(b, a, ueber ? 0.7f : 0.85f, ueber, ueber ? "tausch_umschlag" : "tausch", area);
++                    }
++                    std::vector<Nachricht>& brett = g_bretter[area];
++                    for (size_t i : wer)
++                    {
++                        BotDaten& d = g_bots[lagen[i].guid];
++                        if (roll_chance_i(brettPct))  // hinterlassen
++                            if (Nachricht const* m = Beste(d.n, &brett, now, lagen[i].team))
++                            {
++                                Nachricht w = Weiter(*m, 0.9f, lagen[i].team, false);
++                                if (neutral)
++                                    w.team = TEAM_NEUTRAL_G;
++                                if (Einreihen(brett, w, maxBrett, now))
++                                {
++                                    Zaehle("brett_geschrieben");
++                                    g_dirty = true;
++                                    Notiere(R_AUSHANG, lagen[i].bot->GetName() + " schlägt am Brett in " + GebietName(area) +
++                                            " an: " + Satz(w, false));
++                                }
++                            }
++                        if (roll_chance_i(brettPct))  // lesen
++                            if (Nachricht const* m = Beste(brett, &d.n, now, neutral ? -1 : lagen[i].team))
++                            {
++                                Nachricht const w = Weiter(*m, neutral ? 0.75f : 0.9f, lagen[i].team, neutral);
++                                if (Einreihen(d.n, w, maxBot, now))
++                                {
++                                    Zaehle(neutral ? "brett_umschlag" : "brett_gelesen");
++                                    g_dirty = true;
++                                    Notiere(neutral ? R_WICHTIG : R_GELESEN, lagen[i].bot->GetName() + " liest am Brett in " + GebietName(area) + ": " +
++                                            Satz(w, false) + Herkunft(w) + (neutral ? " – Umschlagplatz" : ""));
++                                    if (w.art == A_GESUCH)
++                                        gesuchPruefen.emplace_back(uint32(i), w.ort);
++                                }
++                            }
++                    }
++                }
++
++                // Gilde: über jede Entfernung, selten
++                int32 const gildePct = int32(Einstellung("Geruecht.GildeProzent", 5));
++                std::unordered_map<uint32, std::vector<size_t>> gilden;
++                for (size_t i = 0; i < lagen.size(); ++i)
++                    if (lagen[i].gilde)
++                        gilden[lagen[i].gilde].push_back(i);
++                for (auto& [gid, wer] : gilden)
++                    if (wer.size() >= 2)
++                        for (size_t i : wer)
++                            if (roll_chance_i(gildePct))
++                            {
++                                size_t const an = wer[urand(0, uint32(wer.size() - 1))];
++                                if (an != i)
++                                    geben(i, an, 0.95f, false, "gilde", 0);
++                            }
++
++                // Ablauf: alte Nachrichten weg, verwaiste Bretter und Bots ohne Nachricht und ohne Lage aufräumen
++                for (auto it = g_bots.begin(); it != g_bots.end();)
++                {
++                    auto& n = it->second.n;
++                    size_t const vor = n.size();
++                    n.erase(std::remove_if(n.begin(), n.end(), [now](Nachricht const& m) { return m.ablauf <= now; }),
++                            n.end());
++                    g_dirty |= n.size() != vor;
++                    if (n.empty() && now > it->second.naechsteQuelle + HOUR)
++                        it = g_bots.erase(it);
++                    else
++                        ++it;
++                }
++                for (auto it = g_bretter.begin(); it != g_bretter.end();)
++                {
++                    auto& n = it->second;
++                    size_t const vor = n.size();
++                    n.erase(std::remove_if(n.begin(), n.end(), [now](Nachricht const& m) { return m.ablauf <= now; }),
++                            n.end());
++                    g_dirty |= n.size() != vor;
++                    it = n.empty() ? g_bretter.erase(it) : std::next(it);
++                }
++            }
++
++            // 4. Gesuche annehmen (B4): selbes Gebiet, gleiche Fraktion, Stufe ±3, beide frei; Wahrscheinlichkeit nach
++            //    Geselligkeit und Mut des Hörers
++            std::unordered_map<uint32, size_t> index;
++            for (size_t i = 0; i < lagen.size(); ++i)
++                index[lagen[i].guid] = i;
++            int32 const basisPct = int32(Einstellung("Geruecht.AnschlussProzent", 30));
++            for (auto const& [an, suchender] : gesuchPruefen)
++            {
++                auto si = index.find(suchender);
++                if (si == index.end() || si->second == an)
++                    continue;
++                Lage const& h = lagen[an];
++                Lage const& s = lagen[si->second];
++                if (!h.frei || h.team != s.team || h.zone != s.zone || std::abs(int(h.stufe) - int(s.stufe)) > 3 ||
++                    h.bot->GetGroup() || s.bot->IsInCombat())
++                    continue;
++                Regeln::Wesen w;
++                int32 pct = basisPct;
++                if (WesenVon(h.guid, w))
++                    pct += w.gesellig * 8 + w.mut * 3;
++                uint8 const vh = HueterVorhaben(h.guid);
++                if (vh == VH_GESELLIG || vh == VH_INSTANZ)
++                    pct += 20;
++                if (roll_chance_i(std::clamp(pct, 5, 90)))
++                    anschluss.emplace_back(suchender, h.guid);
++            }
++            uint32 const gruppeSek = Einstellung("Geruecht.GruppeMinuten", 60) * MINUTE;
++            for (auto const& [sg, hg] : anschluss)
++            {
++                Player* s = ObjectAccessor::FindPlayerByLowGUID(sg);
++                Player* h = ObjectAccessor::FindPlayerByLowGUID(hg);
++                if (!GruppeBilden(s, h))
++                    continue;
++                {
++                    std::lock_guard<std::mutex> lock(g_gMx);
++                    g_gruppen.push_back({sg, hg, now + gruppeSek});
++                    Zaehle("gruppe_gebildet");
++                    // das Gesuch ist erfüllt: beim Suchenden und beim Hörer weg
++                    for (uint32 g : {sg, hg})
++                    {
++                        auto& n = g_bots[g].n;
++                        n.erase(std::remove_if(n.begin(), n.end(), [sg](Nachricht const& m)
++                                               { return m.art == A_GESUCH && m.ort == sg; }),
++                                n.end());
++                    }
++                    g_dirty = true;
++                }
++                ErlebnisMelden(h, hg, "gruppe", "hat sich auf ein Gesuch hin " + s->GetName() + " angeschlossen");
++                ErlebnisMelden(s, sg, "gruppe", "hat mit " + h->GetName() + " Begleitung gefunden");
++                Notiere(R_WICHTIG, h->GetName() + " schließt sich auf ein Gesuch hin " + s->GetName() + " an (" +
++                        GebietName(s->GetZoneId()) + ")");
++            }
++
++            GruppenLoesen(now);
++            if (now >= g_gespeichert + Einstellung("Geruecht.SpeichernSekunden", 300))
++                Speichern(now);
++
++            // wird es eng, die wichtigsten Zeilen behalten; ausgegeben wird in der Reihenfolge des Geschehens
++            size_t const logMax = Einstellung("Geruecht.LogMax", 60);
++            std::vector<size_t> zeigen(g_log.size());
++            for (size_t k = 0; k < zeigen.size(); ++k)
++                zeigen[k] = k;
++            size_t weg[4] = {};
++            if (zeigen.size() > logMax)
++            {
++                std::stable_sort(zeigen.begin(), zeigen.end(),
++                                 [](size_t a, size_t b) { return g_log[a].first < g_log[b].first; });
++                for (size_t k = logMax; k < zeigen.size(); ++k)
++                    ++weg[std::min<uint8>(g_log[zeigen[k]].first, 3)];
++                zeigen.resize(logMax);
++                std::sort(zeigen.begin(), zeigen.end());
++            }
++            for (size_t k : zeigen)
++                LOG_INFO("playerbots", "SW Gerücht: {}", g_log[k].second);
++            if (size_t const rest = weg[0] + weg[1] + weg[2] + weg[3])
++            {
++                std::string was;
++                char const* const name[4] = {"wichtige", "erzählt", "Aushänge", "am Brett gelesen"};
++                for (int r = 0; r < 4; ++r)
++                    if (weg[r])
++                        was += std::string(was.empty() ? "" : ", ") + std::to_string(weg[r]) + " " + name[r];
++                LOG_INFO("playerbots", "SW Gerücht: … und {} weitere in diesem Takt ({})", rest, was);
++            }
++            g_log.clear();
++        }
++
++        bool GeruechtKonsole(std::string const& name)
++        {
++            uint32 const now = Jetzt();
++            if (name == "geruecht")
++            {
++                g_naechster = 0;
++                GeruechtTakt(now);
++                size_t bots = 0, nachrichten = 0, bretter = 0, aushang = 0, je[A_ANZAHL] = {}, gruppen = 0;
++                std::string zahl;
++                {
++                    std::lock_guard<std::mutex> lock(g_gMx);
++                    for (auto const& [g, d] : g_bots)
++                    {
++                        bots += d.n.empty() ? 0 : 1;
++                        nachrichten += d.n.size();
++                        for (Nachricht const& m : d.n)
++                            ++je[m.art];
++                    }
++                    bretter = g_bretter.size();
++                    for (auto const& [a, b] : g_bretter)
++                        aushang += b.size();
++                    gruppen = g_gruppen.size();
++                    for (auto const& [k, v] : g_zahl)
++                        zahl += " " + k + "=" + std::to_string(v);
++                }
++                LOG_INFO("playerbots", "SW Seelenfaden: Gerüchteküche {} – {} Bots wissen {} Nachrichten (gefahr {}, "
++                         "markt {}, gesuch {}), {} Bretter mit {} Aushängen, {} Bus-Gruppen; seit Start:{}",
++                         GeruechtAn() ? "an" : "aus", bots, nachrichten, je[A_GEFAHR], je[A_MARKT], je[A_GESUCH], bretter,
++                         aushang, gruppen, zahl);
++                return true;
++            }
++            Player* p = ObjectAccessor::FindPlayerByName(name, false);
++            if (!p)
++                return false;
++            std::vector<Nachricht> liste;
++            {
++                std::lock_guard<std::mutex> lock(g_gMx);
++                auto it = g_bots.find(p->GetGUID().GetCounter());
++                if (it != g_bots.end())
++                    liste = it->second.n;
++            }
++            std::string s;
++            for (Nachricht const& m : liste)
++            {
++                s += " [" + std::string(ART_NAME[m.art]) + " ";
++                if (m.art == A_MARKT)
++                {
++                    ItemTemplate const* t = sObjectMgr->GetItemTemplate(m.bezug);
++                    s += (t ? t->Name1 : std::to_string(m.bezug)) + " in " + GebietName(m.ort) +
++                         (m.wert > 0 ? " teuer " : " billig ") + std::to_string(std::abs(m.wert)) + "k";
++                }
++                else
++                    s += GebietName(m.bezug) + " " + std::to_string(m.wert);
++                s += ", Stationen " + std::to_string(m.kette) + ", genau " + std::to_string(int(m.genau * 100)) + " %" +
++                     (m.wahr ? "" : ", gelogen") + ", noch " + std::to_string((m.ablauf > now ? m.ablauf - now : 0) / 60) +
++                     " min]";
++            }
++            LOG_INFO("playerbots", "SW Seelenfaden: {} hat gehört:{}", name, s.empty() ? " nichts" : s);
++            return true;
++        }
++    }
++}
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenIntern.h b/src/Ai/World/Rpg/SwSeelenfadenIntern.h
+index 3d531c6..4b5fc33 100644
+--- a/src/Ai/World/Rpg/SwSeelenfadenIntern.h
++++ b/src/Ai/World/Rpg/SwSeelenfadenIntern.h
+@@ -1,6 +1,6 @@
+ /*
+  * SW 0140 Seelenfaden (SW-468): Schnittstelle zwischen SwSeelenfaden.cpp (Wesen, Gemüt, Erlebnisse) und
+- * SwSeelenfadenZiel.cpp (Lebensziele), SwSeelenfadenHueter.cpp (0144), SwSeelenfadenLernen.cpp (0145). Nur für
++ * SwSeelenfadenZiel.cpp (Lebensziele), SwSeelenfadenHueter.cpp (0144), SwSeelenfadenLernen.cpp (0145), SwSeelenfadenGeruecht.cpp (0149). Nur für
+  * diese Dateien.
+  */
+ 
+@@ -11,6 +11,8 @@
+ #include "SwSeelenfadenRegeln.h"
+ 
+ #include <string>
++#include <utility>
++#include <vector>
+ 
+ class Player;
+ 
+@@ -35,6 +37,11 @@ namespace SwSeelenfaden::Intern
+     // SwSeelenfadenLernen.cpp (0145) – Welt-Thread
+     void LernenTakt(uint32 now);
+     bool LernenKonsole(std::string const& name);
++    // 0149: Angst je Gebiet (für die Gerüchteküche) – nimmt g_lMx
++    void LernenGefahren(uint32 guid, std::vector<std::pair<uint32, float>>& angst);
++    // SwSeelenfadenGeruecht.cpp (0149) – Welt-Thread
++    void GeruechtTakt(uint32 now);
++    bool GeruechtKonsole(std::string const& name);
+ }
+ 
+ #endif
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenLernen.cpp b/src/Ai/World/Rpg/SwSeelenfadenLernen.cpp
+index 02605c4..b0b2fbd 100644
+--- a/src/Ai/World/Rpg/SwSeelenfadenLernen.cpp
++++ b/src/Ai/World/Rpg/SwSeelenfadenLernen.cpp
+@@ -280,6 +280,25 @@ namespace SwSeelenfaden
+             }
+         }
+ 
++        // 0149: Angst je Gebiet für die Gerüchteküche (jeder Thread, nimmt g_lMx)
++        void LernenGefahren(uint32 guid, std::vector<std::pair<uint32, float>>& angst)
++        {
++            angst.clear();
++            if (!LernenAn())
++                return;
++            uint32 const now = Jetzt();
++            std::lock_guard<std::mutex> lock(g_lMx);
++            auto it = g_d.find(guid);
++            if (it == g_d.end())
++                return;
++            for (Ort const& o : it->second.orte)
++            {
++                float const a = Verblasst(o.angst, o.ts, now, Einstellung("Lernen.AngstHalbTage", 7));
++                if (a >= 1.0f)
++                    angst.emplace_back(o.zone, a);
++            }
++        }
++
+         bool LernenKonsole(std::string const& name)
+         {
+             uint32 const now = Jetzt();
+diff --git a/src/Ai/World/Rpg/SwWille.cpp b/src/Ai/World/Rpg/SwWille.cpp
+index 210fb1d..a54abaf 100644
+--- a/src/Ai/World/Rpg/SwWille.cpp
++++ b/src/Ai/World/Rpg/SwWille.cpp
+@@ -568,6 +568,10 @@ namespace
+         }
+         float angst = 0.0f, gern = 0.0f, taet[SwSeelenfaden::LERN_ARTEN] = {};
+         SwSeelenfaden::LernenVon(z.guid, zone, angst, gern, taet);
++        // 0149 (SW-554): Angst vom Hörensagen kommt dazu – höchstens ein Drittel einer eigenen
++        float const hoeren = SwSeelenfaden::GeruechtGefahr(z.guid, zone);
++        bool const vomHoeren = hoeren > angst;
++        angst = std::min(20.0f, angst + hoeren);
+         // Mutige fürchten weniger; Angst treibt fort (Flug, Rast), Lieblingsplatz hält da
+         int const angstP = int(angst * std::clamp(1.0f - w.mut / 6.0f, 0.5f, 1.5f) / 3.0f + 0.5f);
+         int const gernP = int(gern / 3.0f + 0.5f);
+@@ -635,8 +639,10 @@ namespace
+                     break;
+                 case 7: c.grund = "gelernt"; c.warum = "hat sich bewährt"; break;  // 0145
+                 case 8:
+-                    c.grund = art == K_FLUG || art == K_RAST ? "angst" : "lieblingsplatz";
+-                    c.warum = art == K_FLUG || art == K_RAST ? "hier schon oft gestorben" : "sein Lieblingsplatz";
++                    c.grund = art == K_FLUG || art == K_RAST ? (vomHoeren ? "geruecht" : "angst") : "lieblingsplatz";
++                    c.warum = art == K_FLUG || art == K_RAST
++                                  ? (vomHoeren ? "hier soll es gefährlich sein" : "hier schon oft gestorben")
++                                  : "sein Lieblingsplatz";
+                     break;
+                 default: c.grund = "gewohnt"; break;
+             }

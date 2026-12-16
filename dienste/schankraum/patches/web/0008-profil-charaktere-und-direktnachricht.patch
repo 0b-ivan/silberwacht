@@ -1,0 +1,272 @@
+diff --git a/packages/client/components/client/silberwacht.ts b/packages/client/components/client/silberwacht.ts
+index caa929c..bc12a33 100644
+--- a/packages/client/components/client/silberwacht.ts
++++ b/packages/client/components/client/silberwacht.ts
+@@ -32,3 +32,41 @@ export async function swProfilbild(client: Client) {
+   const id = await client.uploadFile("avatars", datei);
+   await user.edit({ avatar: id });
+ }
++
++// Silberwacht (SW-721): „Nachricht schreiben“ von der Website – /schankraum/?sw-dm=<Website-ID> öffnet die
++// Direktnachricht an diesen Spieler. Den Wunsch beim Laden merken, falls erst die Anmeldung dazwischenkommt.
++const swDmWunsch = new URLSearchParams(window.location.search).get("sw-dm");
++if (swDmWunsch && /^\d+$/.test(swDmWunsch)) sessionStorage.setItem("sw-dm", swDmWunsch);
++
++export async function swDirektnachricht(client: Client, navigate: (pfad: string) => void) {
++  const wp = sessionStorage.getItem("sw-dm");
++  if (!wp) return;
++  if (window.location.search.includes("sw-dm=")) {
++    const url = new URL(window.location.href);
++    url.searchParams.delete("sw-dm");
++    window.history.replaceState(window.history.state, "", url);
++  }
++  // Den Wunsch erst nach Erfolg oder bei 404 vergessen; bei anderen Fehlern bleibt er für einen neuen Versuch erhalten.
++  const fehler = () =>
++    window.alert("Die Direktnachricht konnte gerade nicht geöffnet werden. Bitte versuche es später noch einmal.");
++  try {
++    const antwort = await fetch(`/wp-json/sw/v1/schankraum-chatnutzer?nutzer=${wp}`, { credentials: "same-origin" });
++    if (antwort.status === 404) {
++      sessionStorage.removeItem("sw-dm");
++      window.alert("Dieser Spieler war noch nie im Schankraum – eine Nachricht kann er erst lesen, wenn er einmal hier war.");
++      return;
++    }
++    if (!antwort.ok) return fehler();
++    const { chat } = await antwort.json();
++    if (!chat || chat === client.user?.id) {
++      sessionStorage.removeItem("sw-dm");
++      return;
++    }
++    const nutzer = client.users.get(chat) ?? (await client.users.fetch(chat));
++    const kanal = await nutzer.openDM();
++    sessionStorage.removeItem("sw-dm");
++    navigate(kanal.path);
++  } catch {
++    fehler();
++  }
++}
+diff --git a/packages/client/components/modal/modals/UserProfile.tsx b/packages/client/components/modal/modals/UserProfile.tsx
+index 0ba085b..c1c6954 100644
+--- a/packages/client/components/modal/modals/UserProfile.tsx
++++ b/packages/client/components/modal/modals/UserProfile.tsx
+@@ -50,6 +50,7 @@ export function UserProfileModal(
+           onClose={props.onClose}
+           width={3}
+         />
++        <Profile.Charaktere user={props.user} full />
+         <Profile.Roles member={props.member} />
+         <Profile.Status user={props.user} />
+         <Profile.Badges user={props.user} />
+diff --git a/packages/client/components/ui/components/features/profiles/ProfileCharaktere.tsx b/packages/client/components/ui/components/features/profiles/ProfileCharaktere.tsx
+new file mode 100644
+index 0000000..e82b008
+--- /dev/null
++++ b/packages/client/components/ui/components/features/profiles/ProfileCharaktere.tsx
+@@ -0,0 +1,139 @@
++import { For, Show } from "solid-js";
++
++import { useQuery } from "@tanstack/solid-query";
++import { styled } from "styled-system/jsx";
++import { User } from "stoat.js";
++
++import { Text } from "../../design";
++
++import { ProfileCard } from "./ProfileCard";
++
++/**
++ * Silberwacht (SW-721): Charaktere des Spielers hinter diesem Chat-Konto, live von der Website
++ * (GET /wp-json/sw/v1/schankraum-profil, gleiche Herkunft, Website-Cookie). Der Main steht oben,
++ * jeder Eintrag öffnet die Charakterseite der Website. Konten ohne Website-Spieler zeigen nichts.
++ */
++type Charakter = {
++  name: string;
++  stufe: number;
++  volk: string;
++  klasse: string;
++  farbe: string;
++  gilde: string;
++  online: boolean;
++  gebiet: string;
++  bild: string;
++  link: string;
++  main: boolean;
++  verborgen?: boolean;
++};
++
++type Profil = { spieler: string; charaktere: Charakter[]; einstellung: string };
++
++export function ProfileCharaktere(props: { user: User; full?: boolean }) {
++  const query = useQuery(() => ({
++    queryKey: ["sw-charaktere", props.user.id],
++    staleTime: 60_000,
++    queryFn: async (): Promise<Profil | null> => {
++      const antwort = await fetch(
++        `/wp-json/sw/v1/schankraum-profil?u=${encodeURIComponent(props.user.id)}`,
++        { credentials: "same-origin" },
++      );
++      return antwort.ok ? antwort.json() : null;
++    },
++  }));
++
++  // In der Seitenleiste der Website öffnen Links die Seite drumherum, sonst einen neuen Tab
++  const ziel = window.top !== window.self ? "_top" : "_blank";
++
++  return (
++    <Show when={query.data?.charaktere?.length}>
++      <ProfileCard width={props.full ? 3 : 2}>
++        <Text class="title" size="large">
++          Charaktere
++        </Text>
++        <Liste>
++          <For each={query.data!.charaktere}>
++            {(c) => (
++              <Eintrag href={c.link} target={ziel} rel="noopener" data-verborgen={c.verborgen ? "" : undefined}>
++                <Bild src={c.bild} alt="" loading="lazy" />
++                <Angaben>
++                  <Name style={{ color: c.farbe }}>
++                    {c.name}
++                    <Show when={c.main}>
++                      <Marke>Main</Marke>
++                    </Show>
++                    <Show when={c.verborgen}>
++                      <Marke>nur für dich</Marke>
++                    </Show>
++                  </Name>
++                  <Text class="label">
++                    Stufe {c.stufe} {c.volk} {c.klasse}
++                    <Show when={c.gilde}> · &lt;{c.gilde}&gt;</Show>
++                  </Text>
++                  <Text class="label">
++                    <Show when={c.online} fallback="offline">
++                      <Online>●</Online> im Spiel{c.gebiet ? ` · ${c.gebiet}` : ""}
++                    </Show>
++                  </Text>
++                </Angaben>
++              </Eintrag>
++            )}
++          </For>
++        </Liste>
++        <Show when={query.data!.einstellung}>
++          <Hinweis href={query.data!.einstellung} target={ziel} rel="noopener">
++            Sichtbarkeit einstellen
++          </Hinweis>
++        </Show>
++      </ProfileCard>
++    </Show>
++  );
++}
++
++const Liste = styled("div", {
++  base: { display: "flex", flexDirection: "column", gap: "var(--gap-sm)" },
++});
++
++const Eintrag = styled("a", {
++  base: {
++    display: "flex",
++    alignItems: "center",
++    gap: "var(--gap-md)",
++    padding: "var(--gap-sm)",
++    borderRadius: "var(--borderRadius-md)",
++    color: "inherit",
++    textDecoration: "none",
++    "&:hover": { background: "var(--md-sys-color-surface-container-high)" },
++    "&[data-verborgen]": { opacity: 0.6 },
++  },
++});
++
++const Bild = styled("img", {
++  base: { width: "40px", height: "40px", borderRadius: "var(--borderRadius-md)", flexShrink: 0 },
++});
++
++const Angaben = styled("div", {
++  base: { display: "flex", flexDirection: "column", minWidth: 0 },
++});
++
++const Name = styled("span", {
++  base: { fontWeight: 600, display: "flex", alignItems: "center", gap: "var(--gap-sm)" },
++});
++
++const Marke = styled("span", {
++  base: {
++    fontSize: "11px",
++    fontWeight: 500,
++    padding: "0 6px",
++    borderRadius: "8px",
++    color: "var(--md-sys-color-on-secondary-container)",
++    background: "var(--md-sys-color-secondary-container)",
++  },
++});
++
++const Online = styled("span", { base: { color: "#4caf50" } });
++
++const Hinweis = styled("a", {
++  base: { alignSelf: "flex-end", fontSize: "12px", color: "var(--md-sys-color-primary)" },
++});
+diff --git a/packages/client/components/ui/components/features/profiles/index.ts b/packages/client/components/ui/components/features/profiles/index.ts
+index e926fe9..c25da0d 100644
+--- a/packages/client/components/ui/components/features/profiles/index.ts
++++ b/packages/client/components/ui/components/features/profiles/index.ts
+@@ -3,6 +3,7 @@ import { ProfileBadges } from "./ProfileBadges";
+ import { ProfileBanner } from "./ProfileBanner";
+ import { ProfileBio } from "./ProfileBio";
+ import { ProfileCard } from "./ProfileCard";
++import { ProfileCharaktere } from "./ProfileCharaktere";
+ import { ProfileJoined } from "./ProfileJoined";
+ import { ProfileMutuals } from "./ProfileMutuals";
+ import { ProfileOwner } from "./ProfileOwner";
+@@ -15,6 +16,7 @@ export const Profile = {
+   Banner: ProfileBanner,
+   Bio: ProfileBio,
+   Card: ProfileCard,
++  Charaktere: ProfileCharaktere,
+   Joined: ProfileJoined,
+   Mutuals: ProfileMutuals,
+   Roles: ProfileRoles,
+diff --git a/packages/client/components/ui/components/floating/UserCard.tsx b/packages/client/components/ui/components/floating/UserCard.tsx
+index fc0615a..9bafafb 100644
+--- a/packages/client/components/ui/components/floating/UserCard.tsx
++++ b/packages/client/components/ui/components/floating/UserCard.tsx
+@@ -71,6 +71,7 @@ export function UserCard(
+             onClose={props.onClose}
+             width={2}
+           />
++          <Profile.Charaktere user={props.user} />
+           <Profile.Roles member={props.member} />
+           <Profile.Badges user={props.user} />
+           <Profile.Status user={props.user} />
+diff --git a/packages/client/src/Interface.tsx b/packages/client/src/Interface.tsx
+index dc8caf7..0f3df17 100644
+--- a/packages/client/src/Interface.tsx
++++ b/packages/client/src/Interface.tsx
+@@ -7,6 +7,7 @@ import {
+   Switch,
+ } from "solid-js";
+ 
++import { useNavigate } from "@solidjs/router";
+ import { Server } from "stoat.js";
+ import { styled } from "styled-system/jsx";
+ 
+@@ -16,7 +17,7 @@ import { Titlebar } from "@revolt/app/interface/desktop/Titlebar";
+ import { useClient, useClientLifecycle } from "@revolt/client";
+ import { State } from "@revolt/client/Controller";
+ import { NotificationsWorker } from "@revolt/client/NotificationsWorker";
+-import { swProfilbild } from "@revolt/client/silberwacht";
++import { swDirektnachricht, swProfilbild } from "@revolt/client/silberwacht";
+ import { useModals } from "@revolt/modal";
+ import { Navigate, useBeforeLeave, useLocation } from "@revolt/routing";
+ import { useState } from "@revolt/state";
+@@ -47,12 +48,14 @@ const Interface = (props: { children: JSX.Element }) => {
+     }
+   });
+ 
+-  // Silberwacht (SW-717): Profilbild vom Main, einmal je Verbindung
++  const swNavigate = useNavigate();
++  // Silberwacht (SW-717): Profilbild vom Main, Direktnachricht von der Website (SW-721), einmal je Verbindung
+   let swBild = false;
+   createEffect(() => {
+     if (swBild || lifecycle.state() !== State.Connected || !client()) return;
+     swBild = true;
+     swProfilbild(client()!).catch((e) => console.warn("[SW] Profilbild", e));
++    swDirektnachricht(client()!, (pfad) => swNavigate(pfad)).catch((e) => console.warn("[SW] Direktnachricht", e));
+   });
+ 
+   createEffect(() => {

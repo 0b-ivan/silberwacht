@@ -1,0 +1,119 @@
+diff -ru a/packages/client/components/modal/modals/ServerIdentity.tsx b/packages/client/components/modal/modals/ServerIdentity.tsx
+--- a/packages/client/components/modal/modals/ServerIdentity.tsx
++++ b/packages/client/components/modal/modals/ServerIdentity.tsx
+@@ -1,12 +1,12 @@
+ import { createFormControl, createFormGroup } from "solid-forms";
+-import { Show } from "solid-js";
++import { For, Show, createSignal, onMount } from "solid-js";
+ 
+ import { Trans, useLingui } from "@lingui/solid/macro";
+ import { API } from "stoat.js";
+ 
+ import { useClient } from "@revolt/client";
+ import { useInstance } from "@revolt/instance";
+-import { Column, Dialog, DialogProps, Form2 } from "@revolt/ui";
++import { Column, Dialog, DialogProps, Form2, MenuItem, Text } from "@revolt/ui";
+ 
+ import { useModals } from "..";
+ import { Modals } from "../types";
+@@ -29,16 +29,47 @@
+     ),
+     pronouns: createFormControl<string>(props.member.pronouns ?? ""),
+     nickname: createFormControl(props.member.nickname ?? ""),
++    held: createFormControl<string>("0"),
+   });
+   /* eslint-enable solid/reactivity */
+ 
++  // Silberwacht (SW-823): die eigene Identität gehört der Website – Spitzname (Tavernenname, gilt überall auf der Website)
++  // und der Charakter, mit dem man schreibt (gewählter Held). Gespeichert über sw/v1/schankraum-identitaet.
++  const selbst = () => !!props.member.user?.self;
++  const website = `${location.origin}/wp-json/sw/v1/schankraum-identitaet`;
++  const [chars, setChars] = createSignal<{ guid: number; name: string; info: string }[]>([]);
++  const [geladen, setGeladen] = createSignal(false);
++  onMount(async () => {
++    if (!selbst()) return;
++    try {
++      const r = await fetch(website, { credentials: "same-origin" });
++      const d = await r.json();
++      if (!r.ok) return;
++      setChars(d.chars ?? []);
++      group.controls.nickname.setValue(d.spitzname ?? "");
++      group.controls.held.setValue(String(d.held ?? 0));
++      setGeladen(true);
++    } catch {
++      /* Website nicht erreichbar – dann nur der Chat-Name */
++    }
++  });
++
+   async function onSubmit() {
+     try {
+       const changes: API.DataMemberEdit = {
+         remove: [],
+       };
+ 
+-      if (group.controls.nickname.isDirty) {
++      if (selbst() && geladen()) {
++        const fd = new FormData();
++        fd.set("spitzname", group.controls.nickname.value.trim());
++        fd.set("held", group.controls.held.value || "0");
++        const r = await fetch(website, { method: "POST", body: fd, credentials: "same-origin" });
++        const d = await r.json().catch(() => null);
++        if (!r.ok) throw new Error(d?.message ?? `Speichern fehlgeschlagen (${r.status})`);
++        // Der Chat zeigt, was die Website daraus macht (Spitzname, sonst Name des Charakters)
++        if (d?.anzeige && d.anzeige !== props.member.nickname) changes.nickname = d.anzeige;
++      } else if (group.controls.nickname.isDirty) {
+         const nickname = group.controls.nickname.value.trim();
+         if (nickname) {
+           changes.nickname = nickname;
+@@ -59,7 +90,7 @@
+         }
+       }
+ 
+-      if (group.controls.pronouns.isDirty) {
++      if (!selbst() && group.controls.pronouns.isDirty) {
+         if (!group.controls.pronouns.value) {
+           changes.remove?.push("Pronouns");
+         } else {
+@@ -122,24 +153,31 @@
+             />
+           </Show>
+           <Form2.TextField
+-            minlength={1}
+-            maxlength={32}
++            minlength={selbst() ? 0 : 1}
++            maxlength={selbst() ? 24 : 32}
+             counter
+             name="nickname"
+             label={t`Nickname`}
+             control={group.controls.nickname}
+             placeholder={props.member.user?.displayName}
+           />
+-          <Show when={props.member.user?.self}>
+-            <Form2.TextField
+-              minlength={1}
+-              maxlength={24}
+-              counter
+-              name="pronouns"
+-              control={group.controls.pronouns}
+-              label={t`Pronouns`}
+-            />
++          <Show when={selbst()}>
++            <Text class="label">
++              Gilt für die ganze Website (Taverne, Chat, Profil). Leer = Name deines Charakters.
++            </Text>
+           </Show>
++          <Show when={selbst() && chars().length > 0}>
++            <Form2.Select label="Schreiben als" control={group.controls.held}>
++              <MenuItem value="0">Automatisch – Charakter mit der höchsten Stufe</MenuItem>
++              <For each={chars()}>
++                {(c) => (
++                  <MenuItem value={String(c.guid)}>
++                    {c.name} – {c.info}
++                  </MenuItem>
++                )}
++              </For>
++            </Form2.Select>
++          </Show>
+         </Column>
+       </form>
+     </Dialog>

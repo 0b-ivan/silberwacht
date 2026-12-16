@@ -1,0 +1,52 @@
+# German Unity Core – Variante "pb": mod-playerbots statt NPCBots
+#
+# Core: mod-playerbots/azerothcore-wotlk, Branch "Playerbot" (Pflicht für mod-playerbots).
+# Module: Stand vom 03.11.2026 (jeweils HEAD), gleiche Modul-Auswahl wie das Repack.
+# Die Repack-DB (Stand 11/2025) wird beim ersten Start per AzerothCore-Updater
+# auf diesen Core-Stand gehoben (inkl. archivierter Updates 11–12/2025).
+#
+# Format: <typ> <name> <git-url> <commit>
+
+core   azerothcore                     https://github.com/mod-playerbots/azerothcore-wotlk.git           93333d6a9eb00fdf0179adde30da3c17618207d6
+
+module mod-playerbots                  https://github.com/mod-playerbots/mod-playerbots.git              05a1f6fceb8a32aa879b13f5f48934c6e46a774c
+module mod-ale                         https://github.com/azerothcore/mod-ale.git                        84b85cc55980dbf67d596f3d5cb34ded10c59102
+module mod-aoe-loot                    https://github.com/azerothcore/mod-aoe-loot.git                   957f9a1a686141d96c8b55e9431bfe2a0fb26e46
+module mod-bg-item-reward              https://github.com/azerothcore/mod-bg-item-reward.git             45d918bde9e27252b3ff50e429967b2d69dc8127
+module mod-breaking-news-override      https://github.com/azerothcore/mod-breaking-news-override.git     1016344718b1ace3235b00469f0df65d544371db
+module mod-ghost-speed                 https://github.com/sogladev/mod-ghost-speed.git                   5124b37f0b6450a6c0af3c03591c3bf83b27c091
+module mod-grownup                     https://github.com/webluke/mod-grownup.git                        e1a5ef357bb658935a164484dd00002e4e1890d9
+module mod-guildfunds                  https://github.com/noisiver/mod-guildfunds.git                    f69bff1cfa4048a61bff9b53ce5054506005052a
+module mod-hard-modes                  https://github.com/Conan1996-2/mod-hard-modes.git                 7258092f5c3de99cf4dc7e53a86753d88bc69e9c
+module mod-mount-requirements          https://github.com/zeb139/mod-mount-requirements.git              426791fb7f788bda324821ee8aa20d4c8723f55b
+module mod-mythic-plus                 https://github.com/silviu20092/mod-mythic-plus.git                e2a487d358c1c1c562d686f53a3e269b2cf1b8c5
+module mod-npc-services                https://github.com/azerothcore/mod-npc-services.git               aa44c28acb21fdc1d45084788214f2eee2d5f87c
+module mod-peacekeeper                 https://github.com/trembon/mod-peacekeeper.git                    3cfc084f1a4d197543aca6a76ac6901fbd587f93
+module mod-profession-experience       https://github.com/Tereneckla/mod-profession-experience.git       d1bd97085d27bb8de11d13af097d02460556b0f3
+module mod-pvp-titles                  https://github.com/azerothcore/mod-pvp-titles.git                 2c7c16a4ff504cb43d60919552581833d7efcb05
+module mod-quick-respawn               https://github.com/hallgaeuer/mod-quick-respawn.git               051cf1ae53cc65252df49f09824ff25ac850627b
+module mod-reward-played-time-improved https://github.com/freekode/mod-reward-played-time-improved.git   e92f618edd533a7d231e7d3e8e5f031f1c3e678e
+module mod-sell-items                  https://github.com/silviu20092/mod-sell-items.git                 217955346d31c1e572ab08daefd04a12a04db084
+module mod-transmog                    https://github.com/azerothcore/mod-transmog.git                   d309745c9151ff2ea4202204c1efa991848414bf
+module mod-war-effort                  https://github.com/azerothcore/mod-war-effort.git                 512a2dd97e6589482148ed870dc67e7292a8c5ac
+module mod-ollama-chat                 https://github.com/DustinHendrickson/mod-ollama-chat.git           906eb2a45f5b3b815a281977005371193517eb32
+module mod-progression-system          https://github.com/azerothcore/mod-progression-system.git          923569393ee4a2dc239afe3cae39d0eec6787798
+# mod-pbc: LLM-Begleiter (Charakterkarten, Gedächtnis) – Release-Tag 2026-10-04; Ordnername muss mod-pbc sein
+module mod-pbc                          https://github.com/deseven/mod-pbc.git                             c6f42098e6e2951ac8bddee3d3fa3bfa4058712f
+# Ergänzt 07.11.2026: City Siege (Old-Man-Warcraft-Fork, Branch feat/addon-sync-active-role-api – nur dort gibt es
+# src/CitySiegeAPI.h, das mod-nemesis-system per __has_include findet), Nemesis, Beast Collection, AzerCore Ops.
+# Ordnernamen sind Pflicht: mod-city-siege (Include-Pfad), mod-beast-collection (Loader-Name), mod-azercore-ops (CMake-Ziel).
+module mod-city-siege                  https://github.com/Old-Man-Warcraft/mod-city-siege.git             ee365e8a842e43af105963715ee5cb4f54b3fe1d
+module mod-nemesis-system              https://github.com/Old-Man-Warcraft/mod-nemesis-system.git         8b714e58f6643058c214062ae40fd2be6746f7f9
+module mod-beast-collection            https://github.com/buildthehomelab/wow-mod-beast-collection.git    8dc24e255bd23919f57a2596fc5af6c27fc95e21
+module mod-azercore-ops                https://github.com/Fersantos1975/AzerCore-Ops.git                  4969297a98dc728b85c8b05b347dc05940b4bd17
+# Ergänzt 07.11.2026: Lore-Codex (~970 englische Lore-Einträge, Client-Addon LoreCodex). Ordnername mod-lore-codex
+# ist Pflicht (Loader Addmod_lore_codexScripts). patches/pb/mod-lore-codex/0001: Bots (Sitzung ohne Socket) überspringen.
+module mod-lore-codex                  https://github.com/g7138580/mod-lore-codex.git                     76ff1ca1cd4bba28f3f7aa00400ead81ffbaf4a5
+# 08.11.2026: für die Website (acore-cms Tools „Scroll of Resurrection“ und „Smartstone Token Gifting“); beide brauchen EnablePlayerSettings = 1
+module mod-resurrection-scroll         https://github.com/azerothcore/mod-resurrection-scroll.git        857d58d383ebe710dcde2c1717c6f6d396509609
+module mod-chromiecraft-smartstone     https://github.com/ChromieCraft/mod-chromiecraft-smartstone.git   574d8e466cfda89b8238f08dd6c7b3f7fa1c2510
+
+# Fremdbibliotheken (typ extern → azerothcore/deps/<name>): BehaviorTree.CPP 4.11.1 (MIT) für den Seelenfaden-Willen
+# (playerbots 0141, SW-469); gebaut statisch über mod-playerbots.cmake, Groot2 braucht ZeroMQ (Dockerfile)
+extern btcpp                           https://github.com/BehaviorTree/BehaviorTree.CPP.git              ea74003d68e3ff3104790a6363969c86be8a599c

@@ -1,0 +1,6 @@
+# Schankraum (SW-698): feste Upstream-Stände von Stoat. Nur bewusst anheben (Konzept KONZEPT-Stoat-Chat.md 10.2),
+# danach Probe auf Staging. Backend-Images kommen bis zum eigenen Bau (C0 Schritt 6) fertig von ghcr.io.
+backend=v0.16.5                                    # github.com/stoatchat/stoatchat (Tag), Images ghcr.io/stoatchat/*:v0.16.5
+web=7e46da7da1c7e4edd6ea5606fa5c0a0b5de54345       # github.com/stoatchat/for-web (vor v0.17.0, wie self-hosted)
+livekit=v1.9.14                                    # ghcr.io/stoatchat/livekit-server
+self_hosted=0c740a7                                # github.com/stoatchat/self-hosted, Vorlage für compose/Caddy

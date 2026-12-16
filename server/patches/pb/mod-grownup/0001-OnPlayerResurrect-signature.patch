@@ -1,0 +1,16 @@
+mod-grownup (nur Variante pb): AzerothCore 2026 hat die Signatur von
+PlayerScript::OnPlayerResurrect geändert (bool -> bool& applySickness).
+
+diff --git a/src/GrownUp.cpp b/src/GrownUp.cpp
+index a4de721..8f60ba1 100644
+--- a/src/GrownUp.cpp
++++ b/src/GrownUp.cpp
+@@ -63,7 +63,7 @@ public:
+         ApplyScale(player, false);
+     }
+ 
+-    void OnPlayerResurrect(Player* player, float /*restore_percent*/, bool /*applySickness*/) override
++    void OnPlayerResurrect(Player* player, float /*restore_percent*/, bool& /*applySickness*/) override
+     {
+         ApplyScale(player, false);
+     }

@@ -1,0 +1,276 @@
+SW 0115 Kriminalität: zwei Wachen führen den Dieb in Ketten in den Kerker der nächsten Hauptstadt (SW-426)
+
+Auf 0114. Ersetzt den Haftort (Kerker-NPC/Wachposten) aus 0114: Zelle ist die nächste Hauptstadt der eigenen Fraktion
+auf derselben Karte (Sturmwind vor dem Verlies, Eisenschmiede, Darnassus, Exodar, Orgrimmar Grommashfeste, Donnerfels,
+Unterstadt, Silbermond), sonst Sturmwind/Orgrimmar. Beim nächsten Rundentakt (Welt-Thread, Karten ruhen) erscheinen zwei
+Wachen der Zielstadt links und rechts (TempSummon, passiv, immun), folgen dem Dieb und zeigen je eine Kette zu einer
+Hand (Kanal-Felder UNIT_FIELD_CHANNEL_OBJECT/UNIT_CHANNEL_SPELL mit Krimi.KetteLinks 57980 / KetteRechts 57983);
+der Dieb trägt Krimi.Fesselzauber 45854 („Prisoner in Tow“). Zu Fuß Richtung Zelle (RPG GoCamp) bis Krimi.AbfuehrMinuten
+(3), dann Gefangenentransport (NearTeleportTo/TeleportTo) in die Zelle, Wachen verschwinden.
+Zähler haft_eskorte, haft_zelle_zu_fuss, haft_transport. Entfällt: Krimi.KerkerNpc/KerkerUmkreis/HaftUmkreis.
+
+diff --git a/src/Ai/World/Rpg/SwKriminalitaet.cpp b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+index a1d788f..5af9acb 100644
+--- a/src/Ai/World/Rpg/SwKriminalitaet.cpp
++++ b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+@@ -25,6 +25,7 @@
+ #include "Random.h"
+ #include "RandomPlayerbotMgr.h"
+ #include "ScriptMgr.h"
++#include "TemporarySummon.h"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -136,24 +137,33 @@ namespace
+     };
+     std::unordered_map<uint32, OrtGang> g_ortGang;
+ 
+-    // SW 0113 (SW-422): Haft am Haftort – Kerker-NPC (Krimi.KerkerNpc, Vorgabe 1719 Aufseher Thelwasser am Verlies
+-    // in Sturmwind) oder der nächste befreundete Wachposten (Spawn mit Wachen-Flag). Unter g_mx.
+-    struct HaftPunkt
++    // SW 0114/0115 (SW-422, SW-426): Haft im Kerker der nächsten Hauptstadt der eigenen Fraktion. Zwei Wachen der
++    // Zielstadt führen den Dieb in Ketten ab (Kanal-Optik „Left/Right Hand Chains“ von je einer Wache zu einer Hand);
++    // nach Krimi.AbfuehrMinuten zu Fuß bringt ein Gefangenentransport ihn in die Zelle. Unter g_mx.
++    struct Zelle
+     {
++        char const* stadt;
+         uint32 map;
+         float x, y, z;
+-        uint32 faction;
+-        bool kerker;
++        uint32 wache;
++        TeamId team;
++    };
++    Zelle const kZellen[] = {
++        {"Sturmwind", 0, -8799.6f, 828.4f, 97.8f, 68, TEAM_ALLIANCE},        // vor dem Verlies (Aufseher Thelwasser)
++        {"Eisenschmiede", 0, -4879.8f, -1031.9f, 502.3f, 5595, TEAM_ALLIANCE},
++        {"Darnassus", 1, 9656.3f, 2454.7f, 1335.8f, 4262, TEAM_ALLIANCE},
++        {"Die Exodar", 530, -3981.6f, -11688.8f, -139.2f, 16733, TEAM_ALLIANCE},
++        {"Orgrimmar", 1, 1920.8f, -4146.6f, 40.7f, 3296, TEAM_HORDE},        // Grommashfeste, Kor'kron
++        {"Donnerfels", 1, -1128.4f, 66.6f, 143.3f, 3084, TEAM_HORDE},
++        {"Unterstadt", 0, 1559.3f, 244.7f, 55.3f, 5624, TEAM_HORDE},
++        {"Silbermond", 530, 9798.0f, -7271.4f, 26.5f, 16222, TEAM_HORDE},
+     };
+-    std::vector<HaftPunkt> g_haftPunkte;
+-    std::once_flag g_haftOnce;
+     struct Haft
+     {
+-        uint32 map;
+-        float x, y, z;
++        uint32 zelle;     // Index in kZellen
+         uint32 seit;
+-        bool kerker;
+-        bool da;
++        bool da;          // in der Zelle
++        ObjectGuid wache[2];
+     };
+     std::unordered_map<uint32, Haft> g_haft;
+     // SW 0113 (SW-423): falsche Beschuldigung – Sperre für .stellen und Zahl der Fehlgriffe heute (unter g_mx)
+@@ -283,74 +293,87 @@ namespace
+         bot->SetStandState(UNIT_STAND_STATE_SIT);
+     }
+ 
+-    // ---------------------------------------------------------------- 0113: Haftort, Beschreibung, Richtung
+-    std::vector<HaftPunkt> const& HaftPunkte()
++    // ---------------------------------------------------------------- 0114/0115: Zelle, Eskorte, Beschreibung
++    // Nächste Hauptstadt der eigenen Fraktion – auf derselben Karte, sonst Sturmwind bzw. Orgrimmar
++    uint32 NaechsteZelle(Player* p)
+     {
+-        std::call_once(g_haftOnce, []()
++        uint32 best = p->GetTeamId() == TEAM_HORDE ? 4 : 0;
++        float bd = -1.0f;
++        for (uint32 i = 0; i < std::size(kZellen); ++i)
+         {
+-            uint32 const kerkerNpc = U("Krimi.KerkerNpc", 1719);
+-            for (auto const& [spawnId, d] : sObjectMgr->GetAllCreatureData())
++            Zelle const& z = kZellen[i];
++            if (z.team != p->GetTeamId() || z.map != p->GetMapId())
++                continue;
++            float const d = p->GetExactDist2dSq(z.x, z.y);
++            if (bd < 0.0f || d < bd)
+             {
+-                if (d.mapid != 0 && d.mapid != 1 && d.mapid != 530 && d.mapid != 571)
+-                    continue;
+-                CreatureTemplate const* t = sObjectMgr->GetCreatureTemplate(d.id);
+-                if (!t)
+-                    continue;
+-                bool const kerker = kerkerNpc && d.id == kerkerNpc;
+-                if (!kerker && !(t->flags_extra & CREATURE_FLAG_EXTRA_GUARD))
+-                    continue;
+-                g_haftPunkte.push_back({d.mapid, d.posX, d.posY, d.posZ, t->faction, kerker});
++                bd = d;
++                best = i;
+             }
+-            LOG_INFO("playerbots", "SW Kriminalität: {} Haftorte (Kerker und Wachposten).", g_haftPunkte.size());
+-        });
+-        return g_haftPunkte;
++        }
++        return best;
+     }
+ 
+-    // Kerker in Krimi.KerkerUmkreis bevorzugt, sonst der nächste befreundete Wachposten in Krimi.HaftUmkreis
+-    bool HaftortFinden(Player* dieb, Haft& h)
++    // Haftdauer wächst mit jeder Festnahme bis Krimi.HaftMaxFaktor; Abführen in die Zelle (unter g_mx)
++    void ArrestBeginnen(Player* dieb, Akte& a, uint32 now)
+     {
+-        FactionTemplateEntry const* me = dieb->GetFactionTemplateEntry();
+-        if (!me)
+-            return false;
+-        float const kMax = float(U("Krimi.KerkerUmkreis", 1000)), wMax = float(U("Krimi.HaftUmkreis", 300));
+-        HaftPunkt const* bestK = nullptr;
+-        HaftPunkt const* bestW = nullptr;
+-        float dk = kMax * kMax, dw = wMax * wMax;
+-        for (HaftPunkt const& p : HaftPunkte())
++        uint32 const faktor = std::clamp<uint32>(a.gefasst, 1, std::max<uint32>(1, U("Krimi.HaftMaxFaktor", 4)));
++        a.arrestBis = now + std::max<uint32>(1, U("Krimi.ArrestMinuten", 10)) * MINUTE * faktor;
++        uint32 const guid = dieb->GetGUID().GetCounter();
++        if (U("Krimi.Abfuehren", 1))
++            g_haft[guid] = Haft{NaechsteZelle(dieb), now, false, {}};
++        else
++            g_haft.erase(guid);
++    }
++
++    // Welt-Thread (Karten ruhen): zwei Wachen der Zielstadt links und rechts, Ketten zu den Händen
++    void EskorteRufen(Player* dieb, Haft& h, uint32 minuten)
++    {
++        Zelle const& z = kZellen[h.zelle];
++        if (!sObjectMgr->GetCreatureTemplate(z.wache))
++            return;
++        uint32 const kette[2] = {U("Krimi.KetteLinks", 57980), U("Krimi.KetteRechts", 57983)};
++        for (uint32 k = 0; k < 2; ++k)
+         {
+-            if (p.map != dieb->GetMapId())
+-                continue;
+-            float const dx = p.x - dieb->GetPositionX(), dy = p.y - dieb->GetPositionY();
+-            float const d2 = dx * dx + dy * dy;
+-            if (d2 >= (p.kerker ? dk : dw))
+-                continue;
+-            FactionTemplateEntry const* f = sFactionTemplateStore.LookupEntry(p.faction);
+-            if (!f || f->IsHostileTo(*me))
++            float const a = dieb->GetOrientation() + (k ? -1.0f : 1.0f) * float(M_PI) / 2.0f;
++            TempSummon* w = dieb->SummonCreature(z.wache, dieb->GetPositionX() + 2.0f * std::cos(a),
++                                                 dieb->GetPositionY() + 2.0f * std::sin(a), dieb->GetPositionZ(),
++                                                 dieb->GetOrientation(), TEMPSUMMON_TIMED_DESPAWN,
++                                                 (minuten + 2) * MINUTE * IN_MILLISECONDS);
++            if (!w)
+                 continue;
+-            (p.kerker ? bestK : bestW) = &p;
+-            (p.kerker ? dk : dw) = d2;
++            w->SetReactState(REACT_PASSIVE);
++            w->SetImmuneToAll(true);
++            w->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
++            w->GetMotionMaster()->MoveFollow(dieb, 1.6f, (k ? -1.0f : 1.0f) * float(M_PI) / 2.0f);
++            if (kette[k])
++            {
++                w->SetGuidValue(UNIT_FIELD_CHANNEL_OBJECT, dieb->GetGUID());
++                w->SetUInt32Value(UNIT_CHANNEL_SPELL, kette[k]);
++            }
++            h.wache[k] = w->GetGUID();
++            if (k == 0)
++                w->Say(Eins({"Im Namen des Gesetzes – mitkommen! Ab mit dir nach " + std::string(z.stadt) + ".",
++                             "Hände her. Der Kerker in " + std::string(z.stadt) + " wartet schon.",
++                             "Keine Dummheiten. Wir bringen dich nach " + std::string(z.stadt) + "."}),
++                       LANG_UNIVERSAL);
+         }
+-        HaftPunkt const* b = bestK ? bestK : bestW;
+-        if (!b)
+-            return false;
+-        h = {b->map, b->x, b->y, b->z, 0, b->kerker, false};
+-        return true;
++        if (uint32 lahm = U("Krimi.Fesselzauber", 45854))  // „Prisoner in Tow“: halbes Tempo
++            dieb->AddAura(lahm, dieb);
++        SwLebensglut::Zaehle("haft_eskorte", 1, 0);
+     }
+ 
+-    // Haftdauer wächst mit jeder Festnahme bis Krimi.HaftMaxFaktor; abführen zum Haftort (unter g_mx)
+-    void ArrestBeginnen(Player* dieb, Akte& a, uint32 now)
++    void EskorteEntlassen(Player* dieb, Haft& h)
+     {
+-        uint32 const faktor = std::clamp<uint32>(a.gefasst, 1, std::max<uint32>(1, U("Krimi.HaftMaxFaktor", 4)));
+-        a.arrestBis = now + std::max<uint32>(1, U("Krimi.ArrestMinuten", 10)) * MINUTE * faktor;
+-        uint32 const guid = dieb->GetGUID().GetCounter();
+-        Haft h{};
+-        if (U("Krimi.Abfuehren", 1) && HaftortFinden(dieb, h))
++        for (ObjectGuid& g : h.wache)
+         {
+-            h.seit = now;
+-            g_haft[guid] = h;
++            if (Creature* w = g.IsEmpty() ? nullptr : ObjectAccessor::GetCreature(*dieb, g))
++                if (w->IsSummon())
++                    w->ToTempSummon()->UnSummon();
++            g.Clear();
+         }
+-        else
+-            g_haft.erase(guid);
++        if (uint32 lahm = U("Krimi.Fesselzauber", 45854))
++            dieb->RemoveAurasDueToSpell(lahm);
+     }
+ 
+     // SW-424: Beschreibung statt Name – „ein Zwerg, Schurke, in Lumpen, etwa Stufe 15“
+@@ -804,32 +827,42 @@ namespace
+                 {
+                     if (now < it->second.arrestBis)
+                     {
+-                        // 0113 (SW-422): erst zum Haftort gehen, wer trödelt, wird nach Krimi.AbfuehrMinuten hingebracht
++                        // 0115 (SW-426): zwei Wachen führen den Dieb in Ketten Richtung Zelle; nach Krimi.AbfuehrMinuten
++                        // bringt ihn ein Gefangenentransport hinein (auch über Kartengrenzen)
+                         auto hf = g_haft.find(guid);
+                         if (hf != g_haft.end() && !hf->second.da)
+                         {
+                             Haft& h = hf->second;
+-                            if (bot->GetMapId() != h.map)
+-                                g_haft.erase(hf);
+-                            else if (bot->GetExactDist2d(h.x, h.y) <= 6.0f)
++                            Zelle const& z = kZellen[h.zelle];
++                            uint32 const zuFuss = std::max<uint32>(1, U("Krimi.AbfuehrMinuten", 3));
++                            if (h.wache[0].IsEmpty() && h.wache[1].IsEmpty())
++                                EskorteRufen(bot, h, zuFuss);
++                            bool const hier = bot->GetMapId() == z.map;
++                            if (hier && bot->GetExactDist2d(z.x, z.y) <= 8.0f)
+                             {
+                                 h.da = true;
+-                                SwLebensglut::Zaehle(h.kerker ? "haft_kerker" : "haft_wache", 1, 0);
++                                EskorteEntlassen(bot, h);
++                                SwLebensglut::Zaehle("haft_zelle_zu_fuss", 1, 0);
+                             }
+-                            else if (now > h.seit + std::max<uint32>(1, U("Krimi.AbfuehrMinuten", 5)) * MINUTE)
++                            else if (now > h.seit + zuFuss * MINUTE)
+                             {
+-                                bot->NearTeleportTo(h.x, h.y, h.z, bot->GetOrientation());
+                                 h.da = true;
+-                                SwLebensglut::Zaehle("haft_hingebracht", 1, 0);
++                                EskorteEntlassen(bot, h);
++                                if (hier)
++                                    bot->NearTeleportTo(z.x, z.y, z.z, bot->GetOrientation());
++                                else
++                                    bot->TeleportTo(z.map, z.x, z.y, z.z, bot->GetOrientation());
++                                SwLebensglut::Zaehle("haft_transport", 1, 0);
+                                 continue;
+                             }
+                             else
+                             {
+                                 if (bot->getStandState() != UNIT_STAND_STATE_STAND)
+                                     bot->SetStandState(UNIT_STAND_STATE_STAND);
+-                                if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
+-                                    if (!bot->isMoving() || ai->rpgInfo.GetStatus() != RPG_GO_CAMP)
+-                                        ai->rpgInfo.ChangeToGoCamp(WorldPosition(h.map, h.x, h.y, h.z));
++                                if (hier)
++                                    if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
++                                        if (!bot->isMoving() || ai->rpgInfo.GetStatus() != RPG_GO_CAMP)
++                                            ai->rpgInfo.ChangeToGoCamp(WorldPosition(z.map, z.x, z.y, z.z));
+                                 continue;
+                             }
+                         }
+@@ -837,7 +870,11 @@ namespace
+                             Sitzen(bot);
+                         continue;
+                     }
+-                    g_haft.erase(guid);
++                    if (auto hf = g_haft.find(guid); hf != g_haft.end())
++                    {
++                        EskorteEntlassen(bot, hf->second);
++                        g_haft.erase(hf);
++                    }
+                     gesucht = !it->second.taten.empty();
+                 }
+             }

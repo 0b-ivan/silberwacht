@@ -1,0 +1,429 @@
+diff --git a/src/Ai/Base/Actions/AcceptInvitationAction.cpp b/src/Ai/Base/Actions/AcceptInvitationAction.cpp
+index 3a142a8..535dad1 100644
+--- a/src/Ai/Base/Actions/AcceptInvitationAction.cpp
++++ b/src/Ai/Base/Actions/AcceptInvitationAction.cpp
+@@ -12,6 +12,10 @@
+ #include "PlayerbotTextMgr.h"
+ #include "Playerbots.h"
+ #include "WorldPacket.h"
++#include "Config.h"
++#include "GameTime.h"
++#include "SwBotBuddy.h"
++#include "Random.h"
+ 
+ bool AcceptInvitationAction::Execute(Event /*event*/)
+ {
+@@ -22,8 +26,28 @@ bool AcceptInvitationAction::Execute(Event /*event*/)
+     if (!inviter)
+         return false;
+ 
+-    if (!botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_INVITE, false, inviter))
++    // SW 0017: Stadt-Bots (laufender Stadtleben-Aufenthalt) nehmen keine Einladungen an
++    // (Playerbots.CityLife.DeclineInvites). Bots mit echtem Meister oder Bot-Buddy (0003/0016) ausgenommen.
++    bool cityDecline = false;
++    if (botAI->rpgInfo.cityStayUntil > uint32(GameTime::GetGameTime().count()) &&
++        bot->GetZoneId() == botAI->rpgInfo.cityStayZone && !botAI->HasGameClientMaster() &&
++        !SwBotBuddy::IsBound(bot->GetGUID().GetCounter()) &&
++        sConfigMgr->GetOption<bool>("Playerbots.CityLife.DeclineInvites", true))
++        cityDecline = true;
++
++    if (cityDecline || !botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_INVITE, false, inviter))
+     {
++        if (cityDecline && !GET_PLAYERBOT_AI(inviter))
++        {
++            static char const* const replies[] = {
++                "Bin grad in der Stadt beschäftigt, vielleicht später!",
++                "Danke, aber ich hab hier in der Stadt noch einiges zu erledigen.",
++                "Jetzt nicht, ich steck mitten in meinen Besorgungen. Ein andermal!",
++                "Heute bleib ich in der Stadt – frag mich später nochmal.",
++            };
++            bot->Whisper(replies[urand(0, 3)], LANG_UNIVERSAL, inviter);
++        }
++
+         WorldPacket data(SMSG_GROUP_DECLINE, 10);
+         data << bot->GetName();
+         inviter->SendDirectMessage(&data);
+diff --git a/src/Ai/Base/Actions/TradeStatusAction.cpp b/src/Ai/Base/Actions/TradeStatusAction.cpp
+index c1e3505..cf76581 100644
+--- a/src/Ai/Base/Actions/TradeStatusAction.cpp
++++ b/src/Ai/Base/Actions/TradeStatusAction.cpp
+@@ -16,6 +16,11 @@
+ #include "Playerbots.h"
+ #include "RandomPlayerbotMgr.h"
+ #include "SetCraftAction.h"
++#include "Bag.h"
++#include "Config.h"
++#include "GameTime.h"
++#include "Random.h"
++#include <algorithm>
+ 
+ bool TradeStatusAction::Execute(Event event)
+ {
+@@ -31,10 +36,12 @@ bool TradeStatusAction::Execute(Event event)
+ 
+     bool const traderIsGameClientPlayer = IsRealPlayer(trader) || IsSelfBot(trader);
+     Player* master = GetMaster();
++    // SW 0017: Stadt-Bots handeln mit jedem echten Spieler (Waren gegen Gold, Geschenke).
++    bool const cityTrade = IsCityTrade(trader);
+ 
+     // Bots refuse to trade with a person (whether active or using SelfBot) who is neither their
+     // master nor a group member. Bot traders (other than SelfBots) are handled further down.
+-    if (trader != master && traderIsGameClientPlayer &&
++    if (!cityTrade && trader != master && traderIsGameClientPlayer &&
+         (!bot->GetGroup() || !bot->GetGroup()->IsMember(trader->GetGUID())))
+     {
+         bot->Whisper(PlayerbotTextMgr::instance().GetBotTextOrDefault(
+@@ -55,7 +62,7 @@ bool TradeStatusAction::Execute(Event event)
+     }
+ 
+     // Bots also refuse their own master when ungrouped and security withholds full access.
+-    if ((!bot->GetGroup() || !bot->GetGroup()->IsMember(trader->GetGUID())) &&
++    if (!cityTrade && (!bot->GetGroup() || !bot->GetGroup()->IsMember(trader->GetGUID())) &&
+         (trader != master || !botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_ALLOW_ALL, true, master)) &&
+         traderIsGameClientPlayer)
+     {
+@@ -143,6 +150,12 @@ void TradeStatusAction::BeginTrade()
+     WorldPacket p;
+     bot->GetSession()->HandleBeginTradeOpcode(p);
+ 
++    if (IsCityTrade(trader))
++    {
++        OfferCityWares(trader);
++        return;
++    }
++
+     ListItemsVisitor visitor;
+     IterateItems(&visitor);
+ 
+@@ -336,18 +349,112 @@ bool TradeStatusAction::CheckTrade()
+         }
+ 
+         botAI->PlaySound(TEXT_EMOTE_THANK);
++        if (IsCityTrade(trader))
++            TellTrader("Gern geschehen – beehr mich mal wieder!");
+         return true;
+     }
+ 
+     std::ostringstream out;
+-    botAI->TellMaster(PlayerbotTextMgr::instance().GetBotTextOrDefault(
++    std::string const want = PlayerbotTextMgr::instance().GetBotTextOrDefault(
+         "trade_want_money_for_this",
+         "I want %money for this",
+-        {{"%money", chat->formatMoney(-(delta + discount))}}));
++        {{"%money", chat->formatMoney(-(delta + discount))}});
++    botAI->TellMaster(want);
++    if (IsCityTrade(trader))
++        TellTrader(want);
+     botAI->PlaySound(TEXT_EMOTE_NO);
+     return false;
+ }
+ 
++bool TradeStatusAction::IsCityTrade(Player* trader)
++{
++    if (!trader || trader == bot || !(IsRealPlayer(trader) || IsSelfBot(trader)))
++        return false;
++    if (botAI->GetMaster() || bot->GetGroup())
++        return false;
++    if (!sPlayerbotAIConfig.IsInRandomAccountList(bot->GetSession()->GetAccountId()))
++        return false;
++    NewRpgInfo const& info = botAI->rpgInfo;
++    if (info.cityStayUntil <= uint32(GameTime::GetGameTime().count()) || bot->GetZoneId() != info.cityStayZone)
++        return false;
++    return sConfigMgr->GetOption<bool>("Playerbots.CityLife.AllowTrade", true);
++}
++
++void TradeStatusAction::TellTrader(std::string const& text)
++{
++    if (Player* trader = bot->GetTrader())
++        bot->Whisper(text, LANG_UNIVERSAL, trader);
++}
++
++// Legt bis zu Playerbots.CityLife.TradeOfferItems handelbare Sachen aus den Taschen ins Fenster
++// (Handwerkswaren, Rüstung/Waffen, Rezepte, Edelsteine; nichts Seelengebundenes, nichts ohne Verkaufswert)
++// und nennt den Preis. CheckTrade nimmt an, sobald der Spieler genug Gold hineinlegt.
++void TradeStatusAction::OfferCityWares(Player* trader)
++{
++    std::vector<Item*> wares;
++    auto consider = [&](Item* item)
++    {
++        if (!item || item->IsInTrade() || !item->CanBeTraded() || item->IsSoulBound())
++            return;
++        ItemTemplate const* proto = item->GetTemplate();
++        if (!proto || !proto->SellPrice || proto->Quality < ITEM_QUALITY_NORMAL || proto->Quality > ITEM_QUALITY_EPIC)
++            return;
++        switch (proto->Class)
++        {
++            case ITEM_CLASS_TRADE_GOODS:
++            case ITEM_CLASS_ARMOR:
++            case ITEM_CLASS_WEAPON:
++            case ITEM_CLASS_RECIPE:
++            case ITEM_CLASS_GEM:
++                wares.push_back(item);
++                break;
++            default:
++                break;
++        }
++    };
++    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
++        consider(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
++    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
++        if (Bag* bag = bot->GetBagByPos(bagSlot))
++            for (uint32 slot = 0; slot < bag->GetBagSize(); ++slot)
++                consider(bag->GetItemByPos(slot));
++
++    uint32 const maxOffer = std::min<uint32>(TRADE_SLOT_TRADED_COUNT,
++        sConfigMgr->GetOption<uint32>("Playerbots.CityLife.TradeOfferItems", 2));
++    if (wares.empty() || !maxOffer || sPlayerbotAIConfig.EnableRandomBotTrading == 2)
++    {
++        TellTrader("Ich hab grad nichts zu verkaufen – aber leg ruhig rein, was du loswerden willst.");
++        return;
++    }
++    std::shuffle(wares.begin(), wares.end(), RandomEngine::Instance());
++
++    std::ostringstream out;
++    uint32 offered = 0;
++    for (Item* item : wares)
++    {
++        if (offered >= maxOffer || !bot->GetTradeData())
++            break;
++        WorldPacket packet(CMSG_SET_TRADE_ITEM, 3);
++        packet << uint8(offered);
++        packet << uint8(item->GetBagSlot());
++        packet << uint8(item->GetSlot());
++        bot->GetSession()->HandleSetTradeItemOpcode(packet);
++        if (bot->GetTradeData()->GetItem(TradeSlots(offered)) != item)
++            continue;
++        out << (offered ? ", " : "") << chat->FormatItem(item->GetTemplate(), item->GetCount());
++        ++offered;
++    }
++    if (!offered)
++    {
++        TellTrader("Ich hab grad nichts zu verkaufen – aber leg ruhig rein, was du loswerden willst.");
++        return;
++    }
++    // derselbe Preis, den CheckTrade verlangt
++    int32 const price = CalculateCost(bot, true);
++    TellTrader("Kann ich dir anbieten: " + out.str() + " – zusammen " + chat->formatMoney(uint32(std::max(price, 0))) +
++               ". Leg das Gold rein und nimm an, dann gehört's dir.");
++}
++
+ int32 TradeStatusAction::CalculateCost(Player* player, bool sell)
+ {
+     Player* trader = bot->GetTrader();
+diff --git a/src/Ai/Base/Actions/TradeStatusAction.h b/src/Ai/Base/Actions/TradeStatusAction.h
+index ec8a46f..ab46fc3 100644
+--- a/src/Ai/Base/Actions/TradeStatusAction.h
++++ b/src/Ai/Base/Actions/TradeStatusAction.h
+@@ -24,6 +24,10 @@ private:
+     void CancelTrade();
+     bool CheckTrade();
+     int32 CalculateCost(Player* player, bool sell);
++    // SW 0017: Handel eines Stadt-Bots mit einem fremden echten Spieler (Playerbots.CityLife.AllowTrade)
++    bool IsCityTrade(Player* trader);
++    void OfferCityWares(Player* trader);
++    void TellTrader(std::string const& text);
+ };
+ 
+ #endif
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 91bfff1..44b164d 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -278,8 +278,32 @@ namespace
+         return uint32(itr->second.size());
+     }
+ 
++    // SW 0017: Arbeitsanimation (Emote-Status) eines Stadt-Bots, der gerade nichts herstellen kann.
++    // Nur diese beiden Werte werden wieder gelöscht – andere Emote-Zustände (z. B. /tanzen) bleiben.
++    bool IsCityWorkEmote(uint32 state) { return state == EMOTE_STATE_USE_STANDING || state == EMOTE_STATE_WORK; }
++
++    void CityLifeClearWork(Player* bot)
++    {
++        if (IsCityWorkEmote(bot->GetUInt32Value(UNIT_NPC_EMOTESTATE)))
++            bot->SetUInt32Value(UNIT_NPC_EMOTESTATE, 0);
++    }
++
++    // SW 0017: Kontingent pro Stadt folgt dem Tagesablauf (Playerbots.CityLife.FollowDailyPopulation):
++    // MaxPerCity gilt bei voller Belegung, sonst anteilig online / MaxRandomBots, mindestens 5.
++    uint32 CityLifeMaxPerCity()
++    {
++        uint32 const cfgMax = sConfigMgr->GetOption<uint32>("Playerbots.CityLife.MaxPerCity", 8);
++        if (!sConfigMgr->GetOption<bool>("Playerbots.CityLife.FollowDailyPopulation", true) ||
++            !sPlayerbotAIConfig.MaxRandomBots)
++            return cfgMax;
++        uint64 const online = sRandomPlayerbotMgr.GetPlayerbotsCount();
++        uint32 const scaled = uint32(uint64(cfgMax) * online / sPlayerbotAIConfig.MaxRandomBots);
++        return std::min(cfgMax, std::max<uint32>(5, scaled));
++    }
++
+     void CityLifeEnd(Player* bot, NewRpgInfo& info)
+     {
++        CityLifeClearWork(bot);
+         if (!info.cityStayUntil)
+             return;
+         {
+@@ -307,15 +331,30 @@ namespace
+ 
+     // Wechselt innerhalb eines laufenden Aufenthalts zwischen NPCs besuchen und Pause.
+     // false: Aufenthalt vorbei (oder Bot hat die Stadt verlassen) -> normaler Ablauf.
+-    bool CityLifeContinue(Player* bot, NewRpgInfo& info)
++    bool CityLifeContinue(Player* bot, PlayerbotAI* botAI, NewRpgInfo& info)
+     {
+         if (!info.cityStayUntil)
+             return false;
++        CityLifeClearWork(bot);
+         if (CityLifeNow() >= info.cityStayUntil || bot->GetZoneId() != info.cityStayZone)
+         {
+             CityLifeEnd(bot, info);
+             return false;
+         }
++        // SW 0017: Handwerk. Mit CraftChance stellt der Bot etwas her (vorhandene Aktion "craft random item",
++        // nur Rezepte mit Reagenzien in der Tasche); kann er nichts, arbeitet er eine Weile sichtbar
++        // (Emote-Status) – beides als REST, damit er dabei stehen bleibt.
++        if (roll_chance_i(sConfigMgr->GetOption<int32>("Playerbots.CityLife.CraftChance", 20)))
++        {
++            if (bot->isMoving())
++                bot->StopMoving();
++            bot->GetMotionMaster()->Clear();
++            bot->SetStandState(UNIT_STAND_STATE_STAND);
++            info.ChangeToRest();
++            if (!botAI->DoSpecificAction("craft random item", Event(), true))
++                bot->SetUInt32Value(UNIT_NPC_EMOTESTATE, urand(0, 1) ? EMOTE_STATE_USE_STANDING : EMOTE_STATE_WORK);
++            return true;
++        }
+         if (roll_chance_i(sConfigMgr->GetOption<int32>("Playerbots.CityLife.RestChance", 25)))
+         {
+             info.ChangeToRest();
+@@ -330,7 +369,7 @@ namespace
+     {
+         // laufender Aufenthalt (z. B. nach Teleport/KI-Reset wieder IDLE) einfach fortsetzen
+         if (info.cityStayUntil)
+-            return CityLifeContinue(bot, info);
++            return CityLifeContinue(bot, botAI, info);
+ 
+         if (!sConfigMgr->GetOption<bool>("Playerbots.CityLife.Enable", true))
+             return false;
+@@ -343,7 +382,7 @@ namespace
+             !bot->GetMap() || bot->GetMap()->Instanceable())
+             return false;
+ 
+-        uint32 const maxPerCity = sConfigMgr->GetOption<uint32>("Playerbots.CityLife.MaxPerCity", 8);
++        uint32 const maxPerCity = CityLifeMaxPerCity();
+         uint32 const stayMin = sConfigMgr->GetOption<uint32>("Playerbots.CityLife.StayMinMinutes", 15);
+         uint32 const stayMax = std::max(stayMin, sConfigMgr->GetOption<uint32>("Playerbots.CityLife.StayMaxMinutes", 30));
+         uint32 const now = CityLifeNow();
+@@ -373,45 +412,50 @@ namespace
+         if (botAI->HasPlayerNearby(150.0f))
+             return false;
+ 
+-        std::vector<WorldLocation> locs = sTravelMgr.GetCityLocations(bot);
+-        locs.erase(std::remove_if(locs.begin(), locs.end(), [](WorldLocation const& l)
+-                   {
+-                       auto const& maps = sPlayerbotAIConfig.RandomBotMaps;
+-                       return std::find(maps.begin(), maps.end(), l.GetMapId()) == maps.end();
+-                   }), locs.end());
+-        std::shuffle(locs.begin(), locs.end(), RandomEngine::Instance());
+-
+-        for (WorldLocation const& loc : locs)
+-        {
+-            Map* map = sMapMgr->FindMap(loc.GetMapId(), 0);
+-            if (!map)
+-                continue;
+-            float x = loc.GetPositionX(), y = loc.GetPositionY(), z = loc.GetPositionZ();
+-            uint32 zone = map->GetZoneId(bot->GetPhaseMask(), x, y, z);
+-            if (!IsOwnCapital(bot, zone))
+-                continue;
+-            if (map->IsInWater(bot->GetPhaseMask(), x, y, z, bot->GetCollisionHeight()))
+-                continue;
+-            float ground = map->GetHeight(bot->GetPhaseMask(), x, y, z + 0.5f);
+-            if (ground <= INVALID_HEIGHT)
+-                continue;
+-            if (!reserve(zone))
+-                continue;
++        // SW 0017: GetCityLocations würfelt (mit EnableWeightTeleToCityBankers) genau eine Stadt aus. Ist sie
++        // voll oder liegt sie nicht in RandomBotMaps, bis zu 3-mal neu würfeln statt aufzugeben.
++        for (uint32 attempt = 0; attempt < 4; ++attempt)
++        {
++            std::vector<WorldLocation> locs = sTravelMgr.GetCityLocations(bot);
++            locs.erase(std::remove_if(locs.begin(), locs.end(), [](WorldLocation const& l)
++                       {
++                           auto const& maps = sPlayerbotAIConfig.RandomBotMaps;
++                           return std::find(maps.begin(), maps.end(), l.GetMapId()) == maps.end();
++                       }), locs.end());
++            std::shuffle(locs.begin(), locs.end(), RandomEngine::Instance());
+ 
+-            bot->GetMotionMaster()->Clear();
+-            bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
+-            if (!bot->TeleportTo(loc.GetMapId(), x, y, ground + 0.05f, loc.GetOrientation()))
++            for (WorldLocation const& loc : locs)
+             {
+-                std::lock_guard<std::mutex> lock(gCityLifeMutex);
+-                gCityLifeBots[zone].erase(bot->GetGUID().GetCounter());
+-                return false;
++                Map* map = sMapMgr->FindMap(loc.GetMapId(), 0);
++                if (!map)
++                    continue;
++                float x = loc.GetPositionX(), y = loc.GetPositionY(), z = loc.GetPositionZ();
++                uint32 zone = map->GetZoneId(bot->GetPhaseMask(), x, y, z);
++                if (!IsOwnCapital(bot, zone))
++                    continue;
++                if (map->IsInWater(bot->GetPhaseMask(), x, y, z, bot->GetCollisionHeight()))
++                    continue;
++                float ground = map->GetHeight(bot->GetPhaseMask(), x, y, z + 0.5f);
++                if (ground <= INVALID_HEIGHT)
++                    continue;
++                if (!reserve(zone))
++                    continue;
++
++                bot->GetMotionMaster()->Clear();
++                bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++                if (!bot->TeleportTo(loc.GetMapId(), x, y, ground + 0.05f, loc.GetOrientation()))
++                {
++                    std::lock_guard<std::mutex> lock(gCityLifeMutex);
++                    gCityLifeBots[zone].erase(bot->GetGUID().GetCounter());
++                    return false;
++                }
++                info.cityStayUntil = until;
++                info.cityStayZone = zone;
++                info.ChangeToWanderNpc();
++                LOG_DEBUG("playerbots", "[CityLife] {} (Stufe {}) -> Zone {} für {} min (Versuch {}, Limit {})",
++                          bot->GetName(), bot->GetLevel(), zone, (until - now) / MINUTE, attempt + 1, maxPerCity);
++                return true;
+             }
+-            info.cityStayUntil = until;
+-            info.cityStayZone = zone;
+-            info.ChangeToWanderNpc();
+-            LOG_DEBUG("playerbots", "[CityLife] {} (Stufe {}) -> Zone {} für {} min", bot->GetName(), bot->GetLevel(),
+-                      zone, (until - now) / MINUTE);
+-            return true;
+         }
+         return false;
+     }
+@@ -426,6 +470,9 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+ 
+     NewRpgInfo& info = botAI->rpgInfo;
+     SwBotAuction::ProcessPending(bot, botAI);
++    // SW 0017: Arbeitsanimation endet, sobald der Bot die Pause verlässt (Kampf, Statuswechsel …)
++    if (info.GetStatus() != RPG_REST)
++        CityLifeClearWork(bot);
+     NewRpgStatus status = info.GetStatus();
+     switch (status)
+     {
+@@ -475,7 +522,7 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+         {
+             if (info.HasStatusPersisted(statusWanderNpcDuration))
+             {
+-                if (CityLifeContinue(bot, info))
++                if (CityLifeContinue(bot, botAI, info))
+                     return true;
+                 info.ChangeToIdle();
+                 return true;
+@@ -510,7 +557,7 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+                     ? sConfigMgr->GetOption<int32>("Playerbots.CityLife.RestSeconds", 90) * IN_MILLISECONDS
+                     : statusRestDuration))
+             {
+-                if (CityLifeContinue(bot, info))
++                if (CityLifeContinue(bot, botAI, info))
+                     return true;
+                 info.ChangeToIdle();
+                 return true;

@@ -1,0 +1,46 @@
+diff -ru a/packages/client/index.html b/packages/client/index.html
+--- a/packages/client/index.html
++++ b/packages/client/index.html
+@@ -10,6 +10,42 @@
+   <meta http-equiv="cache-control" content="no-cache">
+   <link rel="shortcut icon" type="image/png" href="./public/assets/web/icon.ico">
+   <title>Schankraum · Silberwacht</title>
++  <!-- Silberwacht (SW-782): Startfehler melden – an die Website (wp option sw_sr_fehler) und, wenn die App leer bleibt, unten
++       auf dem Bildschirm. Für Geräte ohne Entwicklerwerkzeuge (iPhone). -->
++  <script>
++    (function () {
++      var liste = [], n = 0;
++      function zeige() {
++        var root = document.getElementById("root");
++        if (!liste.length || (root && root.children.length)) return;
++        var d = document.getElementById("sw-fehler") || document.createElement("pre");
++        d.id = "sw-fehler";
++        d.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:2147483647;max-height:45vh;overflow:auto;margin:0;padding:10px;background:#3a0d0d;color:#ffd9d0;font:12px/1.35 ui-monospace,monospace;white-space:pre-wrap";
++        d.textContent = "Der Schankraum konnte nicht starten:\n\n" + liste.join("\n\n");
++        document.body.appendChild(d);
++      }
++      function melde(t) {
++        t = String(t).slice(0, 1500);
++        liste.push(t);
++        if (n++ < 6)
++          try {
++            navigator.sendBeacon("/wp-json/sw/v1/schankraum-fehler",
++              new Blob([JSON.stringify({ t: t, u: location.href, a: navigator.userAgent })], { type: "text/plain" }));
++          } catch (e) {}
++        setTimeout(zeige, 100);
++      }
++      addEventListener("error", function (e) {
++        var z = e.target;
++        if (z && z !== window && (z.src || z.href)) return melde("Datei fehlt: " + (z.src || z.href));
++        melde((e.message || "Fehler") + " @ " + (e.filename || "") + ":" + (e.lineno || "") + ":" + (e.colno || "") + "\n" + ((e.error && e.error.stack) || ""));
++      }, true);
++      addEventListener("unhandledrejection", function (e) {
++        var r = e.reason;
++        melde("Promise: " + ((r && (r.stack || r.message)) || r));
++      });
++      addEventListener("load", function () { setTimeout(zeige, 6000); });
++    })();
++  </script>
+ </head>
+ 
+ <body>

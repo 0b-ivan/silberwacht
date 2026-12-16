@@ -1,0 +1,25 @@
+Silberwacht SW-613: SwSchwerkraft::Kern fasst nach einer Etappe nur einmal nach – Endlosrekursion/Stapelüberlauf der Welt
+
+diff --git a/src/Bot/SwSchwerkraft.cpp b/src/Bot/SwSchwerkraft.cpp
+--- a/src/Bot/SwSchwerkraft.cpp
++++ b/src/Bot/SwSchwerkraft.cpp
+@@ -226,8 +226,17 @@
+             bot->GetMotionMaster()->MovePoint(0, ex, ey, ez, fm, 0.0f, 0.0f, true, false);
+             MerkeIn(bot, s, "Etappe", ex, ey, ez);
+             ++g_etappe;
+-            char const* egal = nullptr;
+-            Kern(bot, s, fm, egal, 0);  // auch die Etappe kann eine gerade Notlinie sein
++            // auch die Etappe kann eine gerade Notlinie sein – aber nur einmal nachfassen (SW-613): startet MovePoint
++            // keinen neuen Lauf (Wurzel, Wegfinder ohne Ergebnis), sah Kern wieder die alte weite Linie, setzte die
++            // nächste Etappe und rief sich endlos selbst auf → Stapelüberlauf der Welt (08.12. 09:11 und 15:40)
++            static thread_local bool nachgefasst = false;
++            if (!nachgefasst)
++            {
++                nachgefasst = true;
++                char const* egal = nullptr;
++                Kern(bot, s, fm, egal, 0);
++                nachgefasst = false;
++            }
+             return true;
+         }
+ 

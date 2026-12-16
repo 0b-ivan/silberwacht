@@ -1,0 +1,29 @@
+From e198d7082487b855bd9a395bc5f64dff59695761 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sat, 5 Dec 2026 14:28:05 +0100
+Subject: [PATCH] SW 0116 Lebensglut: kleines Feuer an der Figur, lodernd
+ 43184 (SW-414)
+
+---
+ src/Ai/World/Rpg/SwLebensglut.cpp | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index 5246871..527034f 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -1376,8 +1376,9 @@ namespace SwLebensglut
+         if (!p || !p->IsInWorld())
+             return;
+         // verborgene, unbegrenzte Optik-Auren ohne Kanal (Kanal-Auren wie 34398/34223 hält und speichert der Kern nicht)
+-        uint32 const brennend = U("Feuer.ZauberBrennend", 45416);  // Feet of Flame: kleine Flammen an den Füßen
+-        uint32 const lodernd = U("Feuer.ZauberLodernd", 16003);    // Immolate Visual Passive: Glut am Körper
++        // Größe kommt aus dem Client-Archiv patch-deDE-t.MPQ (client/patches/glutfeuer): ohne es sind beide Effekte groß
++        uint32 const brennend = U("Feuer.ZauberBrennend", 45416);  // Feet of Flame, verkleinert: warmer Schein an den Füßen
++        uint32 const lodernd = U("Feuer.ZauberLodernd", 43184);    // Headless Horseman Burning Base, verkleinert: kleine Flammen
+         uint32 soll = 0;
+         if (B("Feuer.Enable", true) && p->IsAlive() && (B("Feuer.Bots", true) || !sRandomPlayerbotMgr.IsRandomBot(p)))
+         {
+-- 
+2.56.0
+

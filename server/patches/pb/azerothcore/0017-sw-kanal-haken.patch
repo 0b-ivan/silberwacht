@@ -1,0 +1,29 @@
+diff --git a/src/server/game/Chat/Channels/Channel.h b/src/server/game/Chat/Channels/Channel.h
+--- a/src/server/game/Chat/Channels/Channel.h
++++ b/src/server/game/Chat/Channels/Channel.h
+@@ -182,6 +182,12 @@
+     [[nodiscard]] bool IsConstant() const { return _channelId != 0; }
+     [[nodiscard]] bool IsAnnounce() const { return _announce; }
+     [[nodiscard]] bool IsLFG() const { return HasFlag(CHANNEL_FLAG_LFG); }
++    // Silberwacht SW-759: Fraktion des Kanals (TEAM_NEUTRAL bei fraktionsübergreifenden Kanälen)
++    [[nodiscard]] TeamId GetTeamId() const { return _teamId; }
++    // Silberwacht SW-759: Haken nach jeder gesendeten Kanalnachricht (Spieler und Bots, beide rufen Say).
++    // mod-sw-schankraum trägt ihn beim Start ein; nullptr = aus. Läuft im Thread des Sprechers (Welt- oder Map-Thread).
++    using SwGesagtFn = void (*)(Channel const* kanal, Player* sprecher, ObjectGuid guid, std::string const& text, uint32 lang);
++    static SwGesagtFn& SwGesagt() { static SwGesagtFn f = nullptr; return f; }
+     [[nodiscard]] std::string const& GetPassword() const { return _password; }
+     void SetPassword(std::string const& npassword) { _password = npassword; }
+     [[nodiscard]] uint32 GetNumPlayers() const { return playersStore.size(); }
+diff --git a/src/server/game/Chat/Channels/Channel.cpp b/src/server/game/Chat/Channels/Channel.cpp
+--- a/src/server/game/Chat/Channels/Channel.cpp
++++ b/src/server/game/Chat/Channels/Channel.cpp
+@@ -806,6 +806,9 @@
+     }
+ 
+     SendToAll(&data, pinfo.IsModerator() ? ObjectGuid::Empty : guid);
++
++    if (SwGesagtFn f = SwGesagt())   // Silberwacht SW-759 (mod-sw-schankraum)
++        f(this, player, guid, what, lang);
+ }
+ 
+ void Channel::Invite(Player const* player, std::string const& newname)

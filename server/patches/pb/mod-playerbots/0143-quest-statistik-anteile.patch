@@ -1,0 +1,37 @@
+From 86f79b368d7e1a77d4207226f7e677a5ca50653d Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sun, 6 Dec 2026 10:32:54 +0100
+Subject: [PATCH] SW 0143 Bot-Statistik: Quest-Anteile erst zeigen, wenn sie
+ stimmen (SW-492)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Nach einem Neustart beginnen die Zähler bei 0, Bots geben aber auch
+Quests von vorher ab – "Completed: 223.33%". Anteile nur noch, solange
+abgeschlossen bzw. aufgegeben nicht über angenommen liegt.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@silberwacht.invalid>
+---
+ src/Bot/RandomPlayerbotMgr.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index b2c99f2..fed06a8 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -3904,7 +3904,10 @@ void RandomPlayerbotMgr::PrintQuestTotals(NewRpgStatistic const& stats)
+              stats.questAccepted, stats.questCompleted, stats.questRewarded, stats.questDropped,
+              stats.questAbandoned);
+ 
+-    if (stats.questAccepted > 0)
++    // SW 0143 (SW-492): die Zähler beginnen beim Weltstart bei 0, Bots geben aber auch Quests von vor dem Neustart ab –
++    // solange mehr abgeschlossen/aufgegeben als angenommen ist, wären die Anteile Unsinn (223 %), also weglassen
++    if (stats.questAccepted > 0 && stats.questCompleted <= stats.questAccepted &&
++        stats.questDropped + stats.questAbandoned <= stats.questAccepted)
+     {
+         LOG_INFO("playerbots", "    Completed: {:.2f}%, Rewarded: {:.2f}%, Dropped: {:.2f}%, Abandoned: {:.2f}%",
+                  stats.questCompleted * 100.0f / stats.questAccepted,
+-- 
+2.56.0
+

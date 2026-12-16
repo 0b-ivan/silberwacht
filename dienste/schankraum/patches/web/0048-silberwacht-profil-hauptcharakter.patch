@@ -1,0 +1,119 @@
+diff -ru a/packages/client/components/app/interface/settings/user/profile/UserProfileEditor.tsx b/packages/client/components/app/interface/settings/user/profile/UserProfileEditor.tsx
+--- a/packages/client/components/app/interface/settings/user/profile/UserProfileEditor.tsx
++++ b/packages/client/components/app/interface/settings/user/profile/UserProfileEditor.tsx
+@@ -1,5 +1,5 @@
+ import { createFormControl, createFormGroup, IFormGroup } from "solid-forms";
+-import { createEffect, createSignal, JSX, on, Show } from "solid-js";
++import { createEffect, createSignal, For, JSX, on, onMount, Show } from "solid-js";
+ 
+ import { Trans, useLingui } from "@lingui/solid/macro";
+ import { useQueryClient } from "@tanstack/solid-query";
+@@ -12,6 +12,7 @@
+   CircularProgress,
+   Column,
+   Form2,
++  MenuItem,
+   Row,
+   Text,
+ } from "@revolt/ui";
+@@ -53,6 +54,7 @@
+       props.user.animatedAvatarURL,
+     ),
+     pronouns: createFormControl<string>(props.user.pronouns),
++    held: createFormControl<string>("0"), // SW-833: Hauptcharakter (Website) statt Pronomen
+     banner: createFormControl<string | File[] | null>(null),
+     bio: createFormControl(""),
+     ...(props.attach
+@@ -69,6 +71,26 @@
+ 
+   const [initialBio, setInitialBio] = createSignal<readonly [string]>();
+ 
++  // Silberwacht (SW-833, User 13.12.: „statt pronomen will ich denn hauptchar auswählen“): Hauptcharakter = gewählter Held
++  // der Website (sw_tav_held_wahl) – mit ihm schreibt man in Chat, Taverne und Welt. Gespeichert über sw/v1/schankraum-identitaet.
++  const website = `${location.origin}/wp-json/sw/v1/schankraum-identitaet`;
++  const [chars, setChars] = createSignal<{ guid: number; name: string; info: string }[]>([]);
++  const [heldAlt, setHeldAlt] = createSignal("0");
++  onMount(async () => {
++    if (props.user.bot) return;
++    try {
++      const r = await fetch(website, { credentials: "same-origin" });
++      const d = await r.json();
++      if (!r.ok) return;
++      setChars(d.chars ?? []);
++      setHeldAlt(String(d.held ?? 0));
++      editGroup.controls.held.setValue(heldAlt());
++      editGroup.controls.held.markDirty(false);
++    } catch {
++      /* Website nicht erreichbar – dann ohne Charakterwahl */
++    }
++  });
++
+   // once profile data is loaded, copy it into the form
+   createEffect(
+     on(
+@@ -90,6 +112,7 @@
+     editGroup.controls.displayName.setValue(props.user.displayName);
+     editGroup.controls.avatar.setValue(props.user.animatedAvatarURL);
+     editGroup.controls.pronouns.setValue(props.user.pronouns || "");
++    editGroup.controls.held.setValue(heldAlt());
+ 
+     if (props.profile) {
+       editGroup.controls.banner.setValue(
+@@ -129,6 +152,16 @@
+       }
+     }
+ 
++    // SW-833: Hauptcharakter auf der Website speichern (nur „held“ – der Spitzname bleibt)
++    if (chars().length > 0 && (editGroup.controls.held.value || "0") !== heldAlt()) {
++      const fd = new FormData();
++      fd.set("held", editGroup.controls.held.value || "0");
++      const r = await fetch(website, { method: "POST", body: fd, credentials: "same-origin" });
++      const d = await r.json().catch(() => null);
++      if (!r.ok) throw new Error(d?.message ?? `Speichern fehlgeschlagen (${r.status})`);
++      setHeldAlt(String(d?.held ?? editGroup.controls.held.value));
++    }
++
+     if (editGroup.controls.pronouns.isDirty) {
+       if (!editGroup.controls.pronouns.value) {
+         changes.remove?.push("Pronouns");
+@@ -273,15 +306,31 @@
+           control={editGroup.controls.displayName}
+           label={t`Display Name`}
+         />
+-        <Form2.TextField
+-          minlength={1}
+-          maxlength={24}
+-          counter
+-          name="pronouns"
+-          control={editGroup.controls.pronouns}
+-          label={t`Pronouns`}
+-        />
+-        <Show when={!props.user.bot}>
++        <Show when={props.user.bot}>
++          <Form2.TextField
++            minlength={1}
++            maxlength={24}
++            counter
++            name="pronouns"
++            control={editGroup.controls.pronouns}
++            label={t`Pronouns`}
++          />
++        </Show>
++        <Show when={!props.user.bot && chars().length > 0}>
++          <Form2.Select label="Hauptcharakter" control={editGroup.controls.held}>
++            <MenuItem value="0">Automatisch – Charakter mit der höchsten Stufe</MenuItem>
++            <For each={chars()}>
++              {(c) => (
++                <MenuItem value={String(c.guid)}>
++                  {c.name} – {c.info}
++                </MenuItem>
++              )}
++            </For>
++          </Form2.Select>
++          <Text class="label">Mit ihm schreibst du in Chat, Taverne und Welt; er bestimmt deine Fraktion im Chat.</Text>
++        </Show>
++        {/* SW-833: Kontoeinstellungen gibt es im Chat nicht (SW-819) – Nutzername ist das Website-Konto */}
++        <Show when={false && !props.user.bot}>
+           <CategoryButton
+             icon={<MdBadge />}
+             action="chevron"

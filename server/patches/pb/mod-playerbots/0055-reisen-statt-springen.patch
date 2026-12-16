@@ -1,0 +1,543 @@
+SW 0055: Reisen statt Springen – Bots ziehen wie Spieler um (laufen, Flugmeister, Schiff, Aufzug)
+
+Staging 24.11. (440 aktive Bots, Classic 20_29, 30 min, Messung mit 0054): 131 Zufalls-Teleports (Stufenaufstieg,
+Termin, Wiederbelebung → Grindplatz, Median 584 yd), 64 „steckt fest“-Teleports (Median 15 yd, meist in die Luft),
+dazu Stadtleben-Teleports. In 30 min nur 1 Zeppelin-, 1 Aufzugsfahrt und kein einziger Flug.
+
+- TravelMgr: Grind-/Teleportziele (locsPerLevelCache) sind jetzt echte Spawnpunkte (der Mitte der Zelle am nächsten)
+  statt der 50-yd-Rastermitte mit gerundeter Höhe. GO_GRIND kam an solchen Punkten nie an (3D-Abstand < 10 yd),
+  MoveFarTo teleportierte nach 90 s an den Punkt in der Luft.
+- SwSchiff: Reisen auf derselben Landmasse (Reisen()), neuer Abschnitt FLUG: lange Fußwege (ab FlugAb) zum nächsten
+  Flugmeister, Flug zum Flugmeister am Ziel, Rest laufen. Klappt der Flug nicht (Geld, NPC fehlt), läuft der Bot.
+  Unterwegs zu weit geworden: erst Flug versuchen, dann wie bisher (unbeobachtet) springen.
+- RandomTeleport: auch Ziele auf derselben Landmasse werden bereist (Stufe, Termin, Revive, Stufenbereiche).
+- Stufenaufstieg (AutoTeleportForLevel): nur umziehen, wenn die Zone keine Grindplätze der neuen Stufe mehr hat.
+- Stadtleben: Reise in die Hauptstadt (Zeppelin, Aufzug …), Aufenthalt beginnt bei der Ankunft ohne neuen Wurf.
+- MoveFarTo „steckt fest“: kein Teleport, wenn ein echter Spieler im 150-yd-Umkreis ist – dann etwas anderes tun.
+
+Schalter: Playerbots.Sw.Reisen.Enable/MinDistanz/Fliegen/FlugAb/FlugmeisterMax/StufeNurWennNoetig, Playerbots.CityLife.Reisen.
+
+diff --git a/src/Ai/Base/Actions/AutoMaintenanceOnLevelupAction.cpp b/src/Ai/Base/Actions/AutoMaintenanceOnLevelupAction.cpp
+index 5c21535..52b10a4 100644
+--- a/src/Ai/Base/Actions/AutoMaintenanceOnLevelupAction.cpp
++++ b/src/Ai/Base/Actions/AutoMaintenanceOnLevelupAction.cpp
+@@ -11,6 +11,8 @@
+ #include "RandomPlayerbotMgr.h"
+ #include "SharedDefines.h"
+ #include "SpellMgr.h"
++#include "Config.h"
++#include "TravelMgr.h"
+ 
+ bool AutoMaintenanceOnLevelupAction::Execute(Event /*event*/)
+ {
+@@ -30,6 +32,23 @@ void AutoMaintenanceOnLevelupAction::AutoTeleportForLevel()
+     if (botAI->HasGameClientMaster())
+         return;
+ 
++    // SW 0055: Echte Spieler ziehen nicht bei jedem Stufenaufstieg um. Gibt es in der Zone noch Grindplätze für die neue
++    // Stufe (dieselbe Auswahl wie SelectRandomGrindPos), bleibt der Bot hier; sonst reist er (RandomTeleport → Reise).
++    if (sConfigMgr->GetOption<bool>("Playerbots.Sw.Reisen.StufeNurWennNoetig", true) && !bot->GetMap()->Instanceable())
++    {
++        uint32 passend = 0;
++        for (WorldLocation const& loc : sTravelMgr.GetLocsPerLevelCache(bot->GetLevel()))
++        {
++            if (loc.GetMapId() != bot->GetMapId() || bot->GetExactDist(loc) > 2500.0f)
++                continue;
++            if (bot->GetMap()->GetZoneId(bot->GetPhaseMask(), loc.GetPositionX(), loc.GetPositionY(),
++                                         loc.GetPositionZ()) != bot->GetZoneId())
++                continue;
++            if (++passend >= 3)
++                return;
++        }
++    }
++
+     sRandomPlayerbotMgr.RandomTeleportForLevel(bot);
+     return;
+ }
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index bf9c048..c2744d1 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -7,6 +7,7 @@
+ #include "NewRpgAction.h"
+ #include "SwTeleLog.h"
+ #include "SwPortal.h"
++#include "SwSchiff.h"
+ #include "SwQuestGedraenge.h"
+ #include "PlayerbotI18n.h"
+ #include "AreaDefines.h"
+@@ -269,6 +270,8 @@ namespace
+     std::mutex gCityLifeMutex;
+     // Zone -> (Bot-GUID -> Ende des Aufenthalts in Unix-Sekunden)
+     std::unordered_map<uint32, std::unordered_map<ObjectGuid::LowType, uint32>> gCityLifeBots;
++    // SW 0055: Bots auf dem Weg in die Hauptstadt (Reise statt Teleport): Bot → Zielzone
++    std::unordered_map<ObjectGuid::LowType, uint32> gCityAnreise;
+ 
+     uint32 CityLifeNow() { return uint32(GameTime::GetGameTime().count()); }
+ 
+@@ -378,6 +381,19 @@ namespace
+ 
+         if (!sConfigMgr->GetOption<bool>("Playerbots.CityLife.Enable", true))
+             return false;
++        // SW 0055: auf dem Weg in die Stadt – angekommen: ohne neuen Wurf bleiben; noch unterwegs: die Reise führt
++        bool anreise = false;
++        {
++            std::lock_guard<std::mutex> lock(gCityLifeMutex);
++            auto it = gCityAnreise.find(bot->GetGUID().GetCounter());
++            if (it != gCityAnreise.end())
++            {
++                if (SwSchiff::Unterwegs(bot))
++                    return false;
++                anreise = it->second == bot->GetZoneId();
++                gCityAnreise.erase(it);
++            }
++        }
+         if (bot->GetLevel() < sConfigMgr->GetOption<uint32>("Playerbots.CityLife.MinLevel", 10))
+             return false;
+         // SW 0044: im Startgebiet bleiben (Todesritter erst eine Weile in Acherus) – Staging 21.11.: ein neuer Todesritter
+@@ -388,8 +404,8 @@ namespace
+         if (SwPortal::FrischDrueben(bot))
+             return false;
+         // SW 0030: Ruheständler zieht es öfter in die Stadt (Playerbots.Sw.Retire.CityChance)
+-        if (!roll_chance_i(std::max<int32>(sConfigMgr->GetOption<int32>("Playerbots.CityLife.Chance", 20),
+-                                           int32(SwRetire::StadtChance(bot)))))
++        if (!anreise && !roll_chance_i(std::max<int32>(sConfigMgr->GetOption<int32>("Playerbots.CityLife.Chance", 20),
++                                                       int32(SwRetire::StadtChance(bot)))))
+             return false;
+         if (!bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported() || bot->IsRooted() ||
+             bot->GetGroup() || bot->InBattleground() || bot->InArena() || bot->InBattlegroundQueue() ||
+@@ -422,8 +438,12 @@ namespace
+             return true;
+         }
+ 
+-        // Teleport nur, wenn ihn kein echter Spieler sieht (wie RandomTeleport)
+-        if (botAI->HasPlayerNearby(150.0f))
++        if (anreise)
++            return false;  // Reise endete nicht in der Stadt (umgeleitet, Tod …): normal weiter
++        // Teleport nur, wenn ihn kein echter Spieler sieht (wie RandomTeleport); hinreisen geht immer
++        bool const gesehen = botAI->HasPlayerNearby(150.0f);
++        bool const reisen = sConfigMgr->GetOption<bool>("Playerbots.CityLife.Reisen", true);
++        if (gesehen && !reisen)
+             return false;
+ 
+         // SW 0017: GetCityLocations würfelt (mit EnableWeightTeleToCityBankers) genau eine Stadt aus. Ist sie
+@@ -457,6 +477,20 @@ namespace
+                 if (!reserve(zone))
+                     continue;
+ 
++                // SW 0055: in die Stadt reisen (laufen, Flugmeister, Zeppelin, Aufzug) statt zu springen
++                if (reisen && SwSchiff::Reisen(bot, loc.GetMapId(), x, y, ground, "Stadt"))
++                {
++                    std::lock_guard<std::mutex> lock(gCityLifeMutex);
++                    gCityAnreise[bot->GetGUID().GetCounter()] = zone;
++                    return true;
++                }
++                if (gesehen)
++                {
++                    std::lock_guard<std::mutex> lock(gCityLifeMutex);
++                    gCityLifeBots[zone].erase(bot->GetGUID().GetCounter());
++                    return false;
++                }
++
+                 bot->GetMotionMaster()->Clear();
+                 bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
+                 SwTeleLog(bot, "stadtleben", loc.GetMapId(), x, y, ground);
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index 55446d7..fae2319 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -159,6 +159,12 @@ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
+         // its RPG objective instead of oscillating indefinitely.
+         botAI->rpgInfo.stuckTs = getMSTime();
+         botAI->rpgInfo.stuckAttempts = 0;
++        // SW 0055: nicht vor den Augen echter Spieler springen – dann lieber etwas anderes tun
++        if (botAI->HasPlayerNearby(150.0f))
++        {
++            botAI->rpgInfo.ChangeToIdle();
++            return false;
++        }
+         AreaTableEntry const* entry = sAreaTableStore.LookupEntry(bot->GetZoneId());
+         std::string zone_name = PlayerbotAI::GetLocalizedAreaName(entry);
+         LOG_DEBUG(
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 13dcc5a..439b6e5 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -38,6 +38,9 @@
+ #include "Timer.h"
+ #include "Transport.h"
+ #include "TransportMgr.h"
++#include "TravelMgr.h"
++#include "TravelNode.h"
++#include "Creature.h"
+ #include "World.h"
+ 
+ namespace
+@@ -300,7 +303,7 @@ namespace
+     }
+ 
+     // ------------------------------------------------------------------------------------------------ Reise
+-    enum LegArt : uint8 { GEHEN, SCHIFF, PORTAL };
++    enum LegArt : uint8 { GEHEN, SCHIFF, PORTAL, FLUG };
+     struct Leg
+     {
+         LegArt art;
+@@ -310,6 +313,10 @@ namespace
+         int8 seite = -1;
+         int8 portal = -1;
+         bool ziel = false;
++        // SW 0055 FLUG: Flugmeister am Start (Eintrag, Ort) und Knotenfolge; x/y/z = Flugmeister am Ziel
++        uint32 fm = 0;
++        float fx = 0, fy = 0, fz = 0;
++        std::vector<uint32> knoten;
+     };
+     enum Phase : uint8
+     {
+@@ -334,6 +341,7 @@ namespace
+         float x = 0, y = 0, z = 0;
+         std::string grund;
+         uint8 fehl = 0;
++        bool flugVersucht = false;
+         uint32 lastStep = 0;
+         uint32 lastSit = 0;
+     };
+@@ -371,6 +379,12 @@ namespace
+                   << ROUTEN[l.route].kai[1 - l.seite].name;
+             else if (l.art == PORTAL)
+                 o << "Portal " << PORTALE[l.portal].name;
++            else if (l.art == FLUG)
++            {
++                TaxiNodesEntry const* a = l.knoten.empty() ? nullptr : sTaxiNodesStore.LookupEntry(l.knoten.front());
++                TaxiNodesEntry const* b = l.knoten.empty() ? nullptr : sTaxiNodesStore.LookupEntry(l.knoten.back());
++                o << "Flug " << (a ? a->name[sWorld->GetDefaultDbcLocale()] : "?") << "–" << (b ? b->name[sWorld->GetDefaultDbcLocale()] : "?");
++            }
+             else
+                 o << (l.ziel ? "Ziel" : "laufen");
+             o << (i == r.idx ? "]" : "");
+@@ -524,6 +538,89 @@ namespace
+         return transporter;
+     }
+ 
++    // ------------------------------------------------------------------------------------------------ SW 0055 Flüge
++    float FlugAb() { return sConfigMgr->GetOption<float>("Playerbots.Sw.Reisen.FlugAb", 700.0f); }
++    float FlugmeisterMax() { return sConfigMgr->GetOption<float>("Playerbots.Sw.Reisen.FlugmeisterMax", 900.0f); }
++
++    TravelMgr::FlightMasterInfo const* NaechsterFlugmeister(Player* bot, uint32 map, float x, float y, float z, uint8 land)
++    {
++        TravelMgr::FlightMasterInfo const* best = nullptr;
++        float bestD = FLT_MAX;
++        for (auto const& [guid, info] : sTravelMgr.GetFlightMasters(bot->GetTeamId()))
++        {
++            if (info.pos.GetMapId() != map || !info.taxiNodeId)
++                continue;
++            float const dx = info.pos.GetPositionX() - x, dy = info.pos.GetPositionY() - y;
++            float const d = dx * dx + dy * dy;
++            if (d >= bestD)
++                continue;
++            if (LandVon(bot, map, info.pos.GetPositionX(), info.pos.GetPositionY(), info.pos.GetPositionZ()) != land)
++                continue;
++            if (!SwPortal::FlugpunktErlaubt(bot, info.taxiNodeId))
++                continue;
++            bestD = d;
++            best = &info;
++        }
++        return best;
++    }
++
++    // Weg von (sx,sy,sz) zu (tx,ty,tz) auf derselben Landmasse mit einem Flug abkürzen: zum nächsten Flugmeister laufen,
++    // zum Flugmeister nahe dem Ziel fliegen, den Rest laufen. false = lohnt nicht / kein Flugweg.
++    bool FlugPlanen(Player* bot, uint32 map, float sx, float sy, float sz, float tx, float ty, float tz, bool ziel,
++                    std::vector<Leg>& out)
++    {
++        if (!sConfigMgr->GetOption<bool>("Playerbots.Sw.Reisen.Fliegen", true) || bot->GetLevel() < 10)
++            return false;
++        float const d = std::hypot(tx - sx, ty - sy);
++        if (d < FlugAb())
++            return false;
++        uint8 const land = LandVon(bot, map, sx, sy, sz);
++        if (land == L_KEINS)
++            return false;
++        TravelMgr::FlightMasterInfo const* a = NaechsterFlugmeister(bot, map, sx, sy, sz, land);
++        TravelMgr::FlightMasterInfo const* b = NaechsterFlugmeister(bot, map, tx, ty, tz, land);
++        if (!a || !b || a->taxiNodeId == b->taxiNodeId)
++            return false;
++        float const zuA = std::hypot(a->pos.GetPositionX() - sx, a->pos.GetPositionY() - sy);
++        float const vonB = std::hypot(tx - b->pos.GetPositionX(), ty - b->pos.GetPositionY());
++        if (zuA > FlugmeisterMax() || zuA + vonB > 0.6f * d)
++            return false;
++        std::vector<uint32> knoten = sTravelNodeMap.FindTaxiPath(a->taxiNodeId, b->taxiNodeId);
++        if (knoten.size() < 2)
++            return false;
++        Leg flug{};
++        flug.art = FLUG;
++        flug.map = map;
++        flug.x = b->pos.GetPositionX(); flug.y = b->pos.GetPositionY(); flug.z = b->pos.GetPositionZ();
++        flug.fm = a->templateEntry;
++        flug.fx = a->pos.GetPositionX(); flug.fy = a->pos.GetPositionY(); flug.fz = a->pos.GetPositionZ();  // Weg dorthin läuft der FLUG-Abschnitt selbst
++        flug.knoten = std::move(knoten);
++        Leg rest{};
++        rest.art = GEHEN;
++        rest.map = map;
++        rest.x = tx; rest.y = ty; rest.z = tz;
++        rest.ziel = ziel;
++        out.push_back(flug);
++        out.push_back(rest);
++        return true;
++    }
++
++    // lange Fußwege einer geplanten Reise durch Flüge ersetzen
++    void FluegeEinbauen(Player* bot, std::vector<Leg>& legs)
++    {
++        std::vector<Leg> neu;
++        uint32 sm = bot->GetMapId();
++        float sx = bot->GetPositionX(), sy = bot->GetPositionY(), sz = bot->GetPositionZ();
++        for (Leg const& l : legs)
++        {
++            if (!(l.art == GEHEN && l.map == sm && FlugPlanen(bot, l.map, sx, sy, sz, l.x, l.y, l.z, l.ziel, neu)))
++                neu.push_back(l);
++            sm = l.map;
++            sx = l.x; sy = l.y; sz = l.z;
++        }
++        legs = std::move(neu);
++    }
++
+     // ------------------------------------------------------------------------------------------------ Transporter
+     MotionTransport* FindeSchiff(Map* map, uint32 entry)
+     {
+@@ -756,14 +853,27 @@ namespace SwSchiff
+         return a != L_KEINS && b != L_KEINS && a != b;
+     }
+ 
+-    bool Starte(Player* bot, uint32 mapId, float x, float y, float z, char const* grund)
++    static bool StarteIntern(Player* bot, uint32 mapId, float x, float y, float z, char const* grund, bool auchLand)
+     {
+         if (!Aktiv() || !bot || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->InBattleground() ||
+             !ZufallsBotOhneSpieler(bot) || Unterwegs(bot))
+             return false;
+         Reise r;
+         if (!Planen(bot, mapId, x, y, z, r.legs))
+-            return false;
++        {
++            // SW 0055: Ziel auf derselben Landmasse – laufen, weite Strecken mit dem Flugmeister
++            uint8 const land = LandVon(bot);
++            if (!auchLand || !bot->IsAlive() || bot->GetMapId() != mapId || land == L_KEINS ||
++                LandVon(bot, mapId, x, y, z) != land)
++                return false;
++            Leg l{};
++            l.art = GEHEN;
++            l.map = mapId;
++            l.x = x; l.y = y; l.z = z;
++            l.ziel = true;
++            r.legs = {l};
++        }
++        FluegeEinbauen(bot, r.legs);
+         r.start = Jetzt();
+         r.map = mapId;
+         r.x = x; r.y = y; r.z = z;
+@@ -782,13 +892,33 @@ namespace SwSchiff
+         return true;
+     }
+ 
+-    bool StattTeleport(Player* bot, uint32 mapId, float x, float y, float z)
++    bool Starte(Player* bot, uint32 mapId, float x, float y, float z, char const* grund)
++    {
++        return StarteIntern(bot, mapId, x, y, z, grund, false);
++    }
++
++    bool ReisenAn() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Reisen.Enable", true); }
++
++    bool Reisen(Player* bot, uint32 mapId, float x, float y, float z, char const* grund)
+     {
+-        if (!AnderesLand(bot, mapId, x, y, z))
++        if (!bot || !bot->IsInWorld() || !bot->IsAlive() || !ReisenAn())
+             return false;
+-        if (urand(1, 100) > sConfigMgr->GetOption<uint32>("Playerbots.Sw.Schiff.Chance", 100))
++        if (bot->GetMapId() == mapId &&
++            bot->GetExactDist2d(x, y) < sConfigMgr->GetOption<float>("Playerbots.Sw.Reisen.MinDistanz", 150.0f))
+             return false;
+-        return Starte(bot, mapId, x, y, z, "Teleport");
++        return StarteIntern(bot, mapId, x, y, z, grund, true);
++    }
++
++    bool StattTeleport(Player* bot, uint32 mapId, float x, float y, float z)
++    {
++        if (AnderesLand(bot, mapId, x, y, z))
++        {
++            if (urand(1, 100) > sConfigMgr->GetOption<uint32>("Playerbots.Sw.Schiff.Chance", 100))
++                return false;
++            return Starte(bot, mapId, x, y, z, "Teleport");
++        }
++        // SW 0055: auch auf derselben Landmasse hinreisen statt zu springen
++        return Reisen(bot, mapId, x, y, z, "Teleport");
+     }
+ 
+     bool Step(Player* bot, PlayerbotAI* botAI)
+@@ -1117,6 +1247,22 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+                     Beenden(bot, botAI, "am Ziel");
+                 return true;
+             }
++            // SW 0055: unterwegs (nach Tod, Umweg …) zu weit geworden: lieber fliegen als springen
++            if (d > FlugAb() && !r.flugVersucht)
++            {
++                r.flugVersucht = true;
++                std::vector<Leg> neu;
++                if (FlugPlanen(bot, leg.map, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), leg.x, leg.y,
++                               leg.z, leg.ziel, neu))
++                {
++                    if (LogAn())
++                        LOG_INFO("playerbots", "[SW Schiff] {} nimmt unterwegs den Flugmeister ({:.0f} yd)", bot->GetName(), d);
++                    r.legs.erase(r.legs.begin() + r.idx);
++                    r.legs.insert(r.legs.begin() + r.idx, neu.begin(), neu.end());
++                    Setze(r, P_LAUF);
++                    return true;
++                }
++            }
+             if (d > laufenMax && !botAI->HasPlayerNearby(150.0f))
+             {
+                 Springen(bot, leg.map, leg.x, leg.y, leg.z);
+@@ -1124,6 +1270,56 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+             }
+             return MoveFarTo(WorldPosition(leg.map, leg.x, leg.y, leg.z));
+         }
++        case FLUG:
++        {
++            Leg& fl = r.legs[r.idx];
++            if (bot->IsInFlight())
++            {
++                Setze(r, P_FAHREN);
++                return true;
++            }
++            if (r.phase == P_FAHREN)
++            {
++                if (LogAn())
++                    LOG_INFO("playerbots", "[SW Schiff] {} ist gelandet ({})", bot->GetName(), bot->GetZoneId());
++                r.idx++;
++                Setze(r, P_LAUF);
++                if (r.idx >= r.legs.size())
++                    Beenden(bot, botAI, "am Ziel");
++                return true;
++            }
++            auto zuFuss = [&](char const* warum)
++            {
++                if (LogAn())
++                    LOG_INFO("playerbots", "[SW Schiff] {} fliegt nicht ({}) – läuft", bot->GetName(), warum);
++                fl.art = GEHEN;
++                fl.knoten.clear();
++                Setze(r, P_LAUF);
++                return true;
++            };
++            if (bot->GetExactDist(fl.fx, fl.fy, fl.fz) > 30.0f)
++            {
++                if (GetMSTimeDiffToNow(r.phaseMs) > 10 * MINUTE * IN_MILLISECONDS)
++                    return zuFuss("Flugmeister nicht erreicht");
++                return MoveFarTo(WorldPosition(fl.map, fl.fx, fl.fy, fl.fz));
++            }
++            Creature* fm = bot->FindNearestCreature(fl.fm, 40.0f);
++            if (!fm || !fm->IsAlive())
++                return zuFuss("kein Flugmeister");
++            if (bot->GetDistance(fm) > INTERACTION_DISTANCE)
++                return MoveTo(fm->GetMapId(), fm->GetPositionX(), fm->GetPositionY(), fm->GetPositionZ(), false, false,
++                              false, true);
++            botAI->RemoveShapeshift();
++            if (bot->IsMounted())
++                bot->Dismount();
++            bot->GetSession()->SendLearnNewTaxiNode(fm);
++            if (!bot->ActivateTaxiPathTo(fl.knoten, fm, 0))
++                return zuFuss("Flug ließ sich nicht buchen");
++            if (LogAn())
++                LOG_INFO("playerbots", "[SW Schiff] {} fliegt: {}", bot->GetName(), Beschreibung(r));
++            Setze(r, P_FAHREN);
++            return true;
++        }
+         case PORTAL:
+         {
+             Portal const& po = PORTALE[leg.portal];
+diff --git a/src/Mgr/Travel/SwSchiff.h b/src/Mgr/Travel/SwSchiff.h
+index 4c32440..9ddf9c0 100644
+--- a/src/Mgr/Travel/SwSchiff.h
++++ b/src/Mgr/Travel/SwSchiff.h
+@@ -41,7 +41,10 @@ namespace SwSchiff
+     bool AnderesLand(Player* bot, uint32 mapId, float x, float y, float z);
+     // Reise planen und beginnen; false = kein Weg mit Transporter (dann wie bisher)
+     bool Starte(Player* bot, uint32 mapId, float x, float y, float z, char const* grund);
+-    // aus RandomTeleport: statt des Teleports hinreisen (Playerbots.Sw.Schiff.Chance)
++    // SW 0055: zu einem Ziel auf derselben oder einer anderen Landmasse reisen (laufen, Flugmeister, Schiff …) statt
++    // zu springen (Playerbots.Sw.Reisen.*); false = nicht möglich (dann wie bisher)
++    bool Reisen(Player* bot, uint32 mapId, float x, float y, float z, char const* grund);
++    // aus RandomTeleport: statt des Teleports hinreisen (Playerbots.Sw.Schiff.Chance, Playerbots.Sw.Reisen.*)
+     bool StattTeleport(Player* bot, uint32 mapId, float x, float y, float z);
+     // Ein-/Aussteigen und Überfahrt im eigenen Takt (alle ~200 ms aus PlayerbotAI::UpdateAI); true = KI ruht
+     bool Step(Player* bot, PlayerbotAI* botAI);
+diff --git a/src/Mgr/Travel/TravelMgr.cpp b/src/Mgr/Travel/TravelMgr.cpp
+index 0aa11f0..7990fb7 100644
+--- a/src/Mgr/Travel/TravelMgr.cpp
++++ b/src/Mgr/Travel/TravelMgr.cpp
+@@ -5,6 +5,8 @@
+  */
+ 
+ #include "TravelMgr.h"
++
++#include <cfloat>
+ #include "SwPortal.h"
+ #include "QuestLevelRules.h"
+ #include "AreaDefines.h"
+@@ -4894,16 +4896,39 @@ void TravelMgr::PrepareDestinationCache()
+         {
+             CreatureTemplate const* creatureTemplate = sObjectMgr->GetCreatureTemplate(creatureDataList[0].id);
+             uint32 level = (creatureTemplate->minlevel + creatureTemplate->maxlevel + 1) / 2;
++            // SW 0055: echter Spawnpunkt statt Rastermitte. Die Mitte der 50-yd-Zelle (auch in der Höhe gerundet) lag bis
++            // 25 yd neben oder über dem Boden, in Felsen oder Häusern: GO_GRIND kam nie an (Abstand < 10 yd in 3D) und
++            // MoveFarTo teleportierte nach 90 s „steckt fest“ an den Punkt in der Luft (Staging 24.11.: 31 in 10 min).
++            float cx = 0.0f, cy = 0.0f, cz = 0.0f;
++            for (auto const& cd : creatureDataList)
++            {
++                cx += cd.posX;
++                cy += cd.posY;
++                cz += cd.posZ;
++            }
++            cx /= creatureDataList.size();
++            cy /= creatureDataList.size();
++            cz /= creatureDataList.size();
++            CreatureData const* mid = &creatureDataList[0];
++            float bestD = FLT_MAX;
++            for (auto const& cd : creatureDataList)
++            {
++                float const d = (cd.posX - cx) * (cd.posX - cx) + (cd.posY - cy) * (cd.posY - cy) +
++                                (cd.posZ - cz) * (cd.posZ - cz);
++                if (d < bestD)
++                {
++                    bestD = d;
++                    mid = &cd;
++                }
++            }
+             for (int32 l = (int32)level - (int32)sPlayerbotAIConfig.RandomBotTeleLowerLevel;
+                  l <= (int32)level + (int32)sPlayerbotAIConfig.RandomBotTeleHigherLevel; l++)
+             {
+                 if (l < 1 || l > int32(maxLevel))
+                     continue;
+ 
+-                locsPerLevelCache[(uint8)l].push_back(WorldLocation(std::get<0>(gridTuple),
+-                    static_cast<float>(std::get<1>(gridTuple)) * 50.0f,
+-                    static_cast<float>(std::get<2>(gridTuple)) * 50.0f,
+-                    static_cast<float>(std::get<3>(gridTuple)) * 50.0f));
++                locsPerLevelCache[(uint8)l].push_back(
++                    WorldLocation(std::get<0>(gridTuple), mid->posX, mid->posY, mid->posZ));
+             }
+         }
+     }
+diff --git a/src/Mgr/Travel/TravelMgr.h b/src/Mgr/Travel/TravelMgr.h
+index 875cb1f..e34ca35 100644
+--- a/src/Mgr/Travel/TravelMgr.h
++++ b/src/Mgr/Travel/TravelMgr.h
+@@ -875,6 +875,11 @@ public:
+     void Init();
+ 
+     FlightMasterInfo const* GetNearestFlightMasterInfo(Player* bot) const;
++    // SW 0055: alle Flugmeister einer Fraktion (für Reisen mit Flugabschnitt)
++    std::map<uint32, FlightMasterInfo> const& GetFlightMasters(TeamId team) const
++    {
++        return team == TEAM_ALLIANCE ? allianceFlightMasterCache : hordeFlightMasterCache;
++    }
+     std::vector<std::vector<uint32>> GetOptimalFlightDestinations(Player* bot);
+     const std::vector<WorldLocation> GetTeleportLocations(Player* bot);
+     const std::vector<WorldLocation> GetTravelHubs(Player* bot);

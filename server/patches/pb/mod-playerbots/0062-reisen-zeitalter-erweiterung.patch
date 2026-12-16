@@ -1,0 +1,22 @@
+SW 0062: Reisen nur mit der Erweiterung des Zeitalters (Bot-Sitzungen sind immer WotLK)
+
+Playerbots legt jede Bot-Sitzung fest mit EXPANSION_WRATH_OF_THE_LICH_KING an. Die Sperre der Linien, Portale und
+Kristalle nach Erweiterung (0052, 0058, 0060) prüfte die Sitzung und war damit wirkungslos: Staging 25.11. (Classic,
+Höchststufe 29) plante ein Stufe-11-Bot über den Zeppelin nach Nordend. Jetzt gilt das Zeitalter der Welt, erkannt an
+der Höchststufe wie in SwPortal (bis 60 Classic, bis 70 TBC, darüber WotLK), höchstens die Erweiterung der Sitzung.
+Die Funktion Erweiterung() und ihr Einsatz im Wegeplaner der Schiffe stecken seit 25.11.2026 schon in 0052 (damit 0052
+allein live gehen kann); hier bleibt nur der Einsatz im Navi aus 0058.
+
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 49aac8d..e7ddb02 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -1190,7 +1190,7 @@ namespace
+             return false;
+         bool const alli = bot->GetTeamId() == TEAM_ALLIANCE;
+         uint8 const bit = alli ? F_ALLI : F_HORDE;
+-        uint8 const erw = bot->GetSession() ? bot->GetSession()->Expansion() : 0;
++        uint8 const erw = Erweiterung(bot);
+         uint32 const stufe = bot->GetLevel();
+         float tempo = stufe >= 40 ? 11.0f : 7.0f;  // zu Fuß bzw. beritten (yd/s)
+         // SW 0036: wer in der Scherbenwelt bzw. (mit Kaltwetterflug) in Nordend fliegen kann, fliegt die Fußwege selbst

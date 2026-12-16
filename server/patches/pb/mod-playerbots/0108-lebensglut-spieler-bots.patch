@@ -1,0 +1,32 @@
+SW 0108 Lebensglut-Spieler: Zufallsbots am Konto erkennen (SW-410)
+
+Auf 0107. Fund Nachttest 5.12. (SW-409): sw_lg_spieler hatte 2158 Zeilen, fast alle von Zufallsbots.
+SwLebensglutSpieler::Betrifft() prüfte nur !GET_PLAYERBOT_AI(p). Beim Einloggen (OnPlayerLogin) hängt die KI der
+Zufallsbots noch nicht am Spieler, also wurden sie als echte Spieler geführt und beim Ausloggen gespeichert.
+Jetzt zusätzlich: Konto nicht in der Zufallsbot-Kontenliste (sPlayerbotAIConfig.IsInRandomAccountList).
+Bot-Zeilen, die schon gespeichert sind, einmal von Hand löschen (nur Staging betroffen, 0103 war nie live).
+
+diff --git a/src/Ai/World/Rpg/SwLebensglutSpieler.cpp b/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
+index 0e2c643..97ddfad 100644
+--- a/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
++++ b/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
+@@ -14,6 +14,7 @@
+ #include "Log.h"
+ #include "ObjectAccessor.h"
+ #include "Player.h"
++#include "PlayerbotAIConfig.h"
+ #include "PlayerScript.h"
+ #include "Playerbots.h"
+ #include "ScriptMgr.h"
+@@ -377,7 +378,10 @@ namespace SwLebensglutSpieler
+ {
+     bool Betrifft(Player* player)
+     {
+-        return player && player->GetSession() && !GET_PLAYERBOT_AI(player) && SwLebensglut::An() && S("Enable", 1);
++        // Zufallsbots am Konto erkennen: beim Einloggen (OnPlayerLogin) hängt ihre KI noch nicht am Spieler (SW-410)
++        return player && player->GetSession() && !GET_PLAYERBOT_AI(player) &&
++               !sPlayerbotAIConfig.IsInRandomAccountList(player->GetSession()->GetAccountId()) &&
++               SwLebensglut::An() && S("Enable", 1);
+     }
+ 
+     bool Konsole(Player* player, std::string const& was, uint32 wert)

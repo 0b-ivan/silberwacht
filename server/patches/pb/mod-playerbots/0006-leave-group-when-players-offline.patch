@@ -1,0 +1,50 @@
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 8f60b4f..5066b92 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -1400,6 +1400,45 @@ bool RandomPlayerbotMgr::ProcessBot(uint32 bot)
+     Player* player = GetPlayerBot(botGUID);
+     PlayerbotAI* botAI = player ? GET_PLAYERBOT_AI(player) : nullptr;
+ 
++    // SW: Zufallsbot in der Gruppe eines echten Spielers, der offline gegangen ist. Bots in Gruppen bearbeitet
++    // Playerbots hier nicht weiter (kein Ausloggen, keine Reisen, keine Wiederbelebung), und ohne Spieler gibt es
++    // keinen Gruppenleiter, dem er folgt: Er stünde für immer herum. Nach einer Karenzzeit (kurzer Relog,
++    // Verbindungsabbruch) verlässt er die Gruppe und lebt als Zufallsbot weiter.
++    if (Group* group = player && player->IsInWorld() ? player->GetGroup() : nullptr)
++    {
++        static std::unordered_map<uint32, time_t> playersAwaySince;
++        bool realPlayerOnline = false;
++        bool playerAway = false; // offline und kein Zufallsbot: ein echter Spieler (reine Bot-Gruppen bleiben, wie sie sind)
++        for (Group::MemberSlot const& slot : group->GetMemberSlots())
++        {
++            Player* member = ObjectAccessor::FindConnectedPlayer(slot.guid);
++            if (!member)
++                playerAway |= !IsRandomBot(slot.guid.GetCounter());
++            else if (member != player && (!GET_PLAYERBOT_AI(member) || IsSelfBot(member)))
++            {
++                realPlayerOnline = true;
++                break;
++            }
++        }
++        if (realPlayerOnline || !playerAway || group->isLFGGroup() || group->isBGGroup() || player->InBattleground() ||
++            player->InBattlegroundQueue())
++            playersAwaySince.erase(bot);
++        else
++        {
++            time_t now = time(nullptr);
++            auto [itr, added] = playersAwaySince.try_emplace(bot, now);
++            if (!added && now - itr->second >= 10 * MINUTE)
++            {
++                LOG_INFO("playerbots", "Bot {} verlässt die Gruppe: kein Spieler der Gruppe seit 10 min online.",
++                         player->GetName());
++                playersAwaySince.erase(itr);
++                if (botAI)
++                    botAI->LeaveOrDisbandGroup();
++                return true;
++            }
++        }
++    }
++
+     uint32 isValid = GetEventValue(bot, "add");
+     if (!isValid)
+     {

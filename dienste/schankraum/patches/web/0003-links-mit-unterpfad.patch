@@ -1,0 +1,32 @@
+diff --git a/packages/client/src/index.tsx b/packages/client/src/index.tsx
+index 3e9bfc4..1fa0089 100644
+--- a/packages/client/src/index.tsx
++++ b/packages/client/src/index.tsx
+@@ -51,6 +51,27 @@ import { ServerHome } from "./interface/ServerHome";
+ import { ChannelPage } from "./interface/channels/ChannelPage";
+ import "./serviceWorkerInterface";
+ 
++/**
++ * Silberwacht (SW-698): Unterpfad /schankraum/ für einfache Links. Viele Links der App sind <a href="/…"> ohne Basis;
++ * der Router fängt nur Klicks auf Links mit Basis ab, die anderen verlassen die App (404 der Website).
++ * Vor dem Router (Capture-Phase) die Basis ergänzen – dann übernimmt der Router wie gewohnt.
++ */
++{
++  const basis = import.meta.env.BASE_URL.replace(/\/$/, "");
++  if (basis) {
++    const ergaenze = (e: Event) => {
++      const a = (e.target as Element | null)?.closest?.("a[href]");
++      const href = a?.getAttribute("href");
++      if (a && href && href.startsWith("/") && !href.startsWith("//") && href !== basis && !href.startsWith(basis + "/")) {
++        a.setAttribute("href", basis + href);
++      }
++    };
++    document.addEventListener("click", ergaenze, true);
++    document.addEventListener("auxclick", ergaenze, true);
++    document.addEventListener("mouseover", ergaenze, true);
++  }
++}
++
+ attachDevtoolsOverlay();
+ 
+ /**

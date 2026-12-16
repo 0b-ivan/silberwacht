@@ -1,0 +1,118 @@
+SW pbc 0020 Seelenfaden Stufe 6 (SW-471): Tagebuch im Gemüt-Block
+
+Auf 0019. Der neueste KI-Tagebucheintrag der letzten zwei Tage (sw_spieler.tagebuch, schreibt das CMS:
+features/seelenfaden-tagebuch.php) steht am Ende des [GEMÜT]-Blocks – der Bot kann im Chat erzählen, was er gestern
+erlebt hat. guid UND Name müssen passen (guid wird nach Stunde null neu vergeben). Träge Tabellenprüfung alle 10 min.
+Neue Option PBC.Gemuet.SpielerDatenbank (Standard sw_spieler, leer = kein Tagebuch). Syntaxprüfung 6.12. ohne Fehler.
+
+diff --git a/conf/playerbots_characters.conf.dist b/conf/playerbots_characters.conf.dist
+index c130df8..0a23a72 100644
+--- a/conf/playerbots_characters.conf.dist
++++ b/conf/playerbots_characters.conf.dist
+@@ -273,6 +273,12 @@ PBC.Gemuet.AnlassMinuten = 30
+ #     Default: 0
+ PBC.Gemuet.Log = 0
+ 
++# PBC.Gemuet.SpielerDatenbank
++#     SW-471: Schema der Spieler-Datenbank mit dem Tagebuch der Bots (Tabelle tagebuch, schreibt das CMS).
++#     Der neueste KI-Eintrag der letzten zwei Tage steht im Gemüt-Block. Leer = kein Tagebuch.
++#     Default: "sw_spieler"
++PBC.Gemuet.SpielerDatenbank = "sw_spieler"
++
+ # PBC.BotBonds
+ #     Description: Relationships between random bots from game data, without any LLM call.
+ #                  Every PBC.BotBonds.IntervalSeconds the online random bots are checked: same
+diff --git a/src/character/pbc_gemuet.cpp b/src/character/pbc_gemuet.cpp
+index 1b5f132..e44ee5b 100644
+--- a/src/character/pbc_gemuet.cpp
++++ b/src/character/pbc_gemuet.cpp
+@@ -1,5 +1,6 @@
+ // Silberwacht SW-466: [GEMÜT]-Block. See pbc_gemuet.h.
+ // SW-468: plus active life goal / weekly goal (sw_bot_ziel, sw_zielkatalog).
++// SW-471 (pbc 0020): plus the newest diary entry of the last two days (sw_spieler.tagebuch, written by the CMS).
+ 
+ #include "pbc_gemuet.h"
+ #include "pbc_config.h"
+@@ -9,6 +10,7 @@
+ #include "DatabaseEnv.h"
+ 
+ #include <atomic>
++#include <cctype>
+ #include <ctime>
+ #include <fmt/core.h>
+ #include <vector>
+@@ -18,6 +20,7 @@ namespace
+     bool        g_Enable       = false;
+     uint32_t    g_AnlassMinuten = 30;   // a reason older than this is not mentioned any more
+     bool        g_Log          = false;
++    std::string g_SpielerDb    = "sw_spieler";   // schema of the diary (PBC.Gemuet.SpielerDatenbank)
+ 
+     // The world module creates the tables on its first tick (maybe after our config load): check lazily, again
+     // every 10 minutes while they are missing.
+@@ -123,6 +126,40 @@ namespace
+         return fmt::format(" Was du gerade tust (Notiz über dich): {}.", r->Fetch()[0].Get<std::string>());
+     }
+ 
++    // SW-471: Tagebuch (sw_spieler.tagebuch, legt das CMS an) – eigene träge Prüfung; guid UND Name müssen passen
++    std::atomic<bool>    g_TagebuchDa{false};
++    std::atomic<int64_t> g_TagebuchPruefung{0};
++
++    std::string TagebuchZeile(uint32_t guid, const std::string& name)
++    {
++        if (g_SpielerDb.empty() || name.empty())
++            return std::string();
++        const int64_t now = static_cast<int64_t>(std::time(nullptr));
++        if (!g_TagebuchDa)
++        {
++            if (now < g_TagebuchPruefung)
++                return std::string();
++            g_TagebuchPruefung = now + 600;
++            QueryResult t = CharacterDatabase.Query(fmt::format(
++                "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{}' AND TABLE_NAME = 'tagebuch'",
++                g_SpielerDb));
++            g_TagebuchDa = t && t->Fetch()[0].Get<uint64_t>() == 1;
++            if (!g_TagebuchDa)
++                return std::string();
++        }
++        std::string n = name;
++        CharacterDatabase.EscapeString(n);
++        QueryResult r = CharacterDatabase.Query(fmt::format(
++            "SELECT text, DATEDIFF(CURDATE(), tag) FROM {}.tagebuch WHERE guid = {} AND name = '{}' AND quelle = 'ki' "
++            "AND tag >= CURDATE() - INTERVAL 2 DAY ORDER BY tag DESC LIMIT 1",
++            g_SpielerDb, guid, n));
++        if (!r)
++            return std::string();
++        const int64_t tage = r->Fetch()[1].Get<int64_t>();
++        return fmt::format(" Dein Tagebuch von {} (darauf darfst du dich beziehen, wenn jemand fragt, was du erlebt hast): {}",
++                           tage <= 0 ? "heute" : tage == 1 ? "gestern" : "vorgestern", r->Fetch()[0].Get<std::string>());
++    }
++
+     const char* Wert(uint32_t w)
+     {
+         static const char* const n[] = {"Ehre", "Freiheit", "deine Gilde und Gemeinschaft", "Wissen", "Reichtum",
+@@ -153,6 +190,14 @@ void PBC_Gemuet_LoadConfig()
+     g_Enable        = sConfigMgr->GetOption<bool>("PBC.Gemuet.Enable", false);
+     g_AnlassMinuten = sConfigMgr->GetOption<uint32_t>("PBC.Gemuet.AnlassMinuten", 30);
+     g_Log           = sConfigMgr->GetOption<bool>("PBC.Gemuet.Log", false);
++    // SW-471: only letters, digits, underscore (goes into SQL as a schema name)
++    g_SpielerDb = sConfigMgr->GetOption<std::string>("PBC.Gemuet.SpielerDatenbank", "sw_spieler");
++    for (char c : g_SpielerDb)
++        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_')
++        {
++            g_SpielerDb.clear();
++            break;
++        }
+     if (g_Enable)
+         PBC_Log(PBC_LogLevel::PBC_DEFAULT,
+                 "Gemüt (SW-466): Gemüt-Block an (sw_bot_gemuet/sw_bot_wesen, Anlass {} min)", g_AnlassMinuten);
+@@ -220,7 +265,9 @@ std::string PBC_Gemuet_Block(const PBC_CharacterSnapshot& snap)
+     }
+     block += ZielZeile(snap.charGuidRaw);
+     block += AbsichtZeile(snap.charGuidRaw);
+-    block += " Lass das nur in Ton und Wortwahl spürbar werden, sprich es nicht aus.\n";
++    block += " Lass das nur in Ton und Wortwahl spürbar werden, sprich es nicht aus.";
++    block += TagebuchZeile(snap.charGuidRaw, snap.charName);
++    block += "\n";
+     if (g_Log)
+         PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Gemüt: {} → {}", snap.charName, block);
+     return block;

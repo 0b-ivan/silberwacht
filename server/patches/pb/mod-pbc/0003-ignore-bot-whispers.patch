@@ -1,0 +1,16 @@
+diff --git a/src/events/pbc_player_scripts.cpp b/src/events/pbc_player_scripts.cpp
+index a7faae0..d87634f 100644
+--- a/src/events/pbc_player_scripts.cpp
++++ b/src/events/pbc_player_scripts.cpp
+@@ -66,6 +66,11 @@ static void HandleChatMessage(Player* sender, uint32 type, uint32 lang,
+         if (!PBC_IsBot(whisperTarget))
+             return;
+ 
++        // Only real players start whisper conversations: two bots whispering each
++        // other would otherwise answer one another endlessly (one LLM call per line).
++        if (PBC_IsBot(sender))
++            return;
++
+         PBC_DispatchWhisperEvent(sender, whisperTarget, msg);
+         return;
+     }

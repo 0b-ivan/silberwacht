@@ -1,0 +1,1874 @@
+SW 0070: Söldner und Karawanen – Karawanen Stufe 2 (SW-40, Epic SW-38)
+
+Aufbauend auf 0069 (Fernhandel). Playerbots.BotAuction.Fernhandel.* (auch über sw_bot_einstellung):
+- Vor dem Aufbruch wirbt der Händler Fernhandel.WerbeSekunden 300 lang in der Stadt (zwei Ausrufe per /schreien:
+  Ziel, Mindeststufe, Lohn, „Flüstert mir Söldner“). Bots seiner Fraktion in der Nähe (Fernhandel.WerbeRadius 150,
+  ab Stufe des Ziels − 5, ohne Gruppe, keine Händler) heuern an, bis Fernhandel.Soeldner 3 dabei sind – ein Tank und
+  ein Heiler zuerst (Zahl nach Bedarf, s. u.). Echte Spieler flüstern dem Händler „Söldner“ und werden aufgenommen (vor den Bots).
+- Sammelplatz: nach der Werbung geht der Händler zum Platz vor dem Stadttor (Orgrimmar, Sturmwind, Eisenschmiede), ruft
+  zum Sammeln und wartet dort auf sein Gefolge (Fernhandel.SammelSekunden), dann bricht die Karawane auf.
+- Händler in Rufweite hören den Ausruf und schließen sich beim nächsten Gang zum Auktionator an (Fernhandel.Anschliessen, gleiches Ziel,
+  höchstens 5 in der Gruppe); sie handeln am Ziel selbst und führen ihr eigenes Lasttier.
+- Schutz nach Bedarf: Fernhandel.SoeldnerBasis 1 + Fernhandel.SoeldnerJeHaendler 1 je Händler + 1 je Fernhandel.SoeldnerJeGold
+  10 Gold Warenwert, höchstens Fernhandel.SoeldnerMax 10 (Fernhandel.Soeldner 0 = keine). Bis 5 Köpfe eine Gruppe,
+  darüber wird sie zum Schlachtzug (höchstens Fernhandel.MaxKarawane 15).
+- Lohn je Strecke Fernhandel.SoeldnerLohnSilber 5 × Stufe, Anzahlung Fernhandel.SoeldnerAnzahlung 30 % beim
+  Aufbruch, Rest am Ende der Strecke für alle, die lebend beim Händler sind. Am Ziel werden Gefallene und
+  Zurückgebliebene entlassen und Ersatz angeheuert, daheim zahlt der Händler aus und die Karawane löst sich auf.
+- Söldner-Bots brechen mit dem Händler auf (gleicher Plan, gleiches Schiff), warten am Ziel auf ihn und folgen ihm
+  dort; Zurückgebliebene reisen ihm nach. Vor jedem Aufbruch wartet der Händler bis Fernhandel.SammelSekunden 120
+  auf lebende Söldner, die weiter als 40 yd weg sind. In der Karawane wird niemand „Meister“ (PlayerbotAI::UpdateAIGroupMaster), auch kein Spieler.
+- Statistik sw_bot_essen (soeldner_anzahlung, soeldner_lohn, karawane_aufbruch), Log „[Fernhandel]“.
+- Tross: Die Karawane zieht im Schritt (gehen statt rennen, ohne Reittier und Reisegestalt; im Kampf wird gerannt) in Formation – der Tank als Vorhut, die übrigen Söldner
+  hinten links/rechts und an den Flanken, das Lasttier hinter dem Händler. Greift jemand ein Mitglied an, bleibt der
+  ganze Tross stehen und stellt die Angreifer; das Gespann (Lasttier) bleibt dabei stehen, wo der Kampf begann, der
+  Händler holt es danach ab; dann kurz verschnaufen, sammeln und auf demselben Weg weiterziehen.
+- Gespann: am Kai verladen (geht nicht mit an Bord), in der Zielstadt und daheim an der Stadtgrenze entladen
+  (Fernhandel.TierStadtRadius 250 yd) – außerhalb der Städte wieder dabei.
+- Zivilisten: größere Gespanne (ab 2 Händlern oder Fernhandel.ZivilistenAbGefolge 5 Begleitern) nehmen 2–4 Reisende mit
+  (Fernhandel.ZivilistenMin/Max, Reisender 9510102/9510103 in sql/world); sie gehen mit, bleiben im Kampf stehen, können
+  sterben und gehen am Ziel, am Kai und daheim ihrer Wege (verschwinden); jede Strecke neue Reisende.
+- Händler, Söldner und Mitreisende einer Karawane melden sich nicht für Schlachtfelder an und werden vom Bot-Wechsel
+  nicht ausgeloggt (RandomPlayerbotMgr), bis die Karawane daheim ist.
+- Live-Karte: jede Karawane alle 4 s in acore_characters.sw_karawane (Händler, Fraktion, Ziel, Zustand, Lage,
+  Söldner mit Gefallenen, Mitreisende, Fracht; Fernhandel.Karte) – die Karte zeigt sie als Planwagen.
+- Test: .playerbots rndbot fernhandel <Name> los wirbt zuerst Fernhandel.TestWerbeSekunden 90; … status zeigt
+  Rolle, Gefolge und Gefallene.
+
+diff --git a/src/Ai/Base/Actions/BattleGroundJoinAction.cpp b/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
+index 7b59cec..6ac44f9 100644
+--- a/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
++++ b/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
+@@ -12,6 +12,7 @@
+ #include "Event.h"
+ #include "GroupMgr.h"
+ #include "SwGuildAdmin.h"
++#include "SwBotAuction.h"
+ #include "PlayerbotAI.h"
+ #include "PlayerbotOperations.h"
+ #include "PlayerbotWorldThreadProcessor.h"
+@@ -332,6 +333,10 @@ bool BGJoinAction::isUseful()
+     if (SwPortal::FrischDrueben(bot))
+         return false;
+ 
++    // SW 0070: Händler, Söldner und Mitreisende einer Karawane gehen nicht aufs Schlachtfeld
++    if (SwBotAuction::InKarawane(bot))
++        return false;
++
+     // SW 0020: ein Schatzmeister mit offenen Aufträgen geht nicht aufs Schlachtfeld
+     if (SwGuildAdmin::WantsOnline(bot->GetGUID().GetCounter()))
+         return false;
+diff --git a/src/Ai/Base/Actions/CheckMountStateAction.cpp b/src/Ai/Base/Actions/CheckMountStateAction.cpp
+index e7ecf57..7a41f30 100644
+--- a/src/Ai/Base/Actions/CheckMountStateAction.cpp
++++ b/src/Ai/Base/Actions/CheckMountStateAction.cpp
+@@ -4,6 +4,7 @@
+  * or (at your option) any later version.
+  */
+ 
++#include "SwBotAuction.h"
+ #include "CheckMountStateAction.h"
+ #include "PlayerbotsDatabase.h"
+ #include "AreaDefines.h"
+@@ -155,6 +156,10 @@ bool CheckMountStateAction::Execute(Event /*event*/)
+ 
+ bool CheckMountStateAction::isUseful()
+ {
++    // SW 0070: Händler, Söldner und Mitreisende einer Karawane gehen zu Fuß im Schritt
++    if (SwBotAuction::InKarawane(bot))
++        return false;
++
+     // Not useful when:
+     if (botAI->IsInVehicle() || bot->isDead() || bot->HasUnitState(UNIT_STATE_IN_FLIGHT) ||
+         !bot->IsOutdoors() || bot->InArena())
+diff --git a/src/Ai/Base/Actions/MovementActions.cpp b/src/Ai/Base/Actions/MovementActions.cpp
+index 2ee4c8f..af7ba0f 100644
+--- a/src/Ai/Base/Actions/MovementActions.cpp
++++ b/src/Ai/Base/Actions/MovementActions.cpp
+@@ -4,6 +4,7 @@
+  * or (at your option) any later version.
+  */
+ 
++#include "SwBotAuction.h"
+ #include "MovementActions.h"
+ #include "Corpse.h"
+ #include "Event.h"
+@@ -1784,10 +1785,13 @@ void MovementAction::DoMovePoint(Unit* unit, float x, float y, float z, bool gen
+     }
+     else
+     {
++        // SW 0070: Händler, Söldner und Mitreisende einer Karawane gehen im Schritt (im Kampf wird gerannt)
++        Player* gp = unit->ToPlayer();
++        bool const karawane = gp && !gp->IsInCombat() && SwBotAuction::InKarawane(gp);
+         mm->MovePoint(
+             /*id*/ 0,
+             /*coords*/ x, y, z,
+-            /*forcedMovement*/ FORCED_MOVEMENT_NONE,
++            /*forcedMovement*/ karawane ? FORCED_MOVEMENT_WALK : FORCED_MOVEMENT_NONE,
+             /*speed*/ 0.f,
+             /*orientation*/ 0.f,
+             /*generatePath*/ generatePath,  // true => terrain path (2d mmap); false => straight spline (3d vmap)
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 1561c1b..4fdd712 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -8,6 +8,9 @@
+ #include "SwSchiff.h"
+ #include "TemporarySummon.h"
+ #include "AccountMgr.h"
++#include "Group.h"
++#include "GroupMgr.h"
++#include "PlayerbotOperations.h"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -4465,7 +4468,8 @@ namespace
+         FERN_KEINE = 0,
+         FERN_HIN,
+         FERN_AMZIEL,
+-        FERN_ZURUECK
++        FERN_ZURUECK,
++        FERN_WERBEN  // SW 0070: vor dem Aufbruch Söldner werben
+     };
+ 
+     char const* FernZustandName(uint8 z)
+@@ -4475,6 +4479,7 @@ namespace
+             case FERN_HIN: return "Hinreise";
+             case FERN_AMZIEL: return "am Ziel";
+             case FERN_ZURUECK: return "Rückreise";
++            case FERN_WERBEN: return "wirbt Söldner";
+             default: return "daheim";
+         }
+     }
+@@ -4498,6 +4503,29 @@ namespace
+         bool heim = false;
+         bool eigeneReise = false;   // die laufende Navi-Reise ist die Handelsfahrt (sonst ersetzen)
+         std::map<uint32, bool> fracht;  // Eintrag → true = Ausfuhr (ins neutrale Haus), false = Einfuhr (nach Hause)
++        // SW 0070 Karawane
++        uint8 rolle = 0;                         // 0 Händler (führt), 1 Söldner, 2 Händler in fremder Karawane
++        ObjectGuid::LowType leiter = 0;          // Söldner/Mitreisender: der führende Händler
++        std::vector<ObjectGuid::LowType> gefolge;  // Führer: Söldner und mitreisende Händler
++        uint64 lohnRest = 0;                     // Söldner: Rest des Lohns für die laufende Strecke
++        bool ausgefallen = false;                // Söldner: unterwegs gefallen
++        bool spieler = false;                    // Söldner ist ein echter Spieler
++        uint32 werbenBis = 0;
++        uint32 naechsteWelt = 0;
++        uint8 ausrufe = 0;
++        bool abrechnungHeim = false;
++        uint32 sammelBis = 0;                    // Führer: vor dem Aufbruch auf das Gefolge warten bis
++        uint32 kaiSeit = 0;                      // Führer: wartet seit … am Kai auf sein Gefolge (SW 0071)
++        uint32 naechsteKarte = 0;                // Führer: nächste Meldung an die Live-Karte
++        uint32 kampfBis = 0;                     // Führer: nach einem Überfall bis dahin verschnaufen
++        float stX = 0.0f, stY = 0.0f;            // Söldner: Ort und Zeit der letzten Bewegung (hängt er fest?)
++        uint32 stSeit = 0;
++        bool halt = false;                       // Führer: Reise ruht, der Tross sammelt sich
++        bool abholen = false;                    // Gespann steht seit dem Kampf, der Händler holt es ab
++        std::vector<ObjectGuid> zivil;           // Führer: Reisende, die mitziehen
++        uint8 zivilSoll = 0, zivilTot = 0, zivilFuer = 255;
++        uint32 naechsterZivil = 0;
++        bool gesammelt = false;                  // Führer: am Sammelplatz vor dem Tor gewesen (Hinreise)
+     };
+ 
+     std::mutex g_fernMx;
+@@ -4543,6 +4571,873 @@ namespace
+         return false;
+     }
+ 
++    // ---------------------------------------------------------------- SW 0070: Söldner und Karawanen (Stufe 2, SW-40)
++    // Vor dem Aufbruch ruft der Händler in der Stadt nach Söldnern (Fernhandel.WerbeSekunden). Bots passender Stufe in
++    // der Nähe heuern an (ein Tank, ein Heiler, Rest Schaden – Fernhandel.Soeldner), echte Spieler flüstern ihm
++    // „Söldner“. Andere Händler mit derselben Heimat schließen sich an (eine Gruppe, höchstens 5). Lohn je Strecke
++    // Fernhandel.SoeldnerLohnSilber × Stufe, Anzahlung Fernhandel.SoeldnerAnzahlung % beim Aufbruch, der Rest am Ende
++    // der Strecke für alle, die lebend dabei sind. Am Ziel werden Gefallene und Zurückgebliebene entlassen und Ersatz
++    // angeheuert, zu Hause löst sich die Karawane auf. Söldner-Bots reisen zum Ziel des Händlers und folgen ihm dort.
++    std::mutex g_bewerbMx;
++    std::unordered_map<ObjectGuid::LowType, std::vector<ObjectGuid>> g_bewerber;  // Führer → Spieler, die „Söldner“ flüsterten
++
++    Player* Spieler(ObjectGuid::LowType g) { return ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(g)); }
++
++    uint32 SoeldnerMinStufe(Karawane const& k)
++    {
++        if (k.test)
++            return 5;
++        uint32 const ziel = FernZiele()[k.ziel].minLevel;
++        return std::max<uint32>(10, ziel > 5 ? ziel - 5 : ziel);
++    }
++
++    uint64 SoeldnerLohn(Player* m) { return uint64(Opt<uint32>("Fernhandel.SoeldnerLohnSilber", 5)) * 100 * m->GetLevel(); }
++
++    // world thread: in die Gruppe des Führers aufnehmen, Anzahlung zahlen, als Söldner (rolle 1) oder Mitreisenden (2) führen
++    bool KarawaneAufnehmen(Player* leader, Karawane& lk, Player* m, uint8 rolle)
++    {
++        if (!m || m == leader || !m->IsInWorld() || m->GetTeamId() != leader->GetTeamId())
++            return false;
++        Group* g = leader->GetGroup();
++        if (!g)
++        {
++            g = new Group();
++            if (!g->Create(leader))
++            {
++                delete g;
++                return false;
++            }
++            sGroupMgr->AddGroup(g);
++        }
++        else if (!g->IsLeader(leader->GetGUID()))
++            return false;
++        // Gruppe nach Bedarf: bis 5 Köpfe eine Gruppe, darüber ein Schlachtzug (höchstens Fernhandel.MaxKarawane)
++        if (lk.gefolge.size() + 1 >= std::min<uint32>(40, Opt<uint32>("Fernhandel.MaxKarawane", 15)))
++            return false;
++        if (g->IsFull())
++        {
++            if (g->isRaidGroup())
++                return false;
++            g->ConvertToRaid();
++            LOG_INFO("playerbots", "[Fernhandel] {} macht die Karawane zum Schlachtzug", leader->GetName());
++        }
++        if (m->GetGroup() && m->GetGroup() != g)
++            return false;
++        if (!m->GetGroup() && !g->AddMember(m))
++            return false;
++        Karawane mk;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(m->GetGUID().GetCounter());
++            if (it != g_fern.end())
++                mk = it->second;
++        }
++        mk.rolle = rolle;
++        mk.leiter = leader->GetGUID().GetCounter();
++        mk.team = leader->GetTeamId();
++        mk.ziel = lk.ziel;
++        mk.test = lk.test;
++        mk.spieler = !GET_PLAYERBOT_AI(m);
++        mk.ausgefallen = false;
++        mk.eigeneReise = false;
++        if (rolle == 1)
++        {
++            mk.zustand = lk.zustand == FERN_KEINE ? FERN_HIN : lk.zustand;
++            uint64 const lohn = SoeldnerLohn(m);
++            uint64 const anz = lohn * std::min<uint32>(100, Opt<uint32>("Fernhandel.SoeldnerAnzahlung", 30)) / 100;
++            if (leader->GetMoney() < lohn)
++            {
++                g->RemoveMember(m->GetGUID());
++                return false;
++            }
++            leader->ModifyMoney(-int32(anz));
++            m->ModifyMoney(int32(anz));
++            mk.lohnRest = lohn - anz;
++            FoodStat("soeldner_anzahlung", 1, anz);
++            if (mk.spieler)
++                leader->Whisper("Willkommen in der Karawane nach " + std::string(FernZiele()[lk.ziel].name) + "! Anzahlung " +
++                                    std::to_string(anz / 100) + " Silber, der Rest (" + std::to_string(mk.lohnRest / 100) +
++                                    " Silber) am Ziel – wenn du lebend ankommst.",
++                                LANG_UNIVERSAL, m);
++            else if (MaySay(m, 50))
++                SayOne(m, {"Ich bin dabei!", "Für das Gold begleite ich dich überallhin.", "Wann geht's los?",
++                           "Auf mich kannst du zählen."});
++        }
++        if (PlayerbotAI* ai = GET_PLAYERBOT_AI(m))
++            ai->rpgInfo.ChangeToIdle();
++        lk.gefolge.push_back(m->GetGUID().GetCounter());
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            g_fern[m->GetGUID().GetCounter()] = mk;
++        }
++        LOG_INFO("playerbots", "[Fernhandel] {} nimmt {} als {} in die Karawane auf", leader->GetName(), m->GetName(),
++                 rolle == 1 ? (mk.spieler ? "Söldner (Spieler)" : "Söldner") : "Mitreisenden");
++        return true;
++    }
++
++    // Warenwert der Karawane (Einkauf des Führers und der Mitreisenden) und daraus der Schutzbedarf: Fernhandel.SoeldnerBasis 1
++    // + Fernhandel.SoeldnerJeHaendler 1 je Händler + 1 je Fernhandel.SoeldnerJeGold 10 Gold Ware, höchstens Fernhandel.SoeldnerMax 10
++    uint64 KarawaneWert(Karawane const& lk, uint32* haendler = nullptr)
++    {
++        uint64 wert = lk.eingesetzt;
++        uint32 h = 1;
++        std::lock_guard<std::mutex> lock(g_fernMx);
++        for (ObjectGuid::LowType g : lk.gefolge)
++        {
++            auto it = g_fern.find(g);
++            if (it != g_fern.end() && it->second.rolle == 2)
++            {
++                wert += it->second.eingesetzt;
++                ++h;
++            }
++        }
++        if (haendler)
++            *haendler = h;
++        return wert;
++    }
++
++    uint32 SoeldnerSoll(Karawane const& lk)
++    {
++        if (!Opt<uint32>("Fernhandel.Soeldner", 3))
++            return 0;  // Schalter: keine Söldner
++        uint32 haendler = 1;
++        uint64 const wert = KarawaneWert(lk, &haendler);
++        uint64 const jeGold = std::max<uint32>(1, Opt<uint32>("Fernhandel.SoeldnerJeGold", 10)) * SW_GOLD;
++        uint64 const soll = Opt<uint32>("Fernhandel.SoeldnerBasis", 1) + haendler * Opt<uint32>("Fernhandel.SoeldnerJeHaendler", 1) +
++                            wert / jeGold;
++        return uint32(std::min<uint64>(soll, Opt<uint32>("Fernhandel.SoeldnerMax", 10)));
++    }
++
++    // world thread: Bots in der Nähe anheuern, bis der Schutzbedarf (SoeldnerSoll) gedeckt ist (Tank, Heiler, Schaden)
++    void KarawaneWerben(Player* leader, Karawane& lk)
++    {
++        uint32 const soll = SoeldnerSoll(lk);
++        uint32 haben = 0;
++        bool tank = false, heiler = false;
++        for (ObjectGuid::LowType g : lk.gefolge)
++        {
++            Karawane mk;
++            {
++                std::lock_guard<std::mutex> lock(g_fernMx);
++                auto it = g_fern.find(g);
++                if (it == g_fern.end() || it->second.rolle != 1)
++                    continue;
++                mk = it->second;
++            }
++            ++haben;
++            if (Player* m = Spieler(g))
++            {
++                tank = tank || PlayerbotAI::IsTank(m);
++                heiler = heiler || PlayerbotAI::IsHeal(m);
++            }
++        }
++        // echte Spieler zuerst
++        std::vector<ObjectGuid> bewerber;
++        {
++            std::lock_guard<std::mutex> lock(g_bewerbMx);
++            auto it = g_bewerber.find(leader->GetGUID().GetCounter());
++            if (it != g_bewerber.end())
++            {
++                bewerber = it->second;
++                g_bewerber.erase(it);
++            }
++        }
++        for (ObjectGuid const& pg : bewerber)
++            if (Player* p = ObjectAccessor::FindConnectedPlayer(pg))
++                if (p->GetLevel() >= SoeldnerMinStufe(lk) && KarawaneAufnehmen(leader, lk, p, 1))
++                    ++haben;
++        if (haben >= soll)
++            return;
++        float const radius = float(Opt<uint32>("Fernhandel.WerbeRadius", 150));
++        uint32 const minL = SoeldnerMinStufe(lk);
++        struct Kand
++        {
++            Player* p;
++            int wert;
++        };
++        std::vector<Kand> kand;
++        {
++            std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
++            for (auto const& [guid, p] : ObjectAccessor::GetPlayers())
++            {
++                if (!p || p == leader || !p->IsInWorld() || p->GetMapId() != leader->GetMapId() || p->GetDistance(leader) > radius)
++                    continue;
++                if (p->GetTeamId() != leader->GetTeamId() || !p->IsAlive() || p->IsInCombat() || p->GetGroup() ||
++                    p->InBattlegroundQueue() || p->InBattleground() || p->IsInFlight() || SwSchiff::Unterwegs(p) ||
++                    p->GetLevel() < minL || !sRandomPlayerbotMgr.IsRandomBot(p) || IsTraderBot(p))
++                    continue;
++                if (OnCaravanIntern(p->GetGUID().GetCounter()))
++                    continue;
++                PlayerbotAI* ai = GET_PLAYERBOT_AI(p);
++                if (!ai || ai->HasGameClientMaster())
++                    continue;
++                int wert = int(p->GetLevel());
++                if (!tank && PlayerbotAI::IsTank(p))
++                    wert += 100;
++                if (!heiler && PlayerbotAI::IsHeal(p))
++                    wert += 100;
++                kand.push_back({p, wert});
++            }
++        }
++        std::sort(kand.begin(), kand.end(), [](Kand const& x, Kand const& y) { return x.wert > y.wert; });
++        // Händler der Handelshäuser in Rufweite hören den Ausruf: beim nächsten Gang zum Auktionator schließen sie sich an
++        if (lk.zustand == FERN_WERBEN && Opt<bool>("Fernhandel.Anschliessen", true))
++        {
++            std::vector<ObjectGuid::LowType> hoerer;
++            {
++                std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
++                for (auto const& [guid, p] : ObjectAccessor::GetPlayers())
++                {
++                    if (!p || p == leader || !p->IsInWorld() || p->GetMapId() != leader->GetMapId() || p->GetDistance(leader) > radius ||
++                        p->GetTeamId() != leader->GetTeamId() || !sRandomPlayerbotMgr.IsRandomBot(p) || !IsTraderBot(p))
++                        continue;
++                    TraderGuild const* tg = TraderGuildFor(p);
++                    if (!tg || HeimIstNeutral(tg) || !FernZielErlaubt(p, FernZiele()[lk.ziel], lk.test) ||
++                        p->GetMoney() < uint64(Opt<uint32>("Fernhandel.MinGold", 10)) * SW_GOLD)
++                        continue;
++                    hoerer.push_back(p->GetGUID().GetCounter());
++                }
++            }
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            for (ObjectGuid::LowType h : hoerer)
++            {
++                auto it = g_fern.find(h);
++                if (it == g_fern.end() || it->second.zustand == FERN_KEINE)
++                    g_fernErzwingen.insert(h);
++            }
++        }
++        for (Kand const& c : kand)
++        {
++            if (haben >= soll)
++                break;
++            if (KarawaneAufnehmen(leader, lk, c.p, 1))
++                ++haben;
++        }
++    }
++
++    // world thread: Ende einer Strecke – Lohnrest zahlen; am Ziel Gefallene entlassen und Ersatz suchen, daheim auflösen
++    void KarawaneAbrechnen(Player* leader, Karawane& lk, bool ende)
++    {
++        Group* grp = leader->GetGroup();
++        std::vector<ObjectGuid::LowType> bleiben;
++        uint32 bezahlt = 0, entlassen = 0;
++        for (ObjectGuid::LowType g : lk.gefolge)
++        {
++            Karawane mk;
++            bool gibt = false;
++            {
++                std::lock_guard<std::mutex> lock(g_fernMx);
++                auto it = g_fern.find(g);
++                if (it != g_fern.end())
++                {
++                    mk = it->second;
++                    gibt = true;
++                }
++            }
++            Player* m = Spieler(g);
++            if (!gibt)
++                continue;
++            bool const da = m && m->IsInWorld() && m->IsAlive() && !mk.ausgefallen && m->GetMapId() == leader->GetMapId() &&
++                            m->GetDistance(leader) < 100.0f;
++            if (mk.rolle == 1)
++            {
++                if (da && mk.lohnRest && leader->GetMoney() >= mk.lohnRest)
++                {
++                    leader->ModifyMoney(-int32(mk.lohnRest));
++                    m->ModifyMoney(int32(mk.lohnRest));
++                    FoodStat("soeldner_lohn", 1, mk.lohnRest);
++                    ++bezahlt;
++                    if (mk.spieler)
++                        leader->Whisper("Gut gemacht – hier der Rest deines Lohns: " + std::to_string(mk.lohnRest / 100) + " Silber.",
++                                        LANG_UNIVERSAL, m);
++                }
++                if (ende || !da)
++                {
++                    if (m && grp && grp->IsMember(m->GetGUID()))
++                        grp->RemoveMember(m->GetGUID());
++                    std::lock_guard<std::mutex> lock(g_fernMx);
++                    g_fern.erase(g);
++                    ++entlassen;
++                    continue;
++                }
++                // neue Strecke, neuer Vertrag
++                uint64 const lohn = SoeldnerLohn(m);
++                uint64 const anz = lohn * std::min<uint32>(100, Opt<uint32>("Fernhandel.SoeldnerAnzahlung", 30)) / 100;
++                if (leader->GetMoney() >= lohn)
++                {
++                    leader->ModifyMoney(-int32(anz));
++                    m->ModifyMoney(int32(anz));
++                    mk.lohnRest = lohn - anz;
++                    FoodStat("soeldner_anzahlung", 1, anz);
++                }
++                else
++                    mk.lohnRest = 0;  // kein Gold mehr: begleitet ohne Rest (selten)
++                mk.ausgefallen = false;
++                mk.zustand = FERN_ZURUECK;
++                std::lock_guard<std::mutex> lock(g_fernMx);
++                g_fern[g] = mk;
++                bleiben.push_back(g);
++                continue;
++            }
++            // mitreisender Händler
++            if (ende)
++            {
++                if (m && grp && grp->IsMember(m->GetGUID()))
++                    grp->RemoveMember(m->GetGUID());
++                mk.rolle = 0;
++                mk.leiter = 0;
++                mk.zustand = FERN_KEINE;
++                mk.ende = Now();
++                for (auto it = mk.fracht.begin(); it != mk.fracht.end();)
++                    it = it->second ? mk.fracht.erase(it) : std::next(it);
++                std::lock_guard<std::mutex> lock(g_fernMx);
++                g_fern[g] = mk;
++                continue;
++            }
++            bleiben.push_back(g);
++        }
++        lk.gefolge = bleiben;
++        if (ende)
++        {
++            lk.gefolge.clear();
++            if (Group* g = leader->GetGroup())
++                if (g->GetMembersCount() <= 1)
++                    g->Disband();
++        }
++        if (bezahlt || entlassen)
++            LOG_INFO("playerbots", "[Fernhandel] {} zahlt {} Söldner aus, {} entlassen{}", leader->GetName(), bezahlt, entlassen,
++                     ende ? ", die Karawane löst sich auf" : "");
++        if (bezahlt && MaySay(leader, 60))
++            SayOne(leader, {"Gut gemacht, hier euer Lohn.", "Sicher angekommen – das ist euer Gold wert.",
++                            "Danke fürs Geleit, ihr habt euch den Lohn verdient."});
++    }
++
++    // Führer: sind lebende Söldner noch weiter als 40 yd weg (vor dem Aufbruch warten, Fernhandel.SammelSekunden)
++    bool GefolgeFern(Player* leader, Karawane const& lk)
++    {
++        for (ObjectGuid::LowType g : lk.gefolge)
++        {
++            bool aus = true;
++            {
++                std::lock_guard<std::mutex> lock(g_fernMx);
++                auto it = g_fern.find(g);
++                if (it != g_fern.end())
++                    aus = it->second.ausgefallen;
++            }
++            Player* m = Spieler(g);
++            if (aus || !m || !m->IsAlive())
++                continue;
++            if (m->GetMapId() != leader->GetMapId() || m->GetExactDist(leader) > 40.0f)
++                return true;
++        }
++        return false;
++    }
++
++    // SW 0070 Tross: Gegner, der ein Mitglied der Karawane (Händler, Söldner, Lasttier) angreift – der nächste zu „fuer“
++    Unit* KarawaneFeind(Player* leader, Karawane const& lk, Player* fuer)
++    {
++        std::vector<Unit*> mitglieder{leader};
++        for (ObjectGuid::LowType g : lk.gefolge)
++            if (Player* m = Spieler(g))
++                mitglieder.push_back(m);
++        if (!lk.tier.IsEmpty())
++            if (Creature* t = ObjectAccessor::GetCreature(*leader, lk.tier))
++                mitglieder.push_back(t);
++        for (ObjectGuid const& zg : lk.zivil)  // auch Reisende, die mitziehen
++            if (Creature* z = ObjectAccessor::GetCreature(*leader, zg))
++                mitglieder.push_back(z);
++        Unit* best = nullptr;
++        float bestD = 0.0f;
++        for (Unit* m : mitglieder)
++        {
++            if (!m || !m->IsInWorld() || !m->IsAlive() || m->GetMapId() != fuer->GetMapId() || !m->IsInCombat() ||
++                m->GetDistance(leader) > 60.0f)
++                continue;
++            for (Unit* a : m->getAttackers())
++            {
++                if (!a || !a->IsInWorld() || !a->IsAlive() || a->GetMapId() != fuer->GetMapId() || !fuer->IsValidAttackTarget(a))
++                    continue;
++                float const d = a->GetDistance(fuer);
++                if (d <= 80.0f && (!best || d < bestD))
++                {
++                    best = a;
++                    bestD = d;
++                }
++            }
++        }
++        return best;
++    }
++
++    // stehen bleiben (Reise unterbrechen) und den Angreifer stellen – den Rest übernimmt die Kampf-KI
++    void KarawaneVerteidigen(Player* bot, Unit* feind)
++    {
++        // die Reise ruht im Kampf von selbst (Navi-Auslöser) und läuft danach auf demselben Weg weiter
++        bot->SetWalk(false);
++        bot->SetSelection(feind->GetGUID());
++        bot->Attack(feind, true);
++        bot->GetMotionMaster()->MoveChase(feind);
++    }
++
++    // im Schritt gehen, solange die Karawane zieht; wer nicht mehr dabei ist, läuft wieder normal
++    std::unordered_set<ObjectGuid::LowType> g_gehend;
++    struct TempoProbe
++    {
++        float x = 0, y = 0;
++        uint32 ms = 0, map = 0;
++        float v = -1.0f;
++    };
++    std::unordered_map<ObjectGuid::LowType, TempoProbe> g_tempo;  // unter g_fernMx; gemessenes Tempo in yd/s, < 0 = keine Messung
++
++    void KarawaneGehen(Player* bot, bool gehen)
++    {
++        if (gehen)
++        {
++            // im Schritt: kein Reittier, keine Reisegestalt (Geisterwolf, Reisegestalt …)
++            if (bot->IsMounted())
++                bot->Dismount();
++            if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
++                if (bot->GetShapeshiftForm() != FORM_NONE)
++                    ai->RemoveShapeshift();
++        }
++        if (bot->IsWalking() != gehen)
++        {
++            bot->SetWalk(gehen);
++            // Diagnose: wie oft muss das Gehen neu gesetzt werden (wird es von außen zurückgesetzt?)
++            static std::unordered_map<ObjectGuid::LowType, uint32> neu;
++            if (gehen && (++neu[bot->GetGUID().GetCounter()] % 25) == 1)
++                LOG_INFO("playerbots", "[Fernhandel] {} wieder auf Gehen gesetzt ({}×)", bot->GetName(), neu[bot->GetGUID().GetCounter()]);
++        }
++        std::lock_guard<std::mutex> lock(g_fernMx);
++        if (gehen)
++            g_gehend.insert(bot->GetGUID().GetCounter());
++        else
++            g_gehend.erase(bot->GetGUID().GetCounter());
++        // Messung statt Markierung: tatsächliches Tempo über mindestens 3 s (Gehen ≈ 2,5 yd/s, Rennen ≈ 7 yd/s)
++        TempoProbe& p = g_tempo[bot->GetGUID().GetCounter()];
++        uint32 const ms = uint32(GameTime::GetGameTimeMS().count());
++        if (!p.ms || bot->GetMapId() != p.map)
++            p = {bot->GetPositionX(), bot->GetPositionY(), ms, bot->GetMapId(), -1.0f};
++        else if (ms - p.ms >= 3000)
++        {
++            float const dx = bot->GetPositionX() - p.x, dy = bot->GetPositionY() - p.y;
++            p.v = std::sqrt(dx * dx + dy * dy) * 1000.0f / float(ms - p.ms);
++            p.x = bot->GetPositionX();
++            p.y = bot->GetPositionY();
++            p.ms = ms;
++        }
++    }
++
++    std::string TempoText(float v)
++    {
++        if (v < 0.0f)
++            return ", Tempo noch nicht gemessen";
++        char t[48];
++        snprintf(t, sizeof(t), ", %s %.1f yd/s", v < 0.3f ? "steht" : v < 4.0f ? "geht" : "rennt", v);
++        return t;
++    }
++
++    // Führer unterwegs: liegt ein lebender Söldner auf derselben Karte 60–1500 yd zurück, soll der Tross warten
++    bool GefolgeZurueck(Player* leader, Karawane const& lk, float ab = 60.0f)
++    {
++        for (ObjectGuid::LowType g : lk.gefolge)
++        {
++            bool aus = true;
++            {
++                std::lock_guard<std::mutex> lock(g_fernMx);
++                auto it = g_fern.find(g);
++                if (it != g_fern.end())
++                    aus = it->second.ausgefallen;
++            }
++            Player* m = Spieler(g);
++            if (aus || !m || !m->IsAlive() || m->GetMapId() != leader->GetMapId())
++                continue;
++            float const d = m->GetExactDist(leader);
++            if (d > ab && d < 1500.0f)
++                return true;
++        }
++        return false;
++    }
++
++    // Sammeln erfolglos: wer nach Fernhandel.SammelSekunden noch über 60 yd weg ist, bleibt zurück (auf ihn wird nicht mehr
++    // gewartet, am Ende der Strecke wird er entlassen)
++    void GefolgeZuruecklassen(Player* leader, Karawane const& lk)
++    {
++        for (ObjectGuid::LowType g : lk.gefolge)
++        {
++            Player* m = Spieler(g);
++            if (!m || !m->IsAlive() || m->GetMapId() != leader->GetMapId() || m->GetExactDist(leader) <= 60.0f)
++                continue;
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(g);
++            if (it != g_fern.end() && !it->second.ausgefallen)
++            {
++                it->second.ausgefallen = true;
++                LOG_INFO("playerbots", "[Fernhandel] {} kommt nicht nach und bleibt zurück", m->GetName());
++            }
++        }
++    }
++
++    // Kampf: das Gespann (Lasttier) bleibt stehen, wo es ist; danach holt der Händler es ab
++    void GespannHalten(Player* bot, Karawane& k)
++    {
++        if (k.tier.IsEmpty() || k.abholen)
++            return;
++        if (Creature* c = ObjectAccessor::GetCreature(*bot, k.tier))
++            if (c->IsAlive())
++            {
++                c->StopMoving();
++                c->GetMotionMaster()->Clear();
++                c->GetMotionMaster()->MoveIdle();
++                k.abholen = true;
++                LOG_INFO("playerbots", "[Fernhandel] {}: Kampf – das Gespann bleibt stehen", bot->GetName());
++            }
++    }
++
++    // nach dem Kampf zum Gespann gehen; true = noch auf dem Weg dorthin
++    bool GespannAbholen(Player* bot, Karawane& k)
++    {
++        if (!k.abholen)
++            return false;
++        Creature* c = k.tier.IsEmpty() ? nullptr : ObjectAccessor::GetCreature(*bot, k.tier);
++        if (!c || !c->IsAlive() || c->GetMapId() != bot->GetMapId() || c->GetExactDist(bot) > 300.0f || c->GetExactDist(bot) <= 4.0f)
++        {
++            k.abholen = false;  // abgeholt (oder verloren – dann ruft EnsureAnimal ein neues)
++            LOG_INFO("playerbots", "[Fernhandel] {} hat sein Gespann wieder", bot->GetName());
++            return false;
++        }
++        KarawaneGehen(bot, true);
++        if (!bot->isMoving())
++            bot->GetMotionMaster()->MovePoint(0, c->GetPositionX(), c->GetPositionY(), c->GetPositionZ(), FORCED_MOVEMENT_WALK);
++        return true;
++    }
++
++    // Zivilisten: größere Gespanne (ab 2 Händlern oder Fernhandel.ZivilistenAbGefolge 5 Begleitern) nehmen 2–4 Reisende mit
++    // (Fernhandel.ZivilistenMin/Max). Sie gehen in der Formation mit, bleiben im Kampf stehen, können sterben; am Ziel, daheim
++    // und am Kai gehen sie ihrer Wege und verschwinden – für die nächste Strecke schließen sich neue an. Map-Thread.
++    void ZivilEntlassen(Player* bot, Karawane& k)
++    {
++        for (ObjectGuid const& zg : k.zivil)
++            if (Creature* c = ObjectAccessor::GetCreature(*bot, zg))
++                if (c->IsAlive())
++                {
++                    float const a = frand(0.0f, 2.0f * float(M_PI)), d = frand(18.0f, 35.0f);
++                    c->SetWalk(true);
++                    c->GetMotionMaster()->Clear();
++                    c->GetMotionMaster()->MovePoint(0, c->GetPositionX() + d * std::cos(a), c->GetPositionY() + d * std::sin(a), c->GetPositionZ(), FORCED_MOVEMENT_WALK);
++                    c->DespawnOrUnsummon(15s);
++                }
++        if (!k.zivil.empty())
++            LOG_INFO("playerbots", "[Fernhandel] {}: {} Reisende gehen ihrer Wege", bot->GetName(), k.zivil.size());
++        k.zivil.clear();
++    }
++
++    void ZivilPflege(Player* bot, Karawane& k, uint32 now)
++    {
++        if (!Opt<bool>("Fernhandel.Zivilisten", true))
++            return;
++        // neue Strecke: Zahl der Reisenden auswürfeln
++        if (k.zivilFuer != k.zustand)
++        {
++            k.zivilFuer = k.zustand;
++            k.zivilTot = 0;
++            uint32 haendler = 1;
++            KarawaneWert(k, &haendler);
++            bool const gross = haendler >= 2 || k.gefolge.size() >= Opt<uint32>("Fernhandel.ZivilistenAbGefolge", 5);
++            uint32 const lo = Opt<uint32>("Fernhandel.ZivilistenMin", 2), hi = std::max(lo, Opt<uint32>("Fernhandel.ZivilistenMax", 4));
++            k.zivilSoll = gross ? uint8(urand(lo, hi)) : 0;
++        }
++        bool const kampf = bot->IsInCombat() || k.abholen || now < k.kampfBis;
++        for (auto it = k.zivil.begin(); it != k.zivil.end();)
++        {
++            Creature* c = ObjectAccessor::GetCreature(*bot, *it);
++            if (!c)
++            {
++                it = k.zivil.erase(it);  // andere Karte oder fort
++                continue;
++            }
++            if (!c->IsAlive())
++            {
++                ++k.zivilTot;  // gestorben – bleibt liegen
++                LOG_INFO("playerbots", "[Fernhandel] {}: ein Reisender ist gestorben", bot->GetName());
++                c->DespawnOrUnsummon(60s);
++                it = k.zivil.erase(it);
++                continue;
++            }
++            if (c->GetExactDist(bot) > 120.0f)
++            {
++                c->DespawnOrUnsummon();  // zurückgeblieben
++                it = k.zivil.erase(it);
++                continue;
++            }
++            if (kampf)
++            {
++                if (c->GetMotionMaster()->GetCurrentMovementGeneratorType() != IDLE_MOTION_TYPE)
++                {
++                    c->StopMoving();
++                    c->GetMotionMaster()->Clear();
++                    c->GetMotionMaster()->MoveIdle();
++                }
++            }
++            else
++            {
++                c->SetWalk(bot->IsWalking());
++                c->SetSpeed(MOVE_RUN, bot->GetSpeedRate(MOVE_RUN));
++                c->SetSpeed(MOVE_WALK, bot->GetSpeedRate(MOVE_WALK));
++                if (c->GetMotionMaster()->GetCurrentMovementGeneratorType() != FOLLOW_MOTION_TYPE)
++                {
++                    size_t const i = size_t(it - k.zivil.begin());
++                    c->GetMotionMaster()->MoveFollow(bot, 7.0f + 2.0f * float(i), float(M_PI) * (0.88f + 0.08f * float(i % 4)));
++                }
++            }
++            ++it;
++        }
++        // Reisende kommen dazu (nicht an Bord, nicht im Flug, nicht im Kampf), einer nach dem anderen
++        if (kampf || bot->GetTransport() || SwSchiff::Faehrt(bot) || SwSchiff::WartetAmKai(bot) || bot->IsInFlight() ||
++            k.zivil.size() + k.zivilTot >= k.zivilSoll || now < k.naechsterZivil)
++            return;
++        k.naechsterZivil = now + 3;
++        uint32 const entry = bot->GetTeamId() == TEAM_HORDE ? 9510103 : 9510102;
++        if (!sObjectMgr->GetCreatureTemplate(entry))
++            return;
++        float const a = bot->GetOrientation() + float(M_PI) + frand(-0.6f, 0.6f);
++        TempSummon* s = bot->SummonCreature(entry, bot->GetPositionX() + 6.0f * std::cos(a), bot->GetPositionY() + 6.0f * std::sin(a),
++                                            bot->GetPositionZ(), bot->GetOrientation(), TEMPSUMMON_TIMED_OR_DEAD_DESPAWN, 3600 * IN_MILLISECONDS);
++        if (!s)
++            return;
++        s->SetFaction(bot->GetFaction());
++        s->SetLevel(std::max<uint8>(1, bot->GetLevel() > 12 ? uint8(bot->GetLevel() - urand(8, 12)) : 1));
++        s->SetReactState(REACT_PASSIVE);
++        s->SetWalk(true);
++        k.zivil.push_back(s->GetGUID());
++        if (k.zivil.size() + k.zivilTot == k.zivilSoll)
++            LOG_INFO("playerbots", "[Fernhandel] {}: {} Reisende ziehen mit", bot->GetName(), k.zivilSoll);
++    }
++
++    // Sammelplatz vor dem Stadttor der Heimat (Orgrimmar, Sturmwind, Eisenschmiede): dort sammelt sich die Karawane nach der
++    // Werbung, bevor sie aufbricht – nicht am Auktionshaus und nicht auf Dächern
++    struct Sammelplatz
++    {
++        uint32 map;
++        float stadtX, stadtY;  // Mitte der Stadt (Zuordnung)
++        float x, y, z;
++    };
++
++    bool SammelplatzFuer(uint32 map, float hx, float hy, float& x, float& y, float& z)
++    {
++        static Sammelplatz const plaetze[] = {
++            {1, 1680.0f, -4458.0f, 1335.0f, -4376.0f, 26.0f},    // Orgrimmar: vor dem Haupttor (Durotar)
++            {0, -8817.0f, 659.0f, -9080.0f, 430.0f, 93.5f},     // Sturmwind: Brücke vor dem Tor
++            {0, -4962.0f, -908.0f, -5060.0f, -800.0f, 495.2f},  // Eisenschmiede: Vorplatz vor dem Tor
++        };
++        for (Sammelplatz const& p : plaetze)
++            if (p.map == map && std::hypot(hx - p.stadtX, hy - p.stadtY) < 900.0f)
++            {
++                x = p.x;
++                y = p.y;
++                z = p.z;
++                return true;
++            }
++        return false;
++    }
++
++    void KarawaneZiel(Player* leader);
++
++    // world thread: Werbung führen, nach Ablauf aufbrechen; daheim abrechnen
++    void KarawaneWelt(ObjectGuid::LowType lg)
++    {
++        Player* leader = Spieler(lg);
++        if (!leader || !leader->IsInWorld())
++            return;
++        Karawane lk;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(lg);
++            if (it == g_fern.end() || it->second.rolle != 0)
++                return;
++            lk = it->second;
++        }
++        uint32 const now = Now();
++        if (lk.zustand == FERN_KEINE && lk.abrechnungHeim)
++        {
++            lk.abrechnungHeim = false;
++            KarawaneAbrechnen(leader, lk, true);
++        }
++        else if (lk.zustand == FERN_WERBEN)
++        {
++            uint32 const rest = lk.werbenBis > now ? lk.werbenBis - now : 0;
++            FernZiel const& z = FernZiele()[lk.ziel];
++            if (lk.ausrufe == 0 || (lk.ausrufe == 1 && rest * 2 < Opt<uint32>("Fernhandel.WerbeSekunden", 300) && rest > 30))
++            {
++                ++lk.ausrufe;
++                TraderGuild const* tg = TraderGuildFor(leader);
++                std::string const haus = tg ? std::string(" von ") + tg->name : std::string();
++                leader->Yell("Karawane" + haus + " nach " + z.name + " bricht in " + std::to_string(std::max<uint32>(1, rest / 60)) +
++                                 " Minuten auf! Suche Söldner ab Stufe " + std::to_string(SoeldnerMinStufe(lk)) + " – " +
++                                 std::to_string(SoeldnerLohn(leader) / 10000) + " Gold je Strecke. Flüstert mir „Söldner“!",
++                             LANG_UNIVERSAL);
++            }
++            KarawaneWerben(leader, lk);
++            if (now >= lk.werbenBis)
++            {
++                lk.zustand = FERN_HIN;
++                lk.seit = now;
++                uint32 soeldner = 0;
++                for (ObjectGuid::LowType g : lk.gefolge)
++                {
++                    std::lock_guard<std::mutex> lock(g_fernMx);
++                    auto it = g_fern.find(g);
++                    if (it != g_fern.end() && it->second.rolle == 1)
++                    {
++                        it->second.zustand = FERN_HIN;
++                        ++soeldner;
++                    }
++                }
++                leader->Yell(std::string("Die Karawane bricht auf nach ") + z.name + "!", LANG_UNIVERSAL);
++                FoodStat("karawane_aufbruch", 1, soeldner);
++                LOG_INFO("playerbots", "[Fernhandel] {} bricht mit {} Söldnern und {} Begleitern nach {} auf", leader->GetName(),
++                         soeldner, lk.gefolge.size() - soeldner, z.name);
++            }
++        }
++        std::lock_guard<std::mutex> lock(g_fernMx);
++        auto it = g_fern.find(lg);
++        if (it != g_fern.end())
++        {
++            // nur die Felder dieses Auftrags zurückschreiben (Fracht kann sich im selben Takt nicht ändern)
++            it->second.zustand = lk.zustand;
++            it->second.seit = lk.seit;
++            it->second.ausrufe = lk.ausrufe;
++            it->second.gefolge = lk.gefolge;
++            it->second.abrechnungHeim = lk.abrechnungHeim;
++        }
++    }
++
++    void KarawaneZiel(Player* leader)
++    {
++        Karawane lk;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(leader->GetGUID().GetCounter());
++            if (it == g_fern.end() || it->second.rolle != 0 || it->second.gefolge.empty())
++                return;
++            lk = it->second;
++        }
++        KarawaneAbrechnen(leader, lk, false);
++        KarawaneWerben(leader, lk);  // Ersatz am Ziel
++        std::lock_guard<std::mutex> lock(g_fernMx);
++        auto it = g_fern.find(leader->GetGUID().GetCounter());
++        if (it != g_fern.end())
++            it->second.gefolge = lk.gefolge;
++    }
++
++    class KarawaneOperation : public PlayerbotOperation
++    {
++    public:
++        explicit KarawaneOperation(ObjectGuid bot) : m_bot(bot) {}
++        bool Execute() override
++        {
++            KarawaneWelt(m_bot.GetCounter());
++            return true;
++        }
++        ObjectGuid GetBotGuid() const override { return m_bot; }
++        uint32 GetPriority() const override { return 5; }
++        std::string GetName() const override { return "SwKarawane"; }
++        bool IsValid() const override { return ObjectAccessor::FindConnectedPlayer(m_bot) != nullptr; }
++
++    private:
++        ObjectGuid m_bot;
++    };
++
++    // Karte (Live-Karte /karte-app/): jede Karawane alle 4 s mit Lage, Ziel, Zustand, Söldnern und Fracht in
++    // acore_characters.sw_karawane; endet die Fahrt, verschwindet die Zeile (Fernhandel.Karte)
++    std::once_flag g_karteOnce;
++
++    // Text für die Karten-Tabelle: Leerzeichen, Kommas und Umlaute bleiben, nur ' und \ werden maskiert
++    std::string KarteText(std::string const& in, size_t maxLen)
++    {
++        std::string out;
++        for (char ch : in.substr(0, maxLen))
++        {
++            if (ch == '\'' || ch == '\\')
++                out += '\\';
++            out += ch;
++        }
++        return out;
++    }
++
++    void KarawaneKarte(Player* leader, Karawane const& k)
++    {
++        if (!Opt<bool>("Fernhandel.Karte", true))
++            return;
++        std::call_once(g_karteOnce, []()
++        {
++            CharacterDatabase.DirectExecute("DROP TABLE IF EXISTS sw_karawane");  // flüchtige Daten, Aufbau kann sich ändern
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS sw_karawane (haendler TINYINT UNSIGNED NOT NULL DEFAULT 1, wert INT UNSIGNED NOT NULL DEFAULT 0, guid INT UNSIGNED NOT NULL PRIMARY KEY, name VARCHAR(16) NOT NULL, "
++                "team TINYINT UNSIGNED NOT NULL, ziel VARCHAR(32) NOT NULL, zustand VARCHAR(24) NOT NULL, map SMALLINT UNSIGNED NOT NULL, "
++                "x FLOAT NOT NULL, y FLOAT NOT NULL, soeldner VARCHAR(200) NOT NULL DEFAULT '', gefallen TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++                "mitreisende VARCHAR(120) NOT NULL DEFAULT '', fracht TINYINT UNSIGNED NOT NULL DEFAULT 0, upd INT UNSIGNED NOT NULL) ENGINE=InnoDB");
++            CharacterDatabase.DirectExecute("DELETE FROM sw_karawane");  // nach einem Neustart gibt es keine Fahrt mehr
++        });
++        std::string soeldner, mit;
++        uint32 gefallen = 0;
++        for (ObjectGuid::LowType g : k.gefolge)
++        {
++            uint8 rolle = 0;
++            bool aus = false;
++            {
++                std::lock_guard<std::mutex> lock(g_fernMx);
++                auto it = g_fern.find(g);
++                if (it == g_fern.end())
++                    continue;
++                rolle = it->second.rolle;
++                aus = it->second.ausgefallen;
++            }
++            std::string name;
++            sCharacterCache->GetCharacterNameByGuid(ObjectGuid::Create<HighGuid::Player>(g), name);
++            if (rolle == 1)
++            {
++                soeldner += (soeldner.empty() ? "" : ",") + name + (aus ? "+" : "");
++                gefallen += aus ? 1 : 0;
++            }
++            else
++                mit += (mit.empty() ? "" : ",") + name;
++        }
++        uint32 haendler = 1;
++        uint64 const wert = KarawaneWert(k, &haendler);
++        CharacterDatabase.Execute("REPLACE INTO sw_karawane (haendler, wert, guid, name, team, ziel, zustand, map, x, y, soeldner, gefallen, "
++                                  "mitreisende, fracht, upd) VALUES (" + std::to_string(haendler) + "," + std::to_string(wert / SW_GOLD) + "," + std::to_string(leader->GetGUID().GetCounter()) + ",'" +
++                                  KarteText(leader->GetName(), 16) + "'," + std::to_string(leader->GetTeamId() == TEAM_HORDE ? 1 : 0) + ",'" +
++                                  KarteText(FernZiele()[k.ziel].name, 32) + "','" + KarteText(FernZustandName(k.zustand), 24) + "'," +
++                                  std::to_string(leader->GetMapId()) + "," + std::to_string(leader->GetPositionX()) + "," +
++                                  std::to_string(leader->GetPositionY()) + ",'" + KarteText(soeldner, 200) + "'," +
++                                  std::to_string(gefallen) + ",'" + KarteText(mit, 120) + "'," +
++                                  std::to_string(std::min<size_t>(255, k.fracht.size())) + "," + std::to_string(Now()) + ")");
++    }
++
++    void KarawaneKarteWeg(ObjectGuid::LowType g)
++    {
++        if (Opt<bool>("Fernhandel.Karte", true))
++            CharacterDatabase.Execute("DELETE FROM sw_karawane WHERE guid = " + std::to_string(g));
++    }
++
++    // Händler mit Werbung in derselben Stadt, dem sich ein weiterer Händler anschließen kann
++    ObjectGuid::LowType KarawaneZumAnschliessen(Player* bot)
++    {
++        std::vector<ObjectGuid::LowType> fuehrer;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            for (auto const& [g, v] : g_fern)
++                if (v.rolle == 0 && v.zustand == FERN_WERBEN && v.team == bot->GetTeamId() && v.gefolge.size() + 2 < std::min<uint32>(40, Opt<uint32>("Fernhandel.MaxKarawane", 15)) &&
++                    g != bot->GetGUID().GetCounter())
++                    fuehrer.push_back(g);
++        }
++        for (ObjectGuid::LowType g : fuehrer)
++            if (Player* l = Spieler(g))
++                if (l->GetMapId() == bot->GetMapId() && l->GetDistance(bot) < 200.0f)  // Entfernung, nicht Zone (Stadttor!)
++                    return g;
++        return 0;
++    }
++
+     // Einkauf für die Fahrt: Angebote mit der größten Spanne zum erwarteten Erlös am anderen Ende (zielwert = Stückpreis
+     // dort, cutPct = was nach der Gebühr bleibt: 85 % im neutralen Haus, 95 % zu Hause)
+     template <typename ZielWert, typename Erlaubt>
+@@ -4622,7 +5517,8 @@ namespace
+     // Zu Hause (Welt-Thread, im Besuch am Auktionshaus): Ware für eine Fahrt kaufen und aufbrechen
+     void PlanCaravan(Player* bot, Creature* auctioneer, AuctionHouseObject* house, Market const& market, VisitResult& r)
+     {
+-        if (!FernOn() || !IsTraderBot(bot) || r.house == 7 || r.house != HomeHouseOf(bot->GetTeamId()))
++        if (!FernOn() || !IsTraderBot(bot) || r.house == 7 || r.house != HomeHouseOf(bot->GetTeamId()) ||
++            bot->InBattlegroundQueue())  // SW 0070: wer aufs Schlachtfeld wartet, bricht nicht auf
+             return;
+         TraderGuild const* tg = TraderGuildFor(bot);
+         if (!tg || HeimIstNeutral(tg))
+@@ -4642,7 +5538,7 @@ namespace
+             }
+             test = g_fernErzwingen.erase(g) > 0;
+             for (auto const& [o, v] : g_fern)
+-                if (v.zustand != FERN_KEINE && v.team == bot->GetTeamId())
++                if (v.zustand != FERN_KEINE && v.team == bot->GetTeamId() && v.rolle == 0)
+                     ++unterwegs;
+         }
+         uint32 const now = Now();
+@@ -4666,6 +5562,15 @@ namespace
+         Karawane k;
+         k.team = bot->GetTeamId();
+         k.ziel = ziele[urand(0, uint32(ziele.size()) - 1)];
++        // SW 0070: wirbt in der Stadt schon eine Karawane, schließt sich der Händler ihr an (gleiches Ziel)
++        ObjectGuid::LowType const anschluss = Opt<bool>("Fernhandel.Anschliessen", true) ? KarawaneZumAnschliessen(bot) : 0;
++        if (anschluss)
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(anschluss);
++            if (it != g_fern.end() && FernZielErlaubt(bot, FernZiele()[it->second.ziel], test))
++                k.ziel = it->second.ziel;
++        }
+         k.test = test;
+         k.ende = ende;
+         k.heim = true;
+@@ -4685,7 +5590,10 @@ namespace
+             { return std::min<uint64>(Lookup(snap.get(), p).anchor, Lookup(market, p).anchor * 3); },
+             85, [](AuctionEntry const*) { return true; }, true, k);
+         if (!spent && !test)
++        {
++            LOG_INFO("playerbots", "[Fernhandel] {} findet zu Hause keine Ware, die sich in {} lohnt", bot->GetName(), FernZiele()[k.ziel].name);
+             return;  // nichts Lohnendes – keine Fahrt
++        }
+         k.zustand = FERN_HIN;
+         k.seit = now;
+         k.eingesetzt = spent;
+@@ -4693,6 +5601,28 @@ namespace
+             std::lock_guard<std::mutex> lock(g_fernMx);
+             g_fern[g] = k;
+         }
++        if (anschluss)
++            if (Player* l = Spieler(anschluss))
++            {
++                Karawane lk;
++                {
++                    std::lock_guard<std::mutex> lock(g_fernMx);
++                    lk = g_fern[anschluss];
++                }
++                if (lk.zustand == FERN_WERBEN && lk.ziel == k.ziel && KarawaneAufnehmen(l, lk, bot, 2))
++                {
++                    std::lock_guard<std::mutex> lock(g_fernMx);
++                    g_fern[anschluss].gefolge = lk.gefolge;
++                    FoodStat("fern_start", 1, spent);
++                    return;
++                }
++            }
++        if (Opt<uint32>("Fernhandel.Soeldner", 3))
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            g_fern[g].zustand = FERN_WERBEN;
++            g_fern[g].werbenBis = now + Opt<uint32>("Fernhandel.WerbeSekunden", 300);
++        }
+         FoodStat("fern_start", 1, spent);
+         LOG_INFO("playerbots", "[Fernhandel] {} bricht nach {} auf, Ware für {}c ({} Sorten)", bot->GetName(),
+                  FernZiele()[k.ziel].name, spent, k.fracht.size());
+@@ -4719,6 +5649,7 @@ namespace
+         if (bot->GetMapId() != z.map || bot->GetExactDist2d(z.x, z.y) > 80.0f)
+             return;  // ein anderes neutrales Haus
+         uint32 const now = Now();
++        [[maybe_unused]] bool const angekommen = k.zustand == FERN_HIN;
+         if (k.zustand == FERN_HIN)
+         {
+             k.zustand = FERN_AMZIEL;
+@@ -4762,8 +5693,15 @@ namespace
+                 it = it->second ? k.fracht.erase(it) : std::next(it);  // unverkaufte Ausfuhr ist wieder freie Ware
+             LOG_INFO("playerbots", "[Fernhandel] {} macht sich auf den Heimweg", bot->GetName());
+         }
+-        std::lock_guard<std::mutex> lock(g_fernMx);
+-        g_fern[g] = k;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(g);
++            // nur die Felder des Handels zurückschreiben – das Gefolge gehört KarawaneZiel/KarawaneWelt
++            k.gefolge = it != g_fern.end() ? it->second.gefolge : k.gefolge;
++            g_fern[g] = k;
++        }
++        if (k.rolle == 0 && k.zustand == FERN_ZURUECK)
++            KarawaneZiel(bot);  // SW 0070: vor dem Rückweg Söldner auszahlen, Gefallene ersetzen (Nachzügler hatten Zeit)
+     }
+ 
+     void DespawnAnimal(Player* bot, Karawane& k)
+@@ -4778,11 +5716,42 @@ namespace
+     // Lasttier: folgt dem Händler; nach Schiff, Flug oder Teleport wartet es am neuen Ort (neu gerufen)
+     void EnsureAnimal(Player* bot, Karawane& k)
+     {
+-        if (!Opt<bool>("Fernhandel.Lasttier", true))
+-            return;
++        if (!Opt<bool>("Fernhandel.Lasttier", true) || k.abholen)
++            return;  // SW 0070: steht seit dem Kampf, bis der Händler es abholt
++        // SW 0070: am Kai wird das Gespann verladen (es geht nicht mit an Bord), in der Zielstadt und daheim an der Stadtgrenze
++        // (Fernhandel.TierStadtRadius 250 yd) entladen – es läuft dem Händler nicht durch Hafen und Läden hinterher
++        {
++            float const radius = float(Opt<uint32>("Fernhandel.TierStadtRadius", 250));
++            bool stadt = false;
++            if (k.zustand == FERN_HIN || k.zustand == FERN_AMZIEL)
++            {
++                FernZiel const& zz = FernZiele()[k.ziel];
++                stadt = bot->GetMapId() == zz.map && bot->GetExactDist2d(zz.x, zz.y) < radius;
++            }
++            else if (k.zustand == FERN_ZURUECK && k.heim)
++                stadt = bot->GetMapId() == k.heimMap && bot->GetExactDist2d(k.heimX, k.heimY) < radius;
++            bool const verladen = bot->GetTransport() || SwSchiff::Faehrt(bot) || SwSchiff::WartetAmKai(bot);
++            if (stadt || verladen)
++            {
++                if (!k.tier.IsEmpty())
++                {
++                    if (Creature* c = ObjectAccessor::GetCreature(*bot, k.tier))
++                    {
++                        c->StopMoving();
++                        c->GetMotionMaster()->Clear();
++                        c->GetMotionMaster()->MoveIdle();
++                        c->DespawnOrUnsummon(4s);
++                    }
++                    LOG_INFO("playerbots", "[Fernhandel] {}: das Gespann wird {}", bot->GetName(), verladen ? "verladen" : "entladen");
++                    k.tier.Clear();
++                }
++                return;
++            }
++        }
+         Creature* c = k.tier.IsEmpty() ? nullptr : ObjectAccessor::GetCreature(*bot, k.tier);
+         if (c && c->IsAlive() && c->IsInWorld() && c->GetDistance(bot) < 60.0f)
+         {
++            c->SetWalk(bot->IsWalking());  // SW 0070: im Schritt mit dem Händler
+             c->SetSpeed(MOVE_RUN, bot->GetSpeedRate(MOVE_RUN));
+             c->SetSpeed(MOVE_WALK, bot->GetSpeedRate(MOVE_WALK));
+             if (c->GetMotionMaster()->GetCurrentMovementGeneratorType() != FOLLOW_MOTION_TYPE)
+@@ -5151,6 +6120,328 @@ namespace SwBotAuction
+ 
+     bool EnchantServiceOn() { return EnchantOn(); }
+ 
++
++    // SW 0070: Söldner und mitreisende Händler (Map-Thread) – zum Ziel des Führers reisen, dort ihm folgen
++    bool UpdateGefolge(Player* bot, PlayerbotAI* botAI, Karawane k)
++    {
++        ObjectGuid::LowType const g = bot->GetGUID().GetCounter();
++        auto speichern = [&]()
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(g);
++            if (it == g_fern.end())
++                return;
++            it->second.ausgefallen = k.ausgefallen;
++            it->second.eigeneReise = k.eigeneReise;
++            it->second.naechsterVersuch = k.naechsterVersuch;
++            it->second.naechsterBesuch = k.naechsterBesuch;
++            it->second.tier = k.tier;
++            it->second.stX = k.stX;
++            it->second.stY = k.stY;
++            it->second.stSeit = k.stSeit;
++            it->second.abholen = k.abholen;
++        };
++        Player* leader = Spieler(k.leiter);
++        Karawane lk;
++        bool gibt = false;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(k.leiter);
++            if (it != g_fern.end() && it->second.rolle == 0)
++            {
++                lk = it->second;
++                gibt = true;
++            }
++        }
++        if (!gibt || !leader || (lk.zustand == FERN_KEINE && !lk.abrechnungHeim) ||
++            std::find(lk.gefolge.begin(), lk.gefolge.end(), g) == lk.gefolge.end())
++        {
++            // die Karawane gibt es nicht mehr: wieder frei
++            {
++                std::lock_guard<std::mutex> lock(g_fernMx);
++                auto it = g_fern.find(g);
++                if (it != g_fern.end())
++                {
++                    if (it->second.rolle == 1)
++                        g_fern.erase(it);
++                    else
++                    {
++                        it->second.rolle = 0;
++                        it->second.leiter = 0;
++                        it->second.zustand = FERN_KEINE;
++                        it->second.ende = Now();
++                    }
++                }
++            }
++            if (bot->GetGroup())
++                PlayerbotWorldThreadProcessor::instance().QueueOperation(
++                    std::make_unique<GroupRemoveMemberOperation>(bot->GetGUID(), bot->GetGUID()));
++            KarawaneGehen(bot, false);
++            return false;
++        }
++        if (!bot->IsAlive())
++        {
++            if (!k.ausgefallen)
++            {
++                k.ausgefallen = true;
++                speichern();
++                LOG_INFO("playerbots", "[Fernhandel] Söldner {} ist gefallen", bot->GetName());
++            }
++            return false;
++        }
++        if (bot->IsInCombat() && k.rolle == 2 && !k.abholen)
++        {
++            GespannHalten(bot, k);  // mitreisender Händler: sein Gespann bleibt stehen
++            speichern();
++        }
++        if (bot->IsInCombat() && bot->IsWalking())
++            bot->SetWalk(false);  // im Kampf wird gerannt
++        if (!bot->IsInWorld() || bot->IsBeingTeleported() || bot->IsInCombat() || bot->GetMap()->Instanceable())
++            return false;
++        uint32 const now = Now();
++        // SW 0070 Tross: greift jemand die Karawane an, bleibt jeder stehen und verteidigt sie
++        if (!bot->GetTransport() && !SwSchiff::Faehrt(bot))
++            if (Unit* feind = KarawaneFeind(leader, lk, bot))
++            {
++                if (k.rolle == 2)
++                    GespannHalten(bot, k);
++                KarawaneVerteidigen(bot, feind);
++                speichern();
++                return true;
++            }
++        if (k.rolle == 2 && GespannAbholen(bot, k))
++        {
++            speichern();  // nach dem Kampf erst das eigene Gespann holen
++            return true;
++        }
++        if (k.rolle == 2)
++            EnsureAnimal(bot, k);  // mitreisende Händler führen ihr eigenes Lasttier, Söldner nicht
++        FernZiel const& z = FernZiele()[lk.ziel];
++        bool const hin = lk.zustand == FERN_WERBEN || lk.zustand == FERN_HIN || lk.zustand == FERN_AMZIEL;
++        TraderGuild const* tg = TraderGuildFor(leader);
++        uint32 const map = hin ? z.map : lk.heim ? lk.heimMap : tg ? tg->map : leader->GetMapId();
++        float const x = hin ? z.x + 3.0f * std::cos(z.o) : lk.heim ? lk.heimX : tg ? tg->x : leader->GetPositionX();
++        float const y = hin ? z.y + 3.0f * std::sin(z.o) : lk.heim ? lk.heimY : tg ? tg->y : leader->GetPositionY();
++        float const zz = hin ? z.z : lk.heim ? lk.heimZ : tg ? tg->z : leader->GetPositionZ();
++        float const d = bot->GetMapId() == leader->GetMapId() ? bot->GetExactDist(leader) : 1e9f;
++        bool const leaderReist = lk.zustand != FERN_WERBEN && SwSchiff::Unterwegs(leader);
++        // erst wenn der Händler am Warteplatz steht (oder an Bord ist), plant der Söldner die Überfahrt selbst – den Weg
++        // zum Kai läuft er hinter dem Händler her
++        bool const leaderSchiff = SwSchiff::WartetAmKai(leader) || leader->GetTransport();
++        bool const ichSchiff = SwSchiff::SchiffsAbschnitt(bot) || bot->GetTransport();
++        bool const unterwegs = SwSchiff::Unterwegs(bot);
++        // auf derselben Karte bis 2500 yd: zum Händler aufschließen (rennen), statt eigene Wege zu planen
++        bool const nah = bot->GetMapId() == leader->GetMapId() && d < 2500.0f;
++        if (unterwegs && !k.eigeneReise)
++        {
++            // eine fremde Reise (Stufenumzug, Stadtbesuch …) weicht der Karawane – beim Werben und auf derselben Karte
++            // in der Nähe einfach abbrechen und zum Händler, sonst zum gemeinsamen Ziel
++            if (lk.zustand == FERN_WERBEN || (bot->GetMapId() == leader->GetMapId() && d < 2500.0f))
++                SwSchiff::ReiseAbbrechen(bot);
++            else if (now >= k.naechsterVersuch)
++            {
++                k.naechsterVersuch = now + 30;
++                if (SwSchiff::Reisen(bot, map, x, y, zz, "Karawane", true))
++                    k.eigeneReise = true;
++            }
++            speichern();
++            return true;
++        }
++        if (unterwegs && ichSchiff)
++        {
++            speichern();  // auf dem Weg zum Kai, am Kai oder an Bord: das Navi führt (gemeinsames Einsteigen, SW 0071)
++            return true;
++        }
++        // SW 0071: geht der Führer zum Schiff oder Zeppelin, plant der Söldner dieselbe Überfahrt (gleicher Kai)
++        if (leaderReist && leaderSchiff && nah && d < 200.0f)
++        {
++            if (!unterwegs && now >= k.naechsterVersuch)
++            {
++                k.naechsterVersuch = now + 10;
++                if (SwSchiff::Reisen(bot, map, x, y, zz, "Karawane", true))
++                    k.eigeneReise = true;
++            }
++            speichern();
++            return true;
++        }
++        if (unterwegs)
++        {
++            if (!nah)
++            {
++                speichern();  // weit zurück: die eigene Reise holt ihn heran
++                return true;
++            }
++            SwSchiff::ReiseAbbrechen(bot);  // SW 0071: zu Fuß dem Händler folgen statt eigene Wege
++        }
++        k.eigeneReise = false;
++        if (botAI->rpgInfo.GetStatus() != RPG_IDLE)
++            botAI->rpgInfo.ChangeToIdle();
++        // immer im Schritt (wer zurückliegt, auf den wartet der Händler)
++        KarawaneGehen(bot, lk.zustand != FERN_WERBEN);
++        // hängt er fest (liegt zurück, bewegt sich seit 45 s nicht): neuer Weg; nach 2 min gilt er als ausgefallen
++        if (nah && d > 40.0f && lk.zustand != FERN_WERBEN)
++        {
++            if (!k.stSeit || std::hypot(bot->GetPositionX() - k.stX, bot->GetPositionY() - k.stY) > 3.0f)
++            {
++                k.stX = bot->GetPositionX();
++                k.stY = bot->GetPositionY();
++                k.stSeit = now;
++            }
++            else if (now > k.stSeit + 120)
++            {
++                k.ausgefallen = true;
++                speichern();
++                LOG_INFO("playerbots", "[Fernhandel] Söldner {} hängt fest und bleibt zurück", bot->GetName());
++                return false;
++            }
++            else if (now > k.stSeit + 45 && now >= k.naechsterVersuch)
++            {
++                k.naechsterVersuch = now + 15;
++                bot->GetMotionMaster()->Clear();
++                bot->GetMotionMaster()->MovePoint(0, leader->GetPositionX(), leader->GetPositionY(), leader->GetPositionZ(), FORCED_MOVEMENT_WALK);
++                speichern();
++                return true;
++            }
++        }
++        else
++            k.stSeit = 0;
++        if (nah)
++        {
++            // beim Führer: folgen (jeder an seinem Platz), mitreisende Händler handeln am Ziel selbst
++            // Formation: der Tank als Vorhut vorn, die anderen hinten links/rechts und an den Flanken (Lasttier direkt
++            // hinter dem Händler) – mit Abstand statt aufeinander
++            static float const winkel[] = {0.0f, 0.78f, 1.22f, 0.5f, 1.5f};
++            static float const abstand[] = {6.0f, 5.0f, 5.0f, 5.5f, 5.5f};
++            size_t const idx = std::find(lk.gefolge.begin(), lk.gefolge.end(), g) - lk.gefolge.begin();
++            size_t const platz = PlayerbotAI::IsTank(bot) ? 0 : 1 + idx % 4;
++            if (d > 7.0f && bot->GetMotionMaster()->GetCurrentMovementGeneratorType() != FOLLOW_MOTION_TYPE)
++                bot->GetMotionMaster()->MoveFollow(leader, abstand[platz], float(M_PI) * winkel[platz]);
++            if (k.rolle == 2 && (lk.zustand == FERN_AMZIEL || lk.zustand == FERN_HIN) && now >= k.naechsterBesuch)
++                if (Creature* a = bot->FindNearestCreature(z.auctioneer, 12.0f))
++                {
++                    k.naechsterBesuch = now + Opt<uint32>("Fernhandel.BesuchSekunden", 120);
++                    PlayerbotWorldThreadProcessor::instance().QueueOperation(
++                        std::make_unique<BotAuctionVisitOperation>(bot->GetGUID(), a->GetGUID()));
++                }
++            speichern();
++            return true;
++        }
++        if (now < k.naechsterVersuch)
++        {
++            speichern();
++            return true;
++        }
++        k.naechsterVersuch = now + 30;
++        // weit zurückgeblieben: reist der Führer, zum gemeinsamen Ziel; steht er, zu ihm
++        bool const ok = leaderReist ? SwSchiff::Reisen(bot, map, x, y, zz, "Karawane", true)
++                                    : SwSchiff::Reisen(bot, leader->GetMapId(), leader->GetPositionX(), leader->GetPositionY(),
++                                                        leader->GetPositionZ(), "Karawane", true);
++        if (ok)
++            k.eigeneReise = true;
++        speichern();
++        return true;
++    }
++
++    // SW 0071: gemeinsames Einsteigen – Händler wartet am Kai auf seine Leute (höchstens Fernhandel.KaiWarteSekunden),
++    // Söldner und Mitreisende steigen erst ein, wenn ihr Händler am Kai wartet oder schon an Bord ist
++    bool KarawaneWartetAmKai(Player* bot)
++    {
++        if (!bot)
++            return false;
++        Karawane k;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(bot->GetGUID().GetCounter());
++            if (it == g_fern.end() || it->second.zustand == FERN_KEINE)
++                return false;
++            k = it->second;
++        }
++        uint32 const now = Now();
++        if (k.rolle == 0)
++        {
++            if (k.gefolge.empty())
++                return false;
++            if (!k.kaiSeit)
++            {
++                std::lock_guard<std::mutex> lock(g_fernMx);
++                g_fern[bot->GetGUID().GetCounter()].kaiSeit = now;
++                k.kaiSeit = now;
++            }
++            if (now > k.kaiSeit + Opt<uint32>("Fernhandel.KaiWarteSekunden", 180))
++                return false;
++            for (ObjectGuid::LowType g : k.gefolge)
++            {
++                bool aus = true;
++                {
++                    std::lock_guard<std::mutex> lock(g_fernMx);
++                    auto it = g_fern.find(g);
++                    if (it != g_fern.end())
++                        aus = it->second.ausgefallen;
++                }
++                Player* m = Spieler(g);
++                if (aus || !m || !m->IsAlive() || m->GetMapId() != bot->GetMapId() || m->GetExactDist(bot) > 200.0f)
++                    continue;  // gefallen oder weit weg: nicht auf ihn warten
++                if (!SwSchiff::WartetAmKai(m) && !m->GetTransport())
++                    return true;
++            }
++            return false;
++        }
++        Player* l = Spieler(k.leiter);
++        if (!l || l->GetMapId() != bot->GetMapId() || l->GetExactDist(bot) > 200.0f)
++            return false;
++        return !SwSchiff::WartetAmKai(l) && !l->GetTransport();
++    }
++
++    // SW 0070: Spieler flüstert einem Fernhändler „Söldner“ – Bewerbung für die Karawane
++    bool SoeldnerBewerbung(Player* bot, Player* from, std::string const& text)
++    {
++        if (!bot || !from || GET_PLAYERBOT_AI(from))
++            return false;
++        std::string t;
++        for (char ch : text)
++            t += char(std::tolower(static_cast<unsigned char>(ch)));
++        if (t.find("söldner") == std::string::npos && t.find("s\xc3\x96ldner") == std::string::npos &&
++            t.find("soeldner") == std::string::npos && t.find("soldner") == std::string::npos)
++            return false;
++        Karawane k;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(bot->GetGUID().GetCounter());
++            if (it == g_fern.end() || it->second.rolle != 0 || it->second.zustand == FERN_KEINE)
++                return false;
++            k = it->second;
++        }
++        if (k.zustand != FERN_WERBEN)
++            bot->Whisper("Die Karawane ist schon unterwegs – beim nächsten Mal gern!", LANG_UNIVERSAL, from);
++        else if (from->GetTeamId() != bot->GetTeamId())
++            bot->Whisper("Ich reise nur mit Leuten meiner Fraktion.", LANG_UNIVERSAL, from);
++        else if (from->GetLevel() < SoeldnerMinStufe(k))
++            bot->Whisper("Für diese Strecke brauche ich Söldner ab Stufe " + std::to_string(SoeldnerMinStufe(k)) + ".", LANG_UNIVERSAL,
++                         from);
++        else if (from->GetGroup() && from->GetGroup() != bot->GetGroup())
++            bot->Whisper("Verlass erst deine Gruppe, dann nehme ich dich mit.", LANG_UNIVERSAL, from);
++        else
++        {
++            std::lock_guard<std::mutex> lock(g_bewerbMx);
++            auto& v = g_bewerber[bot->GetGUID().GetCounter()];
++            if (std::find(v.begin(), v.end(), from->GetGUID()) == v.end())
++                v.push_back(from->GetGUID());
++            bot->Whisper("Notiert! Gleich lade ich dich in die Karawane ein.", LANG_UNIVERSAL, from);
++        }
++        return true;
++    }
++
++    bool InKarawane(Player* bot) { return bot && OnCaravanIntern(bot->GetGUID().GetCounter()); }
++
++    bool KarawaneWillOnline(uint32 guid) { return OnCaravanIntern(guid); }
++
++    bool KarawaneHaelt(Player* bot)
++    {
++        std::lock_guard<std::mutex> lock(g_fernMx);
++        auto it = bot ? g_fern.find(bot->GetGUID().GetCounter()) : g_fern.end();
++        return it != g_fern.end() && it->second.rolle == 0 && (it->second.halt || it->second.abholen);
++    }
++
+     // SW 0069 Fernhandel: Fahrt im Takt der RPG-Statusprüfung (Map-Thread) führen – true = Fahrt läuft, RPG ruht
+     bool UpdateCaravan(Player* bot, PlayerbotAI* botAI)
+     {
+@@ -5158,16 +6449,35 @@ namespace SwBotAuction
+             return false;
+         ObjectGuid::LowType const g = bot->GetGUID().GetCounter();
+         Karawane k;
++        bool warGehend = false;
+         {
+             std::lock_guard<std::mutex> lock(g_fernMx);
+             auto it = g_fern.find(g);
+             if (it == g_fern.end())
+-                return false;
+-            k = it->second;
++                warGehend = g_gehend.erase(g) > 0;
++            else
++                k = it->second;
+         }
++        if (warGehend)
++        {
++            bot->SetWalk(false);  // SW 0070: nach der Karawane wieder normal laufen
++            return false;
++        }
++        if (k.zustand == FERN_KEINE && !k.rolle && !k.leiter && k.gefolge.empty() && k.tier.IsEmpty() && k.fracht.empty() && !k.ende)
++            return false;  // (leerer Eintrag)
++        if (k.rolle != 0 && k.leiter)
++            return UpdateGefolge(bot, botAI, k);  // SW 0070: Söldner und mitreisende Händler
+         auto speichern = [&]()
+         {
+             std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(g);
++            if (it != g_fern.end())
++            {
++                k.gefolge = it->second.gefolge;  // Gefolge und Werbung führt der Welt-Thread
++                k.ausrufe = it->second.ausrufe;
++                if (it->second.zustand == FERN_HIN && k.zustand == FERN_WERBEN)
++                    k.zustand = FERN_HIN;
++            }
+             g_fern[g] = k;
+         };
+         if (k.zustand == FERN_KEINE)
+@@ -5179,11 +6489,66 @@ namespace SwBotAuction
+             }
+             return false;
+         }
++        if (bot->IsInCombat() && bot->IsWalking())
++            bot->SetWalk(false);  // SW 0070: im Kampf wird gerannt
++        if (bot->IsInCombat() && !k.abholen && !k.tier.IsEmpty())
++        {
++            GespannHalten(bot, k);  // SW 0070: das Gespann bleibt stehen, wo der Kampf beginnt
++            speichern();
++        }
+         if (!bot->IsInWorld() || bot->IsBeingTeleported() || bot->InBattleground() || bot->GetMap()->Instanceable() ||
+             !bot->IsAlive() || bot->IsInCombat())
+             return false;  // Kampf, Tod, Instanz wie sonst
+         uint32 const now = Now();
+         EnsureAnimal(bot, k);
++        if (now >= k.naechsteKarte)  // SW 0070: Live-Karte
++        {
++            k.naechsteKarte = now + 4;
++            KarawaneKarte(bot, k);
++        }
++        // SW 0070: vor dem Aufbruch – Söldner werben (Welt-Thread), stehen bleiben
++        if (k.zustand == FERN_WERBEN)
++        {
++            if (SwSchiff::Unterwegs(bot) && !bot->GetTransport() && !SwSchiff::Faehrt(bot))
++                SwSchiff::ReiseAbbrechen(bot);  // beim Werben in der Stadt bleiben – keine alte Reise fortsetzen
++            if (now >= k.naechsteWelt)
++            {
++                k.naechsteWelt = now + 10;
++                PlayerbotWorldThreadProcessor::instance().QueueOperation(std::make_unique<KarawaneOperation>(bot->GetGUID()));
++            }
++            if (botAI->rpgInfo.GetStatus() != RPG_IDLE)
++                botAI->rpgInfo.ChangeToIdle();
++            speichern();
++            return true;
++        }
++        // SW 0070 Tross: greift jemand die Karawane an, bleibt der Händler stehen und verteidigt sie mit
++        if (!bot->GetTransport() && !SwSchiff::Faehrt(bot))
++            if (Unit* feind = KarawaneFeind(bot, k, bot))
++            {
++                GespannHalten(bot, k);
++                if (now >= k.kampfBis)
++                    LOG_INFO("playerbots", "[Fernhandel] {}: Überfall durch {} – der Tross verteidigt sich", bot->GetName(), feind->GetName());
++                KarawaneVerteidigen(bot, feind);
++                k.kampfBis = now + 8;
++                speichern();
++                return true;
++            }
++        if (now < k.kampfBis)
++        {
++            speichern();  // nach dem Kampf kurz verschnaufen, dann sammeln und weiter
++            return true;
++        }
++        // Reisende: am Kai, am Ziel und daheim gehen sie ihrer Wege, unterwegs ziehen sie mit
++        if (k.zustand == FERN_AMZIEL || SwSchiff::WartetAmKai(bot))
++            ZivilEntlassen(bot, k);
++        else if (k.zustand == FERN_HIN || k.zustand == FERN_ZURUECK)
++            ZivilPflege(bot, k, now);
++        if (GespannAbholen(bot, k))
++        {
++            speichern();  // nach dem Kampf zurück zum Gespann, dann weiter
++            return true;
++        }
++        KarawaneGehen(bot, true);
+         FernZiel const& z = FernZiele()[k.ziel];
+         bool const hin = k.zustand != FERN_ZURUECK;
+         TraderGuild const* tg = TraderGuildFor(bot);
+@@ -5199,6 +6564,35 @@ namespace SwBotAuction
+         float const y = hin ? z.y + 3.0f * std::sin(z.o) : k.heim ? k.heimY : tg->y;
+         float const zz = hin ? z.z : k.heim ? k.heimZ : tg->z;
+         float const o = hin ? z.o + float(M_PI) : k.heim ? k.heimO : tg->o;
++        if (!SwSchiff::WartetAmKai(bot))
++            k.kaiSeit = 0;  // SW 0071: Wartezeit am Kai gilt je Kai
++        // SW 0070 Tross: fällt ein lebender Söldner auf dem Fußweg über 60 yd zurück, ruht die Reise (Navi-Auslöser aus,
++        // derselbe Weg geht danach weiter – auf der Straße), bis alle wieder unter 20 yd sind (höchstens Fernhandel.SammelSekunden)
++        if (SwSchiff::Unterwegs(bot) && k.eigeneReise && !k.gefolge.empty() && !SwSchiff::WartetAmKai(bot) &&
++            !SwSchiff::Faehrt(bot) && !bot->GetTransport())
++        {
++            if (!k.halt && GefolgeZurueck(bot, k))
++            {
++                k.halt = true;
++                k.sammelBis = now + Opt<uint32>("Fernhandel.SammelSekunden", 120);
++                bot->StopMoving();
++                bot->GetMotionMaster()->Clear();
++            }
++            else if (k.halt && (!GefolgeZurueck(bot, k, 20.0f) || now > k.sammelBis))
++            {
++                if (now > k.sammelBis)
++                    GefolgeZuruecklassen(bot, k);  // wer jetzt noch fehlt, bleibt zurück – kein endloses Warten
++                k.halt = false;
++                k.sammelBis = 0;
++            }
++            if (k.halt)
++            {
++                speichern();
++                return true;
++            }
++        }
++        else
++            k.halt = false;
+         if (SwSchiff::Unterwegs(bot))
+         {
+             // eine andere Reise (Stufenumzug, Stadtbesuch …) weicht der Handelsfahrt – außer an Bord oder im Flug
+@@ -5234,11 +6628,45 @@ namespace SwBotAuction
+             for (auto it = k.fracht.begin(); it != k.fracht.end();)
+                 it = it->second ? k.fracht.erase(it) : std::next(it);
+             DespawnAnimal(bot, k);
++            k.abrechnungHeim = !k.gefolge.empty();
++            KarawaneGehen(bot, false);
++            ZivilEntlassen(bot, k);
++            KarawaneKarteWeg(g);
+             speichern();
++            if (k.abrechnungHeim)  // SW 0070: Söldner auszahlen, Karawane auflösen
++                PlayerbotWorldThreadProcessor::instance().QueueOperation(std::make_unique<KarawaneOperation>(bot->GetGUID()));
+             FoodStat("fern_heim", 1, 0);
+             LOG_INFO("playerbots", "[Fernhandel] {} ist wieder daheim", bot->GetName());
+             return false;
+         }
++        if (k.zustand == FERN_HIN && !k.gesammelt)
++        {
++            float sx = 0.0f, sy = 0.0f, sz = 0.0f;
++            if (k.heim && SammelplatzFuer(k.heimMap, k.heimX, k.heimY, sx, sy, sz) && bot->GetMapId() == k.heimMap &&
++                bot->GetExactDist2d(sx, sy) < 1500.0f)
++            {
++                if (bot->GetExactDist2d(sx, sy) > 6.0f)
++                {
++                    if (!bot->isMoving())
++                        bot->GetMotionMaster()->MovePoint(0, sx, sy, sz, FORCED_MOVEMENT_WALK);
++                    speichern();
++                    return true;
++                }
++                // am Sammelplatz: auf das Gefolge warten (Fernhandel.SammelSekunden), dann los
++                if (!k.sammelBis)
++                {
++                    k.sammelBis = now + Opt<uint32>("Fernhandel.SammelSekunden", 120);
++                    bot->Yell("Sammelt euch – die Karawane bricht gleich auf!", LANG_UNIVERSAL);
++                }
++                if (now < k.sammelBis && GefolgeFern(bot, k))
++                {
++                    speichern();
++                    return true;
++                }
++            }
++            k.gesammelt = true;
++            k.sammelBis = 0;
++        }
+         if (now < k.naechsterVersuch)
+         {
+             speichern();
+@@ -5249,7 +6677,7 @@ namespace SwBotAuction
+         if (bot->GetMapId() == map && bot->GetExactDist2d(x, y) < 150.0f)
+         {
+             botAI->rpgInfo.ChangeToIdle();
+-            bot->GetMotionMaster()->MovePoint(0, x, y, zz);
++            bot->GetMotionMaster()->MovePoint(0, x, y, zz, FORCED_MOVEMENT_WALK);
+             speichern();
+             return true;
+         }
+@@ -5276,12 +6704,29 @@ namespace SwBotAuction
+             bot->TeleportTo(map, x, y, zz, o);
+             return false;
+         }
++        // SW 0070: vor dem Aufbruch auf das Gefolge warten (höchstens Fernhandel.SammelSekunden)
++        if (!k.gefolge.empty() && !k.eigeneReise)
++        {
++            if (!k.sammelBis)
++                k.sammelBis = now + Opt<uint32>("Fernhandel.SammelSekunden", 120);
++            if (now < k.sammelBis && GefolgeFern(bot, k))
++            {
++                k.naechsterVersuch = now + 5;
++                botAI->rpgInfo.ChangeToIdle();
++                speichern();
++                return true;
++            }
++        }
+         ++k.versuche;
+         botAI->rpgInfo.ChangeToIdle();
+         if (SwSchiff::Reisen(bot, map, x, y, zz, "Fernhandel", true))
++        {
+             k.eigeneReise = true;
++            k.sammelBis = 0;
++            k.versuche = 0;
++        }
+         else if (bot->GetMapId() == map && bot->GetExactDist2d(x, y) < 300.0f)
+-            bot->GetMotionMaster()->MovePoint(0, x, y, zz);
++            bot->GetMotionMaster()->MovePoint(0, x, y, zz, FORCED_MOVEMENT_WALK);
+         speichern();
+         return true;
+     }
+@@ -5312,8 +6757,13 @@ namespace SwBotAuction
+             {
+                 std::string name;
+                 sCharacterCache->GetCharacterNameByGuid(ObjectGuid::Create<HighGuid::Player>(g), name);
+-                LOG_INFO("playerbots", "SW 0069 Fernhandel: {} – {}, Ziel {}, Fracht {} Sorten, eingesetzt {}c, Versuche {}",
+-                         name, FernZustandName(k.zustand), FernZiele()[k.ziel].name, k.fracht.size(), k.eingesetzt, k.versuche);
++                Player* sp = Spieler(g);
++                LOG_INFO("playerbots", "SW 0069 Fernhandel: {} – {} {}, Ziel {}, Fracht {} Sorten, eingesetzt {}c, Versuche {}, Gefolge {}{}{}",
++                         name, k.rolle == 1 ? "Söldner" : k.rolle == 2 ? "Mitreisender" : "Händler", FernZustandName(k.zustand),
++                         FernZiele()[k.ziel].name, k.fracht.size(), k.eingesetzt, k.versuche, k.gefolge.size(),
++                         k.ausgefallen ? ", gefallen" : "",
++                         sp ? TempoText(g_tempo.count(g) ? g_tempo[g].v : -1.0f) + std::string(sp->IsMounted() ? " (beritten)" : "") +
++                                  (sp->GetShapeshiftForm() != FORM_NONE && sp->GetShapeshiftForm() != FORM_BATTLESTANCE && sp->GetShapeshiftForm() != FORM_DEFENSIVESTANCE && sp->GetShapeshiftForm() != FORM_BERSERKERSTANCE ? " (Gestalt)" : "") + (sp->IsInCombat() ? " (Kampf)" : "") : std::string());
+             }
+             return true;
+         }
+@@ -5346,7 +6796,8 @@ namespace SwBotAuction
+                 k.team = bot->GetTeamId();
+                 k.ziel = uint8(ziel);
+                 k.test = true;
+-                k.zustand = FERN_HIN;
++                k.zustand = Opt<uint32>("Fernhandel.Soeldner", 3) ? FERN_WERBEN : FERN_HIN;
++                k.werbenBis = Now() + Opt<uint32>("Fernhandel.TestWerbeSekunden", 90);
+                 k.seit = Now();
+                 k.heim = true;
+                 k.heimMap = bot->GetMapId();
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+index f286095..08e4145 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -52,6 +52,11 @@ namespace SwBotAuction
+     bool KonsoleVerzaubern(std::string const& args);  // SW 0065: Test rndbot verzaubern <Name> [Eintrag:Anzahl …]
+     bool UpdateCaravan(Player* bot, PlayerbotAI* botAI);  // SW 0069 Fernhandel: true = Handelsfahrt läuft, RPG ruht
+     bool KonsoleFernhandel(std::string const& args);      // SW 0069 Test: rndbot fernhandel <Name> [los [Ziel]|heim] / status
++    bool SoeldnerBewerbung(Player* bot, Player* from, std::string const& text);  // SW 0070: „Söldner“ geflüstert
++    bool InKarawane(Player* bot);  // SW 0070: Händler, Söldner oder Mitreisender einer Karawane
++    bool KarawaneWillOnline(uint32 guid);  // SW 0070: nicht ausloggen, solange die Karawane unterwegs ist
++    bool KarawaneHaelt(Player* bot);  // SW 0070: Händler wartet auf sein Gefolge – die Navi-Reise ruht
++    bool KarawaneWartetAmKai(Player* bot);  // SW 0071: gemeinsames Einsteigen (true = dieses Schiff nicht nehmen)
+     uint32 RestockFood(Player* bot, char const* anlass);
+     bool EmergencyRation(Player* bot);
+     void CountEmergencyRation(Player* bot, bool drink);
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index 06b438d..563a899 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -57,6 +57,7 @@
+ #include "Transport.h"
+ #include "SwElevator.h"
+ #include "SwSchiff.h"
++#include "SwBotAuction.h"
+ #include "SwPortal.h"
+ #include "Unit.h"
+ #include "UpdateTime.h"
+@@ -524,6 +525,10 @@ void PlayerbotAI::UpdateAIGroupMaster()
+     if (!botAI)
+         return;
+ 
++    // SW 0070: in einer Karawane führt der Händler – niemand wird „Meister“, auch kein mitreisender Spieler
++    if (SwBotAuction::InKarawane(bot))
++        return;
++
+     Group* group = bot->GetGroup();
+ 
+     // If bot is not in group verify that for is RandomBot before clearing  master and resetting.
+@@ -721,6 +726,10 @@ void PlayerbotAI::HandleCommand(uint32 type, std::string const& text, Player& fr
+     if (!bot)
+         return;
+ 
++    // SW 0070: „Söldner“ an einen Fernhändler geflüstert = Bewerbung für die Karawane (auch von Fremden)
++    if (type == CHAT_MSG_WHISPER && SwBotAuction::SoeldnerBewerbung(bot, &fromPlayer, text))
++        return;
++
+     std::string filtered = text;
+ 
+     if (!IsAllowedCommand(filtered) && !GetSecurity()->CheckLevelFor(PlayerbotSecurityLevel::PLAYERBOT_SECURITY_INVITE,
+@@ -4811,6 +4820,10 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
+     if (SwSchiff::Unterwegs(bot))
+         return true;
+ 
++    // SW 0070: Karawane (Händler, Söldner, Mitreisende) – ruhende Bots blieben sonst am Werbeplatz stehen
++    if (SwBotAuction::InKarawane(bot))
++        return true;
++
+     // bot is waiting in a BG queue — stay active to speed up join
+     if (bot->InBattlegroundQueue())
+         return true;
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index aa9e2f9..8d65578 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -366,6 +366,8 @@ void RandomPlayerbotMgr::ApplyDailyPopulation(uint32 target)
+     {
+         if (SwBotBuddy::WantsOnline(bot) || SwGuildAdmin::WantsOnline(bot))  // SW 0016/0020: Begleiter und Schatzmeister mit Arbeit bleiben
+             continue;
++        if (SwBotAuction::KarawaneWillOnline(bot))  // SW 0070: Händler und Söldner einer Karawane bleiben bis zur Heimkehr
++            continue;
+         if (SwPortal::WantsOnline(bot))  // SW 0021: unterwegs durchs Dunkle Portal (Vorhut, Ansturm) – nicht mittendrin Feierabend
+             continue;
+         Player* player = GetPlayerBot(ObjectGuid::Create<HighGuid::Player>(bot));
+@@ -486,6 +488,7 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
+             for (uint32 bot : currentBots)
+             {
+                 if (SwBotBuddy::WantsOnline(bot) || SwGuildAdmin::WantsOnline(bot) || SwPortal::WantsOnline(bot) ||
++                    SwBotAuction::KarawaneWillOnline(bot) ||
+                     SwRetire::NeulingGeschuetzt(bot))
+                     continue;
+                 Player* player = GetPlayerBot(ObjectGuid::Create<HighGuid::Player>(bot));
+@@ -1909,7 +1912,7 @@ bool RandomPlayerbotMgr::ProcessBot(uint32 bot)
+ 
+     uint32 isValid = GetEventValue(bot, "add");
+     // SW 0016: Sitzung eines Begleiters endet nicht, solange sein Spieler online ist
+-    if (!isValid && (SwBotBuddy::WantsOnline(bot) || SwGuildAdmin::WantsOnline(bot)))
++    if (!isValid && (SwBotBuddy::WantsOnline(bot) || SwGuildAdmin::WantsOnline(bot) || SwBotAuction::KarawaneWillOnline(bot)))
+     {
+         SetEventValue(bot, "add", 1, 1800);
+         isValid = 1;
+@@ -1981,7 +1984,7 @@ bool RandomPlayerbotMgr::ProcessBot(uint32 bot)
+         if ((!group || botGroup) && SwLeaveStaleBgQueues(player))
+             return true;
+ 
+-        if (botGroup && SwIdleInBotGroup(player))
++        if (botGroup && !SwBotAuction::KarawaneWillOnline(bot) && SwIdleInBotGroup(player))  // SW 0070: Karawane wartet
+         {
+             LOG_INFO("playerbots", "Bot {} verlässt die Bot-Gruppe: steht seit {} s still.", player->GetName(),
+                      sConfigMgr->GetOption<uint32>("Playerbots.RandomBotGroupIdleTime", 900));

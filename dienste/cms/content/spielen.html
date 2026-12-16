@@ -1,0 +1,95 @@
+<!-- wp:paragraph -->
+<p>Vom Account bis zum ersten Schritt in Azeroth dauert es nur ein paar Minuten.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">1. Account anlegen</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Registriere dich über <a href="/wp-login.php?action=register">Registrieren</a>. Dein Benutzername ist gleichzeitig dein Login im Spiel (höchstens 16 Zeichen), dein Passwort muss 4 bis 16 Zeichen lang sein. Nach der Registrierung bist du direkt angemeldet und findest unter <a href="/wp-admin/profile.php">Mein Konto</a> deine Charaktere und ein paar Hilfen wie „Unstuck“.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">2. Client herunterladen</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Lade dir den <strong>Silberwacht-Client</strong> für Windows, Mac oder Linux herunter: <a href="/client/"><strong>Zum Download →</strong></a></p>
+<!-- /wp:paragraph -->
+
+<!-- wp:list -->
+<ul class="wp-block-list"><!-- wp:list-item -->
+<li>Der Download ist rund 1 GB groß. Den Rest der Spielwelt lädt der Client beim Spielen nach. Was einmal geladen ist, bleibt auf deinem Rechner.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li>Der Realm ist schon eingetragen, du musst nichts einstellen.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li>Updates kommen von selbst, beim Spielen oder beim nächsten Start.</li>
+<!-- /wp:list-item --></ul>
+<!-- /wp:list -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">3. Starten</h2>
+<!-- /wp:heading -->
+
+<!-- wp:list -->
+<ul class="wp-block-list"><!-- wp:list-item -->
+<li><strong>Windows:</strong> Zip entpacken, im Ordner <code>Wow.exe</code> starten.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li><strong>Mac:</strong> Zip entpacken, <code>Silberwacht.app</code> in den Programme-Ordner ziehen und starten. Beim ersten Mal meldet macOS einen unbekannten Entwickler: Systemeinstellungen → Datenschutz &amp; Sicherheit → „Dennoch öffnen“.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li><strong>Linux:</strong> Archiv entpacken (<code>tar xzf Silberwacht-Linux.tar.gz</code>), <code>./silberwacht.sh</code> starten. Du brauchst Wine, die Datei <code>LIESMICH-Linux.md</code> im Ordner erklärt die Einrichtung.</li>
+<!-- /wp:list-item --></ul>
+<!-- /wp:list -->
+
+<!-- wp:paragraph -->
+<p>Melde dich mit deinem Website-Benutzernamen und Passwort an. Beim ersten Start lädt der Client noch dein Startgebiet, der Knopf „Welt betreten“ wird frei, sobald genug da ist.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:details -->
+<details class="wp-block-details"><summary>Eigenen 3.3.5a-Client benutzen</summary><!-- wp:paragraph -->
+<p>Hast du schon World of Warcraft 3.3.5a (Build 12340), am besten deutsch (deDE)? Dann öffne im Spielordner <code>Data/deDE/realmlist.wtf</code> (englisch: <code>Data/enUS/realmlist.wtf</code>) und ersetze den Inhalt durch diese Zeile:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:shortcode -->
+[sw_realmlist]
+<!-- /wp:shortcode -->
+
+<!-- wp:paragraph -->
+<p>Von unterwegs nimmst du immer <code>set realmlist [sw_realm]</code>. Starte dann direkt <strong>Wow.exe</strong>, nicht den Launcher. Ohne Silberwacht-Client fehlen dir Ladeanzeige, Intros und automatische Updates.</p>
+<!-- /wp:paragraph --></details>
+<!-- /wp:details -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">4. Im Spiel</h2>
+<!-- /wp:heading -->
+
+<!-- wp:list -->
+<ul class="wp-block-list"><!-- wp:list-item -->
+<li>Die Server-Neuigkeiten stehen auf dem Charakterbildschirm.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li>Hilfe gibt es über das Fragezeichen-Menü → Wissensdatenbank.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li>Bots in deiner Gruppe verstehen normale Sätze im Gruppenchat, zum Beispiel „wartet hier“, „folgt mir“ oder „lasst uns die Wölfe hier jagen“.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li>Sprachchat für Gruppe und Schlachtzug: Hauptmenü → Sprachchat → aktivieren. Klappt zu Hause und von unterwegs.</li>
+<!-- /wp:list-item --></ul>
+<!-- /wp:list -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">Nützliche Befehle</h2>
+<!-- /wp:heading -->
+
+<!-- wp:table {"className":"is-style-regular"} -->
+<figure class="wp-block-table is-style-regular"><table class="has-fixed-layout"><thead><tr><th>Befehl</th><th>Wirkung</th></tr></thead><tbody><tr><td><code>.chars web</code></td><td>Link zur Weboberfläche deiner KI-Begleiter – oder direkt auf der Website unter <a href="/begleiter/">KI-Begleiter</a> (mit deinem Website-Konto)</td></tr><tr><td><code>.director stop</code></td><td>Alle laufenden Aufträge der Bots beenden</td></tr><tr><td><code>.voice</code></td><td>Status des Sprachchats</td></tr></tbody></table></figure>
+<!-- /wp:table -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">Probleme?</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Kommst du nicht auf den Server? Schau zuerst unten auf der Seite nach dem Serverstatus. Meldet der Client „Fehler beim Lesen von Daten aus dem Netzwerk“ (Failed to read data from the network) unter CrossOver oder Wine, fehlt die Einstellung <code>dinput8</code> = „Nativ, dann Builtin“. Wie das geht, steht in der LIESMICH im Client-Ordner.</p>
+<!-- /wp:paragraph -->
+
+

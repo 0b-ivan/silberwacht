@@ -1,0 +1,2166 @@
+SW 0140 Seelenfaden Stufe 3: Zielkatalog und Lebensziele (SW-461/SW-468)
+
+Auf 0139. Katalog der 39 Lebensziele (freigegeben 6.12.2026) rein in SwSfZiele.h: Zeitalter ab, Mindeststufe und
+Zielwert je Zeitalter, Messart, Gewichte nach Wesen/Wert/Spielstil/Spielertyp, Bedingungen mit Gründen auf Deutsch;
+GOAP-Fakten und 22 Aktionen für A1 A3 B1 C1 C5 E1 F1 G2, eigener A*-Planer SwSfPlaner.h; BT-Teilbäume je Aktion in
+data/seelenfaden/ziele.xml (BTCPP_format 4, Ausführung kommt mit Stufe 4). SwSeelenfadenZiel.cpp (Welt-Thread,
+Ziel.TaktSekunden 300): sw_zielkatalog beim Start aus dem Katalog, sw_bot_ziel (leben/woche, vorschlag → aktiv →
+erreicht/aufgegeben/abgelehnt/abgeloest, quelle wille/hueter); Spielleiter prüft Vorschläge der Besinnung
+(Zeitalter, Stufe, Bedingungen, Angabe, schon erreicht) → Erlebnis ziel_neu/ziel_abgelehnt; Bots ohne Lebensziel
+bekommen ohne KI eines (beste drei, deterministisch gewürfelt, Ziel.ZuteilenJeTakt 50 im Rundlauf, Ziel.PauseTage 7
+nach dem letzten, Erreichtes nicht noch einmal); Messung nur an echten Zahlen (Stufe, Fertigkeit, Gold, Ruf,
+Ehrensiege, Arena, Quests, Erkundung, Gilde, Reiten, sw_bot_zaehler, Codex, Freundschaften, Gildenbank) – erreicht
+→ ziel_erreicht, halber Weg → etappe_erreicht, vom Willen gesetzt und Ziel.AufgebenTage 21 ohne Fortschritt →
+aufgegeben, Wochenziel nach Frist. Neue Zähler weltboss, gabe, tat, kopfgeld (Anstoss bekommt das Kupfer der
+Chronik); SwSchiff::Linien für E2. Konsole: seelenfaden ziele|zieltakt, <Name> ziel [<ID> [<Angabe>|woche]].
+Rückweg Seelenfaden.Ziel.Enable = 0.
+
+diff --git a/data/seelenfaden/ziele.xml b/data/seelenfaden/ziele.xml
+new file mode 100644
+index 0000000..bcd2dfa
+--- /dev/null
++++ b/data/seelenfaden/ziele.xml
+@@ -0,0 +1,236 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!--
++  SW 0140 Seelenfaden Stufe 3 (SW-468): BT-Teilbäume der GOAP-Aktionen (SwSfZiele.h, AKTIONEN).
++  Der Planer (SwSfPlaner) liefert eine Folge von Aktionsnamen; der Wille (Stufe 4, SW-469) führt je Schritt den Baum
++  gleichen Namens mit BehaviorTree.CPP 4.11.1 aus. Jeder Baum endet mit SUCCESS (Schritt getan → nächster Schritt,
++  neu planen), FAILURE (neu planen, Schritt sperren) oder RUNNING (weiter im nächsten Willen-Takt).
++  Die Knoten sind dünne Hüllen um vorhandene Bot-Mittel (RPG-Status, Navi/Reisen, Lebensglut-Tagwerk, Bot-Auktion,
++  Gilden-Werkzeug von Playerbots) – keine Abkürzungen: nichts wird teleportiert, gekauft wird mit eigenem Gold.
++  Blackboard: {ziel} Katalog-ID, {angabe} Parameter, {ort} gewähltes Ziel des Schritts.
++-->
++<root BTCPP_format="4">
++
++  <!-- A1 Stufe: Questen im passenden Gebiet -->
++  <BehaviorTree ID="questen">
++    <Sequence>
++      <Fallback>
++        <IstImQuestgebiet/>
++        <Sequence>
++          <QuestgebietWaehlen ort="{ort}"/>
++          <ReiseZu ort="{ort}"/>
++        </Sequence>
++      </Fallback>
++      <Taetigkeit status="quest" minuten="30"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="gruppe_suchen">
++    <Fallback>
++      <InGruppe/>
++      <Sequence>
++        <GruppeSuchen zweck="{ziel}" minuten="15"/>
++        <InGruppe/>
++      </Sequence>
++    </Fallback>
++  </BehaviorTree>
++
++  <!-- A3 Dungeonkenner: offenen Dungeon bis zum Endboss -->
++  <BehaviorTree ID="dungeon_gruppe">
++    <Sequence>
++      <InGruppe/>
++      <DungeonWaehlen auswahl="unerledigt" ort="{ort}"/>
++      <ReiseZu ort="{ort}"/>
++      <DungeonBetreten ort="{ort}"/>
++      <Taetigkeit status="dungeon" minuten="90"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <!-- B1 Meister seines Fachs -->
++  <BehaviorTree ID="beruf_lernen">
++    <Sequence>
++      <BerufWaehlen nach="wesen"/>
++      <LehrerSuchen art="beruf" ort="{ort}"/>
++      <ReiseZu ort="{ort}"/>
++      <BeimLehrerLernen/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="material_sammeln">
++    <Sequence>
++      <SammelgebietWaehlen ort="{ort}"/>
++      <ReiseZu ort="{ort}"/>
++      <Taetigkeit status="sammeln" minuten="30"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="material_kaufen">
++    <Sequence>
++      <ReiseZu ort="auktionshaus"/>
++      <AuktionKaufen was="material" hoechstens="gold_ueber_reserve"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="herstellen">
++    <Sequence>
++      <Fallback>
++        <IstInStadt/>
++        <ReiseZu ort="stadt"/>
++      </Fallback>
++      <Herstellen bis="material_leer"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="berufslehrer">
++    <Sequence>
++      <LehrerSuchen art="beruf" ort="{ort}"/>
++      <ReiseZu ort="{ort}"/>
++      <BeimLehrerLernen/>
++    </Sequence>
++  </BehaviorTree>
++
++  <!-- C1/C5 Gold: verkaufbare Ware erarbeiten und verkaufen -->
++  <BehaviorTree ID="farmen">
++    <Sequence>
++      <FarmgebietWaehlen ort="{ort}"/>
++      <ReiseZu ort="{ort}"/>
++      <Taetigkeit status="farmen" minuten="45"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="ah_verkaufen">
++    <Sequence>
++      <ReiseZu ort="auktionshaus"/>
++      <AuktionVerkaufen was="ware"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="sparen">
++    <Sequence>
++      <Sparmodus an="true"/>
++      <Taetigkeit status="quest" minuten="60"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="reitlehrer">
++    <Sequence>
++      <LehrerSuchen art="reiten" ort="{ort}"/>
++      <ReiseZu ort="{ort}"/>
++      <BeimLehrerLernen/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="reittier_kaufen">
++    <Sequence>
++      <HaendlerSuchen art="reittier" ort="{ort}"/>
++      <ReiseZu ort="{ort}"/>
++      <BeimHaendlerKaufen was="reittier"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <!-- E1 Weltenbummler: Kontinent erreichen, dann Gebiet für Gebiet -->
++  <BehaviorTree ID="reise_kontinent">
++    <Sequence>
++      <ReiseZu ort="kontinent:{angabe}"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="erkunden">
++    <Sequence>
++      <GebietWaehlen auswahl="unerkundet" kontinent="{angabe}" ort="{ort}"/>
++      <ReiseZu ort="{ort}"/>
++      <Taetigkeit status="wandern" minuten="20"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <!-- F1 Gildengründer -->
++  <BehaviorTree ID="urkunde_kaufen">
++    <Sequence>
++      <HaendlerSuchen art="gildenurkunde" ort="{ort}"/>
++      <ReiseZu ort="{ort}"/>
++      <BeimHaendlerKaufen was="gildenurkunde"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="unterschriften">
++    <Sequence>
++      <Fallback>
++        <IstInStadt/>
++        <ReiseZu ort="stadt"/>
++      </Fallback>
++      <UnterschriftenSammeln minuten="30"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="gilde_gruenden">
++    <Sequence>
++      <HaendlerSuchen art="gildenmeister" ort="{ort}"/>
++      <ReiseZu ort="{ort}"/>
++      <UrkundeAbgeben/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="mitglieder_werben">
++    <Sequence>
++      <Fallback>
++        <IstInStadt/>
++        <ReiseZu ort="stadt"/>
++      </Fallback>
++      <MitgliederWerben minuten="30"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <!-- G2 Erzfeind: Gegner finden, dann Duell (gleiche Fraktion) oder stellen (PvP erlaubt) -->
++  <BehaviorTree ID="gegner_suchen">
++    <Sequence>
++      <GegnerOrten wer="{angabe}" ort="{ort}"/>
++      <ReiseZu ort="{ort}"/>
++      <GegnerNah wer="{angabe}"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="duell_fordern">
++    <Sequence>
++      <GegnerNah wer="{angabe}"/>
++      <DuellFordern wer="{angabe}"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <BehaviorTree ID="gegner_stellen">
++    <Sequence>
++      <GegnerNah wer="{angabe}"/>
++      <Angreifen wer="{angabe}"/>
++    </Sequence>
++  </BehaviorTree>
++
++  <!-- Knoten-Vokabular für Stufe 4 (Groot2/Prüfung) -->
++  <TreeNodesModel>
++    <Condition ID="IstImQuestgebiet"/>
++    <Condition ID="IstInStadt"/>
++    <Condition ID="InGruppe"/>
++    <Condition ID="GegnerNah"><input_port name="wer"/></Condition>
++    <Action ID="QuestgebietWaehlen"><output_port name="ort"/></Action>
++    <Action ID="SammelgebietWaehlen"><output_port name="ort"/></Action>
++    <Action ID="FarmgebietWaehlen"><output_port name="ort"/></Action>
++    <Action ID="DungeonWaehlen"><input_port name="auswahl"/><output_port name="ort"/></Action>
++    <Action ID="GebietWaehlen"><input_port name="auswahl"/><input_port name="kontinent"/><output_port name="ort"/></Action>
++    <Action ID="LehrerSuchen"><input_port name="art"/><output_port name="ort"/></Action>
++    <Action ID="HaendlerSuchen"><input_port name="art"/><output_port name="ort"/></Action>
++    <Action ID="GegnerOrten"><input_port name="wer"/><output_port name="ort"/></Action>
++    <Action ID="ReiseZu"><input_port name="ort"/></Action>
++    <Action ID="DungeonBetreten"><input_port name="ort"/></Action>
++    <Action ID="Taetigkeit"><input_port name="status"/><input_port name="minuten"/></Action>
++    <Action ID="GruppeSuchen"><input_port name="zweck"/><input_port name="minuten"/></Action>
++    <Action ID="BerufWaehlen"><input_port name="nach"/></Action>
++    <Action ID="BeimLehrerLernen"/>
++    <Action ID="BeimHaendlerKaufen"><input_port name="was"/></Action>
++    <Action ID="AuktionKaufen"><input_port name="was"/><input_port name="hoechstens"/></Action>
++    <Action ID="AuktionVerkaufen"><input_port name="was"/></Action>
++    <Action ID="Herstellen"><input_port name="bis"/></Action>
++    <Action ID="Sparmodus"><input_port name="an"/></Action>
++    <Action ID="UnterschriftenSammeln"><input_port name="minuten"/></Action>
++    <Action ID="UrkundeAbgeben"/>
++    <Action ID="MitgliederWerben"><input_port name="minuten"/></Action>
++    <Action ID="DuellFordern"><input_port name="wer"/></Action>
++    <Action ID="Angreifen"><input_port name="wer"/></Action>
++  </TreeNodesModel>
++</root>
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index 9d135fc..be0da11 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -147,7 +147,7 @@ namespace
+             g_ereignisse.push_back(q.str());
+         }
+         // SW 0138/0139 (SW-466/467): das Ereignis bewegt das Gemüt und wird ein Erlebnis (nur Blatt-Sperren)
+-        SwSeelenfaden::Anstoss(bot, art, partner, text);
++        SwSeelenfaden::Anstoss(bot, art, partner, text, kupfer);
+     }
+ 
+     void Tabellen()
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.cpp b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+index 3339a17..4a12ab5 100644
+--- a/src/Ai/World/Rpg/SwSeelenfaden.cpp
++++ b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+@@ -1,8 +1,10 @@
+ /*
+- * SW 0138 Seelenfaden Stufe 1 (Wesen, Gemüt) und 0139 Stufe 2 (Erlebnisse, Zähler) – siehe SwSeelenfaden.h
++ * SW 0138 Seelenfaden Stufe 1 (Wesen, Gemüt), 0139 Stufe 2 (Erlebnisse, Zähler) und 0140 Stufe 3 (Anbindung der
++ * Lebensziele, SwSeelenfadenZiel.cpp) – siehe SwSeelenfaden.h
+  */
+ 
+ #include "SwSeelenfaden.h"
++#include "SwSeelenfadenIntern.h"
+ #include "SwSeelenfadenRegeln.h"
+ 
+ #include "AuctionHouseMgr.h"
+@@ -705,6 +707,7 @@ namespace
+                             sp.e->zone, sp.text, sp.zeit);
+         }
+         NemesisTakt(now);
++        SwSeelenfaden::Intern::ZieleTakt(now);  // 0140: eigener Takt (Ziel.TaktSekunden)
+         ErlebnisseSchreiben();
+         // Welt-Thread, nicht parallel zu den Map-Updates
+         for (auto const& [bot, emote] : emotes)
+@@ -875,6 +878,8 @@ namespace
+                 if (SwSeelenfaden::Betrifft(p))
+                 {
+                     bool const erst = Zaehlen(p->GetGUID().GetCounter(), "boss", std::to_string(killed->GetEntry()));
++                    if (welt)  // 0140: A4 Weltboss
++                        Zaehlen(p->GetGUID().GetCounter(), "weltboss", std::to_string(killed->GetEntry()));
+                     Erlebnis(p, art, Gegenueber(), name + " bezwungen", erst);
+                 }
+         }
+@@ -1101,12 +1106,23 @@ namespace SwSeelenfaden
+ 
+     bool Betrifft(Player* bot) { return bot && An() && sRandomPlayerbotMgr.IsRandomBot(bot); }
+ 
+-    void Anstoss(Player* bot, char const* art, Player* partner, std::string const& text)
++    void Anstoss(Player* bot, char const* art, Player* partner, std::string const& text, uint64 kupfer)
+     {
+         if (!art || !g_geladen || !Betrifft(bot))
+             return;
+         // 0139: jedes Chronik-Ereignis ist auch ein Erlebnis (Wichtigkeit nach Art, echter Spieler zählt mehr)
+         Gegenueber const g = Von(partner);
++        // 0140: Zähler für die Lebensziele F5 Wohltäter, G1 Meisterdieb, D5 Kopfgeldjäger
++        std::string const chronik = art;
++        uint32 const guid = bot->GetGUID().GetCounter();
++        if (chronik == "almosen_gegeben")
++            Zaehlen(guid, "gabe", "", kupfer);
++        else if ((chronik == "spende" || chronik == "gildenhilfe") && g.guid && Betrifft(partner))
++            Zaehlen(g.guid, "gabe", "", kupfer);  // gegeben hat das Gegenüber
++        else if (chronik == "diebstahl" || chronik == "wegezoll")
++            Zaehlen(guid, "tat", chronik, kupfer);
++        else if (chronik == "gefasst" && g.guid && Betrifft(partner))
++            Zaehlen(g.guid, "kopfgeld", std::to_string(guid));  // der Fänger
+         Erlebnis(bot, art, g, text.empty() ? std::string(art) : text);
+         R::Anlass const a = R::AnlassAusChronik(art);
+         if (a == R::ANLASS_KEINER)
+@@ -1176,6 +1192,14 @@ namespace SwSeelenfaden
+             g_naechsterTakt = 0;
+             return true;
+         }
++        if (name == "ziele" || name == "zieltakt" || was == "ziel")  // 0140
++        {
++            if (!g_geladen)
++                return false;
++            std::string rest;
++            std::getline(in >> std::ws, rest);
++            return Intern::ZielKonsole(name, was, wert, rest);
++        }
+         if (was == "erlebnisse")  // 0139: die letzten zehn aus der Datenbank (Konsole = Welt-Thread)
+         {
+             Player* p = ObjectAccessor::FindPlayerByName(name, false);
+@@ -1232,6 +1256,30 @@ namespace SwSeelenfaden
+         return true;
+     }
+ 
++    namespace Intern
++    {
++        uint32 Einstellung(char const* key, uint32 def) { return U(key, def); }
++
++        bool WesenVon(uint32 guid, R::Wesen& w)
++        {
++            std::lock_guard<std::mutex> lock(g_sfMx);
++            auto it = g_z.find(guid);
++            if (it == g_z.end() || !it->second.wesenDa)
++                return false;
++            w = it->second.wesen;
++            return true;
++        }
++
++        void ErlebnisMelden(Player* bot, uint32 guid, char const* art, std::string const& text)
++        {
++            if (ErlebnisAn())
++                ErlebnisRoh(guid, art, R::Wichtigkeit(art, false, false), Gegenueber(), bot ? bot->GetMapId() : 0,
++                            bot ? bot->GetZoneId() : 0, text);
++        }
++
++        std::string KartenSchema() { return g_karten ? g_spielerDb : std::string(); }
++    }
++
+     void AddScripts()
+     {
+         new SeelenfadenPlayerScript();
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.h b/src/Ai/World/Rpg/SwSeelenfaden.h
+index b4c4a2e..1613679 100644
+--- a/src/Ai/World/Rpg/SwSeelenfaden.h
++++ b/src/Ai/World/Rpg/SwSeelenfaden.h
+@@ -15,6 +15,10 @@
+  * Lebensglut-/Kriminalitäts-Chronik; Zähler für die Lebensziele in sw_bot_zaehler (boss, fahrt, nordend, ah,
+  * schueler, sieg, gilde, nemesis). Die Besinnung der Hüter (CMS) liest die Summe der Wichtigkeiten.
+  *
++ * SW 0140 Stufe 3 (SW-468): Lebensziele (SwSeelenfadenZiel.cpp, Katalog SwSfZiele.h, Planer SwSfPlaner.h) –
++ * sw_zielkatalog, sw_bot_ziel; Zuteilung, Spielleiter-Prüfung der Vorschläge, Messung. Weitere Zähler: weltboss,
++ * gabe (Almosen, Spenden, Gildenhilfe), tat (Diebstahl, Wegezoll), kopfgeld (Gesuchte gefasst).
++ *
+  * Sperren: g_sfMx ist eine Blatt-Sperre – darunter wird nichts anderes aufgerufen; Lebensglut-Werte werden vorher
+  * geholt. Anstoss() darf deshalb auch unter fremden Sperren (Lebensglut g_mx, Kriminalität) gerufen werden.
+  * Schalter: Playerbots.BotAuction.Seelenfaden.* bzw. sw_bot_einstellung „Seelenfaden.*“;
+@@ -37,14 +41,16 @@ namespace SwSeelenfaden
+     bool Betrifft(Player* bot);
+     // Chronik-Ereignis aus Lebensglut/Kriminalität (art wie sw_lg_ereignis.art, partner darf fehlen) – jeder Thread,
+     // nimmt nur g_sfMx/g_eMx: Gemüt und Erlebnis
+-    void Anstoss(Player* bot, char const* art, Player* partner, std::string const& text);
++    void Anstoss(Player* bot, char const* art, Player* partner, std::string const& text, uint64 kupfer = 0);
+     // 0139: Ankunft nach einer Schiffs-, Zeppelin- oder Bahnfahrt (Linie = Name) – Map-Thread des Bots
+     void Fahrt(Player* bot, char const* linie);
+     // Laune −10…+10 (0 = unbekannt) – für spätere Stufen (Wille, Chat)
+     float LauneVon(Player* bot);
++    // 0140: aktives Lebensziel (Katalog-ID, Angabe, Fortschritt %) – jeder Thread, nimmt nur g_zMx
++    bool LebenszielVon(Player* bot, std::string& katalog, std::string& param, uint8& prozent);
+ 
+-    // Konsole: „.playerbots rndbot seelenfaden <Name> [laune <n>|anlass <art>|erlebnisse]“
+-    // bzw. „seelenfaden status|takt“
++    // Konsole: „.playerbots rndbot seelenfaden <Name> [laune <n>|anlass <art>|erlebnisse|ziel [<ID> [<Angabe>|woche]]]“
++    // bzw. „seelenfaden status|takt|ziele|zieltakt“
+     // (Ausgabe im Log)
+     bool Konsole(std::string const& args);
+ 
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenIntern.h b/src/Ai/World/Rpg/SwSeelenfadenIntern.h
+new file mode 100644
+index 0000000..529bc7c
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwSeelenfadenIntern.h
+@@ -0,0 +1,31 @@
++/*
++ * SW 0140 Seelenfaden (SW-468): Schnittstelle zwischen SwSeelenfaden.cpp (Wesen, Gemüt, Erlebnisse) und
++ * SwSeelenfadenZiel.cpp (Lebensziele). Nur für diese beiden Dateien.
++ */
++
++#ifndef SW_SEELENFADEN_INTERN_H
++#define SW_SEELENFADEN_INTERN_H
++
++#include "Define.h"
++#include "SwSeelenfadenRegeln.h"
++
++#include <string>
++
++class Player;
++
++namespace SwSeelenfaden::Intern
++{
++    // SwSeelenfaden.cpp
++    uint32 Einstellung(char const* key, uint32 def);  // „Seelenfaden.<key>“
++    bool WesenVon(uint32 guid, Regeln::Wesen& w);     // nimmt g_sfMx
++    // Erlebnis ohne Gegenüber (bot darf fehlen: dann ohne Ort) – nimmt g_eMx
++    void ErlebnisMelden(Player* bot, uint32 guid, char const* art, std::string const& text);
++    std::string KartenSchema();                        // Schema der Spieler-Karten, leer = keine
++
++    // SwSeelenfadenZiel.cpp – beide nur im Welt-Thread
++    void ZieleTakt(uint32 now);
++    bool ZielKonsole(std::string const& name, std::string const& was, std::string const& wert,
++                     std::string const& rest);
++}
++
++#endif
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenRegeln.h b/src/Ai/World/Rpg/SwSeelenfadenRegeln.h
+index 392e7cb..bebfb84 100644
+--- a/src/Ai/World/Rpg/SwSeelenfadenRegeln.h
++++ b/src/Ai/World/Rpg/SwSeelenfadenRegeln.h
+@@ -361,6 +361,9 @@ namespace SwSeelenfaden::Regeln
+             {"schlachtfeld_niederlage", 3}, {"gruppe", 4}, {"gilde", 5}, {"gefluestert", 5}, {"schueler", 3},
+             // Welt
+             {"fest", 3},
++            // 0140 Lebensziele (SW-468)
++            {"ziel_neu", 4}, {"ziel_erreicht", 7}, {"ziel_aufgegeben", 4}, {"ziel_abgelehnt", 2},
++            {"etappe_erreicht", 3},
+             // Lebensglut-/Kriminalitäts-Chronik (sw_lg_ereignis.art)
+             {"spende", 4}, {"almosen_bekommen", 4}, {"almosen_gegeben", 3}, {"gildenhilfe", 5}, {"gluecksfund", 5},
+             {"aus_der_armut", 6}, {"aufstieg", 5}, {"kein_gesindel", 6}, {"pfand", 3}, {"pfand_eingeloest", 4},
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenZiel.cpp b/src/Ai/World/Rpg/SwSeelenfadenZiel.cpp
+new file mode 100644
+index 0000000..c5c609f
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwSeelenfadenZiel.cpp
+@@ -0,0 +1,1114 @@
++/*
++ * SW 0140 Seelenfaden Stufe 3 (SW-468): Lebensziele – Katalog, Zuteilung, Spielleiter, Messung
++ *
++ * sw_zielkatalog: beim Start aus Ziele::KATALOG (39 Ziele, freigegeben 6.12.2026) – die Website und die Besinnung
++ * der Hüter lesen von dort. sw_bot_ziel: je Bot ein Lebensziel (ebene leben) und höchstens ein Wochenziel (woche).
++ *   - Vorschläge (stand vorschlag, von der Besinnung im CMS) prüft der Spielleiter hier: Zeitalter, Stufe,
++ *     Bedingungen, Angabe – angenommen (aktiv) oder abgelehnt mit Grund, beides wird ein Erlebnis.
++ *   - Bots ohne Lebensziel bekommen ohne KI eines (Eignung nach Wesen, Wert, Spielstil, Spielertyp; aus den besten
++ *     drei deterministisch gewürfelt), frühestens Ziel.PauseTage nach dem letzten.
++ *   - Messung alle Ziel.TaktSekunden an echten Zahlen (Player, sw_bot_zaehler, Codex, Bande, Gildenbank) – nichts
++ *     wird gutgeschrieben. Erreicht → Erlebnis; vom Willen gesetzte Ziele ohne Fortschritt seit Ziel.AufgebenTage
++ *     werden aufgegeben, Wochenziele nach ihrer Frist.
++ * Die Ausführung (GOAP-Plan + BT-Teilbäume) kommt mit Stufe 4 (Wille); sie liest LebenszielVon().
++ * Sperre: g_zMx ist ein Blatt (nur die Zusammenfassung je Bot für Stufe 4). Alles andere läuft im Welt-Thread.
++ */
++
++#include "SwSeelenfaden.h"
++#include "SwSeelenfadenIntern.h"
++#include "SwSfZiele.h"
++
++#include "CharacterCache.h"
++#include "DBCStores.h"
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "Guild.h"
++#include "GuildMgr.h"
++#include "SwLebensglut.h"
++#include "SwSchiff.h"
++#include "Item.h"
++#include "Log.h"
++#include "ObjectAccessor.h"
++#include "ObjectMgr.h"
++#include "Player.h"
++#include "Playerbots.h"
++#include "RandomPlayerbotMgr.h"
++#include "ReputationMgr.h"
++#include "SpellMgr.h"
++#include "World.h"
++
++#include <algorithm>
++#include <mutex>
++#include <sstream>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
++
++namespace Z = SwSeelenfaden::Ziele;
++namespace R = SwSeelenfaden::Regeln;
++using SwSeelenfaden::Intern::Einstellung;
++
++namespace
++{
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++    std::string Esc(std::string s)
++    {
++        CharacterDatabase.EscapeString(s);
++        return s;
++    }
++    uint8 Zeitalter() { return uint8(std::min<uint32>(2, sWorld->getIntConfig(CONFIG_EXPANSION))); }
++    uint8 Hoechst() { return uint8(sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL)); }
++    uint32 Zahl(std::string const& s)
++    {
++        if (s.empty() || s.size() > 10 || s.find_first_not_of("0123456789") != std::string::npos)
++            return 0;
++        return uint32(std::stoul(s));
++    }
++
++    // ---------------------------------------------------------------- Zusammenfassung für Stufe 4 (g_zMx, Blatt)
++    struct Info
++    {
++        std::string katalog, param;
++        uint8 prozent = 0;
++    };
++    std::mutex g_zMx;
++    std::unordered_map<uint32, Info> g_leben, g_woche;
++
++    // ---------------------------------------------------------------- Welt-Daten (nur Welt-Thread)
++    bool g_geladen = false;
++    uint32 g_naechster = 0;
++    uint32 g_zuteilenAb = 0;                          // Rundlauf über die GUIDs
++    bool g_codexDa = false, g_bandeDa = false;
++    uint32 g_codexGesamt = 0;
++    std::unordered_map<uint32, uint32> g_endboss;     // Kreatur → LFG-Dungeon (5er, normal)
++    std::unordered_map<uint32, uint8> g_dungeonEra;   // LFG-Dungeon → Erweiterung
++    std::unordered_map<uint32, uint32> g_raidboss;    // Kreatur → Karte des Raids (10/25 zusammen)
++    std::unordered_map<uint32, std::vector<uint32>> g_zonen;  // Kontinent → exploreFlag seiner Gebiete
++
++    // Hauptberufe und Nebenberufe (SkillLine)
++    uint32 const HAUPTBERUFE[] = {164, 165, 171, 182, 186, 197, 202, 333, 393, 755, 773};
++    uint32 const NEBENBERUFE[] = {129, 185, 356};
++    constexpr uint32 SKILL_REITEN = 762, SKILL_REITTIERE = 777, SKILL_HAUSTIERE = 778, KALTWETTERFLUG = 54197;
++    // BE-/Draenei-Startgebiete und Quel'Danas zählen beim Erkunden nicht (Konzept E1)
++    uint32 const OHNE_GEBIETE[] = {3430, 3433, 3524, 3525, 3557, 3487, 4080, 876};
++
++    bool TabelleDa(char const* name)
++    {
++        return bool(CharacterDatabase.Query(std::string("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA "
++                                                        "= DATABASE() AND TABLE_NAME = '") + name + "'"));
++    }
++
++    void Tabellen()
++    {
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_zielkatalog (id VARCHAR(4) NOT NULL, gruppe CHAR(1) NOT NULL, "
++            "name VARCHAR(48) NOT NULL, ab TINYINT UNSIGNED NOT NULL, min_stufe VARCHAR(16) NOT NULL, "
++            "ziel VARCHAR(40) NOT NULL, einheit VARCHAR(16) NOT NULL, passt VARCHAR(120) NOT NULL, "
++            "bedingung VARCHAR(160) NOT NULL, schritte VARCHAR(160) NOT NULL, auto TINYINT UNSIGNED NOT NULL, "
++            "plan TINYINT UNSIGNED NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_bot_ziel (id INT UNSIGNED NOT NULL AUTO_INCREMENT, "
++            "guid INT UNSIGNED NOT NULL, ebene ENUM('leben','woche') NOT NULL DEFAULT 'leben', "
++            "katalog VARCHAR(4) NOT NULL, param VARCHAR(32) NOT NULL DEFAULT '', "
++            "zielwert BIGINT UNSIGNED NOT NULL DEFAULT 0, start BIGINT UNSIGNED NOT NULL DEFAULT 0, "
++            "ist BIGINT UNSIGNED NOT NULL DEFAULT 0, fortschritt TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++            "stand ENUM('vorschlag','aktiv','erreicht','aufgegeben','abgelehnt','abgeloest') NOT NULL "
++            "DEFAULT 'vorschlag', quelle ENUM('wille','hueter') NOT NULL DEFAULT 'wille', "
++            "grund VARCHAR(255) NOT NULL DEFAULT '', merker BIGINT NOT NULL DEFAULT 0, "
++            "frist INT UNSIGNED NOT NULL DEFAULT 0, seit INT UNSIGNED NOT NULL DEFAULT 0, "
++            "gemessen INT UNSIGNED NOT NULL DEFAULT 0, fortschritt_ts INT UNSIGNED NOT NULL DEFAULT 0, "
++            "ende INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (id), KEY guid_stand (guid, stand), "
++            "KEY stand (stand), KEY katalog (katalog)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
++    }
++
++    std::string JeZeitalter(uint8 ab, uint32 const* v, bool nullIstLaufzeit)
++    {
++        std::string s;
++        for (uint8 e = 0; e < 3; ++e)
++        {
++            std::string w = e < ab ? "–" : (!v[e] && nullIstLaufzeit) ? "Laufzeit" : std::to_string(v[e]);
++            s += (e ? "/" : "") + w;
++        }
++        return s;
++    }
++
++    void KatalogSchreiben()
++    {
++        std::ostringstream q;
++        q << "REPLACE INTO sw_zielkatalog (id, gruppe, name, ab, min_stufe, ziel, einheit, passt, bedingung, "
++             "schritte, auto, plan) VALUES ";
++        for (size_t i = 0; i < Z::KATALOG_ANZAHL; ++i)
++        {
++            Z::Ziel const& z = Z::KATALOG[i];
++            uint32 const st[3] = {z.stufe[0], z.stufe[1], z.stufe[2]};
++            std::string passt = z.stile;
++            if (*z.typen)
++                passt += std::string(passt.empty() ? "" : " | ") + z.typen;
++            uint64 maske = 0;
++            bool const autom = !(z.bed & Z::BED_PARAM);
++            q << (i ? "," : "") << "('" << z.id << "','" << z.id[0] << "','" << Esc(z.name) << "',"
++              << uint32(z.ab) << ",'" << JeZeitalter(z.ab, st, false) << "','" << JeZeitalter(z.ab, z.ziel, true)
++              << "','" << Esc(z.einheit) << "','" << Esc(passt) << "','" << Esc(Z::BedText(z.bed)) << "','"
++              << Esc(z.schritte) << "'," << (autom ? 1 : 0) << "," << (Z::PlanZiel(z.id, maske) ? 1 : 0) << ")";
++        }
++        CharacterDatabase.Execute(q.str());
++    }
++
++    void WeltDaten()
++    {
++        // Endbosse aus instance_encounters (lastEncounterDungeon → LFGDungeons.dbc)
++        if (QueryResult r = WorldDatabase.Query("SELECT CAST(creditEntry AS UNSIGNED), "
++                                                "CAST(lastEncounterDungeon AS UNSIGNED) FROM instance_encounters "
++                                                "WHERE creditType = 0 AND lastEncounterDungeon <> 0"))
++            do
++            {
++                Field* f = r->Fetch();
++                uint32 const kreatur = uint32(f[0].Get<uint64>()), lfg = uint32(f[1].Get<uint64>());
++                LFGDungeonEntry const* d = sLFGDungeonStore.LookupEntry(lfg);
++                if (!d)
++                    continue;
++                if (d->TypeID == 1 && d->Difficulty == 0)  // LFG_TYPE_DUNGEON, normal
++                {
++                    g_endboss[kreatur] = lfg;
++                    g_dungeonEra[lfg] = uint8(d->ExpansionLevel);
++                }
++                else if (d->TypeID == 2)  // LFG_TYPE_RAID
++                    g_raidboss[kreatur] = d->MapID;
++            } while (r->NextRow());
++
++        // Gebiete je Kontinent (oberste Ebene, mit Stufe)
++        for (uint32 i = 0; i < sAreaTableStore.GetNumRows(); ++i)
++        {
++            AreaTableEntry const* a = sAreaTableStore.LookupEntry(i);
++            if (!a || a->zone != 0 || a->area_level <= 0 || a->exploreFlag == 0)
++                continue;
++            if (a->mapid != 0 && a->mapid != 1 && a->mapid != 530 && a->mapid != 571)
++                continue;
++            if (std::find(std::begin(OHNE_GEBIETE), std::end(OHNE_GEBIETE), a->ID) != std::end(OHNE_GEBIETE))
++                continue;
++            g_zonen[a->mapid].push_back(a->exploreFlag);
++        }
++
++        g_codexDa = TabelleDa("mod_lore_codex_discovered") &&
++                    bool(WorldDatabase.Query("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
++                                             "AND TABLE_NAME = 'mod_lore_codex_entry'"));
++        if (g_codexDa)
++            if (QueryResult r = WorldDatabase.Query("SELECT COUNT(*) FROM mod_lore_codex_entry"))
++                g_codexGesamt = uint32(r->Fetch()[0].Get<uint64>());
++        g_bandeDa = TabelleDa("mod_pbc_bot_bonds");
++        LOG_INFO("playerbots",
++                 "SW Seelenfaden Ziele: Katalog {} Ziele, {} Dungeon-Endbosse ({} Dungeons), {} Raid-Endbosse, "
++                 "Gebiete Ö {} K {} S {} N {}, Codex {} ({}), Bande {}",
++                 Z::KATALOG_ANZAHL, g_endboss.size(), g_dungeonEra.size(), g_raidboss.size(), g_zonen[0].size(),
++                 g_zonen[1].size(), g_zonen[530].size(), g_zonen[571].size(), g_codexDa ? "da" : "fehlt",
++                 g_codexGesamt, g_bandeDa ? "da" : "fehlt");
++    }
++
++    void Laden()
++    {
++        if (g_geladen)
++            return;
++        g_geladen = true;
++        Tabellen();
++        KatalogSchreiben();
++        WeltDaten();
++    }
++
++    // ---------------------------------------------------------------- Messgrößen am Spieler
++    bool Erkundet(Player* p, uint32 flag)
++    {
++        uint32 const off = flag / 32;
++        return off < PLAYER_EXPLORED_ZONES_SIZE &&
++               (p->GetUInt32Value(PLAYER_EXPLORED_ZONES_1 + off) & (1u << (flag % 32)));
++    }
++    uint32 ErkundetAuf(Player* p, uint32 kontinent)
++    {
++        auto it = g_zonen.find(kontinent);
++        if (it == g_zonen.end())
++            return 0;
++        uint32 n = 0;
++        for (uint32 flag : it->second)
++            n += Erkundet(p, flag) ? 1 : 0;
++        return n;
++    }
++    uint32 ZonenAuf(uint32 kontinent)
++    {
++        auto it = g_zonen.find(kontinent);
++        return it == g_zonen.end() ? 0 : uint32(it->second.size());
++    }
++
++    void Berufe(Player* p, uint32& erster, uint32& zweiter)
++    {
++        erster = zweiter = 0;
++        for (uint32 s : HAUPTBERUFE)
++        {
++            uint32 const v = p->GetPureSkillValue(s);
++            if (v > erster)
++            {
++                zweiter = erster;
++                erster = v;
++            }
++            else if (v > zweiter)
++                zweiter = v;
++        }
++    }
++
++    // gelernte Zauber einer Fertigkeitslinie (Reittiere, Haustiere)
++    uint32 ZauberDerLinie(Player* p, uint32 linie)
++    {
++        uint32 n = 0;
++        for (auto const& [id, ps] : p->GetSpellMap())
++        {
++            if (!ps || ps->State == PLAYERSPELL_REMOVED || !ps->Active)
++                continue;
++            auto const b = sSpellMgr->GetSkillLineAbilityMapBounds(id);
++            for (auto it = b.first; it != b.second; ++it)
++                if (it->second->SkillLine == linie)
++                {
++                    ++n;
++                    break;
++                }
++        }
++        return n;
++    }
++
++    uint32 Ausruestung(Player* p, uint8 e)
++    {
++        uint32 n = 0;
++        for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
++            if (Item* it = p->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
++                if (ItemTemplate const* t = it->GetTemplate())
++                    if (t->Quality >= ITEM_QUALITY_RARE && t->ItemLevel >= Z::A2_GEGENSTANDSSTUFE[e])
++                        ++n;
++        return n;
++    }
++
++    uint32 Gold(Player* p) { return p->GetMoney() / GOLD; }
++
++    // Anteil bis max (Prozent-Ziele vor dem eigentlichen Schritt)
++    uint64 Teil(uint64 ist, uint64 ziel, uint64 max) { return !ziel ? 0 : std::min<uint64>(max, ist * max / ziel); }
++
++    // ---------------------------------------------------------------- Messdaten aus der Datenbank
++    enum ZArt : uint8 { ZA_WELTBOSS, ZA_NEMESIS, ZA_KOPFGELD, ZA_SCHUELER, ZA_TAT, ZA_GABE, ZA_AH, ZA_FAHRT, ZA_NORDEND,
++                        ZA_ANZAHL };
++    char const* const ZART_NAME[ZA_ANZAHL] = {"weltboss", "nemesis", "kopfgeld", "schueler", "tat",
++                                              "gabe",     "ah",      "fahrt",    "nordend"};
++    struct ZWert
++    {
++        uint64 schluessel = 0, anzahl = 0, summe = 0;  // verschiedene Schlüssel, Anzahl, Summe
++    };
++    struct Daten
++    {
++        std::unordered_map<uint64, ZWert> z;                          // guid·16 + ZArt
++        std::unordered_map<uint32, std::unordered_set<uint32>> boss;  // guid → Kreaturen
++        std::unordered_map<uint64, uint64> sieg;                      // guid·2^32 + Gegner → Siege
++        std::unordered_map<uint32, uint32> codex, freunde, einlagen;
++        ZWert const& Z(uint32 guid, ZArt a) const
++        {
++            static ZWert const leer;
++            auto it = z.find(uint64(guid) * 16 + a);
++            return it == z.end() ? leer : it->second;
++        }
++        static uint32 Von(std::unordered_map<uint32, uint32> const& m, uint32 guid)
++        {
++            auto it = m.find(guid);
++            return it == m.end() ? 0 : it->second;
++        }
++    };
++
++    std::string InListe(std::vector<uint32> const& g)
++    {
++        std::ostringstream s;
++        for (size_t i = 0; i < g.size(); ++i)
++            s << (i ? "," : "") << g[i];
++        return s.str();
++    }
++
++    void DatenLaden(std::vector<uint32> const& guids, Daten& d)
++    {
++        if (guids.empty())
++            return;
++        std::string const in = InListe(guids);
++        std::string arten;
++        for (uint8 a = 0; a < ZA_ANZAHL; ++a)
++            arten += std::string(a ? "," : "") + "'" + ZART_NAME[a] + "'";
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT CAST(guid AS UNSIGNED), art, COUNT(*), CAST(SUM(anzahl) AS UNSIGNED), "
++                "CAST(SUM(summe) AS UNSIGNED) FROM sw_bot_zaehler WHERE guid IN (" + in + ") AND art IN (" + arten +
++                ") GROUP BY guid, art"))
++            do
++            {
++                Field* f = r->Fetch();
++                std::string const art = f[1].Get<std::string>();
++                for (uint8 a = 0; a < ZA_ANZAHL; ++a)
++                    if (art == ZART_NAME[a])
++                        d.z[f[0].Get<uint64>() * 16 + a] = {f[2].Get<uint64>(), f[3].Get<uint64>(), f[4].Get<uint64>()};
++            } while (r->NextRow());
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT CAST(guid AS UNSIGNED), art, schluessel, CAST(anzahl AS UNSIGNED) FROM sw_bot_zaehler "
++                "WHERE guid IN (" + in + ") AND art IN ('boss', 'sieg')"))
++            do
++            {
++                Field* f = r->Fetch();
++                uint32 const guid = uint32(f[0].Get<uint64>());
++                uint32 const k = Zahl(f[2].Get<std::string>());
++                if (f[1].Get<std::string>() == "boss")
++                    d.boss[guid].insert(k);
++                else
++                    d.sieg[(uint64(guid) << 32) | k] += f[3].Get<uint64>();
++            } while (r->NextRow());
++        if (g_codexDa)
++            if (QueryResult r = CharacterDatabase.Query("SELECT CAST(guid AS UNSIGNED), COUNT(*) FROM "
++                                                        "mod_lore_codex_discovered WHERE guid IN (" + in +
++                                                        ") GROUP BY guid"))
++                do
++                    d.codex[uint32(r->Fetch()[0].Get<uint64>())] = uint32(r->Fetch()[1].Get<uint64>());
++                while (r->NextRow());
++        if (g_bandeDa)
++            if (QueryResult r = CharacterDatabase.Query(
++                    "SELECT CAST(b AS UNSIGNED), COUNT(*) FROM (SELECT bot_a AS b FROM mod_pbc_bot_bonds "
++                    "WHERE kind = 2 AND bot_a IN (" + in + ") UNION ALL SELECT bot_b FROM mod_pbc_bot_bonds "
++                    "WHERE kind = 2 AND bot_b IN (" + in + ")) t GROUP BY b"))
++                do
++                    d.freunde[uint32(r->Fetch()[0].Get<uint64>())] = uint32(r->Fetch()[1].Get<uint64>());
++                while (r->NextRow());
++        // Gildenbank: Gegenstände (1) und Gold (4) eingelegt
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT CAST(PlayerGuid AS UNSIGNED), COUNT(*) FROM guild_bank_eventlog WHERE EventType IN (1, 4) "
++                "AND PlayerGuid IN (" + in + ") GROUP BY PlayerGuid"))
++            do
++                d.einlagen[uint32(r->Fetch()[0].Get<uint64>())] = uint32(r->Fetch()[1].Get<uint64>());
++            while (r->NextRow());
++    }
++
++    // ---------------------------------------------------------------- Zielwert, Vorgabe, Messung
++    bool Allianz(Player* p) { return p->GetTeamId() == TEAM_ALLIANCE; }
++
++    uint64 Zielwert(Z::Ziel const& z, std::string const& param, Player* p)
++    {
++        uint8 const e = Zeitalter();
++        if (z.mess == Z::M_STUFE)
++            return std::min<uint32>(z.ziel[e], Hoechst());
++        if (z.ziel[e])
++            return z.ziel[e];
++        switch (z.mess)
++        {
++            case Z::M_DUNGEONS:
++                return uint64(std::count_if(g_dungeonEra.begin(), g_dungeonEra.end(),
++                                            [e](auto const& d) { return d.second <= e; }));
++            case Z::M_ERKUNDEN:
++                return ZonenAuf(Zahl(param));
++            case Z::M_FAHRTEN:
++                return SwSchiff::Linien(e, Allianz(p));
++            case Z::M_CODEX:
++                return std::min<uint32>(g_codexGesamt, Einstellung("Ziel.CodexAnzahl", 100));
++            default:
++                return 0;
++        }
++    }
++
++    // Angabe ohne Hüter (D2 Fraktion, E1 Kontinent, E6 Endquest); leer = keine Vorgabe möglich
++    std::string Vorgabe(Z::Ziel const& z, Player* p, R::Wesen const& w)
++    {
++        uint8 const e = Zeitalter();
++        switch (z.mess)
++        {
++            case Z::M_RUF_FRAKTION:
++                return std::to_string(Z::RufFraktion(w.wert, e, Allianz(p)));
++            case Z::M_ERKUNDEN:
++            {
++                uint32 const heim = Z::HeimatKontinent(p->getRace());
++                std::vector<uint32> folge = {heim, heim ? 0u : 1u};
++                if (e >= 1 && p->GetLevel() >= 58)
++                    folge.push_back(530);
++                if (e >= 2 && p->GetLevel() >= 68)
++                    folge.push_back(571);
++                for (uint32 k : folge)
++                    if (ZonenAuf(k) && ErkundetAuf(p, k) < ZonenAuf(k))
++                        return std::to_string(k);
++                return "";
++            }
++            case Z::M_QUEST_ERLEDIGT:
++            {
++                uint32 const q = Z::KlassenQuest(p->getClass(), e);
++                return q ? std::to_string(q) : "";
++            }
++            default:
++                return "";
++        }
++    }
++
++    // Angabe eines Vorschlags prüfen (leer = in Ordnung)
++    std::string AngabePruefen(Z::Ziel const& z, std::string const& param, Player* p)
++    {
++        uint32 const n = Zahl(param);
++        switch (z.mess)
++        {
++            case Z::M_REZEPT:
++                return sSpellMgr->GetSpellInfo(n) ? "" : "dieses Rezept kenne ich nicht";
++            case Z::M_QUEST_ERLEDIGT:
++                return sObjectMgr->GetQuestTemplate(n) ? "" : "diesen Auftrag gibt es nicht";
++            case Z::M_ERZFEIND:
++                if (!n || n == p->GetGUID().GetCounter())
++                    return "gegen wen denn?";
++                return sCharacterCache->GetCharacterCacheByGuid(ObjectGuid::Create<HighGuid::Player>(n))
++                           ? ""
++                           : "diesen Gegner gibt es nicht";
++            case Z::M_RUF_FRAKTION:
++            {
++                FactionEntry const* f = sFactionStore.LookupEntry(n);
++                return f && f->reputationListID >= 0 ? "" : "diese Fraktion kenne ich nicht";
++            }
++            case Z::M_ERKUNDEN:
++                if (!ZonenAuf(n))
++                    return "diesen Kontinent gibt es nicht";
++                if ((n == 530 && Zeitalter() < 1) || (n == 571 && Zeitalter() < 2))
++                    return "dorthin führt noch kein Weg";
++                return "";
++            default:
++                return "";
++        }
++    }
++
++    // Ist-Wert in der Einheit des Zielwerts (merker: Gosse – seit wann aus der Gosse)
++    uint64 Messen(Player* p, Z::Ziel const& z, std::string const& param, Daten const& d, int64& merker, uint32 now)
++    {
++        uint8 const e = Zeitalter();
++        uint32 const guid = p->GetGUID().GetCounter();
++        uint32 b1 = 0, b2 = 0;
++        switch (z.mess)
++        {
++            case Z::M_STUFE: return p->GetLevel();
++            case Z::M_AUSRUESTUNG: return Ausruestung(p, e);
++            case Z::M_DUNGEONS:
++            {
++                std::unordered_set<uint32> dungeons;
++                auto it = d.boss.find(guid);
++                if (it != d.boss.end())
++                    for (uint32 k : it->second)
++                    {
++                        auto eb = g_endboss.find(k);
++                        if (eb != g_endboss.end() && g_dungeonEra[eb->second] <= e)
++                            dungeons.insert(eb->second);
++                    }
++                return dungeons.size();
++            }
++            case Z::M_WELTBOSS: return d.Z(guid, ZA_WELTBOSS).schluessel;
++            case Z::M_RAIDBOSS:
++            {
++                std::unordered_set<uint32> raids;
++                auto it = d.boss.find(guid);
++                if (it != d.boss.end())
++                    for (uint32 k : it->second)
++                        if (auto rb = g_raidboss.find(k); rb != g_raidboss.end())
++                            raids.insert(rb->second);
++                return raids.size();
++            }
++            case Z::M_NEMESIS: return d.Z(guid, ZA_NEMESIS).anzahl;
++            case Z::M_BERUF_MAX: Berufe(p, b1, b2); return b1;
++            case Z::M_BERUF_BEIDE: Berufe(p, b1, b2); return b2;
++            case Z::M_BERUF_NEBEN:
++            {
++                uint32 m = 0;
++                for (uint32 s : NEBENBERUFE)
++                    m = std::max<uint32>(m, p->GetPureSkillValue(s));
++                return m;
++            }
++            case Z::M_REZEPT: return p->HasSpell(Zahl(param)) ? 1 : 0;
++            case Z::M_BERUF_JUWELIER: return p->GetPureSkillValue(755);
++            case Z::M_BERUF_INSCHRIFT: return p->GetPureSkillValue(773);
++            case Z::M_REITTIER:
++                if (p->GetPureSkillValue(SKILL_REITEN) >= 75)
++                    return ZauberDerLinie(p, SKILL_REITTIERE) ? 100 : 90;
++                return Teil(Gold(p), Z::REITKOSTEN[0][e], 80);
++            case Z::M_REITTIER_EPISCH:
++                if (p->GetPureSkillValue(SKILL_REITEN) >= 150)
++                    return 100;
++                return Teil(Gold(p), Z::REITKOSTEN[1][e], 90);
++            case Z::M_FLIEGEN:
++                if (p->GetPureSkillValue(SKILL_REITEN) >= 225)
++                    return 100;
++                return Teil(Gold(p), Z::REITKOSTEN[2][e], 90);
++            case Z::M_KALTWETTER:
++                return p->HasSpell(KALTWETTERFLUG) ? 100 : Teil(Gold(p), Z::REITKOSTEN[3][e], 90);
++            case Z::M_GOLD:
++            case Z::M_RUHESTAND: return Gold(p);
++            case Z::M_AH_HANDEL: return Teil(d.Z(guid, ZA_AH).summe / GOLD, Z::C6_GOLD[e], 100);
++            case Z::M_SAMMLER:
++                return Teil(ZauberDerLinie(p, SKILL_REITTIERE) + ZauberDerLinie(p, SKILL_HAUSTIERE), Z::C7_STUECK[e],
++                            100);
++            case Z::M_RUF_HEIMAT:
++            {
++                int32 const r = p->GetReputationMgr().GetReputation(Z::HeimatFraktion(p->getRace()));
++                return r > 0 ? uint64(r) : 0;
++            }
++            case Z::M_RUF_FRAKTION:
++            {
++                int32 const r = p->GetReputationMgr().GetReputation(Zahl(param));
++                return r > 0 ? uint64(r) : 0;
++            }
++            case Z::M_EHRENSIEGE: return p->GetUInt32Value(PLAYER_FIELD_LIFETIME_HONORABLE_KILLS);
++            case Z::M_ARENA:
++            {
++                uint32 m = 0;
++                for (uint8 s = 0; s < 3; ++s)
++                    m = std::max<uint32>(m, p->GetArenaPersonalRating(s));
++                return m;
++            }
++            case Z::M_KOPFGELD: return d.Z(guid, ZA_KOPFGELD).anzahl;
++            case Z::M_GOSSE:
++            {
++                // Tage am Stück mit Lage „knapp“ oder besser; zurück in die Gosse setzt die Uhr zurück
++                uint8 const lage =
++                    SwLebensglut::Betrifft(p) ? SwLebensglut::LageVon(p) : uint8(SwLebensglut::LAGE_AUSKOMMEN);
++                if (lage > SwLebensglut::LAGE_KNAPP)
++                {
++                    merker = 0;
++                    return 0;
++                }
++                if (!merker)
++                    merker = now;
++                return (now - uint32(merker)) / DAY;
++            }
++            case Z::M_ERKUNDEN: return ErkundetAuf(p, Zahl(param));
++            case Z::M_FAHRTEN: return d.Z(guid, ZA_FAHRT).schluessel;
++            case Z::M_NORDEND: return d.Z(guid, ZA_NORDEND).anzahl ? 1 : 0;
++            case Z::M_QUESTS: return p->getRewardedQuests().size();
++            case Z::M_CODEX: return Daten::Von(d.codex, guid);
++            case Z::M_QUEST_ERLEDIGT: return p->GetQuestRewardStatus(Zahl(param)) ? 1 : 0;
++            case Z::M_GILDE_GRUENDER:
++            {
++                Guild* g = p->GetGuildId() ? sGuildMgr->GetGuildById(p->GetGuildId()) : nullptr;
++                return g && g->GetLeaderGUID() == p->GetGUID() ? g->GetMemberSize() : 0;
++            }
++            case Z::M_GILDE_STUETZE:
++                return p->GetGuildId() ? Teil(Daten::Von(d.einlagen, guid), Z::F2_EINLAGEN, 100) : 0;
++            case Z::M_SCHUELER: return d.Z(guid, ZA_SCHUELER).schluessel;
++            case Z::M_FREUNDE: return Daten::Von(d.freunde, guid);
++            case Z::M_WOHLTAETER: return Teil(d.Z(guid, ZA_GABE).summe / GOLD, Z::F5_GOLD[e], 100);
++            case Z::M_TATEN: return d.Z(guid, ZA_TAT).anzahl;
++            case Z::M_ERZFEIND:
++            {
++                auto it = d.sieg.find((uint64(guid) << 32) | Zahl(param));
++                return it == d.sieg.end() ? 0 : it->second;
++            }
++            default: return 0;
++        }
++    }
++
++    Z::Lage LageVon(Player* p, std::string const& stil, std::string const& typ)
++    {
++        Z::Lage l;
++        l.zeitalter = Zeitalter();
++        l.stufe = p->GetLevel();
++        l.hoechst = Hoechst();
++        l.klasse = p->getClass();
++        l.inGilde = p->GetGuildId() != 0;
++        uint32 b2 = 0;
++        Berufe(p, l.besterBeruf, b2);
++        l.b1Erreicht = l.besterBeruf >= Z::KATALOG[6].ziel[l.zeitalter];  // B1
++        l.lebenslage = SwLebensglut::Betrifft(p) ? SwLebensglut::LageVon(p) : uint8(SwLebensglut::LAGE_AUSKOMMEN);
++        l.stil = stil;
++        l.typ = typ;
++        return l;
++    }
++
++    std::string ZielText(Z::Ziel const& z, std::string const& param)
++    {
++        std::string t = z.name;
++        uint32 const n = Zahl(param);
++        if (z.mess == Z::M_RUF_FRAKTION)
++            if (FactionEntry const* f = sFactionStore.LookupEntry(n))
++                t += std::string(" (") + f->name[sWorld->GetDefaultDbcLocale()] + ")";
++        if (z.mess == Z::M_ERKUNDEN)
++            t += n == 0     ? " (Östliche Königreiche)"
++                 : n == 1   ? " (Kalimdor)"
++                 : n == 530 ? " (Scherbenwelt)"
++                            : " (Nordend)";
++        return t;
++    }
++
++    // Spieler-Karte (Spielstil, Spielertyp) des Kontos
++    struct Karte
++    {
++        std::string stil, typ;
++    };
++    Karte KarteVon(uint32 guid)
++    {
++        Karte k;
++        std::string const schema = SwSeelenfaden::Intern::KartenSchema();
++        if (!schema.empty())
++            if (QueryResult r = CharacterDatabase.Query(
++                    "SELECT IFNULL(JSON_UNQUOTE(JSON_EXTRACT(s.wuerfel, '$.stil')), ''), "
++                    "IFNULL(JSON_UNQUOTE(JSON_EXTRACT(s.wuerfel, '$.typ')), '') FROM characters c JOIN " + schema +
++                    ".spieler s ON s.konto = c.account AND s.test = 0 WHERE c.guid = " + std::to_string(guid)))
++                k = {r->Fetch()[0].Get<std::string>(), r->Fetch()[1].Get<std::string>()};
++        return k;
++    }
++
++    // ---------------------------------------------------------------- Zeilen aus sw_bot_ziel
++    struct Zeile
++    {
++        uint32 id = 0, guid = 0;
++        std::string ebene, katalog, param, stand, quelle, grund;
++        uint64 zielwert = 0, start = 0, ist = 0;
++        uint8 fortschritt = 0;
++        int64 merker = 0;
++        uint32 frist = 0, seit = 0, gemessen = 0, fortschrittTs = 0, ende = 0;
++        bool geaendert = false;
++    };
++
++    void Aktualisieren(CharacterDatabaseTransaction& t, Zeile const& z)
++    {
++        std::ostringstream q;
++        q << "UPDATE sw_bot_ziel SET stand = '" << z.stand << "', zielwert = " << z.zielwert << ", start = " << z.start
++          << ", ist = " << z.ist << ", fortschritt = " << uint32(z.fortschritt) << ", grund = '"
++          << Esc(z.grund.substr(0, 255)) << "', merker = " << z.merker << ", frist = " << z.frist << ", seit = "
++          << z.seit << ", gemessen = "
++          << z.gemessen << ", fortschritt_ts = " << z.fortschrittTs << ", ende = " << z.ende << " WHERE id = " << z.id;
++        t->Append(q.str().c_str());
++    }
++
++    void Beenden(Zeile& z, char const* stand, std::string const& grund, uint32 now)
++    {
++        z.stand = stand;
++        z.grund = grund;
++        z.ende = now;
++        z.geaendert = true;
++    }
++
++    // Messen und Stand fortschreiben; Erlebnisse für Erreicht/Etappe/Aufgegeben
++    void Fortschreiben(Zeile& z, Player* p, Z::Ziel const& k, Daten const& d, uint32 now)
++    {
++        uint64 const ist = Messen(p, k, z.param, d, z.merker, now);
++        uint8 const vorher = z.fortschritt;
++        uint8 const jetzt = Z::Prozent(ist, z.zielwert);
++        bool const leben = z.ebene == "leben";
++        if (ist != z.ist || now - z.gemessen >= HOUR)
++        {
++            if (ist > z.ist)
++                z.fortschrittTs = now;
++            z.ist = ist;
++            z.fortschritt = jetzt;
++            z.gemessen = now;
++            z.geaendert = true;
++        }
++        std::string const text = ZielText(k, z.param);
++        if (jetzt >= 100)
++        {
++            Beenden(z, "erreicht", "", now);
++            SwSeelenfaden::Intern::ErlebnisMelden(p, z.guid, leben ? "ziel_erreicht" : "etappe_erreicht",
++                                                   (leben ? "Lebensziel erreicht: " : "Wochenziel erreicht: ") + text);
++            return;
++        }
++        if (leben && vorher < 50 && jetzt >= 50)
++            SwSeelenfaden::Intern::ErlebnisMelden(p, z.guid, "etappe_erreicht", "auf halbem Weg: " + text);
++        if (!leben && z.frist && now > z.frist)
++        {
++            Beenden(z, "aufgegeben", "Frist verstrichen", now);
++            SwSeelenfaden::Intern::ErlebnisMelden(p, z.guid, "ziel_aufgegeben", "Wochenziel verfehlt: " + text);
++            return;
++        }
++        uint32 const aufgeben = Einstellung("Ziel.AufgebenTage", 21) * DAY;
++        if (leben && z.quelle == "wille" && aufgeben && now - std::max(z.fortschrittTs, z.seit) > aufgeben)
++        {
++            Beenden(z, "aufgegeben", "seit Wochen kein Fortschritt", now);
++            SwSeelenfaden::Intern::ErlebnisMelden(p, z.guid, "ziel_aufgegeben", "aufgegeben: " + text);
++        }
++    }
++
++    // Spielleiter: Vorschlag annehmen oder ablehnen (true = angenommen)
++    bool Pruefen(Zeile& z, Player* p, Daten const& d, uint32 now)
++    {
++        Z::Ziel const* k = Z::Finde(z.katalog);
++        std::string grund;
++        R::Wesen w;
++        if (!k)
++            grund = "dieses Ziel kenne ich nicht";
++        else if (!SwSeelenfaden::Intern::WesenVon(z.guid, w))
++            return false;  // noch kein Wesen – nächster Takt
++        if (k && grund.empty())
++        {
++            if (z.param.empty())
++                z.param = Vorgabe(*k, p, w);
++            Karte const kt = (k->bed & Z::BED_ABBRECHER) ? KarteVon(z.guid) : Karte();
++            Z::Lage const l = LageVon(p, kt.stil, kt.typ);
++            if (Z::Erlaubt(*k, w, l, !z.param.empty(), &grund) &&
++                (z.param.empty() || (grund = AngabePruefen(*k, z.param, p)).empty()))
++            {
++                z.zielwert = Zielwert(*k, z.param, p);
++                if (!z.zielwert)
++                    grund = "das lässt sich hier nicht messen";
++                else
++                {
++                    z.start = z.ist = Messen(p, *k, z.param, d, z.merker, now);
++                    if (Z::Prozent(z.ist, z.zielwert) >= 100)
++                        grund = "das habe ich schon geschafft";
++                }
++            }
++        }
++        std::string const name = k ? ZielText(*k, z.param) : z.katalog;
++        if (!grund.empty())
++        {
++            Beenden(z, "abgelehnt", grund, now);
++            SwSeelenfaden::Intern::ErlebnisMelden(p, z.guid, "ziel_abgelehnt", "verworfen: " + name + " – " + grund);
++            return false;
++        }
++        z.stand = "aktiv";
++        z.grund = "";
++        z.seit = z.gemessen = z.fortschrittTs = now;
++        z.fortschritt = Z::Prozent(z.ist, z.zielwert);
++        if (z.ebene == "woche" && !z.frist)
++            z.frist = now + 7 * DAY;
++        z.geaendert = true;
++        std::string const vorsatz = z.ebene == "leben" ? "neues Lebensziel: " : "für diese Woche: ";
++        SwSeelenfaden::Intern::ErlebnisMelden(p, z.guid, "ziel_neu", vorsatz + name);
++        return true;
++    }
++
++    // ---------------------------------------------------------------- Zuteilung ohne KI
++
++    void Zuteilen(std::vector<uint32> const& kandidaten, std::unordered_map<uint32, Player*> const& bots,
++                  Daten const& d, std::vector<Zeile>& neu, uint32 now)
++    {
++        if (kandidaten.empty())
++            return;
++        std::string const in = InListe(kandidaten);
++        // bisherige Lebensziele: erreichte nicht noch einmal, Pause nach dem letzten Ende
++        std::unordered_map<uint32, std::unordered_set<std::string>> erreicht;
++        std::unordered_map<uint32, uint32> letztesEnde;
++        if (QueryResult r = CharacterDatabase.Query("SELECT guid, katalog, stand, ende FROM sw_bot_ziel WHERE ebene = "
++                                                    "'leben' AND stand IN ('erreicht', 'aufgegeben') AND guid IN (" +
++                                                    in + ")"))
++            do
++            {
++                Field* f = r->Fetch();
++                uint32 const g = f[0].Get<uint32>();
++                if (f[2].Get<std::string>() == "erreicht")
++                    erreicht[g].insert(f[1].Get<std::string>());
++                letztesEnde[g] = std::max(letztesEnde[g], f[3].Get<uint32>());
++            } while (r->NextRow());
++        std::unordered_map<uint32, Karte> karten;
++        std::string const schema = SwSeelenfaden::Intern::KartenSchema();
++        if (!schema.empty())
++            if (QueryResult r = CharacterDatabase.Query(
++                    "SELECT c.guid, IFNULL(JSON_UNQUOTE(JSON_EXTRACT(s.wuerfel, '$.stil')), ''), "
++                    "IFNULL(JSON_UNQUOTE(JSON_EXTRACT(s.wuerfel, '$.typ')), '') FROM characters c JOIN " + schema +
++                    ".spieler s ON s.konto = c.account AND s.test = 0 WHERE c.guid IN (" + in + ")"))
++                do
++                {
++                    Field* f = r->Fetch();
++                    karten[f[0].Get<uint32>()] = {f[1].Get<std::string>(), f[2].Get<std::string>()};
++                } while (r->NextRow());
++
++        uint32 const pause = Einstellung("Ziel.PauseTage", 7) * DAY;
++        uint32 const woche = now / (7 * DAY);
++        for (uint32 guid : kandidaten)
++        {
++            auto bi = bots.find(guid);
++            R::Wesen w;
++            if (bi == bots.end() || !SwSeelenfaden::Intern::WesenVon(guid, w))
++                continue;
++            if (letztesEnde.count(guid) && now < letztesEnde[guid] + pause)
++                continue;
++            Player* p = bi->second;
++            Karte const& kt = karten[guid];
++            Z::Lage const l = LageVon(p, kt.stil, kt.typ);
++            std::vector<std::pair<int, float>> wahl;
++            std::vector<std::string> param(Z::KATALOG_ANZAHL);
++            for (size_t i = 0; i < Z::KATALOG_ANZAHL; ++i)
++            {
++                Z::Ziel const& z = Z::KATALOG[i];
++                if (erreicht[guid].count(z.id))
++                    continue;
++                param[i] = Vorgabe(z, p, w);
++                bool const braucht = z.mess == Z::M_RUF_FRAKTION || z.mess == Z::M_ERKUNDEN;
++                if ((braucht && param[i].empty()) || !Z::Erlaubt(z, w, l, !param[i].empty(), nullptr))
++                    continue;
++                uint64 const zw = Zielwert(z, param[i], p);
++                int64 merker = 0;
++                if (!zw || Z::Prozent(Messen(p, z, param[i], d, merker, now), zw) >= 90)
++                    continue;  // nicht messbar oder schon fast geschafft
++                float const zufall = float(Einstellung("Ziel.Zufall", 3));
++                wahl.push_back({int(i), Z::Eignung(z, w, l) + Z::Wuerfel(guid, uint32(i), woche) * zufall});
++            }
++            int const idx = Z::Waehle(wahl.data(), wahl.size(), guid, woche);
++            if (idx < 0)
++                continue;
++            Z::Ziel const& z = Z::KATALOG[idx];
++            Zeile n;
++            n.guid = guid;
++            n.ebene = "leben";
++            n.katalog = z.id;
++            n.param = param[idx];
++            n.quelle = "wille";
++            n.zielwert = Zielwert(z, n.param, p);
++            n.start = n.ist = Messen(p, z, n.param, d, n.merker, now);
++            n.fortschritt = Z::Prozent(n.ist, n.zielwert);
++            n.stand = "aktiv";
++            n.seit = n.gemessen = n.fortschrittTs = now;
++            neu.push_back(n);
++            SwSeelenfaden::Intern::ErlebnisMelden(p, guid, "ziel_neu", "neues Lebensziel: " + ZielText(z, n.param));
++        }
++    }
++
++    void Einfuegen(CharacterDatabaseTransaction& t, std::vector<Zeile> const& neu)
++    {
++        if (neu.empty())
++            return;
++        std::ostringstream q;
++        q << "INSERT INTO sw_bot_ziel (guid, ebene, katalog, param, zielwert, start, ist, fortschritt, stand, quelle, "
++             "merker, seit, gemessen, fortschritt_ts) VALUES ";
++        for (size_t i = 0; i < neu.size(); ++i)
++        {
++            Zeile const& z = neu[i];
++            q << (i ? "," : "") << "(" << z.guid << ",'" << z.ebene << "','" << z.katalog << "','" << Esc(z.param)
++              << "'," << z.zielwert << "," << z.start << "," << z.ist << "," << uint32(z.fortschritt) << ",'" << z.stand
++              << "','" << z.quelle << "'," << z.merker << "," << z.seit << "," << z.gemessen << "," << z.fortschrittTs
++              << ")";
++        }
++        t->Append(q.str().c_str());
++    }
++}
++
++namespace SwSeelenfaden
++{
++    bool LebenszielVon(Player* bot, std::string& katalog, std::string& param, uint8& prozent)
++    {
++        if (!bot)
++            return false;
++        std::lock_guard<std::mutex> lock(g_zMx);
++        auto it = g_leben.find(bot->GetGUID().GetCounter());
++        if (it == g_leben.end())
++            return false;
++        katalog = it->second.katalog;
++        param = it->second.param;
++        prozent = it->second.prozent;
++        return true;
++    }
++}
++
++namespace SwSeelenfaden::Intern
++{
++    void ZieleTakt(uint32 now)
++    {
++        if (!Einstellung("Ziel.Enable", 1) || now < g_naechster)
++            return;
++        g_naechster = now + std::max<uint32>(60, Einstellung("Ziel.TaktSekunden", 300));
++        Laden();
++
++        // 1. Bots im Spiel
++        std::unordered_map<uint32, Player*> bots;
++        std::vector<uint32> guids;
++        for (auto const& [g, bot] : sRandomPlayerbotMgr.GetAllBots())
++            if (bot && bot->IsInWorld() && !bot->IsBeingTeleported() && SwSeelenfaden::Betrifft(bot))
++            {
++                bots[bot->GetGUID().GetCounter()] = bot;
++                guids.push_back(bot->GetGUID().GetCounter());
++            }
++        if (guids.empty())
++            return;
++        std::sort(guids.begin(), guids.end());
++
++        // 2. offene Ziele (Vorschläge zuerst, neueste zuerst)
++        std::vector<Zeile> zeilen;
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT id, guid, ebene, katalog, param, stand, quelle, zielwert, start, ist, fortschritt, merker, "
++                "frist, seit, gemessen, fortschritt_ts FROM sw_bot_ziel WHERE stand IN ('vorschlag', 'aktiv') AND "
++                "guid IN (" + InListe(guids) + ") ORDER BY stand = 'vorschlag' DESC, id DESC"))
++            do
++            {
++                Field* f = r->Fetch();
++                Zeile z;
++                z.id = f[0].Get<uint32>();
++                z.guid = f[1].Get<uint32>();
++                z.ebene = f[2].Get<std::string>();
++                z.katalog = f[3].Get<std::string>();
++                z.param = f[4].Get<std::string>();
++                z.stand = f[5].Get<std::string>();
++                z.quelle = f[6].Get<std::string>();
++                z.zielwert = f[7].Get<uint64>();
++                z.start = f[8].Get<uint64>();
++                z.ist = f[9].Get<uint64>();
++                z.fortschritt = f[10].Get<uint8>();
++                z.merker = f[11].Get<int64>();
++                z.frist = f[12].Get<uint32>();
++                z.seit = f[13].Get<uint32>();
++                z.gemessen = f[14].Get<uint32>();
++                z.fortschrittTs = f[15].Get<uint32>();
++                zeilen.push_back(z);
++            } while (r->NextRow());
++
++        // 3. Kandidaten für die Zuteilung: ohne Lebensziel, im Rundlauf
++        std::unordered_set<uint32> mitLeben;
++        for (Zeile const& z : zeilen)
++            if (z.ebene == "leben")
++                mitLeben.insert(z.guid);
++        std::vector<uint32> kandidaten;
++        uint32 const jeTakt = Einstellung("Ziel.ZuteilenJeTakt", 50);
++        auto ab = std::lower_bound(guids.begin(), guids.end(), g_zuteilenAb);
++        for (size_t n = 0; n < guids.size() && kandidaten.size() < jeTakt; ++n, ++ab)
++        {
++            if (ab == guids.end())
++                ab = guids.begin();
++            if (!mitLeben.count(*ab))
++                kandidaten.push_back(*ab);
++        }
++        g_zuteilenAb = kandidaten.empty() ? 0 : kandidaten.back() + 1;
++
++        // 4. Messdaten (nur für Bots mit Ziel und die Kandidaten)
++        std::vector<uint32> messen(kandidaten);
++        for (Zeile const& z : zeilen)
++            messen.push_back(z.guid);
++        std::sort(messen.begin(), messen.end());
++        messen.erase(std::unique(messen.begin(), messen.end()), messen.end());
++        Daten d;
++        DatenLaden(messen, d);
++
++        // 5. Spielleiter und Messung
++        std::unordered_map<uint64, Zeile*> aktiv;  // guid·2 + (woche) → angenommenes/aktives Ziel
++        uint32 angenommen = 0, abgelehnt = 0, erreichtN = 0, aufgegeben = 0;
++        for (Zeile& z : zeilen)
++        {
++            Player* p = bots[z.guid];
++            uint64 const schluessel = uint64(z.guid) * 2 + (z.ebene == "woche" ? 1 : 0);
++            if (z.stand == "vorschlag")
++            {
++                if (aktiv.count(schluessel))  // ein neuerer Vorschlag ist schon angenommen
++                {
++                    Beenden(z, "abgeloest", "ein neuerer Vorschlag", now);
++                    continue;
++                }
++                if (Pruefen(z, p, d, now))
++                {
++                    aktiv[schluessel] = &z;
++                    ++angenommen;
++                }
++                else if (z.stand == "abgelehnt")
++                    ++abgelehnt;
++                continue;
++            }
++            if (aktiv.count(schluessel))  // durch einen angenommenen Vorschlag ersetzt
++            {
++                Beenden(z, "abgeloest", "neues Ziel", now);
++                continue;
++            }
++            Z::Ziel const* k = Z::Finde(z.katalog);
++            if (!k)
++            {
++                Beenden(z, "abgelehnt", "unbekanntes Ziel", now);
++                continue;
++            }
++            aktiv[schluessel] = &z;
++            Fortschreiben(z, p, *k, d, now);
++            erreichtN += z.stand == "erreicht" ? 1 : 0;
++            aufgegeben += z.stand == "aufgegeben" ? 1 : 0;
++        }
++
++        // 6. Zuteilung
++        std::vector<Zeile> neu;
++        Zuteilen(kandidaten, bots, d, neu, now);
++
++        // 7. schreiben
++        CharacterDatabaseTransaction t = CharacterDatabase.BeginTransaction();
++        for (Zeile const& z : zeilen)
++            if (z.geaendert)
++                Aktualisieren(t, z);
++        Einfuegen(t, neu);
++        CharacterDatabase.CommitTransaction(t);
++
++        // 8. Zusammenfassung für Stufe 4
++        std::unordered_map<uint32, Info> leben, woche;
++        for (std::vector<Zeile> const* liste : {&zeilen, &neu})
++            for (Zeile const& z : *liste)
++                if (z.stand == "aktiv")
++                    (z.ebene == "leben" ? leben : woche)[z.guid] = {z.katalog, z.param, z.fortschritt};
++        {
++            std::lock_guard<std::mutex> lock(g_zMx);
++            g_leben.swap(leben);
++            g_woche.swap(woche);
++        }
++        if (Einstellung("Ziel.Log", 0) || angenommen || abgelehnt || erreichtN || aufgegeben || !neu.empty())
++            LOG_INFO("playerbots",
++                     "SW Seelenfaden Ziele: {} Bots, {} offen, neu {}, Vorschläge angenommen {} abgelehnt {}, "
++                     "erreicht {}, aufgegeben {}",
++                     guids.size(), zeilen.size(), neu.size(), angenommen, abgelehnt, erreichtN, aufgegeben);
++    }
++
++    bool ZielKonsole(std::string const& name, std::string const& was, std::string const& wert, std::string const& rest)
++    {
++        if (name == "zieltakt")
++        {
++            g_naechster = 0;
++            ZieleTakt(Now());
++            return true;
++        }
++        if (name == "ziele")
++        {
++            if (QueryResult r = CharacterDatabase.Query("SELECT katalog, stand, COUNT(*), CAST(AVG(fortschritt) AS "
++                                                        "UNSIGNED) FROM sw_bot_ziel GROUP BY katalog, stand ORDER BY "
++                                                        "katalog, stand"))
++                do
++                {
++                    Field* f = r->Fetch();
++                    LOG_INFO("playerbots", "SW Seelenfaden Ziele: {} {} – {} (Fortschritt ⌀ {} %)",
++                             f[0].Get<std::string>(), f[1].Get<std::string>(), f[2].Get<uint64>(), f[3].Get<uint64>());
++                } while (r->NextRow());
++            return true;
++        }
++        if (was != "ziel")
++            return false;
++        Player* p = ObjectAccessor::FindPlayerByName(name, false);
++        if (!p || !SwSeelenfaden::Betrifft(p))
++        {
++            LOG_INFO("playerbots", "SW Seelenfaden: {} ist kein Zufallsbot im Spiel (oder Seelenfaden aus).", name);
++            return false;
++        }
++        Laden();
++        uint32 const guid = p->GetGUID().GetCounter();
++        if (!wert.empty())  // Testhilfe: Vorschlag wie vom Hüter (Prüfung im nächsten Ziel-Takt)
++        {
++            std::string const ebene = rest == "woche" ? "woche" : "leben";
++            std::string const param = rest == "woche" ? "" : rest;
++            CharacterDatabase.DirectExecute(("INSERT INTO sw_bot_ziel (guid, ebene, katalog, param, stand, quelle, "
++                                             "seit) VALUES (" + std::to_string(guid) + ",'" + ebene + "','" +
++                                             Esc(wert.substr(0, 4)) + "','" + Esc(param.substr(0, 32)) +
++                                             "','vorschlag','hueter'," + std::to_string(Now()) + ")").c_str());
++            g_naechster = 0;
++            ZieleTakt(Now());
++        }
++        if (QueryResult r = CharacterDatabase.Query("SELECT ebene, katalog, param, stand, quelle, ist, zielwert, "
++                                                    "fortschritt, grund, FROM_UNIXTIME(seit) FROM sw_bot_ziel WHERE "
++                                                    "guid = " + std::to_string(guid) + " ORDER BY id DESC LIMIT 6"))
++            do
++            {
++                Field* f = r->Fetch();
++                LOG_INFO("playerbots", "SW Seelenfaden: {} | {} {} {} | {} ({}) | {}/{} = {} % | {} | seit {}", name,
++                         f[0].Get<std::string>(), f[1].Get<std::string>(), f[2].Get<std::string>(),
++                         f[3].Get<std::string>(), f[4].Get<std::string>(), f[5].Get<uint64>(), f[6].Get<uint64>(),
++                         uint32(f[7].Get<uint8>()), f[8].Get<std::string>(), f[9].Get<std::string>());
++            } while (r->NextRow());
++        // passende Ziele jetzt (ohne Karte und Würfel): Eignung und Sperrgründe
++        R::Wesen w;
++        if (!WesenVon(guid, w))
++            return true;
++        Z::Lage const l = LageVon(p, "", "");
++        std::vector<std::pair<float, std::string>> passend;
++        uint32 gesperrt = 0;
++        for (Z::Ziel const& z : Z::KATALOG)
++        {
++            std::string const param = Vorgabe(z, p, w);
++            if (Z::Erlaubt(z, w, l, !param.empty(), nullptr))
++                passend.push_back({Z::Eignung(z, w, l), std::string(z.id) + " " + ZielText(z, param)});
++            else
++                ++gesperrt;
++        }
++        std::sort(passend.begin(), passend.end(), [](auto const& a, auto const& b) { return a.first > b.first; });
++        std::string top;
++        for (size_t i = 0; i < passend.size() && i < 5; ++i)
++            top += (i ? ", " : "") + passend[i].second + " (" + std::to_string(int(passend[i].first)) + ")";
++        LOG_INFO("playerbots", "SW Seelenfaden: {} – erlaubt {}, gesperrt {}; am besten: {}", name, passend.size(),
++                 gesperrt, top);
++        return true;
++    }
++}
+diff --git a/src/Ai/World/Rpg/SwSfPlaner.h b/src/Ai/World/Rpg/SwSfPlaner.h
+new file mode 100644
+index 0000000..622358d
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwSfPlaner.h
+@@ -0,0 +1,96 @@
++/*
++ * SW 0140 Seelenfaden Stufe 3 (SW-468): SwSfPlaner – kleiner GOAP-Planer (A*), eigener statt aitoolkit
++ * (Probebau SW-465: dort musste das Ziel den ganzen Zustand exakt treffen und die Schritte waren nicht abfragbar).
++ *
++ * Zustand = Bitmaske der Fakten (bis 64), Ziel = Bedingung „diese Bits gesetzt“ (der Rest ist egal), Aktionen mit
++ * Vor-/Nicht-Bedingungen, Wirkung (plus/minus) und Kosten. Ergebnis: Liste der Aktions-Indizes (leer = Ziel gilt schon
++ * oder kein Plan). Schätzung: Anzahl fehlender Ziel-Bits (zulässig, solange jede Aktion ≥ 1 kostet und das Ziel
++ * meist ein Bit ist). Rein, ohne AzerothCore; ~1–20 µs je Plan.
++ */
++
++#ifndef SW_SF_PLANER_H
++#define SW_SF_PLANER_H
++
++#include <algorithm>
++#include <bit>
++#include <cstdint>
++#include <queue>
++#include <unordered_map>
++#include <vector>
++
++namespace SwSeelenfaden
++{
++    template <typename Aktion>
++    class SwSfPlaner
++    {
++    public:
++        SwSfPlaner(Aktion const* aktionen, size_t anzahl) : _a(aktionen), _n(anzahl) {}
++
++        // true = Plan gefunden (schritte evtl. leer, wenn das Ziel schon gilt)
++        bool Plane(uint64_t start, uint64_t ziel, std::vector<uint16_t>& schritte, uint32_t maxKnoten = 4096) const
++        {
++            schritte.clear();
++            if ((start & ziel) == ziel)
++                return true;
++            struct Knoten
++            {
++                uint64_t zustand;
++                uint32_t g, f;
++            };
++            auto schlechter = [](Knoten const& a, Knoten const& b) { return a.f > b.f || (a.f == b.f && a.g < b.g); };
++            std::priority_queue<Knoten, std::vector<Knoten>, decltype(schlechter)> offen(schlechter);
++            struct Herkunft
++            {
++                uint64_t vorher;
++                uint16_t aktion;
++                uint32_t g;
++            };
++            std::unordered_map<uint64_t, Herkunft> woher;
++            woher[start] = {start, 0xFFFF, 0};
++            offen.push({start, 0, H(start, ziel)});
++            uint32_t knoten = 0;
++            while (!offen.empty() && knoten++ < maxKnoten)
++            {
++                Knoten const k = offen.top();
++                offen.pop();
++                if (k.g > woher[k.zustand].g)
++                    continue;  // veraltet
++                if ((k.zustand & ziel) == ziel)
++                {
++                    for (uint64_t s = k.zustand; s != start;)
++                    {
++                        Herkunft const& h = woher[s];
++                        schritte.push_back(h.aktion);
++                        s = h.vorher;
++                    }
++                    std::reverse(schritte.begin(), schritte.end());
++                    return true;
++                }
++                for (size_t i = 0; i < _n; ++i)
++                {
++                    Aktion const& a = _a[i];
++                    if ((k.zustand & a.vor) != a.vor || (k.zustand & a.vorNicht))
++                        continue;
++                    uint64_t const neu = (k.zustand | a.plus) & ~a.minus;
++                    if (neu == k.zustand)
++                        continue;
++                    uint32_t const g = k.g + std::max<uint32_t>(1, a.kosten);
++                    auto it = woher.find(neu);
++                    if (it != woher.end() && it->second.g <= g)
++                        continue;
++                    woher[neu] = {k.zustand, uint16_t(i), g};
++                    offen.push({neu, g, g + H(neu, ziel)});
++                }
++            }
++            return false;
++        }
++
++    private:
++        static uint32_t H(uint64_t zustand, uint64_t ziel) { return uint32_t(std::popcount(ziel & ~zustand)); }
++
++        Aktion const* _a;
++        size_t _n;
++    };
++}
++
++#endif
+diff --git a/src/Ai/World/Rpg/SwSfZiele.h b/src/Ai/World/Rpg/SwSfZiele.h
+new file mode 100644
+index 0000000..e61152a
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwSfZiele.h
+@@ -0,0 +1,443 @@
++/*
++ * SW 0140 Seelenfaden Stufe 3 (SW-461/SW-468): Zielkatalog – 39 Lebensziele, freigegeben 6.12.2026
++ * (_staging/KONZEPT-Seelenfaden-Zielkatalog.md). Rein, ohne AzerothCore, offline geprüft (regeln_test.cpp).
++ *
++ * Jedes Ziel: Zeitalter ab dem es gilt, Mindeststufe je Zeitalter, Messart und Zielwert je Zeitalter (0 = zur Laufzeit
++ * bestimmt, z. B. Anzahl der Dungeons), Gewichte für die Zuteilung nach Wesen, Wert, Spielstil und Spielertyp,
++ * Bedingungen. Gemessen wird nur an echten Zahlen (Stufe, Fertigkeit, Gold, Ruf, Zähler) – nichts wird gutgeschrieben.
++ * Die Spalte „auto“: darf die Welt das Ziel selbst zuteilen (ohne Parameter vom Hüter)?
++ */
++
++#ifndef SW_SF_ZIELE_H
++#define SW_SF_ZIELE_H
++
++#include "SwSeelenfadenRegeln.h"
++
++#include <cstdint>
++#include <cstring>
++#include <string>
++#include <utility>
++
++namespace SwSeelenfaden::Ziele
++{
++    enum Mess : uint8_t
++    {
++        M_STUFE, M_AUSRUESTUNG, M_DUNGEONS, M_WELTBOSS, M_RAIDBOSS, M_NEMESIS,
++        M_BERUF_MAX, M_BERUF_BEIDE, M_BERUF_NEBEN, M_REZEPT, M_BERUF_JUWELIER, M_BERUF_INSCHRIFT,
++        M_REITTIER, M_REITTIER_EPISCH, M_FLIEGEN, M_KALTWETTER, M_GOLD, M_AH_HANDEL, M_SAMMLER, M_RUHESTAND,
++        M_RUF_HEIMAT, M_RUF_FRAKTION, M_EHRENSIEGE, M_ARENA, M_KOPFGELD, M_GOSSE,
++        M_ERKUNDEN, M_FAHRTEN, M_NORDEND, M_QUESTS, M_CODEX, M_QUEST_ERLEDIGT,
++        M_GILDE_GRUENDER, M_GILDE_STUETZE, M_SCHUELER, M_FREUNDE, M_WOHLTAETER, M_TATEN, M_ERZFEIND,
++        M_ANZAHL
++    };
++
++    // Bedingungen (Bits)
++    enum Bed : uint16_t
++    {
++        BED_HOECHSTSTUFE = 1 << 0,   // Höchststufe des Zeitalters
++        BED_GILDE = 1 << 1,          // in einer Gilde
++        BED_PARAM = 1 << 2,          // braucht einen Parameter (Hüter/Wille) – die Welt teilt es nicht selbst zu
++        BED_DUNKEL = 1 << 3,         // Dunkle Wege: Gier ≥ 1, Wert nicht Ehre/Glaube
++        BED_B1 = 1 << 4,             // B1 schon erreicht
++        BED_BERUF250 = 1 << 5,       // Hauptberuf ≥ 250
++        BED_ABBRECHER = 1 << 6,      // Spielertyp mit absehbarem Abgang
++        BED_GOSSE = 1 << 7,          // Lebensglut-Lage Landstreicher/Gesindel
++        BED_SCHURKE = 1 << 8,        // Schurke oder Gesindel-Ruf
++        BED_KLASSE = 1 << 9,         // Klassenauftrag: nur Klassen mit bekannter Endquest (sonst Parameter)
++        BED_GESELLIG = 1 << 10,      // Geselligkeit ≥ 1
++        BED_AUSKOMMEN = 1 << 11,     // Lage höchstens „Auskommen“
++        BED_BERUF = 1 << 12          // irgendein Hauptberuf
++    };
++
++    // Werte als Bits (Reihenfolge wie Regeln::Wert)
++    enum WertBit : uint8_t
++    {
++        W_EHRE = 1, W_FREIHEIT = 2, W_GILDE = 4, W_WISSEN = 8, W_REICHTUM = 16, W_GLAUBE = 32
++    };
++
++    struct Ziel
++    {
++        char const* id;
++        char const* name;
++        uint8_t ab;            // 0 Classic, 1 TBC, 2 WotLK
++        uint8_t stufe[3];      // Mindeststufe je Zeitalter
++        Mess mess;
++        uint32_t ziel[3];      // Zielwert je Zeitalter; 0 = zur Laufzeit
++        int8_t w[5];           // Gewichte Mut, Geselligkeit, Fleiß, Gier, Neugier
++        uint8_t werte;         // passende Werte (Bits)
++        char const* stile;     // passende Spielstile (Spieler-Karte), Leerzeichen-getrennt
++        char const* typen;     // passende Spielertypen
++        uint16_t bed;
++        char const* einheit;   // für Website/Chat: „Stufe“, „Gold“, „%“ …
++        char const* schritte;  // grob (Katalog), die echten Schritte plant SwSfPlaner
++    };
++
++    // clang-format off
++    inline Ziel const KATALOG[] = {
++        // A Aufstieg und Stärke
++        {"A1", "Gipfel des Zeitalters", 0, {1, 1, 1}, M_STUFE, {60, 70, 80}, {1, 0, 2, 0, 0}, 0, "quester",
++         "viel stamm", 0, "Stufe", "questen, Gruppen-Dungeons, nächste Zone"},
++        {"A2", "Gerüstet für Großes", 0, {60, 70, 80}, M_AUSRUESTUNG, {15, 15, 15}, {2, 0, 0, 1, 0},
++         W_EHRE | W_REICHTUM, "instanz pvp", "viel", BED_HOECHSTSTUFE, "Teile", "Dungeons, Auktionshaus, Herstellung"},
++        {"A3", "Dungeonkenner", 0, {15, 15, 15}, M_DUNGEONS, {0, 0, 0}, {0, 1, 0, 0, 2}, W_WISSEN, "instanz", "",
++         0, "Dungeons", "Gruppe suchen, Dungeon bis zum Endboss"},
++        {"A4", "Bezwinger eines Weltbosses", 0, {60, 70, 80}, M_WELTBOSS, {1, 1, 1}, {2, 1, 0, 0, 0}, W_EHRE,
++         "instanz pvp", "", BED_HOECHSTSTUFE, "Weltboss", "Gefährten sammeln, Boss-Ort, angreifen"},
++        {"A5", "Raidheld", 0, {60, 70, 80}, M_RAIDBOSS, {1, 1, 1}, {2, 1, 0, 0, 0}, W_GILDE | W_EHRE, "instanz gilde",
++         "", BED_HOECHSTSTUFE | BED_GILDE, "Raid-Endboss", "Gilde, Ausrüstung, Raid"},
++        {"A6", "Nemesisjäger", 0, {20, 20, 20}, M_NEMESIS, {3, 3, 3}, {2, 0, 0, 0, 0}, W_EHRE, "pvp", "", 0,
++         "Erzfeinde", "Nemesis finden, Gefährten suchen, erlegen"},
++        // B Handwerk
++        {"B1", "Meister seines Fachs", 0, {5, 5, 5}, M_BERUF_MAX, {300, 375, 450}, {0, 0, 2, 0, 0}, 0,
++         "sammler haendler", "", 0, "Fertigkeit", "Material, herstellen, Lehrer"},
++        {"B2", "Doppelmeister", 0, {5, 5, 5}, M_BERUF_BEIDE, {300, 375, 450}, {0, 0, 2, 1, 0}, W_REICHTUM,
++         "haendler", "viel", BED_B1, "Fertigkeit", "wie B1, zweimal"},
++        {"B3", "Ruf am Herd", 0, {5, 5, 5}, M_BERUF_NEBEN, {300, 375, 450}, {0, 1, 1, 0, 0}, 0, "rollenspieler",
++         "gelegenheit", 0, "Fertigkeit", "Angeln, Kochen, Erste Hilfe"},
++        {"B4", "Seltenes Wissen", 0, {40, 40, 40}, M_REZEPT, {1, 1, 1}, {0, 0, 0, 0, 2}, W_WISSEN, "sammler", "",
++         BED_PARAM | BED_BERUF250, "Rezept", "Ruf oder seltenen Fund suchen, lernen"},
++        {"B5", "Juwelenschleifer", 1, {0, 5, 5}, M_BERUF_JUWELIER, {0, 375, 450}, {0, 0, 1, 2, 0}, W_REICHTUM,
++         "haendler", "", 0, "Fertigkeit", "Juwelierskunst lernen, sondieren, herstellen"},
++        {"B6", "Schreiber der Glyphen", 2, {0, 0, 5}, M_BERUF_INSCHRIFT, {0, 0, 450}, {0, 0, 1, 0, 1}, W_WISSEN,
++         "haendler", "", 0, "Fertigkeit", "Kräuter mahlen, Glyphen, Auktionshaus"},
++        // C Gold und Besitz
++        {"C1", "Erstes eigenes Reittier", 0, {40, 30, 20}, M_REITTIER, {100, 100, 100}, {0, 0, 1, 0, 0}, 0, "",
++         "gelegenheit", 0, "%", "Gold sparen, Reitlehrer, Händler"},
++        {"C2", "Episches Reittier", 0, {60, 60, 40}, M_REITTIER_EPISCH, {100, 100, 100}, {0, 0, 1, 2, 0},
++         W_REICHTUM, "", "viel", 0, "%", "Goldmodus, Lehrer, Händler"},
++        {"C3", "Flügel", 1, {0, 70, 60}, M_FLIEGEN, {0, 100, 100}, {0, 0, 0, 0, 2}, W_FREIHEIT, "", "", 0, "%",
++         "Gold, Fluglehrer, Flugreittier"},
++        {"C4", "Kaltwetterflug", 2, {0, 0, 77}, M_KALTWETTER, {0, 0, 100}, {0, 0, 0, 0, 2}, W_FREIHEIT, "", "", 0,
++         "%", "Gold, Lehrer in Dalaran"},
++        {"C5", "Vermögen", 0, {10, 10, 10}, M_GOLD, {500, 3000, 15000}, {0, 0, 1, 3, 0}, W_REICHTUM, "haendler",
++         "", 0, "Gold", "Auktionshaus, Herstellung, Farmen, sparen"},
++        {"C6", "Händlerfürst", 0, {10, 10, 10}, M_AH_HANDEL, {100, 100, 100}, {0, 1, 0, 3, 0}, W_REICHTUM,
++         "haendler", "", BED_BERUF, "%", "Marktpreise, einkaufen/herstellen, verkaufen"},
++        {"C7", "Sammler", 0, {10, 10, 10}, M_SAMMLER, {100, 100, 100}, {0, 0, 0, 1, 2}, 0, "sammler", "", 0, "%",
++         "seltene Funde, Auktionshaus, Ruf-Händler, Feste"},
++        {"C8", "Ruhestand in Würde", 0, {20, 20, 20}, M_RUHESTAND, {1000, 6000, 30000}, {0, 0, 0, 0, 0}, W_EHRE,
++         "", "abbrecher", BED_ABBRECHER, "Gold", "sparen, Abschied in der Taverne, Ruhestand"},
++        // D Ruf und Ehre
++        {"D1", "Ehrfürchtig bei der Heimat", 0, {10, 10, 10}, M_RUF_HEIMAT, {42000, 42000, 42000}, {0, 1, 1, 0, 0},
++         W_EHRE | W_GILDE | W_GLAUBE, "quester rollenspieler", "", 0, "Ruf", "Quests der Stadt, Stoffspenden, Feste"},
++        {"D2", "Freund einer Fraktion", 0, {50, 60, 75}, M_RUF_FRAKTION, {42000, 42000, 42000}, {0, 0, 1, 0, 1},
++         W_GLAUBE | W_WISSEN | W_EHRE, "quester", "", 0, "Ruf", "Ruf-Quests, Abgaben, Tagesquests"},
++        {"D3", "Kriegsheld", 0, {20, 20, 20}, M_EHRENSIEGE, {1000, 5000, 10000}, {3, 0, 0, 0, 0}, W_EHRE, "pvp", "",
++         0, "Siege", "Schlachtfeld, umkämpfte Gebiete, Belagerungen"},
++        {"D4", "Arenameister", 1, {0, 70, 80}, M_ARENA, {0, 1800, 1800}, {3, 0, 0, 1, 0}, W_EHRE, "pvp", "viel", 0,
++         "Wertung", "Arena-Team mit Freund, Wochenspiele"},
++        {"D5", "Kopfgeldjäger", 0, {20, 20, 20}, M_KOPFGELD, {5, 5, 5}, {1, 0, 0, 1, 0}, W_EHRE, "pvp", "", 0,
++         "Kopfgelder", "Kopfgeldbrett, Gesuchten suchen, stellen"},
++        {"D6", "Aus der Gosse", 0, {1, 1, 1}, M_GOSSE, {14, 14, 14}, {0, 0, 2, 0, 0}, W_EHRE, "", "", BED_GOSSE,
++         "Tage", "Gelegenheitsarbeit, Schulden zahlen, Beruf"},
++        // E Welt und Abenteuer
++        {"E1", "Weltenbummler", 0, {10, 10, 10}, M_ERKUNDEN, {0, 0, 0}, {0, 0, 0, 0, 3}, W_FREIHEIT | W_WISSEN,
++         "sammler quester", "", 0, "Gebiete", "Navi-Route je unerkundetem Gebiet, Schiffe, Bahn"},
++        {"E2", "Seefahrer", 0, {20, 20, 20}, M_FAHRTEN, {0, 0, 0}, {0, 1, 0, 0, 2}, W_FREIHEIT, "", "", 0, "Linien",
++         "Hafen, Linie fahren, nächste Linie"},
++        {"E3", "Nordend-Pionier", 2, {0, 0, 68}, M_NORDEND, {0, 0, 1}, {2, 0, 0, 0, 1}, 0, "", "", 0, "Ankunft",
++         "Hafen, Überfahrt nach Nordend"},
++        {"E4", "Chronist der Quests", 0, {10, 10, 10}, M_QUESTS, {500, 1000, 1500}, {0, 0, 2, 0, 1}, W_WISSEN,
++         "quester", "", 0, "Quests", "Questgebiete der Stufe abarbeiten"},
++        {"E5", "Bewahrer der Lore", 0, {10, 10, 10}, M_CODEX, {0, 0, 0}, {0, 0, 0, 0, 2}, W_WISSEN, "rollenspieler",
++         "", 0, "Einträge", "Codex-Orte, lesen, Cain fragen"},
++        {"E6", "Klassenauftrag", 0, {60, 70, 80}, M_QUEST_ERLEDIGT, {1, 1, 1}, {0, 0, 2, 0, 0}, W_EHRE, "quester",
++         "", BED_KLASSE, "Endquest", "Questreihe Schritt für Schritt"},
++        // F Gemeinschaft
++        {"F1", "Gildengründer", 0, {20, 20, 20}, M_GILDE_GRUENDER, {15, 15, 15}, {1, 3, 0, 0, 0}, W_GILDE, "gilde",
++         "", BED_GESELLIG, "Mitglieder", "Urkunde, Unterschriften, werben"},
++        {"F2", "Stütze der Gilde", 0, {20, 20, 20}, M_GILDE_STUETZE, {100, 100, 100}, {0, 2, 1, 0, 0}, W_GILDE,
++         "gilde", "", BED_GILDE, "%", "Gildenaufgaben, spenden, Raids"},
++        {"F3", "Lehrmeister", 0, {30, 30, 30}, M_SCHUELER, {5, 5, 5}, {0, 2, 0, 0, 1}, W_WISSEN | W_GILDE,
++         "rollenspieler gilde", "", 0, "Schüler", "Schüler suchen, gemeinsam questen"},
++        {"F4", "Treue Freunde", 0, {10, 10, 10}, M_FREUNDE, {3, 3, 3}, {0, 3, 0, 0, 0}, W_GILDE, "gilde", "", 0,
++         "Freunde", "gemeinsame Gruppen, Verabredungen"},
++        {"F5", "Wohltäter", 0, {10, 10, 10}, M_WOHLTAETER, {100, 100, 100}, {0, 1, 0, -2, 0}, W_GLAUBE | W_EHRE,
++         "rollenspieler", "", BED_AUSKOMMEN, "%", "Bettler ansprechen, Stoffspende, Feste"},
++        // G Dunkle Wege
++        {"G1", "Meisterdieb", 0, {10, 10, 10}, M_TATEN, {30, 30, 30}, {0, 0, 0, 3, 0}, W_FREIHEIT | W_REICHTUM, "",
++         "", BED_DUNKEL | BED_SCHURKE, "Taten", "Gelegenheiten, Wache meiden, Hehler"},
++        {"G2", "Erzfeind", 0, {10, 10, 10}, M_ERZFEIND, {3, 3, 3}, {3, 0, 0, 0, 0}, W_EHRE, "pvp", "", BED_PARAM,
++         "Siege", "Gegner suchen, Duell fordern, stellen"},
++    };
++    // clang-format on
++    inline constexpr size_t KATALOG_ANZAHL = sizeof(KATALOG) / sizeof(KATALOG[0]);
++
++    inline Ziel const* Finde(std::string const& id)
++    {
++        for (Ziel const& z : KATALOG)
++            if (id == z.id)
++                return &z;
++        return nullptr;
++    }
++
++    inline bool Enthaelt(char const* liste, std::string const& wort)
++    {
++        if (!liste || wort.empty())
++            return false;
++        std::string const l = std::string(" ") + liste + " ";
++        return l.find(" " + wort + " ") != std::string::npos;
++    }
++
++    // Was die Zuteilung über den Bot weiß (die Welt füllt es aus Player, Lebensglut, Zählern)
++    struct Lage
++    {
++        uint8_t zeitalter = 0;       // 0 C, 1 T, 2 W
++        uint8_t stufe = 1, hoechst = 60;
++        uint8_t klasse = 1;
++        bool inGilde = false;
++        bool b1Erreicht = false;
++        uint32_t besterBeruf = 0;    // höchster Hauptberuf
++        uint8_t lebenslage = 1;      // Lebensglut 0 wohlhabend … 6 Gesindel
++        std::string stil, typ;       // Spieler-Karte (leer ohne Karte)
++    };
++
++    // Darf das Ziel diesem Bot zugeteilt werden? grund = warum nicht (für die Erinnerung, Concordia-Muster)
++    inline bool Erlaubt(Ziel const& z, Regeln::Wesen const& w, Lage const& l, bool mitParam, std::string* grund)
++    {
++        auto nein = [grund](char const* g) {
++            if (grund)
++                *grund = g;
++            return false;
++        };
++        if (l.zeitalter < z.ab)
++            return nein("das kommt erst in einem späteren Zeitalter");
++        if (l.stufe < z.stufe[std::min<uint8_t>(l.zeitalter, 2)])
++            return nein("dafür bin ich noch zu jung");
++        if ((z.bed & BED_HOECHSTSTUFE) && l.stufe < l.hoechst)
++            return nein("erst auf der Höchststufe");
++        if ((z.bed & BED_GILDE) && !l.inGilde)
++            return nein("dafür brauche ich eine Gilde");
++        if ((z.bed & BED_PARAM) && !mitParam)
++            return nein("es fehlt, wofür genau");
++        if ((z.bed & BED_DUNKEL) && (w.gier < 1 || w.wert == Regeln::WERT_EHRE || w.wert == Regeln::WERT_GLAUBE))
++            return nein("das passt nicht zu mir");
++        if ((z.bed & BED_B1) && !l.b1Erreicht)
++            return nein("erst ein Beruf bis zur Meisterschaft");
++        if ((z.bed & BED_BERUF250) && l.besterBeruf < 250)
++            return nein("mein Beruf ist dafür noch nicht weit genug");
++        if ((z.bed & BED_BERUF) && l.besterBeruf == 0)
++            return nein("ich habe keinen Beruf");
++        if ((z.bed & BED_ABBRECHER) && l.typ != "abbrecher")
++            return nein("ich denke noch nicht ans Aufhören");
++        if ((z.bed & BED_GOSSE) && l.lebenslage < 5)
++            return nein("ich bin nicht in der Gosse");
++        if ((z.bed & BED_SCHURKE) && l.klasse != 4 && l.lebenslage < 6)
++            return nein("ich bin weder Schurke noch Gesindel");
++        if ((z.bed & BED_KLASSE) && !mitParam && !(l.zeitalter == 0 && (l.klasse == 9 || l.klasse == 2)))
++            return nein("für meine Klasse kenne ich keinen solchen Auftrag");
++        if ((z.bed & BED_GESELLIG) && w.gesellig < 1)
++            return nein("ich bin kein Anführer");
++        if ((z.bed & BED_AUSKOMMEN) && l.lebenslage > 1)
++            return nein("ich habe selbst nicht genug");
++        return true;
++    }
++
++    // Eignung (je höher, desto passender): Wesen · Gewichte + Wert + Stil + Typ; Zufall macht die Welt dazu
++    inline float Eignung(Ziel const& z, Regeln::Wesen const& w, Lage const& l)
++    {
++        int8_t const t[5] = {w.mut, w.gesellig, w.fleiss, w.gier, w.neugier};
++        float p = 0.0f;
++        for (int i = 0; i < 5; ++i)
++            p += float(z.w[i]) * float(t[i]);
++        if (z.werte & (1u << w.wert))
++            p += 3.0f;
++        if (Enthaelt(z.stile, l.stil))
++            p += 2.0f;
++        if (Enthaelt(z.typen, l.typ))
++            p += 1.5f;
++        return p;
++    }
++
++    // Fortschritt 0–100 aus Ist und Ziel
++    inline uint8_t Prozent(uint64_t ist, uint64_t ziel)
++    {
++        if (!ziel)
++            return 0;
++        return uint8_t(ist >= ziel ? 100 : ist * 100 / ziel);
++    }
++
++    // ---------------------------------------------------------------- Richtwerte für die Messung (Stufe 3, SW-468)
++    // Gold für Lehrer + Tier (nur für den Fortschritt vor dem Kauf; gezählt wird das Gold im Beutel, die Fertigkeit
++    // selbst entscheidet): je Ziel C1–C4, je Zeitalter
++    inline constexpr uint32_t REITKOSTEN[4][3] = {{90, 40, 5}, {1000, 700, 60}, {0, 900, 600}, {0, 0, 1000}};
++    // Prozent-Ziele mit Zählgröße: C6 AH-Erlös (Gold), C7 Reittiere + Haustiere, F2 Gildenbank-Einlagen,
++    // F5 Gaben (Gold)
++    inline constexpr uint32_t C6_GOLD[3] = {500, 3000, 10000};
++    inline constexpr uint32_t C7_STUECK[3] = {10, 15, 25};
++    inline constexpr uint32_t F2_EINLAGEN = 20;
++    inline constexpr uint32_t F5_GOLD[3] = {50, 200, 1000};
++    // A2: Ausrüstung ab Seltenheit „selten“ und dieser Gegenstandsstufe zählt
++    inline constexpr uint32_t A2_GEGENSTANDSSTUFE[3] = {58, 105, 187};
++
++    // Heimatfraktion (D1) je Volk
++    inline uint32_t HeimatFraktion(uint8_t volk)
++    {
++        switch (volk)
++        {
++            case 1: return 72;    // Mensch – Sturmwind
++            case 2: return 76;    // Orc – Orgrimmar
++            case 3: return 47;    // Zwerg – Eisenschmiede
++            case 4: return 69;    // Nachtelf – Darnassus
++            case 5: return 68;    // Untoter – Unterstadt
++            case 6: return 81;    // Taure – Donnerfels
++            case 7: return 54;    // Gnom – Gnomeregangnome
++            case 8: return 530;   // Troll – Dunkelspeertrolle
++            case 10: return 911;  // Blutelf – Silbermond
++            case 11: return 930;  // Draenei – Exodar
++            default: return 0;
++        }
++    }
++
++    // D2 ohne Hüter: Fraktion nach Wert und Zeitalter
++    inline uint32_t RufFraktion(uint8_t wert, uint8_t zeitalter, bool allianz)
++    {
++        uint8_t const e = zeitalter > 2 ? 2 : zeitalter;
++        if (wert == Regeln::WERT_GLAUBE)
++            return e == 0 ? 529 : e == 1 ? 935 : 1106;    // Argentumdämmerung, Sha'tar, Argentumkreuzzug
++        if (wert == Regeln::WERT_WISSEN)
++            return e == 0 ? 609 : e == 1 ? 989 : 1090;    // Zirkel des Cenarius, Hüter der Zeit, Kirin Tor
++        if (wert == Regeln::WERT_EHRE)
++            return e == 0 ? (allianz ? 730 : 729) : e == 1 ? (allianz ? 946 : 947) : (allianz ? 1050 : 1085);
++        return e == 0 ? 576 : e == 1 ? 942 : 1091;        // Holzschlundfeste, Expedition des Cenarius, Wyrmruhpakt
++    }
++
++    // E1 ohne Hüter: Heimatkontinent (0 Östliche Königreiche, 1 Kalimdor)
++    inline uint32_t HeimatKontinent(uint8_t volk)
++    {
++        return (volk == 2 || volk == 4 || volk == 6 || volk == 8 || volk == 11) ? 1 : 0;
++    }
++
++    // E6 ohne Hüter: Endquest der Klasse (nur Classic: Schreckensross, Streitross)
++    inline uint32_t KlassenQuest(uint8_t klasse, uint8_t zeitalter)
++    {
++        if (zeitalter != 0)
++            return 0;
++        return klasse == 9 ? 7631 : klasse == 2 ? 7647 : 0;
++    }
++
++    // Bedingungen als Text (sw_zielkatalog.bedingung)
++    inline std::string BedText(uint16_t bed)
++    {
++        static struct
++        {
++            uint16_t bit;
++            char const* text;
++        } const t[] = {{BED_HOECHSTSTUFE, "Höchststufe"}, {BED_GILDE, "in einer Gilde"},
++                       {BED_PARAM, "braucht Angabe"}, {BED_DUNKEL, "Gier, nicht Ehre/Glaube"},
++                       {BED_B1, "nach B1"}, {BED_BERUF250, "Beruf ab 250"}, {BED_ABBRECHER, "Abbrecher"},
++                       {BED_GOSSE, "Landstreicher/Gesindel"}, {BED_SCHURKE, "Schurke oder Gesindel"},
++                       {BED_KLASSE, "Klasse mit Endquest"}, {BED_GESELLIG, "gesellig"},
++                       {BED_AUSKOMMEN, "mindestens Auskommen"}, {BED_BERUF, "mit Beruf"}};
++        std::string s;
++        for (auto const& e : t)
++            if (bed & e.bit)
++                s += (s.empty() ? "" : ", ") + std::string(e.text);
++        return s;
++    }
++
++    // deterministischer Würfel 0…1 je Bot, Ziel und Woche (gleiche Lage → gleiche Wahl, nächste Woche neu)
++    inline float Wuerfel(uint32_t guid, uint32_t idx, uint32_t woche)
++    {
++        uint32_t h = guid * 2654435761u ^ (idx + 1) * 40503u ^ woche * 2246822519u;
++        h ^= h >> 15;
++        h *= 2246822519u;
++        h ^= h >> 13;
++        return float(h % 10000) / 10000.0f;
++    }
++
++    // Wahl aus den besten drei (Gewichte 3:2:1, deterministisch); kandidaten = Katalog-Indizes mit Eignung
++    template <typename Paar>
++    inline int Waehle(Paar* kandidaten, size_t n, uint32_t guid, uint32_t woche)
++    {
++        if (!n)
++            return -1;
++        for (size_t i = 0; i < n && i < 3; ++i)  // Teilsortierung: die besten drei nach vorn
++            for (size_t j = i + 1; j < n; ++j)
++                if (kandidaten[j].second > kandidaten[i].second)
++                    std::swap(kandidaten[i], kandidaten[j]);
++        size_t const k = n < 3 ? n : 3;
++        static constexpr float GEWICHT[3] = {3.0f, 2.0f, 1.0f};
++        float summe = 0.0f;
++        for (size_t i = 0; i < k; ++i)
++            summe += GEWICHT[i];
++        float r = Wuerfel(guid, 999, woche) * summe;
++        for (size_t i = 0; i < k; ++i)
++        {
++            if (r < GEWICHT[i])
++                return kandidaten[i].first;
++            r -= GEWICHT[i];
++        }
++        return kandidaten[0].first;
++    }
++
++    // ------------------------------------------------ GOAP für die ersten 8 Ziele (A1 A3 B1 C1 C5 E1 F1 G2)
++    // Fakten (Bits) beschreibt die Welt bei jeder Planung neu (Stufe 4, Wille); Schritte = BT-Teilbäume gleichen Namens
++    // in data/seelenfaden/ziele.xml.
++    enum Fakt : uint8_t
++    {
++        F_STUFE_ZIEL, F_GRUPPE, F_DUNGEON_OFFEN, F_DUNGEON_ERLEDIGT, F_BERUF, F_LEHRER_NOETIG, F_MATERIAL,
++        F_BERUF_ZIEL, F_GOLD_GENUG, F_WARE, F_REITEN, F_REITTIER, F_ZONE_OFFEN, F_KONTINENT, F_URKUNDE,
++        F_UNTERSCHRIFTEN, F_GILDE_EIGEN, F_GILDE_VOLL, F_GEGNER_NAH, F_GLEICHE_FRAKTION, F_PVP_ERLAUBT,
++        F_GEGNER_BESIEGT, F_ANZAHL
++    };
++    inline constexpr uint64_t B(Fakt f) { return uint64_t(1) << f; }
++
++    struct Aktion
++    {
++        char const* name;      // = BT-Teilbaum
++        uint64_t vor;          // muss wahr sein
++        uint64_t vorNicht;     // muss falsch sein
++        uint64_t plus, minus;  // Wirkung
++        uint8_t kosten;
++    };
++
++    // clang-format off
++    inline Aktion const AKTIONEN[] = {
++        {"questen", 0, 0, B(F_STUFE_ZIEL), 0, 3},
++        {"gruppe_suchen", 0, B(F_GRUPPE), B(F_GRUPPE), 0, 2},
++        {"dungeon_gruppe", B(F_GRUPPE) | B(F_DUNGEON_OFFEN), 0, B(F_STUFE_ZIEL) | B(F_DUNGEON_ERLEDIGT), 0, 2},
++        {"beruf_lernen", 0, B(F_BERUF), B(F_BERUF), 0, 1},
++        {"material_sammeln", B(F_BERUF), 0, B(F_MATERIAL), 0, 3},
++        {"material_kaufen", B(F_BERUF) | B(F_GOLD_GENUG), 0, B(F_MATERIAL), B(F_GOLD_GENUG), 2},
++        {"herstellen", B(F_BERUF) | B(F_MATERIAL), B(F_LEHRER_NOETIG), B(F_BERUF_ZIEL) | B(F_WARE), B(F_MATERIAL), 2},
++        {"berufslehrer", B(F_LEHRER_NOETIG), 0, 0, B(F_LEHRER_NOETIG), 1},
++        {"farmen", 0, 0, B(F_WARE), 0, 3},
++        {"ah_verkaufen", B(F_WARE), 0, B(F_GOLD_GENUG), B(F_WARE), 1},
++        {"sparen", 0, 0, B(F_GOLD_GENUG), 0, 5},
++        {"reitlehrer", B(F_GOLD_GENUG), B(F_REITEN), B(F_REITEN), B(F_GOLD_GENUG), 1},
++        {"reittier_kaufen", B(F_REITEN) | B(F_GOLD_GENUG), 0, B(F_REITTIER), B(F_GOLD_GENUG), 1},
++        {"reise_kontinent", 0, B(F_ZONE_OFFEN), B(F_ZONE_OFFEN), 0, 3},
++        {"erkunden", B(F_ZONE_OFFEN), 0, B(F_KONTINENT), 0, 2},
++        {"urkunde_kaufen", B(F_GOLD_GENUG), B(F_URKUNDE) | B(F_GILDE_EIGEN), B(F_URKUNDE), B(F_GOLD_GENUG), 1},
++        {"unterschriften", B(F_URKUNDE), 0, B(F_UNTERSCHRIFTEN), 0, 3},
++        {"gilde_gruenden", B(F_UNTERSCHRIFTEN), 0, B(F_GILDE_EIGEN), B(F_URKUNDE) | B(F_UNTERSCHRIFTEN), 1},
++        {"mitglieder_werben", B(F_GILDE_EIGEN), 0, B(F_GILDE_VOLL), 0, 3},
++        {"gegner_suchen", 0, B(F_GEGNER_NAH), B(F_GEGNER_NAH), 0, 3},
++        {"duell_fordern", B(F_GEGNER_NAH) | B(F_GLEICHE_FRAKTION), 0, B(F_GEGNER_BESIEGT), 0, 2},
++        {"gegner_stellen", B(F_GEGNER_NAH) | B(F_PVP_ERLAUBT), B(F_GLEICHE_FRAKTION), B(F_GEGNER_BESIEGT), 0, 2},
++    };
++    // clang-format on
++    inline constexpr size_t AKTIONEN_ANZAHL = sizeof(AKTIONEN) / sizeof(AKTIONEN[0]);
++
++    // Ziel → gesuchter Fakt (die ersten 8 mit Plan; die übrigen verfolgt der Wille über Tätigkeiten ohne Plan)
++    inline bool PlanZiel(std::string const& id, uint64_t& maske)
++    {
++        static struct
++        {
++            char const* id;
++            Fakt f;
++        } const tab[] = {{"A1", F_STUFE_ZIEL}, {"A3", F_DUNGEON_ERLEDIGT}, {"B1", F_BERUF_ZIEL},
++                         {"C1", F_REITTIER},   {"C5", F_GOLD_GENUG},       {"E1", F_KONTINENT},
++                         {"F1", F_GILDE_VOLL}, {"G2", F_GEGNER_BESIEGT}};
++        for (auto const& t : tab)
++            if (id == t.id)
++            {
++                maske = B(t.f);
++                return true;
++            }
++        return false;
++    }
++}
++
++#endif
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 1dcdb15..71dc491 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -3165,6 +3165,15 @@ namespace SwSchiff
+ {
+     bool Aktiv() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Schiff.Enable", true); }
+ 
++    uint32 Linien(uint8 erweiterung, bool allianz)
++    {
++        uint32 n = 0;
++        for (int r = 0; r < ROUTEN_N; ++r)
++            if ((ROUTEN[r].fraktion & (allianz ? F_ALLI : F_HORDE)) && ROUTEN[r].erweiterung <= erweiterung)
++                ++n;
++        return n + (allianz ? 1 : 0);  // Tiefenbahn (Fahrt „der Tiefenbahn“)
++    }
++
+     bool Unterwegs(uint32 guid)
+     {
+         std::shared_lock<std::shared_mutex> lock(gMutex);  // SW-446: nur lesen
+diff --git a/src/Mgr/Travel/SwSchiff.h b/src/Mgr/Travel/SwSchiff.h
+index 9a640bb..6238f0b 100644
+--- a/src/Mgr/Travel/SwSchiff.h
++++ b/src/Mgr/Travel/SwSchiff.h
+@@ -32,6 +32,8 @@ class PlayerbotAI;
+ namespace SwSchiff
+ {
+     bool Aktiv();
++    // SW 0140 (SW-468): Linien, die ein Bot dieser Fraktion im Zeitalter fahren kann (Schiffe, Zeppeline, Tiefenbahn)
++    uint32 Linien(uint8 erweiterung, bool allianz);
+     // Bot hat eine Reise (Weg zum Kai, Warten, Überfahrt …) – keine Zufalls-Teleports, kein Ausloggen
+     bool Unterwegs(Player* bot);
+     bool Unterwegs(uint32 guid);

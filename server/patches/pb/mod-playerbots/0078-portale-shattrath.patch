@@ -1,0 +1,43 @@
+SW 0078: Bots nutzen die fehlenden Portale – Shattrath, Verwüstete Lande, Treppe des Schicksals, Höhlen der Zeit (SW-104)
+
+Das Navi kannte 18 Portale. Neu: Shattrath → acht Hauptstädte und Quel'Danas (ab TBC), Hauptstädte → Verwüstete Lande,
+Treppe des Schicksals → Sturmwind/Orgrimmar, Dalaran → Höhlen der Zeit (ab WotLK, seit Patch 3.0). Ziele aus
+spell_target_position; Shattrath → Eisenschmiede hat dort keins (Ziel wie Dalaran → Eisenschmiede), Quel'Danas über 44870.
+Nicht dabei: Tausendwintersee und Kriegshymnenfeste → Orgrimmar (Ziele per Skript).
+
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index bf8093f..889a808 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -257,6 +257,31 @@ namespace
+         {0, 571, 5934.7f, 590.7f, 640.6f, "Dalaran → Unterstadt", 0, 1773.5f, 61.1f, -46.3f, 2, 2, PB_KEINE, true},
+         {0, 571, 5947.0f, 568.5f, 640.6f, "Dalaran → Silbermond", 530, 9998.5f, -7106.8f, 47.7f, 2, 2, PB_KEINE, true},
+         {0, 571, 5941.7f, 584.9f, 640.6f, "Dalaran → Shattrath (Horde)", 530, -1904.8f, 5443.4f, -12.4f, 2, 2, PB_KEINE, true},
++        {0, 571, 5781.5f, 841.3f, 680.4f, "Dalaran → Höhlen der Zeit", 1, -8167.2f, -4766.0f, 33.9f, 3, 2, PB_KEINE, true},
++        // SW 0078 Shattrath (Terrasse des Lichts, gameobject Typ 22, Ziele aus spell_target_position): der wichtigste
++        // Rückweg aus der Scherbenwelt – ohne ihn liefen Bots zum Dunklen Portal zurück. Eisenschmiede hat dort kein
++        // Zielpunkt in der Datenbank: Ziel wie Dalaran → Eisenschmiede. Quel'Danas: Folgezauber 44870.
++        {0, 530, -1792.8f, 5406.5f, -12.4f, "Shattrath → Sturmwind", 0, -9003.5f, 870.0f, 29.6f, 1, 1, PB_KEINE, true},
++        {0, 530, -1795.8f, 5399.6f, -12.4f, "Shattrath → Eisenschmiede", 0, -4613.6f, -915.4f, 501.1f, 1, 1, PB_KEINE, true},
++        {0, 530, -1791.0f, 5414.0f, -12.4f, "Shattrath → Darnassus", 1, 9660.8f, 2513.6f, 1331.7f, 1, 1, PB_KEINE, true},
++        {0, 530, -1880.3f, 5357.5f, -12.4f, "Shattrath → Exodar", 530, -4029.9f, -11572.2f, -138.3f, 1, 1, PB_KEINE, true},
++        {0, 530, -1934.5f, 5453.5f, -12.4f, "Shattrath → Orgrimmar", 1, 1469.8f, -4221.5f, 59.0f, 2, 1, PB_KEINE, true},
++        {0, 530, -1936.3f, 5446.0f, -12.4f, "Shattrath → Donnerfels", 1, -965.0f, 283.4f, 111.2f, 2, 1, PB_KEINE, true},
++        {0, 530, -1931.5f, 5460.5f, -12.4f, "Shattrath → Unterstadt", 0, 1773.5f, 61.1f, -46.3f, 2, 1, PB_KEINE, true},
++        {0, 530, -1894.7f, 5362.3f, -12.4f, "Shattrath → Silbermond", 530, 9998.5f, -7106.8f, 47.7f, 2, 1, PB_KEINE, true},
++        {0, 530, -1839.9f, 5500.6f, -12.4f, "Shattrath → Quel'Danas", 530, 12804.0f, -6908.0f, 41.1f, 3, 1, PB_KEINE, true},
++        // Portale der Hauptstädte zu den Verwüsteten Landen (vor dem Dunklen Portal) und von der Treppe des Schicksals
++        // zurück – seit Patch 3.0, darum erst ab WotLK
++        {0, 0, -9007.6f, 871.9f, 129.7f, "Sturmwind → Verwüstete Lande", 0, -11708.4f, -3168.0f, -5.1f, 1, 2, PB_KEINE, true},
++        {0, 0, -4606.4f, -929.0f, 501.1f, "Eisenschmiede → Verwüstete Lande", 0, -11708.4f, -3168.0f, -5.1f, 1, 2, PB_KEINE, true},
++        {0, 1, 9661.8f, 2509.6f, 1331.6f, "Darnassus → Verwüstete Lande", 0, -11708.4f, -3168.0f, -5.1f, 1, 2, PB_KEINE, true},
++        {0, 530, -4037.8f, -11555.5f, -138.3f, "Exodar → Verwüstete Lande", 0, -11708.4f, -3168.0f, -5.1f, 1, 2, PB_KEINE, true},
++        {0, 0, 1768.8f, 55.4f, -46.3f, "Unterstadt → Verwüstete Lande", 0, -11708.4f, -3168.0f, -5.1f, 2, 2, PB_KEINE, true},
++        {0, 1, -944.1f, 274.9f, 111.7f, "Donnerfels → Verwüstete Lande", 0, -11708.4f, -3168.0f, -5.1f, 2, 2, PB_KEINE, true},
++        {0, 1, 1472.6f, -4215.7f, 59.2f, "Orgrimmar → Verwüstete Lande", 0, -11708.4f, -3168.0f, -5.1f, 2, 2, PB_KEINE, true},
++        {0, 530, 9984.3f, -7107.6f, 47.7f, "Silbermond → Verwüstete Lande", 0, -11708.4f, -3168.0f, -5.1f, 2, 2, PB_KEINE, true},
++        {0, 530, -337.5f, 962.6f, 54.3f, "Treppe des Schicksals → Sturmwind", 0, -9003.5f, 870.0f, 29.6f, 1, 2, PB_KEINE, true},
++        {0, 530, -161.3f, 965.4f, 54.3f, "Treppe des Schicksals → Orgrimmar", 1, 1469.8f, -4221.5f, 59.0f, 2, 2, PB_KEINE, true},
+     };
+ 
+     // Ziel eines Portals (AreaTrigger-Ziel oder fest)

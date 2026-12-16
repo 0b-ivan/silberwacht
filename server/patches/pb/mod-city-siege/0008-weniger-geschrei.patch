@@ -1,0 +1,50 @@
+SW (15.11.2026): Weniger Geschrei (Nutzer: "die Schreie gehen zu weit und überladen den Chat").
+
+Belagerungs-Bots schreien nur noch selten (Kampf 20 %, sonst 8 %, Ansprache 5 %; sonst Sagen, 25 m), Wachen rufen
+etwa alle 12 s (Schlacht) bzw. 30 s (Vorwarnung) statt zweimal alle 3 s, Schlachtbeginn 5 statt 12 Rufer, am Ende
+4 Jubler und 3 Klagende. Dazu CitySiege.BotChatter.PerTick 2 in der Konfig.
+
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index 257fc9a..5c26df9 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -668,7 +668,8 @@ static void SwSiegeCitySweep(SiegeEvent& event)
+ 
+     // SW (Patch 0006): je Runde (3 s) rufen zwei zufällige Wachen
+     bool const allianceCity = event.cityId <= CITY_EXODAR;
+-    uint32 const rufe = event.warning ? (urand(0, 3) == 0 ? 1u : 0u) : 2u; // SW (Patch 0007): in der Vorwarnung seltener
++    // SW (Patch 0008): eine Wache etwa alle 30 s (Vorwarnung) bzw. 12 s (Schlacht) statt zwei alle 3 s
++    uint32 const rufe = urand(0, 99) < (event.warning ? 10u : 25u) ? 1u : 0u;
+     for (uint32 i = 0; i < rufe && !wachen.empty(); ++i)
+     {
+         Creature* w = wachen[urand(0, wachen.size() - 1)];
+@@ -1968,7 +1969,8 @@ static void SwSiegeChatter(SiegeEvent& event)
+             ? (attacker ? kSwChatAngriffWarten : kSwChatVerteidigungWarten)
+             : (attacker ? kSwChatAngriffKampf : kSwChatVerteidigungKampf);
+         // SW (Patch 0006): mehr Schreien (300 m statt 25 m), damit man die Belagerung in der ganzen Stadt hört
+-        bool const yell = event.cinematicPhase ? urand(0, 99) < 15 : urand(0, 99) < (bot->IsInCombat() ? 70u : 40u);
++        // SW (Patch 0008): Nutzer "Schreie überladen den Chat" -> meist Sagen (25 m), selten Schreien
++        bool const yell = event.cinematicPhase ? urand(0, 99) < 5 : urand(0, 99) < (bot->IsInCombat() ? 20u : 8u);
+         SwSiegeBotSpeak(bot, SwSiegeFillLine(pool[urand(0, pool.size() - 1)], event, attacker), yell);
+     }
+ }
+@@ -1995,8 +1997,8 @@ static void SwSiegeChatterEnd(SiegeEvent& event, std::string const& winner)
+         return;
+     bool const allianceCity = event.cityId <= CITY_EXODAR;
+     bool const defendersWon = (winner == "Alliance") == allianceCity;
+-    SwSiegeChatterBurst(event, kSwChatSieg, 8, true, defendersWon ? 0 : 1);
+-    SwSiegeChatterBurst(event, kSwChatNiederlage, 5, false, defendersWon ? 1 : 0);
++    SwSiegeChatterBurst(event, kSwChatSieg, 4, true, defendersWon ? 0 : 1); // SW (Patch 0008): weniger
++    SwSiegeChatterBurst(event, kSwChatNiederlage, 3, false, defendersWon ? 1 : 0);
+ }
+ #endif
+ 
+@@ -3618,7 +3620,7 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+         {
+             event.cinematicPhase = false;
+ #ifdef MOD_PLAYERBOTS
+-            SwSiegeChatterBurst(event, kSwChatSchlachtbeginn, 12, true);
++            SwSiegeChatterBurst(event, kSwChatSchlachtbeginn, 5, true); // SW (Patch 0008): 5 statt 12
+ #endif
+             
+             const CityData& city = g_Cities[event.cityId];

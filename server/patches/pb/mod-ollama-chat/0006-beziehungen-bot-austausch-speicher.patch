@@ -1,0 +1,389 @@
+diff --git a/conf/mod_ollama_chat.conf.dist b/conf/mod_ollama_chat.conf.dist
+index 273fd1d..094bbcd 100644
+--- a/conf/mod_ollama_chat.conf.dist
++++ b/conf/mod_ollama_chat.conf.dist
+@@ -1864,6 +1864,20 @@ OllamaChat.Relationship.Enable = 1
+ #        Default: 8
+ OllamaChat.Relationship.MentionThreshold = 8
+ 
++#    OllamaChat.Relationship.BotExchanges
++#        When enabled (1), a bot's reply to another bot counts toward the
++#        relationship with that bot too (and is kept in the conversation
++#        history the relationship is written from). Only lines aimed at the
++#        bot count: it was named, or the line came in its own party/raid.
++#        Open channels, say and guild chatter between bots do not count.
++#        Default: 1
++OllamaChat.Relationship.BotExchanges = 1
++
++#    OllamaChat.Relationship.BotMentionThreshold
++#        Like MentionThreshold, but for bot-to-bot exchanges.
++#        Default: 8
++OllamaChat.Relationship.BotMentionThreshold = 8
++
+ #    OllamaChat.Relationship.MaxPerPrompt
+ #        How many relationships to include in a prompt. Whoever the bot is
+ #        currently talking to is always listed first, so their own relationship
+diff --git a/src/mod-ollama-chat_config.cpp b/src/mod-ollama-chat_config.cpp
+index 0b95be5..0e312cd 100644
+--- a/src/mod-ollama-chat_config.cpp
++++ b/src/mod-ollama-chat_config.cpp
+@@ -254,6 +254,8 @@ std::string g_MemoryPromptTemplate;
+ 
+ bool        g_RelationshipEnable            = true;
+ uint32_t    g_RelationshipMentionThreshold  = 8;
++bool        g_RelationshipBotExchanges      = true;
++uint32_t    g_RelationshipBotMentionThreshold = 8;
+ uint32_t    g_RelationshipMaxPerPrompt      = 3;
+ uint32_t    g_RelationshipMaxLength         = 220;
+ std::string g_RelationshipUpdatePrompt;
+@@ -792,6 +794,8 @@ void LoadOllamaChatConfig()
+ 
+     g_RelationshipEnable           = sConfigMgr->GetOption<bool>("OllamaChat.Relationship.Enable", true);
+     g_RelationshipMentionThreshold = sConfigMgr->GetOption<uint32_t>("OllamaChat.Relationship.MentionThreshold", 8);
++    g_RelationshipBotExchanges     = sConfigMgr->GetOption<bool>("OllamaChat.Relationship.BotExchanges", true);
++    g_RelationshipBotMentionThreshold = sConfigMgr->GetOption<uint32_t>("OllamaChat.Relationship.BotMentionThreshold", 8);
+     g_RelationshipMaxPerPrompt     = sConfigMgr->GetOption<uint32_t>("OllamaChat.Relationship.MaxPerPrompt", 3);
+     g_RelationshipMaxLength        = sConfigMgr->GetOption<uint32_t>("OllamaChat.Relationship.MaxLength", 220);
+ 
+diff --git a/src/mod-ollama-chat_config.h b/src/mod-ollama-chat_config.h
+index ef91e5d..39b218b 100644
+--- a/src/mod-ollama-chat_config.h
++++ b/src/mod-ollama-chat_config.h
+@@ -315,6 +315,8 @@ extern std::string g_MemoryPromptTemplate;
+ 
+ extern bool        g_RelationshipEnable;
+ extern uint32_t    g_RelationshipMentionThreshold;
++extern bool        g_RelationshipBotExchanges;        // bot-to-bot replies count toward relationships
++extern uint32_t    g_RelationshipBotMentionThreshold; // threshold for those
+ extern uint32_t    g_RelationshipMaxPerPrompt;
+ extern uint32_t    g_RelationshipMaxLength;
+ extern std::string g_RelationshipUpdatePrompt;
+diff --git a/src/mod-ollama-chat_dispatch.cpp b/src/mod-ollama-chat_dispatch.cpp
+index a940141..d7ec0f1 100644
+--- a/src/mod-ollama-chat_dispatch.cpp
++++ b/src/mod-ollama-chat_dispatch.cpp
+@@ -398,7 +398,7 @@ namespace
+         ScheduleBotExpression(bot, ObjectGuid(c.request.targetGuid), c.emoteId,
+                               g_BotExpressionDelayMs);
+ 
+-        if (c.request.recordHistory && c.request.targetGuid)
++        if ((c.request.recordHistory || c.request.recordBotExchange) && c.request.targetGuid)
+         {
+             AppendBotConversation(c.request.botGuid, c.request.targetGuid,
+                                   c.request.originMessage, c.text);
+@@ -408,7 +408,8 @@ namespace
+             Player* target = ObjectAccessor::FindConnectedPlayer(ObjectGuid(c.request.targetGuid));
+             Memory_NoteExchange(c.request.botGuid, c.request.targetGuid,
+                                 target ? target->GetName() : std::string(),
+-                                c.request.originMessage, c.text);
++                                c.request.originMessage, c.text,
++                                /*otherIsBot=*/ !c.request.recordHistory);
+         }
+ 
+         if (c.request.updateSentiment && c.request.targetGuid &&
+diff --git a/src/mod-ollama-chat_dispatch.h b/src/mod-ollama-chat_dispatch.h
+index c340a2b..4866752 100644
+--- a/src/mod-ollama-chat_dispatch.h
++++ b/src/mod-ollama-chat_dispatch.h
+@@ -84,6 +84,7 @@ struct OllamaChatRequest
+     // Post-delivery behaviour.
+     bool triggerBotReplies = true;   // let other bots hear this line
+     bool recordHistory     = false;  // append to conversation history
++    bool recordBotExchange = false;  // same, for a reply to another bot (relationships, B3)
+     bool updateSentiment   = false;  // run sentiment analysis on originMessage
+ };
+ 
+diff --git a/src/mod-ollama-chat_handler.cpp b/src/mod-ollama-chat_handler.cpp
+index 9811ffc..02d37e3 100644
+--- a/src/mod-ollama-chat_handler.cpp
++++ b/src/mod-ollama-chat_handler.cpp
+@@ -1767,6 +1767,14 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
+                            : OllamaRequestKind::ChatReply;
+         request.triggerBotReplies = (sourceLocal != SRC_WHISPER_LOCAL);
+         request.recordHistory     = !senderIsBot;
++        // A reply to another bot counts toward their relationship only when the
++        // line was aimed at this bot (named it) or came in its own party/raid.
++        // In open channels, say and guild only a line naming this bot counts,
++        // so ambient bot chatter cannot pile up relationship updates.
++        request.recordBotExchange = senderIsBot && g_MemoryEnable && g_RelationshipEnable &&
++                                    g_RelationshipBotExchanges &&
++                                    (directAddress || sourceLocal == SRC_PARTY_LOCAL ||
++                                     sourceLocal == SRC_RAID_LOCAL);
+         request.updateSentiment   = !senderIsBot && g_EnableSentimentTracking;
+ 
+         if (!OllamaDispatch_Submit(std::move(request)) && g_DebugEnabled)
+diff --git a/src/mod-ollama-chat_memory.cpp b/src/mod-ollama-chat_memory.cpp
+index c79855f..d3eba4c 100644
+--- a/src/mod-ollama-chat_memory.cpp
++++ b/src/mod-ollama-chat_memory.cpp
+@@ -3,6 +3,7 @@
+ #include "mod-ollama-chat_config.h"
+ #include "mod-ollama-chat_dispatch.h"
+ #include "mod-ollama-chat_handler.h"
++#include "mod-ollama-chat_locale.h"
+ #include "mod-ollama-chat_personality.h"
+ #include "mod-ollama-chat_roleplay.h"
+ #include "mod-ollama-chat-utilities.h"
+@@ -34,6 +35,7 @@ namespace
+         bool condensing = false;    // a job is already in flight
+         std::unordered_map<uint64_t, bool> relationshipPending;
+         bool dirty = false;
++        uint64_t savedAt = 0;       // last Memory_SaveAll that wrote this bot
+     };
+ 
+     std::unordered_map<uint64_t, OllamaMemoryState> g_state;
+@@ -98,26 +100,46 @@ namespace
+         return total;
+     }
+ 
+-    std::string RenderHistory(uint64_t botGuid)
++    // Fixed words inside the prompts, in the server language (DBC.Locale).
++    bool GermanTexts()
++    {
++        return OllamaLocale() == LOCALE_deDE;
++    }
++
++    // onlyGuid != 0: only the conversations with that person (relationship
++    // prompts should judge X by what X said, not by everyone the bot met).
++    // Falls back to all conversations if there are none with them.
++    std::string RenderHistory(uint64_t botGuid, uint64_t onlyGuid = 0,
++                              const std::string& onlyName = std::string())
+     {
+         std::string out;
+ 
++        const std::string someone = GermanTexts() ? "Jemand" : "someone";
++        const std::string you     = GermanTexts() ? "Du" : "You";
++
+         std::lock_guard<std::mutex> lock(g_ConversationHistoryMutex);
+         auto botIt = g_BotConversationHistory.find(botGuid);
+         if (botIt == g_BotConversationHistory.end())
+             return out;
+ 
++        const bool filter = onlyGuid != 0 && botIt->second.count(onlyGuid) != 0;
++
+         for (const auto& [playerGuid, history] : botIt->second)
+         {
++            if (filter && playerGuid != onlyGuid)
++                continue;
++
+             Player* other = ObjectAccessor::FindPlayer(ObjectGuid(playerGuid));
+-            const std::string name = other ? other->GetName() : "someone";
++            std::string name = other ? other->GetName() : std::string();
++            if (name.empty())
++                name = (playerGuid == onlyGuid && !onlyName.empty()) ? onlyName : someone;
+ 
+             for (const auto& pair : history)
+             {
+                 if (!pair.playerMessage.empty())
+                     out += name + ": " + pair.playerMessage + "\n";
+                 if (!pair.botReply.empty())
+-                    out += "You: " + pair.botReply + "\n";
++                    out += you + ": " + pair.botReply + "\n";
+             }
+         }
+         return out;
+@@ -136,6 +158,66 @@ namespace
+         DeleteBotConversationHistoryFromDB(botGuid);
+     }
+ 
++    // One bot's rows, for a bot whose state is not in memory (it logged out and
++    // was forgotten, or had no rows at startup). No lock held: DB round trip.
++    OllamaMemoryState LoadBotState(uint64_t botGuid)
++    {
++        OllamaMemoryState state;
++
++        if (QueryResult result = CharacterDatabase.Query(
++                "SELECT memory_text, importance, UNIX_TIMESTAMP(created_at) "
++                "FROM mod_ollama_chat_memories WHERE bot_guid = {} ORDER BY importance DESC", botGuid))
++        {
++            do
++            {
++                Field* f = result->Fetch();
++                BotMemoryEntry e;
++                e.text       = f[0].Get<std::string>();
++                e.importance = f[1].Get<uint8>();
++                e.createdAt  = f[2].Get<uint64>();
++                if (!e.text.empty())
++                    state.memories.push_back(std::move(e));
++            } while (result->NextRow());
++        }
++
++        if (QueryResult result = CharacterDatabase.Query(
++                "SELECT other_guid, other_name, description, mentions, UNIX_TIMESTAMP(updated_at) "
++                "FROM mod_ollama_chat_relationships WHERE bot_guid = {}", botGuid))
++        {
++            do
++            {
++                Field* f = result->Fetch();
++                BotRelationship r;
++                r.otherGuid   = f[0].Get<uint64>();
++                r.otherName   = f[1].Get<std::string>();
++                r.description = f[2].Get<std::string>();
++                r.mentions    = f[3].Get<uint32>();
++                r.updatedAt   = f[4].Get<uint64>();
++                state.relationships[r.otherGuid] = std::move(r);
++            } while (result->NextRow());
++        }
++
++        return state;
++    }
++
++    // Make sure g_state holds what the database has for this bot before
++    // anything reads or changes it. Without this, a bot that logged out and
++    // back in started from an empty state, and the next save (DELETE + insert
++    // of the in-memory set) wiped every memory it had. Call without g_mutex.
++    void EnsureLoaded(uint64_t botGuid)
++    {
++        {
++            std::lock_guard<std::mutex> lock(g_mutex);
++            if (g_state.count(botGuid))
++                return;
++        }
++
++        OllamaMemoryState loaded = LoadBotState(botGuid);
++
++        std::lock_guard<std::mutex> lock(g_mutex);
++        g_state.emplace(botGuid, std::move(loaded));   // no-op if another thread was first
++    }
++
+     // Parse the model's condensation output. One memory per line, optionally
+     // prefixed with an importance score: "7 | He saved my life at the bridge."
+     std::vector<BotMemoryEntry> ParseMemories(const std::string& text)
+@@ -309,16 +391,42 @@ void Memory_SaveAll()
+ 
+         CharacterDatabase.CommitTransaction(trans);
+ 
+-        state.dirty = false;
++        state.dirty   = false;
++        state.savedAt = NowSeconds();
+     }
+ }
+ 
+ void Memory_ForgetBot(ObjectGuid botGuid)
+ {
+     // Memories persist in the database; this only drops the in-memory copy for
+-    // a character who has logged out.
++    // a character who has logged out, and only once nothing in it would be
++    // lost: EnsureLoaded reads it back from the database on the next use.
+     std::lock_guard<std::mutex> lock(g_mutex);
+-    g_state.erase(botGuid.GetRawValue());
++    auto it = g_state.find(botGuid.GetRawValue());
++    if (it == g_state.end())
++        return;
++
++    const OllamaMemoryState& state = it->second;
++
++    // Not saved yet (the periodic save will write it), or saved so recently
++    // that the async transaction may not have landed before a reload.
++    if (state.dirty || NowSeconds() < state.savedAt + 60)
++        return;
++
++    // A condensation or relationship job still writes back into this state.
++    if (state.condensing)
++        return;
++    for (const auto& [otherGuid, pending] : state.relationshipPending)
++        if (pending)
++            return;
++
++    // Mention counters of relationships without a description are not stored
++    // (no row is written for them), so dropping them would restart the count.
++    for (const auto& [otherGuid, rel] : state.relationships)
++        if (rel.description.empty() && rel.mentions > 0)
++            return;
++
++    g_state.erase(it);
+ }
+ 
+ // --------------------------------------------------------------------------
+@@ -326,7 +434,8 @@ void Memory_ForgetBot(ObjectGuid botGuid)
+ void Memory_NoteExchange(uint64_t botGuid, uint64_t otherGuid,
+                          const std::string& otherName,
+                          const std::string& incomingMessage,
+-                         const std::string& botReply)
++                         const std::string& botReply,
++                         bool otherIsBot)
+ {
+     if (!g_MemoryEnable || botGuid == 0)
+         return;
+@@ -335,6 +444,11 @@ void Memory_NoteExchange(uint64_t botGuid, uint64_t otherGuid,
+     if (!bot)
+         return;
+ 
++    EnsureLoaded(botGuid);
++
++    const uint32_t threshold = otherIsBot ? g_RelationshipBotMentionThreshold
++                                          : g_RelationshipMentionThreshold;
++
+     // ---- relationship mention counting ---------------------------------
+     if (g_RelationshipEnable && otherGuid != 0 && !otherName.empty())
+     {
+@@ -353,7 +467,7 @@ void Memory_NoteExchange(uint64_t botGuid, uint64_t otherGuid,
+             rel.mentions += hits;
+             state.dirty = true;
+ 
+-            if (rel.mentions >= g_RelationshipMentionThreshold &&
++            if (rel.mentions >= threshold &&
+                 !state.relationshipPending[otherGuid])
+             {
+                 state.relationshipPending[otherGuid] = true;
+@@ -435,12 +549,13 @@ std::string Memory_BuildRelationshipPrompt(Player* bot, uint64_t otherGuid,
+         }
+     }
+ 
+-    const std::string history = RenderHistory(bot->GetGUID().GetRawValue());
++    const std::string history = RenderHistory(bot->GetGUID().GetRawValue(), otherGuid, otherName);
++    const std::string nothingYet = GermanTexts() ? "noch nichts." : "nothing yet";
+ 
+     return SafeFormat(g_RelationshipUpdatePrompt,
+                       fmt::arg("bot_name", bot->GetName()),
+                       fmt::arg("other_name", otherName),
+-                      fmt::arg("existing", existing.empty() ? "nothing yet" : existing),
++                      fmt::arg("existing", existing.empty() ? nothingYet : existing),
+                       fmt::arg("history", history));
+ }
+ 
+@@ -454,6 +569,8 @@ std::string Memory_BuildPromptSection(Player* bot, Player* about)
+     const uint64_t botGuid   = bot->GetGUID().GetRawValue();
+     const uint64_t aboutGuid = about ? about->GetGUID().GetRawValue() : 0;
+ 
++    EnsureLoaded(botGuid);
++
+     std::vector<BotMemoryEntry> memories;
+     std::vector<BotRelationship> relationships;
+ 
+@@ -532,6 +649,7 @@ std::string Memory_BuildPromptSection(Player* bot, Player* about)
+ void Memory_RunCondensation(uint64_t botGuid, const std::string& prompt)
+ {
+     OllamaApiResult api = QueryOllama(prompt, OllamaRequestKind::Sentiment);
++    EnsureLoaded(botGuid);   // never merge into an empty state (see Memory_ForgetBot)
+ 
+     std::vector<BotMemoryEntry> fresh;
+     if (api.ok)
+@@ -585,6 +703,7 @@ void Memory_RunRelationshipUpdate(uint64_t botGuid, uint64_t otherGuid,
+                                   const std::string& prompt)
+ {
+     OllamaApiResult api = QueryOllama(prompt, OllamaRequestKind::Sentiment);
++    EnsureLoaded(botGuid);
+ 
+     std::string description;
+     if (api.ok)
+diff --git a/src/mod-ollama-chat_memory.h b/src/mod-ollama-chat_memory.h
+index 9131fd3..dacc72e 100644
+--- a/src/mod-ollama-chat_memory.h
++++ b/src/mod-ollama-chat_memory.h
+@@ -60,11 +60,13 @@ void Memory_ForgetBot(ObjectGuid botGuid);
+ 
+ // Called on the world thread after a bot exchange is recorded. Counts name
+ // mentions and, when a threshold is crossed, queues a condensation or a
+-// relationship update through the dispatcher.
++// relationship update through the dispatcher. otherIsBot selects
++// Relationship.BotMentionThreshold instead of MentionThreshold.
+ void Memory_NoteExchange(uint64_t botGuid, uint64_t otherGuid,
+                          const std::string& otherName,
+                          const std::string& incomingMessage,
+-                         const std::string& botReply);
++                         const std::string& botReply,
++                         bool otherIsBot = false);
+ 
+ // Prompt fragments. World thread only.
+ //

@@ -1,0 +1,122 @@
+diff --git a/crates/delta/src/routes/session/mod.rs b/crates/delta/src/routes/session/mod.rs
+index 3c52b15..654db23 100644
+--- a/crates/delta/src/routes/session/mod.rs
++++ b/crates/delta/src/routes/session/mod.rs
+@@ -17,6 +17,7 @@ pub fn routes() -> (Vec<Route>, OpenApi) {
+         revoke::revoke,
+         revoke_all::revoke_all,
+         edit::edit,
+-        silberwacht::silberwacht
++        silberwacht::silberwacht,
++        silberwacht::sperren
+     ]
+ }
+diff --git a/crates/delta/src/routes/session/silberwacht.rs b/crates/delta/src/routes/session/silberwacht.rs
+index 967f2bf..8eaaa0f 100644
+--- a/crates/delta/src/routes/session/silberwacht.rs
++++ b/crates/delta/src/routes/session/silberwacht.rs
+@@ -29,6 +29,8 @@ pub struct SwAusweis {
+     rolle: String,
+     /// allianz | horde | leer – Fraktion des Mains (SW-701)
+     fraktion: String,
++    /// Gilden aller Charaktere (SW-701, `|`-getrennt, URL-kodiert)
++    gilden: Vec<String>,
+ }
+ 
+ #[rocket::async_trait]
+@@ -54,6 +56,11 @@ impl<'r> FromRequest<'r> for SwAusweis {
+             name,
+             rolle: kopf("x-sw-rolle"),
+             fraktion: kopf("x-sw-fraktion"),
++            gilden: prozent_dekodieren(&kopf("x-sw-gilden"))
++                .split('|')
++                .map(|g| g.trim().to_string())
++                .filter(|g| !g.is_empty())
++                .collect(),
+         })
+     }
+ }
+@@ -209,6 +216,12 @@ async fn haupthalle(db: &Database, user: &User, ausweis: &SwAusweis) -> Result<(
+         "horde" => soll.push("Horde"),
+         _ => {}
+     }
++    let gilden: Vec<String> = ausweis
++        .gilden
++        .iter()
++        .map(|g| format!("Gilde {g}").chars().take(32).collect())
++        .collect();
++    soll.extend(gilden.iter().map(String::as_str));
+ 
+     let mut neu: Vec<String> = member
+         .roles
+@@ -217,7 +230,7 @@ async fn haupthalle(db: &Database, user: &User, ausweis: &SwAusweis) -> Result<(
+             server
+                 .roles
+                 .get(*r)
+-                .map(|rolle| !SW_ROLLEN.contains(&rolle.name.as_str()))
++                .map(|rolle| !verwaltet(&rolle.name))
+                 .unwrap_or(false)
+         })
+         .cloned()
+@@ -244,3 +257,61 @@ async fn haupthalle(db: &Database, user: &User, ausweis: &SwAusweis) -> Result<(
+     }
+     Ok(())
+ }
++
++/// Rollen, die die Anmeldung setzt und nimmt: die festen und alle Gildenrollen („Gilde <Name>“)
++fn verwaltet(name: &str) -> bool {
++    SW_ROLLEN.contains(&name) || name.starts_with("Gilde ")
++}
++
++/// Nur der Schlüssel (für Werkzeuge im Docker-Netz, z. B. `dienste/schankraum/grundgeruest.py`)
++pub struct SwSchluessel;
++
++#[rocket::async_trait]
++impl<'r> FromRequest<'r> for SwSchluessel {
++    type Error = Error;
++
++    async fn from_request(request: &'r Request<'_>) -> request::Outcome<Self, Self::Error> {
++        let erwartet = std::env::var("SW_SCHANKRAUM_TOR").unwrap_or_default();
++        if erwartet.len() < 16 || request.headers().get_one("x-sw-schluessel") != Some(erwartet.as_str()) {
++            return Outcome::Error((Status::Unauthorized, create_error!(NotAuthenticated)));
++        }
++        Outcome::Success(SwSchluessel)
++    }
++}
++
++impl<'r> revolt_rocket_okapi::request::OpenApiFromRequest<'r> for SwSchluessel {
++    fn from_request_input(
++        _gen: &mut revolt_rocket_okapi::r#gen::OpenApiGenerator,
++        _name: String,
++        _required: bool,
++    ) -> revolt_rocket_okapi::Result<revolt_rocket_okapi::request::RequestHeaderInput> {
++        Ok(revolt_rocket_okapi::request::RequestHeaderInput::None)
++    }
++}
++
++/// Gesperrte Website-Nutzer
++#[derive(serde::Deserialize, schemars::JsonSchema)]
++pub struct SwSperre {
++    nutzer: Vec<u64>,
++}
++
++/// # Gesperrte Spieler abmelden
++///
++/// Beendet alle Sitzungen der genannten Website-Nutzer (SW-701). Neue Anmeldungen verhindert das Website-Tor.
++#[openapi(tag = "Session")]
++#[post("/silberwacht/sperren", data = "<daten>")]
++pub async fn sperren(
++    db: &State<Database>,
++    _schluessel: SwSchluessel,
++    daten: Json<SwSperre>,
++) -> Result<Json<u64>> {
++    let mut n = 0;
++    for id in &daten.nutzer {
++        let email = normalise_email(format!("wp-{id}@silberwacht.invalid"));
++        if let Some(account) = db.fetch_account_by_normalised_email(&email).await? {
++            account.delete_all_sessions(db, None).await?;
++            n += 1;
++        }
++    }
++    Ok(Json(n))
++}

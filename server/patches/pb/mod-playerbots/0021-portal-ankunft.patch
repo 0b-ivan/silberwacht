@@ -1,0 +1,862 @@
+diff --git a/src/Ai/Base/ActionContext.h b/src/Ai/Base/ActionContext.h
+index 508bf61..724e41a 100644
+--- a/src/Ai/Base/ActionContext.h
++++ b/src/Ai/Base/ActionContext.h
+@@ -70,6 +70,7 @@
+ #include "WaitForAttackAction.h"
+ #include "WorldBuffAction.h"
+ #include "XpGainAction.h"
++#include "SwPortal.h"
+ 
+ class PlayerbotAI;
+ 
+@@ -278,6 +279,9 @@ public:
+ 
+         creators["new rpg status update"] = &ActionContext::new_rpg_status_update;
+         creators["new rpg go grind"] = &ActionContext::new_rpg_go_grind;
++        creators["sw portal laufen"] = &ActionContext::sw_portal_laufen;
++        creators["sw portal ankunft"] = &ActionContext::sw_portal_ankunft;
++        creators["sw treppe flug"] = &ActionContext::sw_treppe_flug;
+         creators["new rpg go camp"] = &ActionContext::new_rpg_go_camp;
+         creators["new rpg wander random"] = &ActionContext::new_rpg_wander_random;
+         creators["new rpg wander npc"] = &ActionContext::new_rpg_wander_npc;
+@@ -490,6 +494,9 @@ private:
+ 
+     static Action* new_rpg_status_update(PlayerbotAI* botAI) { return new NewRpgStatusUpdateAction(botAI); }
+     static Action* new_rpg_go_grind(PlayerbotAI* botAI) { return new NewRpgGoGrindAction(botAI); }
++    static Action* sw_portal_laufen(PlayerbotAI* botAI) { return new SwPortalLaufenAction(botAI); }
++    static Action* sw_portal_ankunft(PlayerbotAI* botAI) { return new SwPortalAnkunftAction(botAI); }
++    static Action* sw_treppe_flug(PlayerbotAI* botAI) { return new SwTreppeFlugAction(botAI); }
+     static Action* new_rpg_go_camp(PlayerbotAI* botAI) { return new NewRpgGoCampAction(botAI); }
+     static Action* new_rpg_wander_random(PlayerbotAI* botAI) { return new NewRpgWanderRandomAction(botAI); }
+     static Action* new_rpg_wander_npc(PlayerbotAI* botAI) { return new NewRpgWanderNpcAction(botAI); }
+diff --git a/src/Ai/Base/TriggerContext.h b/src/Ai/Base/TriggerContext.h
+index cc725af..aa57521 100644
+--- a/src/Ai/Base/TriggerContext.h
++++ b/src/Ai/Base/TriggerContext.h
+@@ -25,6 +25,7 @@
+ #include "RtiTriggers.h"
+ #include "StuckTriggers.h"
+ #include "TravelTriggers.h"
++#include "SwPortal.h"
+ #include "WaitForAttackTriggers.h"
+ 
+ class PlayerbotAI;
+@@ -240,6 +241,9 @@ public:
+         creators["rpg trade useful"] = &TriggerContext::rpg_trade_useful;
+         creators["rpg duel"] = &TriggerContext::rpg_duel;
+         creators["go grind status"] = &TriggerContext::go_grind_status;
++        creators["sw portal laufen"] = &TriggerContext::sw_portal_laufen;
++        creators["sw portal ankunft"] = &TriggerContext::sw_portal_ankunft;
++        creators["sw treppe flug"] = &TriggerContext::sw_treppe_flug;
+         creators["go camp status"] = &TriggerContext::go_camp_status;
+         creators["wander random status"] = &TriggerContext::wander_random_status;
+         creators["wander npc status"] = &TriggerContext::wander_npc_status;
+@@ -456,6 +460,9 @@ private:
+     static Trigger* rpg_trade_useful(PlayerbotAI* botAI) { return new RpgTradeUsefulTrigger(botAI); }
+     static Trigger* rpg_duel(PlayerbotAI* botAI) { return new RpgDuelTrigger(botAI); }
+     static Trigger* go_grind_status(PlayerbotAI* botAI) { return new NewRpgStatusTrigger(botAI, RPG_GO_GRIND); }
++    static Trigger* sw_portal_laufen(PlayerbotAI* botAI) { return new SwPortalLaufenTrigger(botAI); }
++    static Trigger* sw_portal_ankunft(PlayerbotAI* botAI) { return new SwPortalAnkunftTrigger(botAI); }
++    static Trigger* sw_treppe_flug(PlayerbotAI* botAI) { return new SwTreppeFlugTrigger(botAI); }
+     static Trigger* go_camp_status(PlayerbotAI* botAI) { return new NewRpgStatusTrigger(botAI, RPG_GO_CAMP); }
+     static Trigger* wander_random_status(PlayerbotAI* botAI) { return new NewRpgStatusTrigger(botAI, RPG_WANDER_RANDOM); }
+     static Trigger* wander_npc_status(PlayerbotAI* botAI) { return new NewRpgStatusTrigger(botAI, RPG_WANDER_NPC); }
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index ca2c43b..59a79d3 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "NewRpgAction.h"
++#include "SwPortal.h"
+ #include "PlayerbotI18n.h"
+ #include "AreaDefines.h"
+ #include "BroadcastHelper.h"
+@@ -434,6 +435,8 @@ namespace
+                 uint32 zone = map->GetZoneId(bot->GetPhaseMask(), x, y, z);
+                 if (!IsOwnCapital(bot, zone))
+                     continue;
++                if (SwPortal::Gesperrt(bot, loc.GetMapId(), zone))  // SW 0021: Shattrath erst nach der Ankunft
++                    continue;
+                 if (map->IsInWater(bot->GetPhaseMask(), x, y, z, bot->GetCollisionHeight()))
+                     continue;
+                 float ground = map->GetHeight(bot->GetPhaseMask(), x, y, z + 0.5f);
+diff --git a/src/Ai/World/Rpg/Strategy/NewRpgStrategy.cpp b/src/Ai/World/Rpg/Strategy/NewRpgStrategy.cpp
+index 69e9a3c..b11ed1a 100644
+--- a/src/Ai/World/Rpg/Strategy/NewRpgStrategy.cpp
++++ b/src/Ai/World/Rpg/Strategy/NewRpgStrategy.cpp
+@@ -18,6 +18,10 @@ std::vector<NextAction> NewRpgStrategy::getDefaultActions()
+ 
+ void NewRpgStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
+ {
++    // SW 0021: Weg durchs Dunkle Portal – vor allem anderen im RPG-Alltag (Kampf hat weiter Vorrang)
++    triggers.push_back(new TriggerNode("sw portal ankunft", {NextAction("sw portal ankunft", 13.0f)}));
++    triggers.push_back(new TriggerNode("sw portal laufen", {NextAction("sw portal laufen", 12.0f)}));
++    triggers.push_back(new TriggerNode("sw treppe flug", {NextAction("sw treppe flug", 12.0f)}));
+     triggers.push_back(
+         new TriggerNode(
+             "go grind status",
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index 374e2a7..fcafa8d 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -56,6 +56,7 @@
+ #include "SpellInfo.h"
+ #include "Transport.h"
+ #include "SwElevator.h"
++#include "SwPortal.h"
+ #include "Unit.h"
+ #include "UpdateTime.h"
+ #include "Vehicle.h"
+@@ -286,6 +287,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
+ 
+     AllowActivity();
+ 
++    // SW 0021: Taxi-Schummelei nur in der alten Welt, Flugpunkte der Erweiterung zu Fuß entdecken
++    SwPortal::Tick(bot, HasCheat(BotCheatMask::taxi));
++
+     // SW Aufzüge: laufende Fahrt im eigenen Takt weiterführen – die KI tickt im Sparmodus zu selten für ~5 s Halt
+     if (rpgInfo.elevState != SwElevator::NONE && !bot->IsBeingTeleported())
+         SwElevator::Step(bot, this);
+diff --git a/src/Bot/RandomBotLevelMgr.cpp b/src/Bot/RandomBotLevelMgr.cpp
+index 5f1bad9..4138cc5 100644
+--- a/src/Bot/RandomBotLevelMgr.cpp
++++ b/src/Bot/RandomBotLevelMgr.cpp
+@@ -444,6 +444,12 @@ int RandomBotLevelMgr::GetOrFlagPlayerBracket(Player* player)
+         }
+     }
+ 
++    // SW 0021: In der ersten Woche nach einem Erweiterungswechsel gibt es über der alten Höchststufe keine Bereiche;
++    // wer dort ist, hat sich die Stufe selbst erspielt – nicht zurückwürfeln, nicht mitzählen.
++    if (isRandomBot && sPlayerbotAIConfig.LevelBracketsProtectAboveLevel &&
++        player->GetLevel() > sPlayerbotAIConfig.LevelBracketsProtectAboveLevel)
++        return -1;
++
+     TeamId team = player->GetTeamId();
+     int rangeIndex = GetLevelRangeIndex(player->GetLevel(), team);
+     if (rangeIndex >= 0)
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 64e8753..056a2a2 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -5,6 +5,8 @@
+  */
+ 
+ #include "RandomPlayerbotMgr.h"
++#include "SwPortal.h"
++namespace SwPortal { bool WantsOnline(uint32 guid); }
+ #include "SwBotBuddy.h"
+ #include "SwGuildAdmin.h"
+ #include "PlayerbotsDatabase.h"
+@@ -336,6 +338,8 @@ void RandomPlayerbotMgr::ApplyDailyPopulation(uint32 target)
+     {
+         if (SwBotBuddy::WantsOnline(bot) || SwGuildAdmin::WantsOnline(bot))  // SW 0016/0020: Begleiter und Schatzmeister mit Arbeit bleiben
+             continue;
++        if (SwPortal::WantsOnline(bot))  // SW 0021: unterwegs durchs Dunkle Portal (Vorhut, Ansturm) – nicht mittendrin Feierabend
++            continue;
+         Player* player = GetPlayerBot(ObjectGuid::Create<HighGuid::Player>(bot));
+         if (player)
+         {
+@@ -382,6 +386,9 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
+     if (sPlayerbotAIConfig.RandomBotConcentrateInPlayerZone)
+         UpdatePlayerZones();
+ 
++    // SW 0021: Vorhut vor dem Dunklen Portal nach dem Start einloggen (sie geht dann selbst hindurch)
++    SwPortal::VorhutTakt();
++
+     /*if (sPlayerbotAIConfig.enablePrototypePerformanceDiff)
+     {
+         LOG_INFO("playerbots", "---------------------------------------");
+@@ -1883,6 +1890,10 @@ void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
+         if (!area)
+             continue;
+ 
++        // SW 0021: Ziele in der Scherbenwelt erst, wenn der Bot durchs Portal gekommen ist
++        if (SwPortal::Gesperrt(bot, loc.GetMapId(), zone->ID))
++            continue;
++
+         // Do not teleport to enemy zones if level is low
+         if (zone->team == 4 && bot->GetTeamId() == TEAM_ALLIANCE)
+             continue;
+@@ -2012,6 +2023,10 @@ void RandomPlayerbotMgr::RandomTeleportForLevel(Player* bot)
+     if (bot->InBattleground())
+         return;
+ 
++    // SW 0021: ab Stufe 58 ohne Merker vor das Dunkle Portal statt in ein Gasthaus der Scherbenwelt
++    if (SwPortal::Aufbruch(bot))
++        return;
++
+     // One weighted roll across the three destination classes, so each config value is an exact
+     // share of the roll (they are peers, not nested gates):
+     //   quest giver   : ProbTeleToQuestGivers
+diff --git a/src/Mgr/Travel/SwPortal.cpp b/src/Mgr/Travel/SwPortal.cpp
+new file mode 100644
+index 0000000..740c723
+--- /dev/null
++++ b/src/Mgr/Travel/SwPortal.cpp
+@@ -0,0 +1,505 @@
++/*
++ * SW (Patch 0021): Ankunft in der neuen Welt nur durchs Dunkle Portal – siehe SwPortal.h.
++ */
++
++#include "SwPortal.h"
++
++#include <mutex>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
++
++#include "Creature.h"
++#include "DBCStores.h"
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "Group.h"
++#include "Map.h"
++#include "MapMgr.h"
++#include "ObjectMgr.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "PlayerbotAIConfig.h"
++#include "Random.h"
++#include "Timer.h"
++#include "Playerbots.h"
++#include "RandomPlayerbotMgr.h"
++#include "TravelNode.h"
++#include "World.h"
++
++namespace
++{
++    // Dunkles Portal, Azeroth-Seite: Mitte des Bereichsauslösers 4354 (Durchgang in die Scherbenwelt)
++    constexpr uint32 PORTAL_AREA = 72;              // „Das Dunkle Portal“ (Verwüstete Lande)
++    constexpr uint32 PORTAL_TRIGGER = 4354;
++    constexpr float PORTAL_X = -11906.9f, PORTAL_Y = -3208.53f, PORTAL_Z = -14.8616f;
++    // Stufen des Schicksals: Flugmeister der Fraktionen und ihre Ziele (Ehrenfeste / Thrallmar)
++    constexpr float FM_ALLI_X = -323.8f, FM_ALLI_Y = 1027.6f, FM_ALLI_Z = 54.2f;   // Amish Wildhammer
++    constexpr float FM_HORDE_X = -176.4f, FM_HORDE_Y = 1028.5f, FM_HORDE_Z = 54.3f; // Vlagga Freyfeather
++    constexpr uint32 FM_ALLI_ENTRY = 18931, FM_HORDE_ENTRY = 18930;
++    constexpr float HH_X = -665.8f, HH_Y = 2715.5f, HH_Z = 94.2f;                  // Ehrenfeste
++    constexpr float TM_X = 233.1f, TM_Y = 2632.3f, TM_Z = 88.3f;                   // Thrallmar
++    // Plattform der Stufen des Schicksals: hier warten die Ankömmlinge auf ihren Flug. Zwischen Treppe und Ehrenfeste/
++    // Thrallmar liegt die Front der Legion (Elite-Dämonen Stufe 69–71 belagern die Treppe) – wie bei Blizzard geht es nur
++    // per Greif/Windreiter weiter, nie zu Fuß.
++    constexpr float TREPPE_X = -248.0f, TREPPE_Y = 975.0f;
++    constexpr float TREPPE_RADIUS = 45.0f;
++    constexpr uint8 MIN_STUFE = 58;
++
++    struct Zustand
++    {
++        uint32 unterwegsBis = 0;  // auf dem Weg zum Portal (Azeroth-Seite)
++        bool flugOffen = false;   // auf der Treppe angekommen, Flug nach Ehrenfeste/Thrallmar steht aus
++        uint32 treppeBis = 0;     // so lange erst noch auf der Treppe bleiben
++    };
++
++    std::mutex gMutex;
++    bool gGeladen = false;
++    std::unordered_set<uint64> gAngekommen;            // (guid << 8) | welt
++    std::unordered_map<uint32, Zustand> gZustand;
++    thread_local std::unordered_map<uint32, uint32> tLetzterTick;
++
++    uint64 Schluessel(uint32 guid, uint8 welt) { return (uint64(guid) << 8) | welt; }
++    uint32 Jetzt() { return uint32(GameTime::GetGameTime().count()); }
++
++    void LadenUnterSperre()
++    {
++        if (gGeladen)
++            return;
++        gGeladen = true;
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_bot_ankunft (guid INT UNSIGNED NOT NULL, welt TINYINT UNSIGNED NOT NULL, "
++            "zeit INT UNSIGNED NOT NULL DEFAULT 0, art TINYINT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (guid, welt)) "
++            "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
++        if (QueryResult r = CharacterDatabase.Query("SELECT guid, welt FROM sw_bot_ankunft"))
++        {
++            do
++            {
++                Field* f = r->Fetch();
++                gAngekommen.insert(Schluessel(f[0].Get<uint32>(), f[1].Get<uint8>()));
++            } while (r->NextRow());
++        }
++    }
++
++    // art: 0 = stand schon dort (Umstellung), 1 = durchs Portal gekommen
++    void Merken(uint32 guid, uint8 welt, uint8 art)
++    {
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            LadenUnterSperre();
++            if (!gAngekommen.insert(Schluessel(guid, welt)).second)
++                return;
++        }
++        CharacterDatabase.Execute("REPLACE INTO sw_bot_ankunft (guid, welt, zeit, art) VALUES ({}, {}, {}, {})", guid,
++                                  welt, Jetzt(), art);
++    }
++
++    bool IstZufallsBotOhneSpieler(Player* bot)
++    {
++        if (!bot || !sRandomPlayerbotMgr.IsRandomBot(bot))
++            return false;
++        if (Group* g = bot->GetGroup())
++        {
++            for (GroupReference* ref = g->GetFirstMember(); ref; ref = ref->next())
++            {
++                Player* m = ref->GetSource();
++                if (m && !GET_PLAYERBOT_AI(m))
++                    return false;  // in einer Gruppe mit einem echten Spieler: der Spieler bestimmt den Weg
++            }
++        }
++        return true;
++    }
++
++    // Punkt vor dem Portal im Bereich „Das Dunkle Portal“, 70–150 m vom Durchgang (im Krater, Richtung Burg Nethergarde)
++    bool StartPunkt(Player* bot, float& x, float& y, float& z)
++    {
++        Map* map = sMapMgr->FindMap(0, 0);
++        if (!map)
++            return false;
++        for (int i = 0; i < 12; ++i)
++        {
++            float a = frand(-0.6f, 0.6f);              // ostwärts vom Portal (das Portal schaut nach Osten)
++            float d = frand(70.0f, 150.0f);
++            float px = PORTAL_X + std::cos(a) * d;
++            float py = PORTAL_Y + std::sin(a) * d;
++            float pz = map->GetHeight(bot->GetPhaseMask(), px, py, PORTAL_Z + 40.0f);
++            if (pz <= INVALID_HEIGHT)
++                continue;
++            if (map->GetAreaId(bot->GetPhaseMask(), px, py, pz) != PORTAL_AREA)
++                continue;
++            if (map->IsInWater(bot->GetPhaseMask(), px, py, pz, bot->GetCollisionHeight()))
++                continue;
++            x = px; y = py; z = pz + 0.05f;
++            return true;
++        }
++        x = -11815.1f; y = -3190.39f; z = -30.7338f;  // Fuß der Treppe (wie MoveToDarkPortalAction)
++        return true;
++    }
++
++    uint32 Knoten(float x, float y, float z, uint32 map, TeamId team)
++    {
++        return sObjectMgr->GetNearestTaxiNode(x, y, z, map, team);
++    }
++
++    // Vorhut: nur im Welt-Thread benutzt
++    uint32 gStartMs = 0;
++    bool gVorhutGeladen = false;
++    std::vector<uint32> gVorhut;
++}
++
++namespace SwPortal
++{
++    uint8 WeltVon(uint32 mapId, uint32 zoneId)
++    {
++        if (mapId == 571)
++            return WELT_NORDEND;
++        if (mapId != 530)
++            return WELT_ALT;
++        switch (zoneId)
++        {
++            case 3483:  // Höllenfeuerhalbinsel
++            case 3518:  // Nagrand
++            case 3519:  // Wald von Terokkar
++            case 3520:  // Schattenmondtal
++            case 3521:  // Zangarmarschen
++            case 3522:  // Schergrat
++            case 3523:  // Nethersturm
++            case 3703:  // Shattrath
++            case 4080:  // Insel von Quel'Danas (Teil der Erweiterung, über Shattrath erreichbar)
++                return WELT_SCHERBEN;
++            default:
++                return WELT_ALT;  // Immersangwald, Azurmythos, Silbermond, Exodar … (Startgebiete der neuen Völker)
++        }
++    }
++
++    bool Aktiv()
++    {
++        return sPlayerbotAIConfig.SwPortalEnable && sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL) > 60;
++    }
++
++    bool Angekommen(Player* bot, uint8 welt)
++    {
++        if (!bot || welt == WELT_ALT)
++            return true;
++        uint32 guid = bot->GetGUID().GetCounter();
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            LadenUnterSperre();
++            if (gAngekommen.count(Schluessel(guid, welt)))
++                return true;
++        }
++        // Wer schon dort steht (vor dem Wechsel hingekommen, Vorhut, echte Gruppe), gilt als angekommen
++        if (bot->IsInWorld() && WeltVon(bot->GetMapId(), bot->GetZoneId()) == welt)
++        {
++            Merken(guid, welt, 0);
++            return true;
++        }
++        return false;
++    }
++
++    bool Gesperrt(Player* bot, uint32 mapId, uint32 zoneId)
++    {
++        if (!Aktiv() || !IstZufallsBotOhneSpieler(bot))
++            return false;
++        uint8 welt = WeltVon(mapId, zoneId);
++        if (welt == WELT_SCHERBEN)
++            return !Angekommen(bot, welt);
++        if (welt == WELT_NORDEND && sPlayerbotAIConfig.SwNordendGate)
++            return !Angekommen(bot, welt);
++        return false;
++    }
++
++    bool Unterwegs(Player* bot)
++    {
++        std::lock_guard<std::mutex> lock(gMutex);
++        auto it = gZustand.find(bot->GetGUID().GetCounter());
++        return it != gZustand.end() && it->second.unterwegsBis > Jetzt();
++    }
++
++    bool Aufbruch(Player* bot)
++    {
++        if (!Aktiv() || !IstZufallsBotOhneSpieler(bot) || bot->GetLevel() < MIN_STUFE)
++            return false;
++        if (!bot->GetSession() || bot->GetSession()->Expansion() < 1)
++            return false;
++        if (Angekommen(bot, WELT_SCHERBEN))
++            return false;
++
++        uint32 guid = bot->GetGUID().GetCounter();
++        // schon vor dem Portal (Vorhut, oder vom letzten Mal): nur losschicken, nicht teleportieren
++        if (bot->GetMapId() == 0 && bot->GetAreaId() == PORTAL_AREA)
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            gZustand[guid].unterwegsBis = Jetzt() + 2 * HOUR;
++            return true;
++        }
++        if (urand(1, 100) > sPlayerbotAIConfig.SwPortalChance)
++            return false;  // diesmal nicht – questet noch in Azeroth (Ziele in der Scherbenwelt bleiben gesperrt)
++
++        PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
++        if (botAI && botAI->HasPlayerNearby(150.0f))
++            return true;  // kein Verschwinden vor den Augen echter Spieler; beim nächsten Mal
++
++        float x, y, z;
++        if (!StartPunkt(bot, x, y, z))
++            return false;
++        bot->GetMotionMaster()->Clear();
++        if (botAI)
++            botAI->Reset(true);
++        bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++        if (!bot->TeleportTo(0, x, y, z, 3.0f))
++            return false;
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            gZustand[guid].unterwegsBis = Jetzt() + 2 * HOUR;
++        }
++        LOG_DEBUG("playerbots", "[SW Portal] {} (Stufe {}) bricht zum Dunklen Portal auf", bot->GetName(), bot->GetLevel());
++        return true;
++    }
++
++    bool FlugFaellig(Player* bot)
++    {
++        std::lock_guard<std::mutex> lock(gMutex);
++        auto it = gZustand.find(bot->GetGUID().GetCounter());
++        return it != gZustand.end() && it->second.flugOffen;   // offen = wartet auf der Treppe oder fliegt gleich
++    }
++
++    bool FlugpunktErlaubt(Player* bot, uint32 node)
++    {
++        TaxiNodesEntry const* n = sTaxiNodesStore.LookupEntry(node);
++        if (!n || (n->map_id != 530 && n->map_id != 571))
++            return true;  // alte Welt: alles erlaubt
++        if (!sPlayerbotAIConfig.SwPortalEnable || !sRandomPlayerbotMgr.IsRandomBot(bot))
++            return true;
++        return bot->m_taxi.IsTaximaskNodeKnown(node);
++    }
++
++    // Die Vorhut steht nach dem Erweiterungswechsel ausgeloggt vor dem Portal (docker/sw-erweiterung.sh, Phase 6). Ohne
++    // Hilfe käme sie erst online, wenn der Tagesablauf sie zufällig dran nimmt. Darum: eine Minute nach dem Start alle
++    // Zufallsbots ab Stufe 58, die vor dem Portal stehen und noch nicht drüben waren, einplanen und in Schüben zu 5 (alle
++    // ~20 s) einloggen – höchstens Playerbots.Sw.Portal.Vorhut. Eingeloggt schickt RandomTeleportForLevel sie los.
++    bool WantsOnline(uint32 guid)
++    {
++        std::lock_guard<std::mutex> lock(gMutex);
++        auto it = gZustand.find(guid);
++        return it != gZustand.end() && (it->second.unterwegsBis > Jetzt() || it->second.flugOffen);
++    }
++
++    void VorhutTakt()
++    {
++        if (!gStartMs)
++            gStartMs = getMSTime();
++        if (!gVorhutGeladen)
++        {
++            if (getMSTimeDiff(gStartMs, getMSTime()) < 60000)
++                return;
++            gVorhutGeladen = true;
++            if (!Aktiv() || !sPlayerbotAIConfig.SwPortalVorhut)
++                return;
++            {
++                std::lock_guard<std::mutex> lock(gMutex);
++                LadenUnterSperre();   // legt sw_bot_ankunft an
++            }
++            if (QueryResult r = CharacterDatabase.Query(
++                    "SELECT guid FROM characters WHERE map = 0 AND position_x < -11650 AND position_y BETWEEN -3400 AND -3000 "
++                    "AND level >= {} AND online = 0 AND guid NOT IN (SELECT guid FROM sw_bot_ankunft WHERE welt = 1) "
++                    "ORDER BY RAND() LIMIT {}", MIN_STUFE, sPlayerbotAIConfig.SwPortalVorhut))
++            {
++                do
++                    gVorhut.push_back(r->Fetch()[0].Get<uint32>());
++                while (r->NextRow());
++            }
++            if (!gVorhut.empty())
++                LOG_INFO("playerbots", "[SW Portal] Vorhut: {} Bots vor dem Dunklen Portal werden eingeloggt", gVorhut.size());
++            return;
++        }
++        static uint32 naechster = 0;
++        if (gVorhut.empty() || getMSTime() < naechster)
++            return;
++        naechster = getMSTime() + 20000;
++        for (int i = 0; i < 5 && !gVorhut.empty(); ++i)
++        {
++            uint32 guid = gVorhut.back();
++            gVorhut.pop_back();
++            {
++                // gleich mit dem Auftrag „zum Portal“: geht los, sobald er in der Welt ist, und bleibt bis zum Flug online
++                std::lock_guard<std::mutex> lock(gMutex);
++                gZustand[guid].unterwegsBis = Jetzt() + 2 * HOUR;
++            }
++            sRandomPlayerbotMgr.SwKeepOnline(guid, 3600, "Vorhut am Dunklen Portal");
++        }
++    }
++
++    void Tick(Player* bot, bool taxiCheat)
++    {
++        if (!sPlayerbotAIConfig.SwPortalEnable || !bot->IsInWorld())
++            return;
++        uint32 guid = bot->GetGUID().GetCounter();
++        uint32 jetzt = getMSTime();
++        uint32& letzter = tLetzterTick[guid];
++        if (letzter && getMSTimeDiff(letzter, jetzt) < 3000)
++            return;
++        letzter = jetzt;
++        if (!sRandomPlayerbotMgr.IsRandomBot(bot))
++            return;
++
++        uint32 map = bot->GetMapId();
++        bool neueWelt = (map == 530 || map == 571);
++        // Taxi-Schummelei nur in der alten Welt: dort kennen Bots alle Flugpunkte, in den Erweiterungen nicht
++        bool soll = taxiCheat && !neueWelt;
++        if (bot->isTaxiCheater() != soll)
++            bot->SetTaxiCheater(soll);
++
++        // Flugpunkt „zu Fuß“ entdecken: an einem Flugmeister der eigenen Fraktion vorbeigekommen
++        if (neueWelt && !bot->IsInFlight())
++        {
++            uint32 node = Knoten(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), map, bot->GetTeamId());
++            if (node && !bot->m_taxi.IsTaximaskNodeKnown(node))
++            {
++                if (TaxiNodesEntry const* n = sTaxiNodesStore.LookupEntry(node))
++                    if (bot->GetDistance(n->x, n->y, n->z) < 40.0f)
++                        bot->m_taxi.SetTaximaskNode(node);
++            }
++        }
++    }
++}
++
++// ---------------------------------------------------------------------------------------------------- Auslöser
++
++bool SwPortalLaufenTrigger::IsActive()
++{
++    return SwPortal::Aktiv() && bot->GetMapId() == 0 && bot->IsAlive() && !bot->IsInCombat() && !bot->IsInFlight() &&
++           SwPortal::Unterwegs(bot);
++}
++
++bool SwPortalAnkunftTrigger::IsActive()
++{
++    return SwPortal::Aktiv() && bot->GetMapId() == 530 && SwPortal::Unterwegs(bot);
++}
++
++bool SwTreppeFlugTrigger::IsActive()
++{
++    if (!SwPortal::Aktiv() || bot->GetMapId() != 530 || !bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight())
++        return false;
++    return SwPortal::FlugFaellig(bot);   // egal wo: wer noch keinen Flug hatte, wird hier zu Ende gebracht
++}
++
++// ---------------------------------------------------------------------------------------------------- Aktionen
++
++bool SwPortalLaufenAction::Execute(Event /*event*/)
++{
++    if (bot->GetExactDist2d(PORTAL_X, PORTAL_Y) < 14.0f)
++    {
++        // durchs Portal: dasselbe Ziel wie der Bereichsauslöser 4354 für Spieler
++        AreaTriggerTeleport const* at = sObjectMgr->GetAreaTriggerTeleport(PORTAL_TRIGGER);
++        if (!at)
++            return false;
++        if (bot->IsMounted())
++            bot->Dismount();
++        bot->GetMotionMaster()->Clear();
++        LOG_DEBUG("playerbots", "[SW Portal] {} geht durch das Dunkle Portal", bot->GetName());
++        return bot->TeleportTo(at->target_mapId, at->target_X, at->target_Y, at->target_Z, at->target_Orientation);
++    }
++    // jeden Takt neu (wie die RPG-Aktionen): dieser Auslöser hat Vorrang vor dem RPG-Alltag
++    return MoveFarTo(WorldPosition(0, PORTAL_X, PORTAL_Y, PORTAL_Z));
++}
++
++bool SwPortalAnkunftAction::Execute(Event /*event*/)
++{
++    uint32 guid = bot->GetGUID().GetCounter();
++    Merken(guid, SwPortal::WELT_SCHERBEN, 1);
++    {
++        std::lock_guard<std::mutex> lock(gMutex);
++        Zustand& z = gZustand[guid];
++        z.unterwegsBis = 0;
++        z.flugOffen = true;
++        uint32 lo = sPlayerbotAIConfig.SwPortalTreppeMin, hi = std::max(lo, sPlayerbotAIConfig.SwPortalTreppeMax);
++        z.treppeBis = Jetzt() + urand(lo, hi);
++    }
++    // Den Flugpunkt der Treppe kennt jeder, der hier ankommt (der Flugmeister steht am Fuß der Treppe)
++    bool alli = bot->GetTeamId() == TEAM_ALLIANCE;
++    if (uint32 node = Knoten(alli ? FM_ALLI_X : FM_HORDE_X, alli ? FM_ALLI_Y : FM_HORDE_Y, alli ? FM_ALLI_Z : FM_HORDE_Z, 530,
++                             bot->GetTeamId()))
++        bot->m_taxi.SetTaximaskNode(node);
++    botAI->rpgInfo.ChangeToIdle();
++    LOG_DEBUG("playerbots", "[SW Portal] {} ist auf den Stufen des Schicksals angekommen", bot->GetName());
++    return true;
++}
++
++static bool TreppeVorbei(Player* bot)
++{
++    std::lock_guard<std::mutex> lock(gMutex);
++    auto it = gZustand.find(bot->GetGUID().GetCounter());
++    return it == gZustand.end() || it->second.treppeBis <= Jetzt();
++}
++
++bool SwTreppeFlugAction::Execute(Event /*event*/)
++{
++    bool alli = bot->GetTeamId() == TEAM_ALLIANCE;
++    // Abgedriftet (z. B. im Kampf an der Treppe einem Dämon hinterher und danach weit weg): nicht allein durch die Front
++    // der Legion weiterlaufen – ankommen, als wäre er geflogen (Teleport nur, wenn kein echter Spieler zusieht)
++    if (bot->GetExactDist2d(TREPPE_X, TREPPE_Y) > 150.0f)
++    {
++        if (botAI->HasPlayerNearby(150.0f))
++            return false;
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            gZustand[bot->GetGUID().GetCounter()].flugOffen = false;
++        }
++        float hx = alli ? HH_X : TM_X, hy = alli ? HH_Y : TM_Y, hz = alli ? HH_Z : TM_Z;
++        if (uint32 n = Knoten(hx, hy, hz, 530, bot->GetTeamId()))
++            bot->m_taxi.SetTaximaskNode(n);
++        bot->GetMotionMaster()->Clear();
++        return bot->TeleportTo(530, hx, hy, hz, bot->GetOrientation());
++    }
++    if (!TreppeVorbei(bot))
++    {
++        // Wartezeit: auf der Plattform bleiben und sie mitverteidigen (Kampf hat Vorrang), nicht in die Front laufen
++        if (bot->GetExactDist2d(TREPPE_X, TREPPE_Y) > TREPPE_RADIUS)
++            return MoveFarTo(WorldPosition(530, TREPPE_X + frand(-15.0f, 15.0f), TREPPE_Y + frand(-15.0f, 15.0f),
++                                           bot->GetPositionZ()));
++        if (!bot->isMoving() && urand(1, 25) == 1)
++        {
++            float x = TREPPE_X + frand(-20.0f, 20.0f), y = TREPPE_Y + frand(-20.0f, 20.0f);
++            float z = bot->GetMap()->GetHeight(bot->GetPhaseMask(), x, y, bot->GetPositionZ() + 5.0f);
++            if (z > INVALID_HEIGHT)
++                bot->GetMotionMaster()->MovePoint(0, x, y, z);
++        }
++        return true;
++    }
++    float fx = alli ? FM_ALLI_X : FM_HORDE_X, fy = alli ? FM_ALLI_Y : FM_HORDE_Y, fz = alli ? FM_ALLI_Z : FM_HORDE_Z;
++    float zx = alli ? HH_X : TM_X, zy = alli ? HH_Y : TM_Y, zz = alli ? HH_Z : TM_Z;
++
++    Creature* fm = bot->FindNearestCreature(alli ? FM_ALLI_ENTRY : FM_HORDE_ENTRY, 60.0f);
++    if (!fm || bot->GetDistance(fm) > INTERACTION_DISTANCE)
++        return MoveFarTo(WorldPosition(530, fx, fy, fz));
++
++    uint32 von = Knoten(fx, fy, fz, 530, bot->GetTeamId());
++    uint32 nach = Knoten(zx, zy, zz, 530, bot->GetTeamId());
++    {
++        std::lock_guard<std::mutex> lock(gMutex);
++        gZustand[bot->GetGUID().GetCounter()].flugOffen = false;
++    }
++    if (!von || !nach)
++    {
++        bot->TeleportTo(530, zx, zy, zz, bot->GetOrientation());
++        return true;
++    }
++    // Die Ankunfts-Quest gibt den Flug Treppe → Ehrenfeste/Thrallmar (wie bei Spielern); alle weiteren Punkte erst zu Fuß
++    bot->m_taxi.SetTaximaskNode(von);
++    bot->m_taxi.SetTaximaskNode(nach);
++    std::vector<uint32> pfad = sTravelNodeMap.FindTaxiPath(von, nach);
++    if (pfad.empty())
++        pfad = {von, nach};
++    botAI->RemoveShapeshift();
++    if (bot->IsMounted())
++        bot->Dismount();
++    if (bot->ActivateTaxiPathTo(pfad, fm, 0))
++    {
++        LOG_DEBUG("playerbots", "[SW Portal] {} fliegt nach {}", bot->GetName(), alli ? "Ehrenfeste" : "Thrallmar");
++        return true;
++    }
++    // Flug ging nicht (z. B. Pfad fehlt): nicht zu Fuß durch die Front der Legion – wie nach einem Flug ankommen
++    bot->TeleportTo(530, zx, zy, zz, bot->GetOrientation());
++    return true;
++}
+diff --git a/src/Mgr/Travel/SwPortal.h b/src/Mgr/Travel/SwPortal.h
+new file mode 100644
+index 0000000..27bbdaf
+--- /dev/null
++++ b/src/Mgr/Travel/SwPortal.h
+@@ -0,0 +1,90 @@
++/*
++ * SW (Patch 0021): Ankunft in der neuen Welt nur durchs Dunkle Portal.
++ *
++ * Bots kamen nach einem Erweiterungswechsel nur per Teleport in die Scherbenwelt (Login, Stufenaufstieg, Stufenverteilung,
++ * Wiederbelebung, Stadtleben) – überall verteilt, ohne je das Portal zu sehen. Jetzt:
++ *  - Merker „angekommen“ je Bot und Welt (Tabelle acore_characters.sw_bot_ankunft). Ohne ihn sind Ziele in der
++ *    Scherbenwelt für Zufalls-Teleports gesperrt (Gesperrt()).
++ *  - RandomTeleportForLevel schickt Bots ab Stufe 58 ohne Merker stattdessen vor das Portal in den Verwüsteten Landen
++ *    (Aufbruch()). Von dort laufen sie hinein (Auslöser „sw portal laufen“), kommen auf den Stufen des Schicksals an
++ *    („sw portal ankunft“), bleiben eine Weile und fliegen nach Ehrenfeste bzw. Thrallmar („sw treppe flug“).
++ *  - Flugpunkte der Erweiterungs-Welten (Karten 530/571) kennt ein Bot nur, wenn er dort war (Tick() lernt den
++ *    Punkt, wenn er an einem Flugmeister vorbeikommt); die Taxi-Schummelei gilt nur noch in der alten Welt.
++ * Schalter: Playerbots.Sw.Portal.Enable, .Chance, .TreppeMin, .TreppeMax, Playerbots.Sw.Nordend.Gate.
++ * Wirkt nur, solange MaxPlayerLevel über 60 liegt (also ab TBC).
++ */
++
++#ifndef _PLAYERBOT_SWPORTAL_H
++#define _PLAYERBOT_SWPORTAL_H
++
++#include "Action.h"
++#include "NewRpgBaseAction.h"
++#include "Trigger.h"
++
++class Player;
++class PlayerbotAI;
++
++namespace SwPortal
++{
++    enum Welt : uint8
++    {
++        WELT_ALT = 0,
++        WELT_SCHERBEN = 1,
++        WELT_NORDEND = 2,
++    };
++
++    uint8 WeltVon(uint32 mapId, uint32 zoneId);
++    bool Aktiv();
++    bool Angekommen(Player* bot, uint8 welt);
++    bool Gesperrt(Player* bot, uint32 mapId, uint32 zoneId);
++    bool Aufbruch(Player* bot);
++    bool Unterwegs(Player* bot);
++    bool FlugFaellig(Player* bot);
++    void Tick(Player* bot, bool taxiCheat);
++    bool FlugpunktErlaubt(Player* bot, uint32 node);
++    void VorhutTakt();   // Welt-Thread (RandomPlayerbotMgr::UpdateAIInternal)
++}
++
++class SwPortalLaufenTrigger : public Trigger
++{
++public:
++    SwPortalLaufenTrigger(PlayerbotAI* botAI) : Trigger(botAI, "sw portal laufen", 2) {}
++    bool IsActive() override;
++};
++
++class SwPortalAnkunftTrigger : public Trigger
++{
++public:
++    SwPortalAnkunftTrigger(PlayerbotAI* botAI) : Trigger(botAI, "sw portal ankunft", 2) {}
++    bool IsActive() override;
++};
++
++class SwTreppeFlugTrigger : public Trigger
++{
++public:
++    SwTreppeFlugTrigger(PlayerbotAI* botAI) : Trigger(botAI, "sw treppe flug", 5) {}
++    bool IsActive() override;
++};
++
++class SwPortalLaufenAction : public NewRpgBaseAction
++{
++public:
++    SwPortalLaufenAction(PlayerbotAI* botAI) : NewRpgBaseAction(botAI, "sw portal laufen") {}
++    bool Execute(Event event) override;
++};
++
++class SwPortalAnkunftAction : public Action
++{
++public:
++    SwPortalAnkunftAction(PlayerbotAI* botAI) : Action(botAI, "sw portal ankunft") {}
++    bool Execute(Event event) override;
++};
++
++class SwTreppeFlugAction : public NewRpgBaseAction
++{
++public:
++    SwTreppeFlugAction(PlayerbotAI* botAI) : NewRpgBaseAction(botAI, "sw treppe flug") {}
++    bool Execute(Event event) override;
++};
++
++#endif
+diff --git a/src/Mgr/Travel/TravelMgr.cpp b/src/Mgr/Travel/TravelMgr.cpp
+index 7838161..0aa11f0 100644
+--- a/src/Mgr/Travel/TravelMgr.cpp
++++ b/src/Mgr/Travel/TravelMgr.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "TravelMgr.h"
++#include "SwPortal.h"
+ #include "QuestLevelRules.h"
+ #include "AreaDefines.h"
+ #include "CellImpl.h"
+@@ -4472,6 +4473,10 @@ std::vector<std::vector<uint32>> TravelMgr::GetOptimalFlightDestinations(Player*
+         uint32 pickedZone = candidateZones[zoneIndex];
+ 
+         std::vector<uint32> usableNodes = GetFlightNodesInZone(pickedZone, bot->GetTeamId(), fromNode);
++        // SW 0021: in der Scherbenwelt/Nordend nur Flugpunkte, die der Bot schon zu Fuß besucht hat
++        usableNodes.erase(std::remove_if(usableNodes.begin(), usableNodes.end(),
++                                         [bot](uint32 n) { return !SwPortal::FlugpunktErlaubt(bot, n); }),
++                          usableNodes.end());
+ 
+         if (!usableNodes.empty())
+         {
+diff --git a/src/PlayerbotAIConfig.cpp b/src/PlayerbotAIConfig.cpp
+index 8ba242c..2a2c7bf 100644
+--- a/src/PlayerbotAIConfig.cpp
++++ b/src/PlayerbotAIConfig.cpp
+@@ -901,6 +901,14 @@ void PlayerbotAIConfig::LoadRandomBotLevelConfig()
+     // SW (Patch 0012)
+     LevelBracketsTeleportAfterReset =
+         sConfigMgr->GetOption<bool>("Playerbots.LevelBrackets.TeleportAfterReset", true);
++    // SW (Patch 0021)
++    LevelBracketsProtectAboveLevel = sConfigMgr->GetOption<uint32>("Playerbots.LevelBrackets.ProtectAboveLevel", 0);
++    SwPortalEnable = sConfigMgr->GetOption<bool>("Playerbots.Sw.Portal.Enable", false);
++    SwPortalChance = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Portal.Chance", 100);
++    SwPortalTreppeMin = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Portal.TreppeMin", 300);
++    SwPortalTreppeMax = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Portal.TreppeMax", 900);
++    SwPortalVorhut = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Portal.Vorhut", 40);
++    SwNordendGate = sConfigMgr->GetOption<bool>("Playerbots.Sw.Nordend.Gate", false);
+ 
+     ParseLevelMgrExcludeNames(sConfigMgr->GetOption<std::string>("Playerbots.LevelBrackets.ExcludeNames", ""),
+         LevelBracketsExcludeNames);
+diff --git a/src/PlayerbotAIConfig.h b/src/PlayerbotAIConfig.h
+index f0d266f..acd224f 100644
+--- a/src/PlayerbotAIConfig.h
++++ b/src/PlayerbotAIConfig.h
+@@ -523,6 +523,15 @@ public:
+     bool LevelBracketsSyncFactions;
+     // SW (Patch 0012): nach dem Neu-Auswürfeln (Level Brackets, ResetBotLevel) sofort in ein passendes Gebiet
+     bool LevelBracketsTeleportAfterReset;
++    // SW (Patch 0021): Bots über dieser Stufe nimmt die Stufenverteilung nicht in die Hand (selbst erspielt, 0 = aus)
++    uint32 LevelBracketsProtectAboveLevel;
++    // SW (Patch 0021): Ankunft in der Scherbenwelt nur durchs Dunkle Portal, Flugpunkte dort erst erkunden
++    bool SwPortalEnable;
++    uint32 SwPortalChance;
++    uint32 SwPortalTreppeMin;
++    uint32 SwPortalTreppeMax;
++    uint32 SwPortalVorhut;
++    bool SwNordendGate;
+ 
+     // Random bot level reset (reset random bots reaching max level). See RandomBotLevelMgr.
+     bool ResetBotLevelEnabled;

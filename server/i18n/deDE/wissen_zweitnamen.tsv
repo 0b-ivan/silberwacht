@@ -1,0 +1,30 @@
+# SW-8 Wissenskarten: Zweitnamen für die Bot-Suche (sw_wissen.namen), gelesen von tools/wissen_karten.py.
+# Spalte 1: Titel genau wie in sw_wissen (Kodex-Eintrag, Quest- oder NPC-Name), Spalte 2: Zweitnamen mit | getrennt.
+# Kürzel aus 2–3 Buchstaben (VC, BSF) speichert der Bauer als „kz<kürzel>“, weil MySQL-FULLTEXT kürzere Wörter nicht
+# aufnimmt; die Suche macht aus jedem 2–3-Buchstaben-Wort der Nachricht dasselbe. Englische Namen kommen automatisch dazu
+# (Kodex aus mod-lore-codex/data/lore, Quests aus LogTitle, NPCs aus creature_template), die gehören NICHT hierher.
+# Nur Kürzel, die in der deutschen Spielerschaft wirklich üblich sind; im Zweifel weglassen.
+Die Todesminen	VC|Van Cleef|Todesmine
+Burg Schattenfang	BSF|SFK|Schattenfang
+Die Höhlen des Wehklagens	HdW|WC|Wehklagen
+Tiefschwarze Grotte	BFD|Tiefschwarz
+Der Flammenschlund	RFC|Flammenschlund
+Das Verlies	Verlies|Stockades|Stocks
+Gnomeregan	Gnomer
+Das Scharlachrote Kloster	SM|Kloster
+Kral der Klingenhauer	RFK|Kral
+Hügel der Klingenhauer	RFD|Hügel
+Uldaman	Ulda
+Zul'Farrak	ZF
+Maraudon	Mara
+Schwarzfelstiefen	BRT|BRD
+Schwarzfelsspitze	BRS|LBRS|UBRS
+Scholomance	Scholo
+Stratholme	Strat
+Düsterbruch	DB|Dire Maul
+Sturmwind	SW|Stormwind
+Eisenschmiede	IF|Ironforge
+Orgrimmar	Org|OG
+Unterstadt	UC|Undercity
+Donnerfels	TB|Thunder Bluff
+Darnassus	Darna

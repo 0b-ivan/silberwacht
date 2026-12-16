@@ -1,0 +1,152 @@
+diff --git a/src/NemesisSystem.cpp b/src/NemesisSystem.cpp
+index edd73a7..e9122f6 100644
+--- a/src/NemesisSystem.cpp
++++ b/src/NemesisSystem.cpp
+@@ -1,4 +1,7 @@
+ #include "AllCreatureScript.h"
++#include <atomic>
++#include <shared_mutex>
++#include <unordered_set>
+ #include "CreatureAIImpl.h"
+ #include "ScriptedCreature.h"
+ #include "SmartScriptMgr.h"
+@@ -162,6 +165,41 @@ namespace
+     std::recursive_mutex NemesisStoreMutex;
+     bool CacheLoaded = false;
+ 
++    // SW SW-446: Vorab-Merker ohne NemesisStoreMutex. OnAllCreatureUpdate/OnUnitUpdate liefen für JEDE Kreatur
++    // zweimal je Takt durch die globale rekursive Sperre (~8 % Welt-CPU, Tausende Blockaden/s zwischen den
++    // Kartenthreads). Die Merker sind eine Obermenge der Erzfeinde (werden beim Eintragen gesetzt, nur temporäre
++    // beim Verlassen der Welt entfernt) – wer nicht drinsteht, ist sicher kein Erzfeind. Lesen nur mit geteilter Sperre.
++    std::shared_mutex NemesisHintMutex;
++    std::unordered_set<ObjectGuid::LowType> NemesisSpawnHints;
++    std::unordered_set<ObjectGuid> NemesisTempHints;
++    std::atomic<bool> NemesisHintsReady{false};
++
++    void HintNemesisSpawn(ObjectGuid::LowType spawnId)
++    {
++        std::unique_lock<std::shared_mutex> lock(NemesisHintMutex);
++        NemesisSpawnHints.insert(spawnId);
++    }
++
++    void HintNemesisTemp(ObjectGuid guid, bool on)
++    {
++        std::unique_lock<std::shared_mutex> lock(NemesisHintMutex);
++        if (on)
++            NemesisTempHints.insert(guid);
++        else
++            NemesisTempHints.erase(guid);
++    }
++
++    // false = sicher kein Erzfeind; true = genau nachsehen (oder Speicher noch nicht geladen)
++    bool MayBeNemesis(Creature* creature)
++    {
++        if (!NemesisHintsReady.load(std::memory_order_acquire))
++            return true;
++        std::shared_lock<std::shared_mutex> lock(NemesisHintMutex);
++        if (ObjectGuid::LowType const spawnId = creature->GetSpawnId())
++            return NemesisSpawnHints.count(spawnId) != 0;
++        return NemesisTempHints.count(creature->GetGUID()) != 0;
++    }
++
+     // SW: Kopfgeld-Auftrag – ein Spieler kann genau einen Erzfeind als Auftrag verfolgen
+     struct NemesisContract
+     {
+@@ -1313,7 +1351,10 @@ namespace
+             "`base_melee_max_damage`, `base_ranged_min_damage`, `base_ranged_max_damage`, `base_attack_time`, `base_range_attack_time`, `base_run_speed_rate`, `nemesis_target_guid`, `last_promotion_at`, `last_victim_guid`, "
+             "`last_seen_at`, UNIX_TIMESTAMP(`creation_date`) FROM `character_nemesis`");
+         if (!result)
++        {
++            NemesisHintsReady.store(true, std::memory_order_release);
+             return;
++        }
+ 
+         do
+         {
+@@ -1355,8 +1396,11 @@ namespace
+             }
+ 
+             ActiveNemeses[spawnId] = state;
++            HintNemesisSpawn(spawnId);
+         }
+         while (result->NextRow());
++
++        NemesisHintsReady.store(true, std::memory_order_release);
+     }
+ 
+     bool TryGetNemesisState(ObjectGuid::LowType spawnId, NemesisState& state)
+@@ -1416,6 +1460,7 @@ namespace
+             storedState.zoneId = creature->GetZoneId();
+             storedState.lastSeenAt = storedState.lastSeenAt ? storedState.lastSeenAt : uint32(GameTime::GetGameTime().count());
+             ActiveTemporaryNemeses[creature->GetGUID()] = storedState;
++            HintNemesisTemp(creature->GetGUID(), true);
+             return;
+         }
+ 
+@@ -1461,6 +1506,7 @@ namespace
+             storedState.lastSeenAt);
+ 
+         ActiveNemeses[creature->GetSpawnId()] = storedState;
++        HintNemesisSpawn(creature->GetSpawnId());
+     }
+ 
+     // ---------------------------------------------------------------------
+@@ -3983,7 +4029,7 @@ public:
+     void OnCreatureAddWorld(Creature* creature) override
+     {
+         NemesisState state;
+-        if (!TryGetNemesisState(creature, state))
++        if (!creature || !MayBeNemesis(creature) || !TryGetNemesisState(creature, state))
+             return;
+ 
+         ApplyNemesisState(creature, state);
+@@ -3995,9 +4041,15 @@ public:
+ 
+         std::lock_guard<std::recursive_mutex> lock(NemesisStoreMutex);
+         if (ObjectGuid::LowType const spawnId = creature->GetSpawnId())
++        {
+             ActiveNemeses[spawnId] = state;
++            HintNemesisSpawn(spawnId);
++        }
+         else if (IsTemporaryNemesisCandidate(creature))
++        {
+             ActiveTemporaryNemeses[creature->GetGUID()] = state;
++            HintNemesisTemp(creature->GetGUID(), true);
++        }
+     }
+ 
+     void OnCreatureRemoveWorld(Creature* creature) override
+@@ -4008,6 +4060,7 @@ public:
+         std::lock_guard<std::recursive_mutex> lock(NemesisStoreMutex);
+         ActiveTemporaryNemeses.erase(creature->GetGUID());
+         TemporaryRegenTickAccumulators.erase(creature->GetGUID());
++        HintNemesisTemp(creature->GetGUID(), false);
+     }
+ 
+     void OnAllCreatureUpdate(Creature* creature, uint32 /*diff*/) override
+@@ -4016,7 +4069,7 @@ public:
+             return;
+ 
+         NemesisState state;
+-        if (!TryGetNemesisState(creature, state))
++        if (!MayBeNemesis(creature) || !TryGetNemesisState(creature, state))
+         {
+             // SW 0004: ehemalige Nemesis bekommt ihre alte KI zurück (nur lebend)
+             if (creature->IsAlive() && ConsumeAIRestore(creature))
+@@ -4181,7 +4234,7 @@ public:
+         Creature* creature = unit->ToCreature();
+ 
+         NemesisState state;
+-        if (!TryGetNemesisState(creature, state))
++        if (!MayBeNemesis(creature) || !TryGetNemesisState(creature, state))
+             return;
+ 
+         if (!HasAffix(state, NEMESIS_AFFIX_REGEN) || !creature->IsAlive() || creature->GetHealth() >= creature->GetMaxHealth())
+@@ -4299,6 +4352,7 @@ public:
+         {
+             std::lock_guard<std::recursive_mutex> lock(NemesisStoreMutex);
+             ActiveNemeses[spawnId] = state;
++            HintNemesisSpawn(spawnId);
+         }
+         CharacterDatabase.Execute(
+             "UPDATE `character_nemesis` SET `map_id` = {}, `zone_id` = {}, `pos_x` = {}, `pos_y` = {}, `pos_z` = {}, `last_seen_at` = {} WHERE `guid` = {}",

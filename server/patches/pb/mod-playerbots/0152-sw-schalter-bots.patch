@@ -1,0 +1,28 @@
+Silberwacht SW-593: Schalter – Zufallsbots für Stufe „beta“ erkennen (Bot-Anteil, docs/schalter.md)
+
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -39,6 +39,7 @@
+ #include "RandomPlayerbotMgr.h"
+ #include "ScriptMgr.h"
+ #include "ServerScript.h"
++#include "SwSchalter.h"
+ #include "SessionScript.h"
+ #include "WorldScript.h"
+ #include "cmath"
+@@ -573,6 +574,14 @@
+ 
+         sPlayerbotAIConfig.Initialize();
+ 
++        // Silberwacht SW-593: Schalter „beta“ gilt für einen festen Anteil der Zufallsbots. Erkannt wird am Konto
++        // (Zufallsbot-Konten, nach dem Start unveränderlich) – nicht über currentBots, die Abfrage kommt auch aus Map-Threads.
++        SwSchalter::SetzeBotErkennung([](Player const* p)
++        {
++            WorldSession const* s = p ? p->GetSession() : nullptr;
++            return s && sPlayerbotAIConfig.IsInRandomAccountList(s->GetAccountId());
++        });
++
+         LOG_INFO("server.loading", ">> Loaded playerbots config in {} ms", GetMSTimeDiffToNow(oldMSTime));
+         LOG_INFO("server.loading", " ");
+ 

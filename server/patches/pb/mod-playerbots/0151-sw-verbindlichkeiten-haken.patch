@@ -1,0 +1,326 @@
+Silberwacht SW-585/SW-586: Haken für mod-sw-verbindlichkeiten (Bots halten ihr Wort)
+
+Vorher SW 0151 Wort halten (SW-582) mit der ganzen Logik in SwVerabredung.{h,cpp}. Die Logik ist jetzt das eigene
+Modul modules/pb/mod-sw-verbindlichkeiten (Schalter „verbindlichkeiten“, conf mod_sw_verbindlichkeiten.conf,
+Verbindlichkeiten.*). Hier bleibt nur die Haken-Tafel SwVerbindlichkeitHaken.h (Funktionszeiger, die das Modul beim
+Start einträgt; ohne Modul leer = alles wie vorher) und ihre Aufrufe:
+- SwWille: hat der Bot eine laufende Verbindlichkeit (Aktiv), ruht der Wille, laufende Schritte enden ohne Sperre.
+- AcceptInvitationAction: erwartet der Bot die Einladung dieses Spielers (Erwartet), nimmt er sie ohne Stadt-/
+  Sicherheitsprüfung an und wird nicht herbeigerufen (SummonWhenGroup).
+- SwBotAuction: Händler mit Verbindlichkeit oder echtem Spieler in der Gruppe werden nicht ans Auktionshaus geholt.
+- RandomPlayerbotMgr: Konsole „playerbots rndbot wort …“ geht an das Modul.
+SW-587 Termine: MussOnline (Bot-Manager: nicht ausloggen, nicht neu ausstatten, nicht für Neulinge/Bevölkerung
+abmelden) und Freihalten (keine Schlachtfeld-Anmeldung, keine fremde Einladung kurz vor einem Termin);
+Entscheidung.zeit für Termine.
+Gegenstück im Chat: patches/pb/mod-ollama-chat/0011-sw-verbindlichkeiten-haken.patch.
+
+diff --git a/src/Ai/Base/Actions/AcceptInvitationAction.cpp b/src/Ai/Base/Actions/AcceptInvitationAction.cpp
+index 535dad1..40d7197 100644
+--- a/src/Ai/Base/Actions/AcceptInvitationAction.cpp
++++ b/src/Ai/Base/Actions/AcceptInvitationAction.cpp
+@@ -15,6 +15,7 @@
+ #include "Config.h"
+ #include "GameTime.h"
+ #include "SwBotBuddy.h"
++#include "SwVerbindlichkeitHaken.h"
+ #include "Random.h"
+ 
+ bool AcceptInvitationAction::Execute(Event /*event*/)
+@@ -29,15 +30,23 @@ bool AcceptInvitationAction::Execute(Event /*event*/)
+     // SW 0017: Stadt-Bots (laufender Stadtleben-Aufenthalt) nehmen keine Einladungen an
+     // (Playerbots.CityLife.DeclineInvites). Bots mit echtem Meister oder Bot-Buddy (0003/0016) ausgenommen.
+     bool cityDecline = false;
++    // SW-585: verabredet – der Bot hat zugesagt und nimmt die Einladung dieses Spielers an
++    bool const verabredet = SwVerbindlichkeitHaken::Erwartet(bot->GetGUID().GetCounter(), inviter->GetGUID().GetCounter());
++    // SW-587: in Kürze mit jemand anderem verabredet – keine fremde Gruppe
++    bool const freihalten =
++        !verabredet && SwVerbindlichkeitHaken::Freihalten(bot->GetGUID().GetCounter(), inviter->GetGUID().GetCounter());
+     if (botAI->rpgInfo.cityStayUntil > uint32(GameTime::GetGameTime().count()) &&
+         bot->GetZoneId() == botAI->rpgInfo.cityStayZone && !botAI->HasGameClientMaster() &&
+         !SwBotBuddy::IsBound(bot->GetGUID().GetCounter()) &&
+         sConfigMgr->GetOption<bool>("Playerbots.CityLife.DeclineInvites", true))
+         cityDecline = true;
+ 
+-    if (cityDecline || !botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_INVITE, false, inviter))
++    if (!verabredet &&
++        (cityDecline || freihalten || !botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_INVITE, false, inviter)))
+     {
+-        if (cityDecline && !GET_PLAYERBOT_AI(inviter))
++        if (freihalten && !GET_PLAYERBOT_AI(inviter))
++            bot->Whisper("Danke, aber ich bin gleich verabredet – ein andermal!", LANG_UNIVERSAL, inviter);
++        else if (cityDecline && !GET_PLAYERBOT_AI(inviter))
+         {
+             static char const* const replies[] = {
+                 "Bin grad in der Stadt beschäftigt, vielleicht später!",
+@@ -77,7 +86,7 @@ bool AcceptInvitationAction::Execute(Event /*event*/)
+ 
+     botAI->TellMaster(PlayerbotTextMgr::instance().GetBotTextOrDefault("hello", "Hello", {}));
+ 
+-    if (sPlayerbotAIConfig.SummonWhenGroup && bot->GetDistance(inviter) > sPlayerbotAIConfig.SightDistance)
++    if (!verabredet && sPlayerbotAIConfig.SummonWhenGroup && bot->GetDistance(inviter) > sPlayerbotAIConfig.SightDistance)
+     {
+         Teleport(inviter, bot, true);
+     }
+diff --git a/src/Ai/Base/Actions/BattleGroundJoinAction.cpp b/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
+index fffd266..0f62ca3 100644
+--- a/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
++++ b/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
+@@ -4,6 +4,7 @@
+  * or (at your option) any later version.
+  */
+ 
++#include "SwVerbindlichkeitHaken.h"
+ #include "BattleGroundJoinAction.h"
+ #include "SwPortal.h"
+ #include "ArenaTeam.h"
+@@ -341,6 +342,10 @@ bool BGJoinAction::isUseful()
+     if (SwGuildAdmin::WantsOnline(bot->GetGUID().GetCounter()))
+         return false;
+ 
++    // SW-587: Termin in Kürze (mod-sw-verbindlichkeiten) – nicht aufs Schlachtfeld
++    if (SwVerbindlichkeitHaken::Freihalten(bot->GetGUID().GetCounter(), 0))
++        return false;
++
+     // can't queue while in BG/Arena queue
+     if (bot->InBattlegroundQueue())
+         return false;
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 77aa9cd..c4b00fa 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -2,6 +2,7 @@
+  * SW Bot-Auktionen – siehe SwBotAuction.h
+  */
+ 
++#include "SwVerbindlichkeitHaken.h"
+ #include "SwBotAuction.h"
+ #include "SwGasthaus.h"
+ #include "SwKriminalitaet.h"
+@@ -1453,6 +1454,18 @@ namespace
+     // ---------------------------------------------------------------- SW Börse: „Wolf der Beutebucht“
+     // Seltene Händler-Eigenschaft. Fest je Bot: (guid × 2654435761) mod 1000 < Promille der Rasse
+     // (Playerbots.BotAuction.Trader.ChanceRace<Rasse>, sonst Trader.Chance). Dieselbe Formel nutzt die Website.
++    // SW-585: ein echter Spieler ist in der Gruppe des Bots (dann wird ein Händler nicht ans Auktionshaus geholt)
++    bool EchterSpielerInGruppe(Player* bot)
++    {
++        Group* g = bot ? bot->GetGroup() : nullptr;
++        if (!g)
++            return false;
++        for (GroupReference* r = g->GetFirstMember(); r; r = r->next())
++            if (Player* m = r->GetSource(); m && m != bot && IsRealPlayer(m))
++                return true;
++        return false;
++    }
++
+     bool IsWolfFormula(ObjectGuid::LowType guid, uint8 race)
+     {
+         if (!Opt<bool>("Trader.Enable", true))
+@@ -6547,6 +6560,8 @@ namespace
+             float const radius = float(Opt<uint32>("Trader.HomeRadius", 120));
+             if (bot->IsAlive() && !bot->IsInCombat() && !bot->InBattleground() && !bot->GetMap()->Instanceable() &&
+                 !OnCaravanIntern(bot->GetGUID().GetCounter()) &&  // SW 0069: auf Handelsfahrt nicht heimholen
++                !SwVerbindlichkeitHaken::Aktiv(bot->GetGUID().GetCounter()) &&  // SW-585: hat sein Wort gegeben
++                !EchterSpielerInGruppe(bot) &&                          // SW-585: begleitet einen Spieler
+                 (bot->GetMapId() != tg->map || bot->GetDistance2d(tg->x, tg->y) > radius))
+             {
+                 SwTeleLog(bot, "haendler-heim", tg->map, tg->x, tg->y, tg->z);
+diff --git a/src/Ai/World/Rpg/SwWille.cpp b/src/Ai/World/Rpg/SwWille.cpp
+index a54abaf..c0889bd 100644
+--- a/src/Ai/World/Rpg/SwWille.cpp
++++ b/src/Ai/World/Rpg/SwWille.cpp
+@@ -3,6 +3,7 @@
+  * als BehaviorTree.CPP-Bäume, Begründung, Hänger-Meldung, Aufträge an den Welt-Thread. Beschreibung in SwWille.h.
+  */
+ 
++#include "SwVerbindlichkeitHaken.h"
+ #include "SwWille.h"
+ 
+ #include "SwLebensglut.h"
+@@ -865,6 +866,20 @@ namespace SwWille
+         Kontext k{bot, botAI, aktion, &z, jetzt};
+         KontextSetzen ks(&k);
+ 
++        // SW-585: Der Bot hat jemandem sein Wort gegeben – der Wille ruht, laufende Schritte enden
++        if (SwVerbindlichkeitHaken::Aktiv(z.guid))
++        {
++            if (z.baum)
++            {
++                // unterbrechen, nicht scheitern: keine Sperre, keine Statistik
++                z.groot.reset();
++                z.baum.reset();
++                z.schritt = 0xFFFF;
++            }
++            z.naechsteEntscheidung = 0;
++            return true;
++        }
++
+         if (z.baum)
+         {
+             GrootPruefen(z);
+diff --git a/src/Ai/World/Rpg/SwVerbindlichkeitHaken.h b/src/Ai/World/Rpg/SwVerbindlichkeitHaken.h
+new file mode 100644
+index 0000000..c3bbec8
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwVerbindlichkeitHaken.h
+@@ -0,0 +1,101 @@
++/*
++ * Silberwacht SW-585/SW-586: Haken für das Modul mod-sw-verbindlichkeiten (Bots halten ihr Wort).
++ *
++ * Playerbots und mod-ollama-chat kennen das Modul nicht direkt, nur diese Tafel. Das Modul trägt beim Start seine
++ * Funktionen ein (SwVerbindlichkeitHaken::Tafel()). Fehlt das Modul, bleibt die Tafel leer: keine Lage im Prompt,
++ * keine Zusagen, der Wille arbeitet wie immer. Ob eine Verbindlichkeit für einen Spieler gilt, entscheidet das Modul
++ * (Schalter „verbindlichkeiten“, docs/schalter.md).
++ *
++ * Eingetragen wird nur einmal beim Laden der Skripte (vor dem ersten Welt-Takt), danach wird nur gelesen.
++ */
++
++#ifndef _PLAYERBOT_SWVERBINDLICHKEITHAKEN_H
++#define _PLAYERBOT_SWVERBINDLICHKEITHAKEN_H
++
++#include "Define.h"
++#include <string>
++
++class Player;
++
++namespace SwVerbindlichkeitHaken
++{
++    // Ergebnis der Prüfung einer Antwort mit Kennzeichen (zwischen Pruefen und Uebernehmen in mod-ollama-chat gehalten)
++    struct Entscheidung
++    {
++        bool eintragen = false;   // nach dem Senden als Verbindlichkeit eintragen
++        bool loesen = false;      // laufende Verbindlichkeit mit diesem Spieler lösen
++        uint8 art = 0;
++        uint32 map = 0;
++        float x = 0.0f, y = 0.0f, z = 0.0f;
++        std::string ort;          // Treffpunkt (leer = zum Spieler)
++        uint32 minuten = 0;
++        uint32 zeit = 0;          // SW-587: Termin (Unix-Zeit), 0 = sofort
++    };
++
++    struct Funktionen
++    {
++        // Abschnitt für den Chat-Prompt (Welt-Thread); leer = nichts anhängen
++        std::string (*lage)(Player* bot, Player* spieler, std::string const& nachricht, bool direkt) = nullptr;
++        // Kennzeichen [zusage:…]/[absage] aus der Rohantwort lösen (jeder Thread); leer = keins
++        std::string (*kennzeichenLoesen)(std::string& text) = nullptr;
++        // Zusage hart prüfen (Welt-Thread); ersetzt text bei Bedarf durch eine ehrliche Absage
++        Entscheidung (*pruefen)(Player* bot, Player* spieler, std::string const& kennzeichen, std::string& text) = nullptr;
++        // nach dem Senden (Welt-Thread)
++        void (*uebernehmen)(Player* bot, Player* spieler, Entscheidung const& e) = nullptr;
++        // Bot hat eine laufende Verbindlichkeit (der Wille ruht, Händler bleiben) – jeder Thread
++        bool (*aktiv)(uint32 botGuid) = nullptr;
++        // Bot erwartet eine Einladung von diesem Spieler (Annahme erzwingen) – jeder Thread
++        bool (*erwartet)(uint32 botGuid, uint32 spielerGuid) = nullptr;
++        // Konsole „playerbots rndbot wort …“
++        bool (*konsole)(std::string const& args) = nullptr;
++        // SW-587: Termin steht an oder läuft – nicht ausloggen, nicht neu ausstatten (Welt-Thread)
++        bool (*mussOnline)(uint32 botGuid) = nullptr;
++        // SW-587: Termin in Kürze – keine Schlachtfeld-Anmeldung (anderer 0) bzw. keine Einladung von anderer – jeder Thread
++        bool (*freihalten)(uint32 botGuid, uint32 andererGuid) = nullptr;
++    };
++
++    inline Funktionen& Tafel()
++    {
++        static Funktionen f;
++        return f;
++    }
++
++    inline std::string Lage(Player* bot, Player* spieler, std::string const& nachricht, bool direkt)
++    {
++        return Tafel().lage ? Tafel().lage(bot, spieler, nachricht, direkt) : std::string();
++    }
++
++    inline std::string KennzeichenLoesen(std::string& text)
++    {
++        return Tafel().kennzeichenLoesen ? Tafel().kennzeichenLoesen(text) : std::string();
++    }
++
++    inline Entscheidung Pruefen(Player* bot, Player* spieler, std::string const& kennzeichen, std::string& text)
++    {
++        return Tafel().pruefen ? Tafel().pruefen(bot, spieler, kennzeichen, text) : Entscheidung();
++    }
++
++    inline void Uebernehmen(Player* bot, Player* spieler, Entscheidung const& e)
++    {
++        if (Tafel().uebernehmen)
++            Tafel().uebernehmen(bot, spieler, e);
++    }
++
++    inline bool Aktiv(uint32 botGuid) { return Tafel().aktiv && Tafel().aktiv(botGuid); }
++
++    inline bool Erwartet(uint32 botGuid, uint32 spielerGuid)
++    {
++        return Tafel().erwartet && Tafel().erwartet(botGuid, spielerGuid);
++    }
++
++    inline bool Konsole(std::string const& args) { return Tafel().konsole && Tafel().konsole(args); }
++
++    inline bool MussOnline(uint32 botGuid) { return Tafel().mussOnline && Tafel().mussOnline(botGuid); }
++
++    inline bool Freihalten(uint32 botGuid, uint32 andererGuid)
++    {
++        return Tafel().freihalten && Tafel().freihalten(botGuid, andererGuid);
++    }
++}
++
++#endif
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 00b6eec..0cb84d3 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -4,6 +4,7 @@
+  * or (at your option) any later version.
+  */
+ 
++#include "SwVerbindlichkeitHaken.h"
+ #include "RandomPlayerbotMgr.h"
+ #include "SwTeleLog.h"
+ #include "SwPortal.h"
+@@ -373,6 +374,8 @@ void RandomPlayerbotMgr::ApplyDailyPopulation(uint32 target)
+             continue;
+         if (SwPortal::WantsOnline(bot))  // SW 0021: unterwegs durchs Dunkle Portal (Vorhut, Ansturm) – nicht mittendrin Feierabend
+             continue;
++        if (SwVerbindlichkeitHaken::MussOnline(bot))  // SW-587: Termin steht an
++            continue;
+         Player* player = GetPlayerBot(ObjectGuid::Create<HighGuid::Player>(bot));
+         if (player)
+         {
+@@ -567,7 +570,7 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
+             for (uint32 bot : currentBots)
+             {
+                 if (SwBotBuddy::WantsOnline(bot) || SwGuildAdmin::WantsOnline(bot) || SwPortal::WantsOnline(bot) ||
+-                    SwBotAuction::KarawaneWillOnline(bot) ||
++                    SwBotAuction::KarawaneWillOnline(bot) || SwVerbindlichkeitHaken::MussOnline(bot) ||
+                     SwRetire::NeulingGeschuetzt(bot))
+                     continue;
+                 Player* player = GetPlayerBot(ObjectGuid::Create<HighGuid::Player>(bot));
+@@ -2000,7 +2003,8 @@ bool RandomPlayerbotMgr::ProcessBot(uint32 bot)
+ 
+     uint32 isValid = GetEventValue(bot, "add");
+     // SW 0016: Sitzung eines Begleiters endet nicht, solange sein Spieler online ist
+-    if (!isValid && (SwBotBuddy::WantsOnline(bot) || SwGuildAdmin::WantsOnline(bot) || SwBotAuction::KarawaneWillOnline(bot)))
++    if (!isValid && (SwBotBuddy::WantsOnline(bot) || SwGuildAdmin::WantsOnline(bot) || SwBotAuction::KarawaneWillOnline(bot) ||
++                     SwVerbindlichkeitHaken::MussOnline(bot)))  // SW-587: Termin
+     {
+         SetEventValue(bot, "add", 1, 1800);
+         isValid = 1;
+@@ -2222,7 +2226,8 @@ bool RandomPlayerbotMgr::ProcessBot(Player* bot)
+             // if (randomiser)
+             // {
+             // SW 0016: Begleiter nicht neu ausstatten (Ausrüstung/Talente gehören zur gemeinsamen Reise)
+-            if (!SwBotBuddy::IsBound(botId))
++            // SW-587: auch nicht vor einem Termin (der Spieler hat sich mit diesem Bot verabredet)
++            if (!SwBotBuddy::IsBound(botId) && !SwVerbindlichkeitHaken::MussOnline(botId))
+                 Randomize(bot);
+             LOG_DEBUG("playerbots", "Bot #{} {}:{} <{}>: randomized", botId,
+                       bot->GetTeamId() == TEAM_ALLIANCE ? "A" : "H", bot->GetLevel(), bot->GetName());
+@@ -3395,6 +3400,9 @@ bool RandomPlayerbotMgr::HandlePlayerbotConsoleCommand(ChatHandler* /*handler*/,
+     // SW 0100: „lebensglut <Name> [glut <n>|pleite|tagwerk|takt]“ / „lebensglut status“ – Lebensglut prüfen und testen
+     if (cmd.rfind("lebensglut ", 0) == 0)
+         return SwLebensglut::Konsole(cmd.substr(11));
++    // SW-585 (mod-sw-verbindlichkeiten): „wort status“ / „wort <Bot> <Spieler> kommen|helfen|duell|treffen:<Ort>|absage“
++    if (cmd.rfind("wort", 0) == 0)
++        return SwVerbindlichkeitHaken::Konsole(cmd.size() > 5 ? cmd.substr(5) : std::string());
+     // SW 0138 (SW-466): „seelenfaden <Name> [laune <n>|anlass <art>]“ / „seelenfaden status|takt“
+     if (cmd.rfind("seelenfaden ", 0) == 0)
+         return SwSeelenfaden::Konsole(cmd.substr(12));

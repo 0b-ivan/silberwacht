@@ -1,0 +1,33 @@
+SW (Spieltest TBC 20.11.2026): „Death by creature.“/„Death by pvp.“ ging als Fehlersuch-Zeile an jeden
+Spieler bei jedem Tod (auch Sturztod -> „pvp“). Entfernt. Verlustmeldung im Semi-Hard-Modus deutsch und mit
+fmt-Platzhaltern (%d/%s wurden von PSendSysMessage nicht ersetzt).
+
+diff --git a/src/HardMode.cpp b/src/HardMode.cpp
+index 2835a50..fc14173 100644
+--- a/src/HardMode.cpp
++++ b/src/HardMode.cpp
+@@ -90,7 +90,6 @@ class HardMode : public PlayerScript {
+     }
+ 
+     void OnPlayerPVPKill(Player* /*killer*/, Player* killed) override {
+-        ChatHandler(killed->GetSession()).PSendSysMessage("Death by pvp.");
+         if (sChallengeModes->enabled()) {
+             if (sChallengeModes->serverReset) return;
+             if (sChallengeModes->serverHardMode == 1 || sChallengeModes->serverHardMode == 3) sPlayerData->Died(killed);
+@@ -98,7 +97,6 @@ class HardMode : public PlayerScript {
+     }
+    
+     void OnPlayerKilledByCreature(Creature* /*killer*/, Player* killed) override {
+-        ChatHandler(killed->GetSession()).PSendSysMessage("Death by creature.");
+         if (sChallengeModes->enabled()) {
+             if (sChallengeModes->serverReset) return;
+             if (sChallengeModes->serverHardMode == 1 || sChallengeModes->serverHardMode == 3) sPlayerData->Died(killed);
+@@ -107,7 +105,7 @@ class HardMode : public PlayerScript {
+ 		            if (Item* pItem = killed->GetItemByPos(INVENTORY_SLOT_BAG_0, i)) {
+ 		                if (pItem->GetTemplate() && !pItem->IsEquipped()) continue;
+ 		                uint8 slot = pItem->GetSlot();
+-		                ChatHandler(killed->GetSession()).PSendSysMessage("|cffDA70D6You have lost your |cffffffff|Hitem:%d:0:0:0:0:0:0:0:0|h[%s]|h|r", pItem->GetEntry(), pItem->GetTemplate()->Name1.c_str());
++		                ChatHandler(killed->GetSession()).PSendSysMessage("|cffDA70D6Ihr habt verloren: |cffffffff|Hitem:{}:0:0:0:0:0:0:0:0|h[{}]|h|r", pItem->GetEntry(), pItem->GetTemplate()->Name1);
+ 		                killed->DestroyItem(INVENTORY_SLOT_BAG_0, slot, true);
+ 		            }
+ 		        }

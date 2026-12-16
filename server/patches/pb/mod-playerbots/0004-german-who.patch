@@ -1,0 +1,157 @@
+diff --git a/src/Ai/Base/Actions/WhoAction.cpp b/src/Ai/Base/Actions/WhoAction.cpp
+index 03f6f03..d05ffeb 100644
+--- a/src/Ai/Base/Actions/WhoAction.cpp
++++ b/src/Ai/Base/Actions/WhoAction.cpp
+@@ -10,6 +10,44 @@
+ #include "ItemVisitors.h"
+ #include "Playerbots.h"
+ 
++// SW: deutsche who-Antwort (Rasse/Klasse aus den deDE-DBCs, Talentbäume, Ort lokalisiert), kurz genug für 255 Bytes
++namespace
++{
++    char const* const SpecNamesDe[MAX_CLASSES][3] = {
++        {"", "", ""},
++        {"Waffen", "Furor", "Schutz"},                        // Krieger
++        {"Heilig", "Schutz", "Vergeltung"},                   // Paladin
++        {"Tierherrschaft", "Treffsicherheit", "Überleben"},   // Jäger
++        {"Meucheln", "Kampf", "Täuschung"},                   // Schurke
++        {"Disziplin", "Heilig", "Schatten"},                  // Priester
++        {"Blut", "Frost", "Unheilig"},                        // Todesritter
++        {"Elementar", "Verstärkung", "Wiederherstellung"},    // Schamane
++        {"Arkan", "Feuer", "Frost"},                          // Magier
++        {"Gebrechen", "Dämonologie", "Zerstörung"},           // Hexenmeister
++        {"", "", ""},
++        {"Gleichgewicht", "Wilder Kampf", "Wiederherstellung"} // Druide
++    };
++
++    std::string DbcName(char const* const* names)
++    {
++        char const* name = names[sWorld->GetDefaultDbcLocale()];
++        if (!name || !*name)
++            name = names[LOCALE_enUS];
++        return name ? name : "";
++    }
++
++    // am Ende kürzen, ohne ein UTF-8-Zeichen zu zerschneiden
++    void CutUtf8(std::string& text, size_t max)
++    {
++        if (text.size() <= max)
++            return;
++        size_t cut = max;
++        while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80)
++            --cut;
++        text.resize(cut);
++    }
++}
++
+ #ifndef WIN32
+ inline int strcmpi(char const* s1, char const* s2)
+ {
+@@ -45,7 +83,7 @@ bool WhoAction::Execute(Event event)
+     {
+         if (AreaTableEntry const* areaEntry = sAreaTableStore.LookupEntry(bot->GetAreaId()))
+         {
+-            out << ", (|cffb04040" << areaEntry->area_name[0] << "|r)";
++            out << ", |cffb04040" << PlayerbotAI::GetLocalizedAreaName(areaEntry) << "|r";
+         }
+     }
+ 
+@@ -54,10 +92,11 @@ bool WhoAction::Execute(Event event)
+         if (!out.str().empty())
+             out << ", ";
+ 
+-        out << "playing with " << botAI->GetMaster()->GetName();
++        out << "spielt mit " << botAI->GetMaster()->GetName();
+     }
+ 
+-    std::string const tell = out.str();
++    std::string tell = out.str();
++    CutUtf8(tell, 250);
+     if (tell.empty())
+         return false;
+ 
+@@ -78,7 +117,7 @@ std::string const WhoAction::QueryTrade(std::string const text)
+         if (!sellPrice)
+             continue;
+ 
+-        out << "Selling " << chat->FormatItem(sell->GetTemplate(), sell->GetCount()) << " for "
++        out << "Verkaufe " << chat->FormatItem(sell->GetTemplate(), sell->GetCount()) << " für "
+             << chat->formatMoney(sellPrice);
+         return out.str();
+     }
+@@ -112,48 +151,36 @@ std::string const WhoAction::QuerySpec(std::string const /*text*/)
+ {
+     std::ostringstream out;
+ 
++    uint8 cls = bot->getClass();
+     uint8 spec = AiFactory::GetPlayerSpecTab(bot);
+-
+-    out << "|h|cffffffff" << chat->FormatRace(bot->getRace()) << " [" << (bot->getGender() == GENDER_MALE ? "M" : "F")
+-        << "] " << chat->FormatClass(bot, spec);
+-    out << " (|h|cff00ff00" << (uint32)bot->GetLevel() << "|h|cffffffff lvl), ";
+-    out << "|h|cff00ff00" << botAI->GetEquipGearScore(bot/*, false, false*/) << "|h|cffffffff GS (";
+-
++    std::map<uint8, uint32> tabs = AiFactory::GetPlayerSpecTabs(bot);
++
++    std::string race, className;
++    if (ChrRacesEntry const* entry = sChrRacesStore.LookupEntry(bot->getRace()))
++        race = DbcName(entry->name);
++    if (ChrClassesEntry const* entry = sChrClassesStore.LookupEntry(cls))
++        className = DbcName(entry->name);
++
++    out << race << " [" << (bot->getGender() == GENDER_MALE ? "M" : "W") << "] " << className;
++    if (cls < MAX_CLASSES && spec < 3 && *SpecNamesDe[cls][spec])
++        out << ", " << SpecNamesDe[cls][spec];
++    out << " (" << tabs[0] << "/" << tabs[1] << "/" << tabs[2] << ")";
++    out << ", Stufe " << uint32(bot->GetLevel());
++    out << ", GS " << botAI->GetEquipGearScore(bot/*, false, false*/);
++
++    // Ausrüstung nach Qualität: legendär/episch/selten/ungewöhnlich (nur vorhandene)
+     ItemCountByQuality visitor;
+     IterateItems(&visitor, ITERATE_ITEMS_IN_EQUIP);
+-
+-    bool needSlash = false;
+-    if (visitor.count[ITEM_QUALITY_LEGENDARY])
+-    {
+-        out << "|h|cffff00ff" << visitor.count[ITEM_QUALITY_LEGENDARY] << "|h|cffffffff";
+-        needSlash = true;
+-    }
+-
+-    if (visitor.count[ITEM_QUALITY_EPIC])
+-    {
+-        out << "|h|cffff00ff" << visitor.count[ITEM_QUALITY_EPIC] << "|h|cffffffff";
+-        needSlash = true;
+-    }
+-
+-    if (visitor.count[ITEM_QUALITY_RARE])
+-    {
+-        if (needSlash)
+-            out << "/";
+-
+-        out << "|h|cff8080ff" << visitor.count[ITEM_QUALITY_RARE] << "|h|cffffffff";
+-        needSlash = true;
+-    }
+-
+-    if (visitor.count[ITEM_QUALITY_UNCOMMON])
+-    {
+-        if (needSlash)
+-            out << "/";
+-
+-        out << "|h|cff00ff00" << visitor.count[ITEM_QUALITY_UNCOMMON] << "|h|cffffffff";
+-        needSlash = true;
+-    }
+-
+-    out << ")";
++    std::ostringstream gear;
++    for (uint32 quality : {ITEM_QUALITY_LEGENDARY, ITEM_QUALITY_EPIC, ITEM_QUALITY_RARE, ITEM_QUALITY_UNCOMMON})
++        if (visitor.count[quality])
++        {
++            if (!gear.str().empty())
++                gear << "/";
++            gear << visitor.count[quality];
++        }
++    if (!gear.str().empty())
++        out << " (" << gear.str() << ")";
+ 
+     return out.str();
+ }

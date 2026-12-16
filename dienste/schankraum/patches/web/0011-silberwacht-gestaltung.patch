@@ -1,0 +1,118 @@
+--- a/packages/client/components/app/interface/settings/UserSettings.tsx
++++ b/packages/client/components/app/interface/settings/UserSettings.tsx
+@@ -229,12 +229,8 @@
+               id: "bots",
+               icon: <MdSmartToy {...iconSize(20)} />,
+               title: <Trans>My Bots</Trans>,
+-            },
+-            {
+-              id: "feedback",
+-              icon: <MdRateReview {...iconSize(20)} />,
+-              title: <Trans>Feedback</Trans>,
+             },
++            // Silberwacht (SW-742): „Rückmeldung“ ginge an Stoat – bei uns über das Arbeitsbrett der Website
+           ],
+         },
+         {
+@@ -318,15 +314,7 @@
+         },
+         {
+           entries: [
+-            {
+-              onClick: async () => {
+-                const changelog = await fetchLatestChangelog();
+-                if (!changelog) return;
+-                openModal({ type: "changelog", changelog });
+-              },
+-              icon: <MdCampaign {...iconSize(20)} />,
+-              title: <Trans>What's New</Trans>,
+-            },
++            // Silberwacht (SW-742): „Neuigkeiten“ (Stoat-Änderungen) und „Spenden“ (für Stoat) ausgeblendet
+             {
+               href: "https://github.com/stoatchat",
+               icon: <MdMemory {...iconSize(20)} />,
+@@ -338,11 +326,6 @@
+               title: <Trans>Advanced</Trans>,
+             },
+             {
+-              href: "https://ko-fi.com/stoatchat",
+-              icon: <MdCoffee {...iconSize(20)} />,
+-              title: <Trans>Donate</Trans>,
+-            },
+-            {
+               id: "logout",
+               icon: (
+                 <MdLogout {...iconSize(20)} fill="var(--md-sys-color-error)" />
+--- a/packages/client/components/app/interface/settings/user/Account.tsx
++++ b/packages/client/components/app/interface/settings/user/Account.tsx
+@@ -38,9 +38,22 @@
+         onEdit={() => navigate("profile")}
+         showBadges
+       />
+-      <EditAccount onClose={props.onClose} />
+-      <MultiFactorAuth />
+-      <ManageAccount />
++      {/* Silberwacht (SW-742): Das Konto gehört der Website (Anmeldung über sie) – E-Mail, Passwort, 2FA,
++          weitere Konten, Deaktivieren und Löschen gibt es hier nicht, nur der Weg dorthin */}
++      <CategoryButton.Group>
++        <CategoryButton
++          action="external"
++          onClick={() => window.open("/mein-silberwacht/", "_blank", "noopener")}
++          icon={<MdVerifiedUser {...iconSize(22)} />}
++          description={
++            <Trans>
++              Anmeldung, Passwort und Sicherheit verwaltest du in deinem Silberwacht-Konto auf der Website.
++            </Trans>
++          }
++        >
++          <Trans>Konto auf der Website verwalten</Trans>
++        </CategoryButton>
++      </CategoryButton.Group>
+     </Column>
+   );
+ }
+--- a/packages/client/components/app/interface/settings/user/account/UserSummary.tsx
++++ b/packages/client/components/app/interface/settings/user/account/UserSummary.tsx
+@@ -20,16 +20,17 @@
+     props.bannerUrl
+       ? {
+           "background-image": `linear-gradient(color-mix(in srgb, var(--md-sys-color-surface-container-low) 70%, transparent), color-mix(in srgb, var(--md-sys-color-surface-container-low) 70%, transparent)), url("${props.bannerUrl}")`,
+-          color: "black",
++          // Silberwacht (SW-742): dunkler Grund, also helle Schrift (Upstream: black bzw. on-primary auf primary-container)
++          color: "var(--md-sys-color-on-surface)",
+         }
+       : {
+           background: `var(--md-sys-color-primary-container)`,
+-          color: "var(--md-sys-color-on-primary)",
++          color: "var(--md-sys-color-on-primary-container)",
+         };
+ 
+   return (
+     <CategoryButton.Group>
+-      <AccountBox style={bannerStyle()}>
++      <AccountBox class="sw-profilkopf" style={bannerStyle()}>
+         <ProfileDetails>
+           <Avatar src={props.user.animatedAvatarURL} size={58} />
+           <Username>
+--- a/packages/client/components/ui/components/design/CategoryButton.tsx
++++ b/packages/client/components/ui/components/design/CategoryButton.tsx
+@@ -60,6 +60,7 @@
+ export function CategoryButton(props: Props) {
+   return (
+     <Base
++      class="sw-knopfkarte"
+       variant={props.variant}
+       isLink={!!props.onClick}
+       disabled={props.disabled}
+--- a/packages/client/index.html
++++ b/packages/client/index.html
+@@ -17,6 +17,8 @@
+   <div id="root"></div>
+   <div id="floating"></div>
+   <script src="/src/index.tsx" type="module"></script>
++  <!-- Silberwacht (SW-742): Gestaltung wie die Website, je Zeitalter vom CMS (nach dem App-CSS, damit es gewinnt) -->
++  <link rel="stylesheet" href="/wp-json/sw/v1/schankraum-stil">
+ </body>
+ 
+ </html>
+\ No newline at end of file

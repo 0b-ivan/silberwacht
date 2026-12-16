@@ -1,0 +1,692 @@
+SW 0066: Platz mit Abstand – keine Bot-Klumpen am NPC, Rast nur an passender Stelle (SW-33)
+
+In Darnassus und Unterstadt standen bis zu 8 Bots ineinander vor den Auktionatoren: NewRpgWanderNpc lief zu einem
+Zufallspunkt 0–5 m vor dem NPC auf der eigenen Seite, ohne auf andere zu achten. Und die Rast setzte Bots genau dort
+hin, wo sie gerade standen – z. B. allein mitten auf der Brücke.
+- MoveWorldObjectTo: freier Platz im Halbkreis vor dem NPC (NPCs mit Dienst schauen zu ihren Kunden), mindestens
+  Playerbots.Sw.Platz.Abstand (1,8 m) zu allen stehenden Einheiten und zu Plätzen, die andere Bots gerade ansteuern
+  (Reservierung 30 s, derselbe Bot behält seinen Platz – kein Zickzack)
+- WanderNpc: stehen schon Platz.MaxProNpc (4) Spieler/Bots im 6-m-Umkreis, sucht der Bot einen anderen NPC;
+  angekommen dreht er sich zum NPC
+- Rast in Hauptstädten und Rastgebieten (SwPlatz::Rasten): freier Stuhl/Bank (GameObject benutzen), sonst im
+  lockeren Kreis bei anderen (Blick zum Nachbarn, höchstens 5 je Gruppe) oder an einer Wand (Blick weg, Geländer zählt
+  nicht). Ohne passenden Platz kein Hinsetzen, der Bot besucht stattdessen einen NPC. Kommt er in 25 s nicht hin,
+  bleibt er stehen. Außerhalb von Städten unverändert.
+- Stadtleben: Arbeiten/Herstellen an Ort und Stelle nur, wenn dort niemand zu dicht steht
+Zurück: Playerbots.Sw.Platz.Enable = 0.
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index afd4173..e75a794 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -9,6 +9,7 @@
+ #include "SwPortal.h"
+ #include "SwSchiff.h"
+ #include "SwQuestGedraenge.h"
++#include "SwPlatz.h"
+ #include "PlayerbotI18n.h"
+ #include "AreaDefines.h"
+ #include "BroadcastHelper.h"
+@@ -352,7 +353,8 @@ namespace
+         // SW 0017: Handwerk. Mit CraftChance stellt der Bot etwas her (vorhandene Aktion "craft random item",
+         // nur Rezepte mit Reagenzien in der Tasche); kann er nichts, arbeitet er eine Weile sichtbar
+         // (Emote-Status) – beides als REST, damit er dabei stehen bleibt.
+-        if (roll_chance_i(sConfigMgr->GetOption<int32>("Playerbots.CityLife.CraftChance", 20)))
++        // SW 0066: Herstellen/Arbeiten an Ort und Stelle nur, wenn dort niemand zu dicht steht
++        if (SwPlatz::HierFrei(bot) && roll_chance_i(sConfigMgr->GetOption<int32>("Playerbots.CityLife.CraftChance", 20)))
+         {
+             if (bot->isMoving())
+                 bot->StopMoving();
+@@ -363,12 +365,9 @@ namespace
+                 bot->SetUInt32Value(UNIT_NPC_EMOTESTATE, urand(0, 1) ? EMOTE_STATE_USE_STANDING : EMOTE_STATE_WORK);
+             return true;
+         }
+-        if (roll_chance_i(sConfigMgr->GetOption<int32>("Playerbots.CityLife.RestChance", 25)))
+-        {
+-            info.ChangeToRest();
+-            bot->SetStandState(UNIT_STAND_STATE_SIT);
+-        }
+-        else
++        // SW 0066: Rast auf Stuhl/Bank, bei anderen oder an der Wand – nicht mitten im Weg
++        if (!roll_chance_i(sConfigMgr->GetOption<int32>("Playerbots.CityLife.RestChance", 25)) ||
++            !SwPlatz::Rasten(bot, info))
+             info.ChangeToWanderNpc();
+         return true;
+     }
+@@ -616,6 +615,7 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+         }
+         case RPG_REST:
+         {
++            SwPlatz::RastSchritt(bot, info);  // SW 0066: zum Rastplatz gehen, dort hinsetzen
+             // REST -> IDLE (in der Stadt länger sitzen bleiben)
+             if (info.HasStatusPersisted(info.cityStayUntil
+                     ? sConfigMgr->GetOption<int32>("Playerbots.CityLife.RestSeconds", 90) * IN_MILLISECONDS
+@@ -720,11 +720,20 @@ bool NewRpgWanderNpcAction::Execute(Event /*event*/)
+     }
+ 
+     WorldObject* object = ObjectAccessor::GetWorldObject(*bot, data.npcOrGo);
++    // SW 0066 (SW-33): vor dem NPC stehen schon genug – einen anderen besuchen statt sich dazuzudrängen
++    if (object && !IsWithinInteractionDist(object) && SwPlatz::AnkerVoll(bot, object))
++    {
++        data.npcOrGo = ObjectGuid();
++        data.lastReach = 0;
++        return MoveRandomNear(10.0f);
++    }
+     if (object && IsWithinInteractionDist(object))
+     {
+         if (!data.lastReach)
+         {
+             data.lastReach = getMSTime();
++            if (SwPlatz::Aktiv() && !bot->isMoving())
++                bot->SetFacingToObject(object);
+             if (bot->CanInteractWithQuestGiver(object))
+                 InteractWithNpcOrGameObjectForQuest(data.npcOrGo);
+ 
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index 1ec1f9b..9859413 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -11,6 +11,7 @@
+ #include <cmath>
+ 
+ #include "SwBotAuction.h"
++#include "SwPlatz.h"
+ #include "SwQuestGedraenge.h"
+ #include "Config.h"
+ #include "DBCStores.h"
+@@ -658,6 +659,15 @@ bool NewRpgBaseAction::MoveWorldObjectTo(ObjectGuid guid, float distance)
+     WorldObject* object = botAI->GetWorldObject(guid);
+     if (!object)
+         return false;
++    // SW 0066 (SW-33): freier Platz mit Abstand zu anderen statt eines Zufallspunkts, auf dem schon jemand steht
++    if (SwPlatz::Aktiv() && (!object->ToUnit() || !object->ToUnit()->isMoving()))
++    {
++        float px, py, pz;
++        if (SwPlatz::PlatzBeiAnker(bot, object, std::min(1.8f, distance * 0.5f), std::max(1.8f, distance - 1.0f), px,
++                                    py, pz))
++            return MoveTo(object->GetMapId(), px, py, pz, false, false, false, true);
++    }
++
+     float x = object->GetPositionX();
+     float y = object->GetPositionY();
+     float z = object->GetPositionZ();
+@@ -1579,8 +1589,9 @@ bool NewRpgBaseAction::RandomChangeStatus(std::vector<NewRpgStatus> candidateSta
+     // Safety check. Default to "rest" if all RPG weights = 0
+     if (availableStatus.empty() || probSum == 0)
+     {
+-        botAI->rpgInfo.ChangeToRest();
+-        bot->SetStandState(UNIT_STAND_STATE_SIT);
++        // SW 0066: in der Stadt nur an passender Stelle hinsetzen, sonst zu einem NPC
++        if (!SwPlatz::Rasten(bot, botAI->rpgInfo))
++            botAI->rpgInfo.ChangeToWanderNpc();
+         return true;
+     }
+     uint32 rand = urand(1, probSum);
+@@ -1681,8 +1692,9 @@ bool NewRpgBaseAction::RandomChangeStatus(std::vector<NewRpgStatus> candidateSta
+         }
+         case RPG_REST:
+         {
+-            botAI->rpgInfo.ChangeToRest();
+-            bot->SetStandState(UNIT_STAND_STATE_SIT);
++            // SW 0066: in der Stadt nur an passender Stelle (Stuhl, Gruppe, Wand), sonst zu einem NPC
++            if (!SwPlatz::Rasten(bot, botAI->rpgInfo))
++                botAI->rpgInfo.ChangeToWanderNpc();
+             return true;
+         }
+         case RPG_OUTDOOR_PVP:
+@@ -1692,8 +1704,8 @@ bool NewRpgBaseAction::RandomChangeStatus(std::vector<NewRpgStatus> candidateSta
+         }
+         default:
+         {
+-            botAI->rpgInfo.ChangeToRest();
+-            bot->SetStandState(UNIT_STAND_STATE_SIT);
++            if (!SwPlatz::Rasten(bot, botAI->rpgInfo))  // SW 0066
++                botAI->rpgInfo.ChangeToWanderNpc();
+             return true;
+         }
+     }
+diff --git a/src/Ai/World/Rpg/SwPlatz.cpp b/src/Ai/World/Rpg/SwPlatz.cpp
+new file mode 100644
+index 0000000..fae5032
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwPlatz.cpp
+@@ -0,0 +1,465 @@
++/*
++ * SW 0066 (SW-33): freie Plätze mit Abstand am NPC, Rast nur an passenden Stellen. Siehe SwPlatz.h.
++ */
++
++#include "SwPlatz.h"
++
++#include <algorithm>
++#include <cmath>
++#include <list>
++#include <mutex>
++#include <unordered_map>
++#include <vector>
++
++#include "CellImpl.h"
++#include "Config.h"
++#include "Creature.h"
++#include "DBCStores.h"
++#include "GameObject.h"
++#include "GridNotifiers.h"
++#include "GridNotifiersImpl.h"
++#include "Map.h"
++#include "ModelIgnoreFlags.h"
++#include "MotionMaster.h"
++#include "NearestGameObjects.h"
++#include "NewRpgInfo.h"
++#include "Player.h"
++#include "Random.h"
++#include "Timer.h"
++
++namespace
++{
++    struct Reservierung
++    {
++        uint32 mapId{0};
++        uint32 instanceId{0};
++        float x{0}, y{0}, z{0};
++        ObjectGuid anker;
++        uint32 bis{0};  // getMSTime
++    };
++
++    std::mutex gMutex;
++    std::unordered_map<ObjectGuid::LowType, Reservierung> gReserviert;
++
++    float Abstand() { return sConfigMgr->GetOption<float>("Playerbots.Sw.Platz.Abstand", 1.8f); }
++    uint32 MaxProNpc() { return sConfigMgr->GetOption<uint32>("Playerbots.Sw.Platz.MaxProNpc", 4); }
++    constexpr uint32 RESERVIERT_MS = 30 * IN_MILLISECONDS;
++
++    bool Abgelaufen(Reservierung const& r, uint32 now) { return int32(r.bis - now) <= 0; }
++
++    void Reservieren(Player* bot, float x, float y, float z, ObjectGuid anker)
++    {
++        std::lock_guard<std::mutex> lock(gMutex);
++        Reservierung& r = gReserviert[bot->GetGUID().GetCounter()];
++        r.mapId = bot->GetMapId();
++        r.instanceId = bot->GetInstanceId();
++        r.x = x;
++        r.y = y;
++        r.z = z;
++        r.anker = anker;
++        r.bis = getMSTime() + RESERVIERT_MS;
++    }
++
++    bool FremdReserviert(Player* bot, float x, float y, float z, float abstand)
++    {
++        uint32 const now = getMSTime();
++        std::lock_guard<std::mutex> lock(gMutex);
++        for (auto it = gReserviert.begin(); it != gReserviert.end();)
++        {
++            if (Abgelaufen(it->second, now))
++            {
++                it = gReserviert.erase(it);
++                continue;
++            }
++            Reservierung const& r = it->second;
++            if (it->first != bot->GetGUID().GetCounter() && r.mapId == bot->GetMapId() &&
++                r.instanceId == bot->GetInstanceId() && std::fabs(r.z - z) < 3.0f &&
++                std::hypot(r.x - x, r.y - y) < abstand)
++                return true;
++            ++it;
++        }
++        return false;
++    }
++
++    std::list<Unit*> EinheitenUm(WorldObject* mitte, float radius)
++    {
++        std::list<Unit*> units;
++        Acore::AnyUnitInObjectRangeCheck check(mitte, radius);
++        Acore::UnitListSearcher<Acore::AnyUnitInObjectRangeCheck> searcher(mitte, units, check);
++        Cell::VisitObjects(mitte, searcher, radius);
++        return units;
++    }
++
++    // Steht hier (x,y,z) niemand näher als abstand? Laufende Einheiten ziehen vorbei und zählen nicht,
++    // Kleintiere auch nicht. ignore: der Anker selbst (der NPC, zu dem der Bot will).
++    bool Frei(Player* bot, std::list<Unit*> const& units, WorldObject const* ignore, float x, float y, float z,
++              float abstand)
++    {
++        for (Unit* u : units)
++        {
++            if (u == bot || u == ignore || !u->IsInWorld() || u->isMoving())
++                continue;
++            if (Creature* c = u->ToCreature())
++                if (c->GetCreatureType() == CREATURE_TYPE_CRITTER || c->IsTotem())
++                    continue;
++            if (std::fabs(u->GetPositionZ() - z) < 3.0f && u->GetExactDist2d(x, y) < abstand + u->GetCombatReach() * 0.5f)
++                return false;
++        }
++        return !FremdReserviert(bot, x, y, z, abstand);
++    }
++
++    float WinkelAbstand(float a, float b)
++    {
++        float d = std::fmod(std::fabs(a - b), 2.0f * float(M_PI));
++        return d > float(M_PI) ? 2.0f * float(M_PI) - d : d;
++    }
++
++    // Platz im Bogen um den Anker; basis = Mitte des Bogens, spread = halbe Bogenbreite.
++    bool SuchePlatz(Player* bot, WorldObject* anker, float rMin, float rMax, float basis, float spread,
++                    float& outX, float& outY, float& outZ)
++    {
++        Map* map = anker->GetMap();
++        if (!map)
++            return false;
++        float const abstand = Abstand();
++        std::list<Unit*> const units = EinheitenUm(anker, rMax + abstand + 2.0f);
++        float const ax = anker->GetPositionX(), ay = anker->GetPositionY(), az = anker->GetPositionZ();
++        float const zuBot = anker->GetAngle(bot);
++
++        struct Kandidat
++        {
++            float winkel, radius, wert;
++        };
++        std::vector<Kandidat> kandidaten;
++        for (int i = 0; i < 24; ++i)
++        {
++            float const w = basis + spread * frand(-1.0f, 1.0f);
++            // lieber auf der Seite, von der der Bot kommt – mit etwas Zufall, damit nicht alle gleich wählen
++            kandidaten.push_back({w, frand(rMin, rMax), WinkelAbstand(w, zuBot) + frand(0.0f, 0.8f)});
++        }
++        std::sort(kandidaten.begin(), kandidaten.end(),
++                  [](Kandidat const& a, Kandidat const& b) { return a.wert < b.wert; });
++
++        for (bool streng : {true, false})
++        {
++            for (Kandidat const& k : kandidaten)
++            {
++                float x = ax + std::cos(k.winkel) * k.radius;
++                float y = ay + std::sin(k.winkel) * k.radius;
++                float z = az;
++                if (!map->CheckCollisionAndGetValidCoords(anker, ax, ay, az, x, y, z, streng))
++                    continue;
++                if (std::hypot(x - ax, y - ay) < rMin * 0.7f || std::fabs(z - az) > 2.5f)
++                    continue;
++                if (map->IsInWater(bot->GetPhaseMask(), x, y, z, bot->GetCollisionHeight()))
++                    continue;
++                if (!Frei(bot, units, anker, x, y, z, abstand))
++                    continue;
++                outX = x;
++                outY = y;
++                outZ = z;
++                return true;
++            }
++        }
++        return false;
++    }
++
++    // Wand/Baum/Säule neben (x,y,z)? Geprüft in Kopfhöhe, damit ein Geländer nicht als Wand zählt.
++    // blick: weg von der Wand. Nur 1–4 von 8 Richtungen zu – sonst steckt der Platz in einer Ecke.
++    bool AnDerWand(Map* map, uint32 phase, float x, float y, float z, float& blick)
++    {
++        int zu = 0;
++        float sx = 0.0f, sy = 0.0f;
++        for (int i = 0; i < 8; ++i)
++        {
++            float const w = float(M_PI) * 0.25f * i;
++            float const tx = x + std::cos(w) * 1.6f, ty = y + std::sin(w) * 1.6f;
++            bool const unten = !map->isInLineOfSight(x, y, z + 0.8f, tx, ty, z + 0.8f, phase,
++                                                     LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing);
++            bool const oben = !map->isInLineOfSight(x, y, z + 2.5f, tx, ty, z + 2.5f, phase,
++                                                    LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing);
++            if (unten && oben)
++            {
++                ++zu;
++                sx += std::cos(w);
++                sy += std::sin(w);
++            }
++        }
++        if (zu < 1 || zu > 4)
++            return false;
++        blick = std::atan2(-sy, -sx);
++        return true;
++    }
++
++    struct Rastplatz
++    {
++        float x{0}, y{0}, z{0}, blick{0};
++        ObjectGuid stuhl;
++    };
++
++    bool SucheStuhl(Player* bot, Rastplatz& out)
++    {
++        std::list<GameObject*> gos;
++        AnyGameObjectInObjectRangeCheck check(bot, 25.0f);
++        Acore::GameObjectListSearcher<AnyGameObjectInObjectRangeCheck> searcher(bot, gos, check);
++        Cell::VisitObjects(bot, searcher, 25.0f);
++
++        std::list<Unit*> const units = EinheitenUm(bot, 30.0f);
++        GameObject* best = nullptr;
++        for (GameObject* go : gos)
++        {
++            GameObjectTemplate const* info = go->GetGOInfo();
++            if (!info || info->type != GAMEOBJECT_TYPE_CHAIR || !go->isSpawned())
++                continue;
++            if (std::fabs(go->GetPositionZ() - bot->GetPositionZ()) > 6.0f)
++                continue;
++            uint32 const plaetze = std::max<uint32>(1, info->chair.slots);
++            float const breite = info->size * plaetze * 0.5f + 0.8f;
++            uint32 belegt = 0;
++            for (Unit* u : units)
++                if (u != bot && u->IsPlayer() && u->IsSitState() && u->GetExactDist2d(go) <= breite)
++                    ++belegt;
++            if (belegt >= plaetze || FremdReserviert(bot, go->GetPositionX(), go->GetPositionY(), go->GetPositionZ(), 1.0f))
++                continue;
++            if (!best || bot->GetExactDist2d(go) < bot->GetExactDist2d(best))
++                best = go;
++        }
++        if (!best)
++            return false;
++        out.x = best->GetPositionX();
++        out.y = best->GetPositionY();
++        out.z = best->GetPositionZ();
++        out.blick = best->GetOrientation();
++        out.stuhl = best->GetGUID();
++        return true;
++    }
++
++    // Zu anderen, die schon stehen oder sitzen: lockerer Kreis, Blick zum Nachbarn.
++    bool SucheGruppe(Player* bot, Rastplatz& out)
++    {
++        std::list<Unit*> const units = EinheitenUm(bot, 22.0f);
++        std::vector<Player*> kandidaten;
++        for (Unit* u : units)
++        {
++            Player* p = u->ToPlayer();
++            if (!p || p == bot || p->isMoving() || p->IsMounted() || p->IsInCombat() || !p->IsAlive() ||
++                p->IsGameMaster() || std::fabs(p->GetPositionZ() - bot->GetPositionZ()) > 4.0f)
++                continue;
++            uint32 nachbarn = 0;
++            for (Unit* v : units)
++                if (v != p && v != bot && v->IsPlayer() && v->GetExactDist2d(p) < 4.5f)
++                    ++nachbarn;
++            if (nachbarn < 4)
++                kandidaten.push_back(p);
++        }
++        std::shuffle(kandidaten.begin(), kandidaten.end(), RandomEngine::Instance());
++        for (Player* p : kandidaten)
++        {
++            float x, y, z;
++            if (!SuchePlatz(bot, p, 2.0f, 3.0f, p->GetAngle(bot), float(M_PI), x, y, z))
++                continue;
++            out.x = x;
++            out.y = y;
++            out.z = z;
++            out.blick = std::atan2(p->GetPositionY() - y, p->GetPositionX() - x);
++            out.stuhl = ObjectGuid::Empty;
++            return true;
++        }
++        return false;
++    }
++
++    bool SucheWand(Player* bot, Rastplatz& out)
++    {
++        Map* map = bot->GetMap();
++        float const abstand = Abstand();
++        std::list<Unit*> const units = EinheitenUm(bot, 20.0f);
++        float const bx = bot->GetPositionX(), by = bot->GetPositionY(), bz = bot->GetPositionZ();
++        for (int i = 0; i < 20; ++i)
++        {
++            float const w = frand(0.0f, 2.0f * float(M_PI));
++            float const r = frand(3.0f, 15.0f);
++            float x = bx + std::cos(w) * r, y = by + std::sin(w) * r, z = bz;
++            if (!map->CheckCollisionAndGetValidCoords(bot, bx, by, bz, x, y, z, false))
++                continue;
++            if (std::fabs(z - bz) > 4.0f || map->IsInWater(bot->GetPhaseMask(), x, y, z, bot->GetCollisionHeight()))
++                continue;
++            float blick;
++            if (!AnDerWand(map, bot->GetPhaseMask(), x, y, z, blick))
++                continue;
++            if (!Frei(bot, units, nullptr, x, y, z, abstand + 0.4f))
++                continue;
++            out.x = x;
++            out.y = y;
++            out.z = z;
++            out.blick = blick;
++            out.stuhl = ObjectGuid::Empty;
++            return true;
++        }
++        return false;
++    }
++}
++
++namespace SwPlatz
++{
++    bool Aktiv() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Platz.Enable", true); }
++
++    bool InStadt(Player* bot)
++    {
++        if (bot->HasRestFlag(REST_FLAG_IN_CITY) || bot->HasRestFlag(REST_FLAG_IN_TAVERN))
++            return true;
++        uint32 const stadt = AREA_FLAG_CAPITAL | AREA_FLAG_SLAVE_CAPITAL | AREA_FLAG_SLAVE_CAPITAL2;
++        for (uint32 id : {bot->GetZoneId(), bot->GetAreaId()})
++            if (AreaTableEntry const* a = sAreaTableStore.LookupEntry(id))
++                if (a->flags & stadt)
++                    return true;
++        return false;
++    }
++
++    bool PlatzBeiAnker(Player* bot, WorldObject* anker, float rMin, float rMax, float& x, float& y, float& z)
++    {
++        if (!bot || !anker || !anker->IsInWorld() || anker->GetMapId() != bot->GetMapId())
++            return false;
++
++        // schon einen Platz an diesem Anker? Weiter dorthin, solange er frei ist.
++        {
++            Reservierung alt;
++            bool hat = false;
++            {
++                std::lock_guard<std::mutex> lock(gMutex);
++                auto it = gReserviert.find(bot->GetGUID().GetCounter());
++                if (it != gReserviert.end() && it->second.anker == anker->GetGUID() && !Abgelaufen(it->second, getMSTime()))
++                {
++                    alt = it->second;
++                    hat = true;
++                }
++            }
++            if (hat)
++            {
++                std::list<Unit*> const units = EinheitenUm(anker, rMax + Abstand() + 2.0f);
++                if (Frei(bot, units, anker, alt.x, alt.y, alt.z, Abstand()))
++                {
++                    x = alt.x;
++                    y = alt.y;
++                    z = alt.z;
++                    Reservieren(bot, x, y, z, anker->GetGUID());
++                    return true;
++                }
++            }
++        }
++
++        // NPCs mit Dienst (Händler, Auktionator …) schauen zu ihren Kunden: Halbkreis davor.
++        // Sonst (Objekte, Questgeber ohne Blickrichtung) der Halbkreis zur Seite des Bots.
++        float basis = anker->GetAngle(bot);
++        if (Creature* c = anker->ToCreature())
++            if (c->GetNpcFlags() != UNIT_NPC_FLAG_NONE && !c->isMoving())
++                basis = c->GetOrientation();
++        if (!SuchePlatz(bot, anker, rMin, rMax, basis, float(M_PI) * 0.5f, x, y, z))
++            return false;
++        Reservieren(bot, x, y, z, anker->GetGUID());
++        return true;
++    }
++
++    bool AnkerVoll(Player* bot, WorldObject* anker)
++    {
++        if (!Aktiv() || !anker || !anker->ToCreature())
++            return false;
++        float const nah = 6.0f;
++        if (bot->GetExactDist2d(anker) <= nah)
++            return false;
++        uint32 da = 0;
++        for (Unit* u : EinheitenUm(anker, nah))
++            if (u != bot && u->IsPlayer() && u->GetExactDist2d(anker) <= nah)
++                ++da;
++        return da >= MaxProNpc();
++    }
++
++    bool HierFrei(Player* bot)
++    {
++        if (!Aktiv())
++            return true;
++        std::list<Unit*> const units = EinheitenUm(bot, Abstand() + 2.0f);
++        return Frei(bot, units, nullptr, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), Abstand());
++    }
++
++    bool Rasten(Player* bot, NewRpgInfo& info)
++    {
++        if (!Aktiv() || !InStadt(bot))
++        {
++            info.ChangeToRest();
++            bot->SetStandState(UNIT_STAND_STATE_SIT);
++            return true;
++        }
++
++        Rastplatz platz;
++        bool gefunden = SucheStuhl(bot, platz);
++        if (!gefunden)
++        {
++            // etwas Abwechslung: mal zuerst zu anderen, mal zuerst an die Wand
++            if (urand(0, 99) < 60)
++                gefunden = SucheGruppe(bot, platz) || SucheWand(bot, platz);
++            else
++                gefunden = SucheWand(bot, platz) || SucheGruppe(bot, platz);
++        }
++        if (!gefunden)
++            return false;
++
++        info.ChangeToRest();
++        if (auto* r = std::get_if<NewRpgInfo::Rest>(&info.data))
++        {
++            r->ziel = true;
++            r->x = platz.x;
++            r->y = platz.y;
++            r->z = platz.z;
++            r->blick = platz.blick;
++            r->stuhl = platz.stuhl;
++            r->ab = getMSTime();
++        }
++        Reservieren(bot, platz.x, platz.y, platz.z, platz.stuhl);
++        bot->SetStandState(UNIT_STAND_STATE_STAND);
++        return true;
++    }
++
++    void RastSchritt(Player* bot, NewRpgInfo& info)
++    {
++        auto* r = std::get_if<NewRpgInfo::Rest>(&info.data);
++        if (!r || !r->ziel || r->sitzt || bot->IsInCombat() || !bot->IsAlive())
++            return;
++
++        float const noetig = r->stuhl ? 2.0f : 0.8f;
++        if (bot->GetExactDist2d(r->x, r->y) <= noetig)
++        {
++            if (bot->isMoving())
++                return;
++            GameObject* stuhl = r->stuhl ? bot->GetMap()->GetGameObject(r->stuhl) : nullptr;
++            if (stuhl)
++                stuhl->Use(bot);  // setzt auf den nächsten freien Platz der Bank
++            else
++            {
++                bot->SetFacingTo(r->blick);
++                bot->SetStandState(UNIT_STAND_STATE_SIT);
++            }
++            r->sitzt = true;
++            Freigeben(bot);
++            return;
++        }
++
++        // nicht hingekommen: stehen bleiben statt sich irgendwo in den Weg zu setzen
++        if (GetMSTimeDiffToNow(r->ab) > 25 * IN_MILLISECONDS)
++        {
++            r->ziel = false;
++            Freigeben(bot);
++            return;
++        }
++        if (!bot->isMoving())
++        {
++            bot->SetStandState(UNIT_STAND_STATE_STAND);
++            bot->GetMotionMaster()->MovePoint(0, r->x, r->y, r->z);
++        }
++    }
++
++    void Freigeben(Player* bot)
++    {
++        std::lock_guard<std::mutex> lock(gMutex);
++        gReserviert.erase(bot->GetGUID().GetCounter());
++    }
++}
+diff --git a/src/Ai/World/Rpg/SwPlatz.h b/src/Ai/World/Rpg/SwPlatz.h
+new file mode 100644
+index 0000000..da3e371
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwPlatz.h
+@@ -0,0 +1,51 @@
++/*
++ * SW 0066 (SW-33): Bots suchen sich einen freien Platz mit Abstand statt ineinander zu stehen.
++ *
++ * - Am NPC (Auktionator, Händler, Questgeber): Platz im Halbkreis vor dem NPC, mindestens
++ *   Playerbots.Sw.Platz.Abstand zu allen anderen Einheiten und zu Plätzen, die andere Bots gerade
++ *   ansteuern (Reservierung). Steht schon Playerbots.Sw.Platz.MaxProNpc vor dem NPC, sucht der Bot
++ *   sich einen anderen NPC. Angekommen dreht er sich zum NPC.
++ * - Rast in Städten/Gasthäusern: nicht mehr da, wo der Bot gerade steht (z. B. mitten auf der Brücke),
++ *   sondern auf einem freien Stuhl/einer Bank, im lockeren Kreis bei anderen Bots oder an einer Wand,
++ *   Blick weg von der Wand. Gibt es nichts Passendes, setzt er sich nicht hin.
++ */
++
++#ifndef PLAYERBOTS_SWPLATZ_H
++#define PLAYERBOTS_SWPLATZ_H
++
++#include "Define.h"
++#include "ObjectGuid.h"
++
++class Player;
++class WorldObject;
++struct NewRpgInfo;
++
++namespace SwPlatz
++{
++    bool Aktiv();
++
++    // In einer Hauptstadt (auch Unterzonen) oder in einem Rastgebiet (Stadt/Gasthaus).
++    bool InStadt(Player* bot);
++
++    // Freier Stehplatz bei einem NPC/Objekt zwischen rMin und rMax (vom Mittelpunkt). Die Wahl gilt
++    // ~30 s für diesen Bot und diesen Anker (kein Zickzack bei wiederholtem Aufruf).
++    bool PlatzBeiAnker(Player* bot, WorldObject* anker, float rMin, float rMax, float& x, float& y, float& z);
++
++    // Vor dem NPC stehen schon so viele andere, dass der Bot lieber einen anderen besucht.
++    bool AnkerVoll(Player* bot, WorldObject* anker);
++
++    // Hier steht niemand näher als der Mindestabstand (für Arbeiten/Herstellen an Ort und Stelle).
++    bool HierFrei(Player* bot);
++
++    // Rast beginnen. In der Stadt nur mit passendem Platz (Stuhl, Gruppe, Wand) – sonst false und
++    // der Aufrufer wählt etwas anderes. Außerhalb: wie bisher an Ort und Stelle hinsetzen.
++    bool Rasten(Player* bot, NewRpgInfo& info);
++
++    // Je Takt im Zustand REST: zum Rastplatz gehen, dort hinsetzen bzw. Stuhl benutzen.
++    void RastSchritt(Player* bot, NewRpgInfo& info);
++
++    // Reservierung des Bots löschen (Status gewechselt, Bot ausgeloggt …).
++    void Freigeben(Player* bot);
++}
++
++#endif
+diff --git a/src/Ai/World/Rpg/NewRpgInfo.h b/src/Ai/World/Rpg/NewRpgInfo.h
+index efa1576..d77b8e6 100644
+--- a/src/Ai/World/Rpg/NewRpgInfo.h
++++ b/src/Ai/World/Rpg/NewRpgInfo.h
+@@ -71,6 +71,12 @@ struct NewRpgInfo
+     struct Rest
+     {
+         Rest() = default;
++        // SW 0066: Rastplatz in der Stadt (Stuhl/Bank, bei anderen, an der Wand) statt an Ort und Stelle
++        bool ziel{false};
++        bool sitzt{false};
++        float x{0}, y{0}, z{0}, blick{0};
++        ObjectGuid stuhl{};
++        uint32 ab{0};  // getMSTime beim Aufbruch
+     };
+     // RPG_OUTDOOR_PVP
+     struct OutdoorPvP

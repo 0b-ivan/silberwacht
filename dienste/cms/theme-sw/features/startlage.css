@@ -1,0 +1,44 @@
+/* Silberwacht – Startseite aus Widgets (features/startlage.php); das Raster selbst steht in widgets.css */
+.sw-sl-lage { border-top: 1px solid rgba(205, 191, 164, .16); background: linear-gradient(180deg, rgba(var(--sw-akzent-rgb), .05), transparent 420px); }
+.sw-sl-hi { margin: -.4rem 0 1rem; font-size: .92rem; color: var(--wp--preset--color--accent-4, #CDBFA4); }
+.sw-sl-hi a { color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); font-weight: 600; }
+.sw-sl-woche { padding-bottom: 2.8rem !important; }
+.sw-sl-news { border-top: 1px solid rgba(205, 191, 164, .16); }
+.sw-sl-karte { padding-bottom: 3.2rem !important; }
+
+/* „Was dich erwartet“ */
+.sw-sl-erwartet { margin: 0 !important; padding: 3rem 1rem 3.2rem; border-top: 1px solid rgba(205, 191, 164, .16);
+	color: var(--wp--preset--color--contrast, #F1E6CF); }
+.sw-sl-erw-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.2rem; }
+.sw-sl-erw { display: flex; flex-direction: column; gap: .6rem; padding: 1.15rem 1.2rem; border-radius: 8px;
+	background: var(--wp--preset--color--accent-5, var(--wp--preset--color--accent-5)); border: 1px solid rgba(205, 191, 164, .16); }
+.sw-sl-erw header { display: flex; align-items: center; gap: .7rem; }
+.sw-sl-erw header img { border-radius: 6px; border: 1px solid rgba(var(--sw-akzent-rgb), .45); flex: none; }
+.sw-sl-erw h3 { margin: 0; font-size: 1.3rem; line-height: 1.2; }
+.sw-sl-erw p { margin: 0; line-height: 1.5; }
+.sw-sl-erw-facts { font-size: .88rem; color: var(--wp--preset--color--accent-4, #CDBFA4); }
+.sw-sl-erw-facts b { color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.sw-sl-erw-facts code { font-size: .82rem; background: rgba(var(--sw-akzent-rgb), .1); color: var(--wp--preset--color--contrast, #F1E6CF); padding: .05rem .3rem; border-radius: 3px; }
+.sw-sl-erw-list { margin: 0; padding-left: 1.1rem; display: grid; gap: .2rem; font-size: .92rem; }
+.sw-sl-erw-links { margin-top: auto !important; display: flex; flex-wrap: wrap; gap: .3rem 1rem; padding-top: .5rem; border-top: 1px solid rgba(205, 191, 164, .16); font-size: .88rem; }
+.sw-sl-erw-links a { color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); font-weight: 600; text-decoration: none; }
+.sw-sl-erw-links a:hover { text-decoration: underline; }
+@media (min-width: 1001px) {
+	.sw-sl-erw:last-child:nth-child(3n + 2) { grid-column: span 2; }
+	.sw-sl-erw:last-child:nth-child(3n + 1) { grid-column: 1 / -1; }
+}
+@media (max-width: 1000px) {
+	.sw-sl-erw-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.sw-sl-erw:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+	.sw-sl-erwartet { padding: 2rem 16px 2.2rem; }
+	.sw-sl-erw-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Wegweiser unter „Lage in Azeroth“ */
+.sw-sl-weiter { margin: 1.1rem 0 0 !important; display: flex; flex-wrap: wrap; gap: .3rem .5rem; align-items: baseline; font-size: .92rem;
+	color: var(--wp--preset--color--accent-4, #CDBFA4); }
+.sw-sl-weiter span:first-child { margin-right: .2rem; }
+.sw-sl-weiter a { color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); font-weight: 600; text-decoration: none; }
+.sw-sl-weiter a:hover { text-decoration: underline; }

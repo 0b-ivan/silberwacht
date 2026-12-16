@@ -1,0 +1,66 @@
+SW 0037: Essen kostet Bots spürbar (Preisfaktor), Kredite auch außerhalb der Städte tilgen
+
+Auswertung der Nacht 19./20.11. auf Staging (TBC, 0033–0035): Bots gaben 900 g für Essen/Trinken aus, bei
+≈ 10.560 g Einnahmen – nur 8,5 % statt der gewünschten ~30 %. Kredite: 240 g verliehen, nur 54 g getilgt; 67 der
+159 Schuldner sind Stufe 60+ mit im Schnitt 19 g, tilgten aber nur beim Auktionshaus in einer Stadt.
+Jetzt: Playerbots.BotAuction.Food.PreisFaktor (Standard 1, Konfiguration 3) × Händlerpreis beim Vorratskauf.
+RepayLoan zusätzlich beim Auffrischen durch die Fabrik und vor dem Zimmer im Gasthaus.
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 511cd6d..8bc45e6 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -898,17 +898,20 @@ namespace
+             FoodWare const* w = BestVendorFood(bot, cat);
+             if (!w)
+                 continue;
+-            uint32 n = uint32(std::min<uint64>(target - have, budget / w->unit));
++            // SW 0037: Bots zahlen Food.PreisFaktor × Händlerpreis (Zuschlag = Goldsenke), damit Essen und Trinken
++            // einen spürbaren Teil des Einkommens kosten (Ziel ~30 %; Nacht 19./20.11. ohne Faktor: 8,5 %)
++            uint64 const unit = uint64(w->unit) * std::max<uint32>(1, Opt<uint32>("Food.PreisFaktor", 1));
++            uint32 n = uint32(std::min<uint64>(target - have, budget / unit));
+             if (!n)
+             {
+                 // SW 0034: pleite – erst betteln (nur in der Stadt), sonst Kredit beim Dampfdruckkartell
+                 FoodStat("pleite", 1, 0);
+-                uint64 const need = uint64(w->unit) * std::max<uint32>(1, (target - have) / 2);
++                uint64 const need = unit * std::max<uint32>(1, (target - have) / 2);
+                 bool const city = std::string(anlass) == "stadt";
+                 if (!(city && Beg(bot, need)) && !TakeLoan(bot, need, anlass))
+                     continue;
+                 budget = std::max<uint64>(budget, std::min<uint64>(bot->GetMoney(), need));
+-                n = uint32(std::min<uint64>(target - have, budget / w->unit));
++                n = uint32(std::min<uint64>(target - have, budget / unit));
+                 if (!n)
+                     continue;
+             }
+@@ -923,7 +926,7 @@ namespace
+             }
+             if (!bot->StoreNewItem(dest, w->entry, true))
+                 continue;
+-            uint64 const cost = uint64(w->unit) * n;
++            uint64 const cost = unit * n;
+             bot->ModifyMoney(-int32(cost));
+             budget -= std::min(budget, cost);
+             bought += n;
+@@ -3494,7 +3497,10 @@ namespace SwBotAuction
+ 
+     uint32 RestockFood(Player* bot, char const* anlass)
+     {
+-        return bot && FoodNeeds() && sRandomPlayerbotMgr.IsRandomBot(bot) ? RestockFoodNow(bot, anlass) : 0;
++        if (!bot || !FoodNeeds() || !sRandomPlayerbotMgr.IsRandomBot(bot))
++            return 0;
++        RepayLoan(bot);   // SW 0037: nicht nur in Städten tilgen (in der Scherbenwelt kommen Bots selten in eine)
++        return RestockFoodNow(bot, anlass);
+     }
+ 
+     bool EmergencyRation(Player* bot)
+@@ -3538,6 +3544,8 @@ namespace SwBotAuction
+         Inn const* inn = NearestInn(bot);
+         if (!inn || bot->GetDistance(inn->x, inn->y, inn->z) > 40.0f)
+             return;
++        if (Opt<bool>("Food.Enable", false))
++            RepayLoan(bot);   // SW 0037: vor dem Schlafengehen Schulden beim Kartell begleichen
+         // Zimmer: Inn.ZimmerPercent % des Golds, höchstens Stufe × Inn.ZimmerMaxSilberProStufe Silber
+         uint64 const price = std::min<uint64>(uint64(bot->GetMoney()) * Opt<uint32>("Inn.ZimmerPercent", 1) / 100,
+                                               uint64(bot->GetLevel()) * Opt<uint32>("Inn.ZimmerMaxSilberProStufe", 5) * 100);

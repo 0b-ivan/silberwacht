@@ -1,0 +1,142 @@
+diff --git a/conf/mod_nemesis_system.conf.dist b/conf/mod_nemesis_system.conf.dist
+index e408ca7..eeac987 100644
+--- a/conf/mod_nemesis_system.conf.dist
++++ b/conf/mod_nemesis_system.conf.dist
+@@ -13,6 +13,33 @@
+ 
+ NemesisSystem.Enable = 1
+ 
++#
++#    NemesisSystem.IgnorePlayerbotVictims (SW)
++#        Description: Deaths of playerbots (random and alt bots) never create or
++#                     rank up a nemesis. Without this ~200 random bots fill the world.
++#        Default:     1 - enabled
++#
++
++NemesisSystem.IgnorePlayerbotVictims = 1
++
++#
++#    NemesisSystem.PlayerbotVictimChance (SW)
++#        Description: With IgnorePlayerbotVictims = 0: chance in percent that an
++#                     eligible bot death creates or ranks up a nemesis.
++#        Default:     5.0
++#
++
++NemesisSystem.PlayerbotVictimChance = 5.0
++
++#
++#    NemesisSystem.MaxActiveForBotVictims (SW)
++#        Description: Bot deaths create no NEW nemesis while this many nemeses are
++#                     active (player deaths are never limited; rank-ups still possible).
++#        Default:     60
++#
++
++NemesisSystem.MaxActiveForBotVictims = 60
++
+ #
+ #    NemesisSystem.CitySiegeIntegration.Enable
+ #        Description: Allows active City Siege attackers and defenders to roll
+diff --git a/src/NemesisSystem.cpp b/src/NemesisSystem.cpp
+index 9644e24..0bac35a 100644
+--- a/src/NemesisSystem.cpp
++++ b/src/NemesisSystem.cpp
+@@ -511,25 +511,25 @@ namespace
+         };
+ 
+         if (affixMask & NEMESIS_AFFIX_VAMPIRIC)
+-            append("Vampiric");
++            append("Vampirisch");
+ 
+         if (affixMask & NEMESIS_AFFIX_SWIFT)
+-            append("Swift");
++            append("Flink");
+ 
+         if (affixMask & NEMESIS_AFFIX_JUGGERNAUT)
+-            append("Juggernaut");
++            append("Koloss");
+ 
+         if (affixMask & NEMESIS_AFFIX_SAVAGE)
+-            append("Savage");
++            append("Wild");
+ 
+         if (affixMask & NEMESIS_AFFIX_SPELLWARD)
+-            append("Spellward");
++            append("Zauberschild");
+ 
+         if (affixMask & NEMESIS_AFFIX_ENRAGED)
+-            append("Enraged");
++            append("Wütend");
+ 
+         if (affixMask & NEMESIS_AFFIX_REGEN)
+-            append("Regenerating");
++            append("Regenerierend");
+ 
+         if (first)
+             return "None";
+@@ -1540,6 +1540,12 @@ namespace
+         if (!IsEnabled() || !killer || !killed)
+             return false;
+ 
++        // SW: Tode von Playerbots (Random- und Alt-Bots) – ganz aus (IgnorePlayerbotVictims = 1)
++        // oder gebremst über PlayerbotVictimChance und MaxActiveForBotVictims (siehe unten)
++        bool const botVictim = IsPlayerbotVictim(killed);
++        if (botVictim && sConfigMgr->GetOption<bool>("NemesisSystem.IgnorePlayerbotVictims", true))
++            return false;
++
+         if (IsCitySiegeParticipant(killer))
+         {
+             if (!HasCitySiegeIntegrationSupport() || !IsCitySiegeIntegrationEnabled() || !killer->IsInWorld() || IsPlayerbotVictim(killed))
+@@ -1595,7 +1601,8 @@ namespace
+             return false;
+ 
+         NemesisState state;
+-        if (TryGetNemesisState(killer->GetSpawnId(), state))
++        bool const existing = TryGetNemesisState(killer->GetSpawnId(), state);
++        if (existing)
+         {
+             if (GetRankUpCooldownRemaining(state) > 0)
+                 return false;
+@@ -1604,6 +1611,21 @@ namespace
+                 return false;
+         }
+ 
++        if (botVictim)
++        {
++            // SW: neue Nemesis durch Bot-Tode nur unterhalb der Obergrenze aktiver Nemesis
++            if (!existing)
++            {
++                std::lock_guard<std::recursive_mutex> lock(NemesisStoreMutex);
++                EnsureCacheLoaded();
++                if (ActiveNemeses.size() >= sConfigMgr->GetOption<uint32>("NemesisSystem.MaxActiveForBotVictims", 60))
++                    return false;
++            }
++
++            float const chance = std::clamp(sConfigMgr->GetOption<float>("NemesisSystem.PlayerbotVictimChance", 5.0f), 0.0f, 100.0f);
++            return chance > 0.0f && (chance >= 100.0f || roll_chance_f(chance));
++        }
++
+         return true;
+     }
+ 
+@@ -1709,8 +1731,8 @@ namespace
+         {
+             bool const reachedRankFive = existed && previousRank < 5 && state.rank >= 5;
+             std::string message = existed
+-                ? Acore::StringFormat("[Nemesis]: {} has reached rank {} at ({}). Affixes: {}.", killer->GetName(), state.rank, GetNemesisCoordinates(killer), GetAffixList(state.affixMask))
+-                : Acore::StringFormat("[Nemesis]: {} has become a nemesis after slaying {} at ({}). Affixes: {}.", killer->GetName(), killed->GetName(), GetNemesisCoordinates(killer), GetAffixList(state.affixMask));
++                ? Acore::StringFormat("[Nemesis]: {} hat Rang {} erreicht ({}). Eigenschaften: {}.", killer->GetNameForLocaleIdx(LOCALE_deDE), state.rank, GetNemesisCoordinates(killer), GetAffixList(state.affixMask))
++                : Acore::StringFormat("[Nemesis]: {} hat {} getötet und ist zur Nemesis geworden ({}). Eigenschaften: {}.", killer->GetNameForLocaleIdx(LOCALE_deDE), killed->GetName(), GetNemesisCoordinates(killer), GetAffixList(state.affixMask));
+             BroadcastNemesisMessage(killer, message, reachedRankFive);
+         }
+     }
+@@ -1750,8 +1772,8 @@ public:
+         if (ShouldAnnounceKill() && state.rank >= GetAnnounceMinRank())
+         {
+             std::string message = revenge
+-                ? Acore::StringFormat("[Nemesis]: {} claimed revenge on {} at rank {} near ({}).", killer->GetName(), killed->GetName(), state.rank, GetNemesisCoordinates(killed))
+-                : Acore::StringFormat("[Nemesis]: {} claimed the bounty on {} at rank {} near ({}).", killer->GetName(), killed->GetName(), state.rank, GetNemesisCoordinates(killed));
++                ? Acore::StringFormat("[Nemesis]: {} hat sich an {} (Rang {}) gerächt ({}).", killer->GetName(), killed->GetNameForLocaleIdx(LOCALE_deDE), state.rank, GetNemesisCoordinates(killed))
++                : Acore::StringFormat("[Nemesis]: {} hat das Kopfgeld auf {} (Rang {}) eingestrichen ({}).", killer->GetName(), killed->GetNameForLocaleIdx(LOCALE_deDE), state.rank, GetNemesisCoordinates(killed));
+             BroadcastNemesisMessage(killed, message);
+         }
+     }

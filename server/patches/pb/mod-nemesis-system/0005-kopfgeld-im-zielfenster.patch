@@ -1,0 +1,421 @@
+diff --git a/ClientAddon/NemesisTracker/Map.lua b/ClientAddon/NemesisTracker/Map.lua
+index b68a3a3..b8456cf 100644
+--- a/ClientAddon/NemesisTracker/Map.lua
++++ b/ClientAddon/NemesisTracker/Map.lua
+@@ -382,8 +382,24 @@ function Pins:RefreshMinimap(px, py, pmap)
+ end
+ 
+ -- ---------------------------------------------------------------------------
+--- Auftrags-Anzeige (wie ein Quest im Tracker)
++-- Auftrags-Anzeige: eigener Eintrag oben in Blizzards Ziele-Liste (WatchFrame)
+ -- ---------------------------------------------------------------------------
++-- Bewusst KEIN WatchFrame_AddObjectiveHandler: ein Addon-Handler macht WatchFrame_Update „unsicher“
++-- (taint), und im Kampf fasst Blizzards Zielfenster danach seine Questgegenstand-Knöpfe an ->
++-- „Interface-Aktion auf Grund eines AddOns fehlgeschlagen“. Stattdessen sitzt der Auftrag als eigener
++-- Block oben im WatchFrame, WatchFrameLines (die Quests) wird darunter verschoben, und alles wird nur per
++-- hooksecurefunc nachgezogen. Der sichere Anvisieren-Knopf hängt NICHT im WatchFrame (er würde das
++-- Zielfenster im Kampf mitschützen), sondern liegt frei über dem Richtungspfeil und wird nur außerhalb
++-- des Kampfes nachgeführt.
++local LINES_TOP = -30      -- WatchFrame.xml: WatchFrameLines TOPLEFT y
++local LINES_RIGHT = -24    -- WatchFrame.xml: WatchFrameLines BOTTOMRIGHT x
++local LINES_BOTTOM = 12    -- WatchFrame.xml: WatchFrameLines BOTTOMRIGHT y
++local ARROW_SIZE = 24
++local HEADER_COLOR = { 0.75, 0.61, 0 }  -- wie Quest-Titel im Zielfenster
++local HEADER_HOVER = { 1, 0.82, 0 }
++local TEXT_COLOR = { 0.8, 0.8, 0.8 }
++local TEXT_HOVER = { 1, 1, 1 }
++
+ local function rotateTexture(texture, angle)
+     -- dreht das Bild sichtbar gegen den Uhrzeigersinn um angle
+     local c, s = cos(angle), sin(angle)
+@@ -410,89 +426,90 @@ StaticPopupDialogs["NEMESISTRACKER_ABANDON"] = {
+     hideOnEscape = 1,
+ }
+ 
++local function setTrackerColors(frame, hover)
++    local h = hover and HEADER_HOVER or HEADER_COLOR
++    local t = hover and TEXT_HOVER or TEXT_COLOR
++    frame.title:SetTextColor(h[1], h[2], h[3])
++    frame.line1:SetTextColor(t[1], t[2], t[3])
++    frame.line2:SetTextColor(t[1], t[2], t[3])
++end
++
++local function newLine(frame, template)
++    local text = frame:CreateFontString(nil, "OVERLAY", template)
++    text:SetJustifyH("LEFT")
++    text:SetJustifyV("TOP")
++    return text
++end
++
+ function Pins:CreateTracker()
+-    local frame = CreateFrame("Button", "NemesisTrackerContractFrame", UIParent)
+-    frame:SetWidth(240)
+-    frame:SetHeight(58)
+-    frame:SetMovable(true)
+-    frame:SetClampedToScreen(true)
+-    frame:RegisterForDrag("LeftButton")
+-    frame:RegisterForClicks("LeftButtonUp")
+-    local pos = NT.db.contractFrame
+-    frame:SetPoint(pos.point or "TOPRIGHT", UIParent, pos.relativePoint or "TOPRIGHT", pos.x or -90, pos.y or -260)
+-    frame:SetScript("OnDragStart", function(self)
+-        if IsShiftKeyDown() then
+-            self:StartMoving()
++    local frame = CreateFrame("Button", "NemesisTrackerContractFrame", WatchFrame or UIParent)
++    frame:SetHeight(48)
++    frame:RegisterForClicks("LeftButtonUp", "RightButtonUp")
++    frame:SetScript("OnClick", function(_, button)
++        local nemesis = NT.data.nemeses[NT:GetContractSpawnId() or 0]
++        if button == "RightButton" then
++            StaticPopup_Show("NEMESISTRACKER_ABANDON", nemesis and nemesis.name or "den Erzfeind")
++        else
++            Pins:OpenMapFor(nemesis)
+         end
+     end)
+-    frame:SetScript("OnDragStop", function(self)
+-        self:StopMovingOrSizing()
+-        local point, _, relativePoint, x, y = self:GetPoint()
+-        NT.db.contractFrame = { point = point, relativePoint = relativePoint, x = x, y = y }
+-    end)
+-    frame:SetScript("OnClick", function()
+-        Pins:OpenMapFor(NT.data.nemeses[NT:GetContractSpawnId() or 0])
+-    end)
+     frame:SetScript("OnEnter", function(self)
+         local nemesis = NT.data.nemeses[NT:GetContractSpawnId() or 0]
++        setTrackerColors(self, true)
+         if not nemesis then
+             return
+         end
+         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+         fillTooltip(GameTooltip, nemesis, false)
+         GameTooltip:AddLine(" ")
+-        GameTooltip:AddLine("Klick: Weltkarte öffnen · Umschalt+Ziehen: verschieben", 0, 1, 0)
++        GameTooltip:AddLine("Klick: Weltkarte öffnen · Rechtsklick: Auftrag abbrechen", 0, 1, 0)
++        if self.arrow:IsShown() then
++            GameTooltip:AddLine("Pfeil anklicken: Erzfeind anvisieren", 0, 1, 0)
++        end
+         GameTooltip:Show()
+     end)
+-    frame:SetScript("OnLeave", function()
++    frame:SetScript("OnLeave", function(self)
++        setTrackerColors(self, false)
+         GameTooltip:Hide()
+     end)
+ 
+-    frame.title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+-    frame.title:SetPoint("TOPLEFT", 0, 0)
+-    frame.title:SetPoint("RIGHT", -40, 0)
+-    frame.title:SetJustifyH("LEFT")
+-
+-    frame.line1 = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+-    frame.line1:SetPoint("TOPLEFT", frame.title, "BOTTOMLEFT", 8, -3)
+-    frame.line1:SetPoint("RIGHT", -34, 0)
+-    frame.line1:SetJustifyH("LEFT")
+-
+-    frame.line2 = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
++    -- Totenkopf links neben dem Titel, wo bei Quests die Kartennummer steht
++    frame.icon = frame:CreateTexture(nil, "ARTWORK")
++    frame.icon:SetTexture(CONTRACT_ICON)
++    frame.icon:SetWidth(16)
++    frame.icon:SetHeight(16)
++    frame.icon:SetPoint("TOPRIGHT", frame, "TOPLEFT", -3, 1)
++
++    frame.title = newLine(frame, "WatchFontTemplate")
++    frame.title:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
++    frame.line1 = newLine(frame, "WatchFontTemplate")
++    frame.line1:SetPoint("TOPLEFT", frame.title, "BOTTOMLEFT", 0, -2)
++    frame.line2 = newLine(frame, "WatchFontTemplate")
+     frame.line2:SetPoint("TOPLEFT", frame.line1, "BOTTOMLEFT", 0, -2)
+-    frame.line2:SetPoint("RIGHT", -34, 0)
+-    frame.line2:SetJustifyH("LEFT")
++    setTrackerColors(frame, false)
+ 
++    -- Richtungspfeil rechts, wo bei Quests der Gegenstand-Knopf sitzt
+     frame.arrow = frame:CreateTexture(nil, "OVERLAY")
+     frame.arrow:SetTexture(ARROW)
+-    frame.arrow:SetWidth(30)
+-    frame.arrow:SetHeight(30)
+-    frame.arrow:SetPoint("RIGHT", frame, "RIGHT", 0, -6)
+-
+-    local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+-    close:SetWidth(20)
+-    close:SetHeight(20)
+-    close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 4, 4)
+-    close:SetScript("OnClick", function()
+-        local nemesis = NT.data.nemeses[NT:GetContractSpawnId() or 0]
+-        StaticPopup_Show("NEMESISTRACKER_ABANDON", nemesis and nemesis.name or "den Erzfeind")
+-    end)
+-    close:SetScript("OnEnter", function(self)
+-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+-        GameTooltip:SetText("Auftrag abbrechen")
+-        GameTooltip:Show()
+-    end)
+-    close:SetScript("OnLeave", function()
+-        GameTooltip:Hide()
+-    end)
++    frame.arrow:SetWidth(ARROW_SIZE)
++    frame.arrow:SetHeight(ARROW_SIZE)
++    frame.arrow:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 8, -6)
+ 
+-    -- Anvisieren (sicherer Knopf, Makro /target <Name>; Attribute nur außerhalb des Kampfes änderbar)
+-    local target = CreateFrame("Button", "NemesisTrackerTargetButton", frame, "SecureActionButtonTemplate,UIPanelButtonTemplate")
+-    target:SetWidth(78)
+-    target:SetHeight(18)
+-    target:SetPoint("TOPLEFT", frame.line2, "BOTTOMLEFT", -2, -3)
+-    target:SetText("Anvisieren")
++    frame:Hide()
++    self.tracker = frame
++
++    -- Anvisieren (sicherer Knopf, Makro /target <Name>): frei über dem Pfeil, nicht im WatchFrame
++    local target = CreateFrame("Button", "NemesisTrackerTargetButton", UIParent, "SecureActionButtonTemplate")
++    target:SetWidth(ARROW_SIZE + 4)
++    target:SetHeight(ARROW_SIZE + 4)
++    target:SetFrameStrata("MEDIUM")
++    target:RegisterForClicks("LeftButtonUp")
+     target:SetAttribute("type", "macro")
++    target:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
++    local highlight = target:GetHighlightTexture()
++    if highlight then
++        highlight:SetBlendMode("ADD")
++    end
+     target:SetScript("OnEnter", function(self)
+         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+         GameTooltip:SetText("Erzfeind anvisieren")
+@@ -502,16 +519,13 @@ function Pins:CreateTracker()
+     target:SetScript("OnLeave", function()
+         GameTooltip:Hide()
+     end)
+-    frame.target = target
+-    frame:SetHeight(76)
+-
+-    frame:Hide()
+-    self.tracker = frame
++    target:Hide()
++    self.targetButton = target
+ end
+ 
+ function Pins:UpdateTargetMacro()
+-    local frame = self.tracker
+-    if not frame then
++    local target = self.targetButton
++    if not target then
+         return
+     end
+     if InCombatLockdown() then
+@@ -520,11 +534,123 @@ function Pins:UpdateTargetMacro()
+     end
+     self.pendingMacro = nil
+     local nemesis = NT.data.nemeses[NT:GetContractSpawnId() or 0]
+-    frame.target:SetAttribute("macrotext", nemesis and ("/target " .. (nemesis.name or "")) or "")
+-    if frame.pendingHide then
+-        frame.pendingHide = nil
++    target:SetAttribute("macrotext", nemesis and ("/target " .. (nemesis.name or "")) or "")
++end
++
++-- Breite wie die Questzeilen, Höhe aus dem (evtl. umgebrochenen) Text
++function Pins:LayoutTracker()
++    local frame = self.tracker
++    local width = (WATCHFRAME_EXPANDEDWIDTH or 204) + LINES_RIGHT
++    local textWidth = width - ARROW_SIZE + 4
++    frame:ClearAllPoints()
++    if WatchFrame then
++        frame:SetPoint("TOPRIGHT", WatchFrame, "TOPRIGHT", LINES_RIGHT, LINES_TOP)
++    else
++        frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -90, -260)
++    end
++    frame:SetWidth(width)
++    frame.title:SetWidth(textWidth)
++    frame.line1:SetWidth(textWidth)
++    frame.line2:SetWidth(textWidth)
++    local height = frame.title:GetHeight() + frame.line1:GetHeight() + frame.line2:GetHeight() + 4
++    height = floor(height + 0.5)
++    frame:SetHeight(height)
++    return height
++end
++
++-- Quests unter den Auftrag schieben (nur außerhalb des Kampfes, WatchFrameLines trägt Questgegenstand-Knöpfe)
++function Pins:PlaceQuestLines(offset)
++    if not WatchFrameLines or not WatchFrame or self.linesOffset == offset then
++        self.pendingPlacement = nil
++        return
++    end
++    if InCombatLockdown() then
++        self.pendingPlacement = offset
++        return
++    end
++    self.pendingPlacement = nil
++    self.linesOffset = offset
++    WatchFrameLines:ClearAllPoints()
++    WatchFrameLines:SetPoint("TOPLEFT", WatchFrame, "TOPLEFT", 0, LINES_TOP - offset)
++    WatchFrameLines:SetPoint("BOTTOMRIGHT", WatchFrame, "BOTTOMRIGHT", LINES_RIGHT, LINES_BOTTOM)
++end
++
++-- „Ziele (N)“ zählt den Auftrag mit; ohne andere Ziele zeigt der Auftrag den Kopf selbst an
++function Pins:ApplyWatchTitle()
++    local header, title = WatchFrameHeader, WatchFrameTitle
++    if not header or not title or not OBJECTIVES_TRACKER_LABEL then
++        return
++    end
++    local base = self.watchBaseCount or 0
++    local count = base + (self.trackerShown and 1 or 0)
++    if count > 0 then
++        title:SetText(OBJECTIVES_TRACKER_LABEL .. " (" .. count .. ")")
++        header:SetWidth(title:GetWidth() + 4)
++        header:Show()
++    elseif not self.watchBaseShown then
++        header:Hide()
++    end
++end
++
++function Pins:AfterWatchFrameUpdate()
++    local header, title = WatchFrameHeader, WatchFrameTitle
++    if not header or not title then
++        return
++    end
++    self.watchBaseShown = header:IsShown()
++    self.watchBaseCount = self.watchBaseShown and tonumber((title:GetText() or ""):match("%((%d+)%)%s*$")) or 0
++    if self.trackerShown then
++        self:ApplyWatchTitle()
++    end
++end
++
++function Pins:SyncTargetButton()
++    local target, frame = self.targetButton, self.tracker
++    if not target or not frame then
++        return
++    end
++    local want = frame:IsVisible() and frame.arrow:IsShown()
++    if InCombatLockdown() then
++        -- im Kampf weder verschieben noch zeigen/verstecken; nur unsichtbar machen, Rest nach dem Kampf
++        target:SetAlpha(want and 1 or 0)
++        if want ~= (target:IsShown() and true or false) then
++            self.pendingTarget = true
++        end
++        return
++    end
++    self.pendingTarget = nil
++    if not want then
++        target:Hide()
++        return
++    end
++    local left, top = frame.arrow:GetLeft(), frame.arrow:GetTop()
++    if not left or not top then
++        return
++    end
++    local scale = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
++    left, top = floor(left * scale + 0.5) - 2, floor(top * scale + 0.5) + 2
++    if target.left ~= left or target.top ~= top then
++        target.left, target.top = left, top
++        target:ClearAllPoints()
++        target:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
++    end
++    target:SetAlpha(1)
++    target:Show()
++end
++
++function Pins:SetTrackerShown(show, height)
++    local frame = self.tracker
++    if show then
++        frame:Show()
++    else
+         frame:Hide()
+     end
++    self:PlaceQuestLines(show and (height + (WATCHFRAME_TYPE_OFFSET or 10)) or 0)
++    if (self.trackerShown and true or false) ~= show then
++        self.trackerShown = show
++        self:ApplyWatchTitle()
++    end
++    self:SyncTargetButton()
+ end
+ 
+ function Pins:RefreshTracker(px, py, pmap)
+@@ -534,27 +660,16 @@ function Pins:RefreshTracker(px, py, pmap)
+     end
+     local spawnId = NT:GetContractSpawnId()
+     local nemesis = spawnId and NT.data.nemeses[spawnId]
+-    if not nemesis then
+-        if frame:IsShown() then
+-            if InCombatLockdown() then
+-                frame.pendingHide = true -- sicherer Kindknopf: im Kampf nicht verstecken
+-                frame:SetAlpha(0)
+-            else
+-                frame:Hide()
+-            end
+-        end
++    -- vom Spieler eingeklapptes Zielfenster blendet den Auftrag mit aus
++    local userCollapsed = WatchFrame and WatchFrame.collapsed and WatchFrame.userCollapsed
++    if not nemesis or userCollapsed then
++        self:SetTrackerShown(false, 0)
+         return
+     end
+-    frame:SetAlpha(1)
+-    if not frame:IsShown() then
+-        if InCombatLockdown() then
+-            return
+-        end
+-        frame:Show()
+-    end
+ 
+     frame.title:SetText("Kopfgeld: " .. (nemesis.name or "Erzfeind"))
+-    frame.line1:SetText(string.format("- Erlegen: 0/1  ·  Rang %d (%s)", nemesis.rank or 1, nemesis.rankTier or ""))
++    frame.line1:SetText(string.format("%sErlegen: 0/1 · Rang %d (%s)", QUEST_DASH or "- ",
++        nemesis.rank or 1, nemesis.rankTier or ""))
+ 
+     local zx, zy = self:GetZoneCoords(nemesis)
+     local where = self:GetZoneLabel(nemesis)
+@@ -566,16 +681,18 @@ function Pins:RefreshTracker(px, py, pmap)
+         local dNorth = (nemesis.x or 0) - px
+         local dEast = py - (nemesis.y or 0)
+         local dist = sqrt(dNorth * dNorth + dEast * dEast)
+-        frame.line2:SetText(string.format("- %s  ·  %d m", where, floor(dist + 0.5)))
++        frame.line2:SetText(string.format("%s%s · %d m", QUEST_DASH or "- ", where, floor(dist + 0.5)))
+         local bearing = atan2(-dEast, dNorth)
+         local facing = GetPlayerFacing() or 0
+         rotateTexture(frame.arrow, bearing - facing)
+         frame.arrow:SetVertexColor(dist < 40 and 0.2 or 1, 1, dist < 40 and 0.2 or 0.2)
+         frame.arrow:Show()
+     else
+-        frame.line2:SetText("- " .. where .. "  ·  anderer Kontinent")
++        frame.line2:SetText((QUEST_DASH or "- ") .. where .. " · anderer Kontinent")
+         frame.arrow:Hide()
+     end
++
++    self:SetTrackerShown(true, self:LayoutTracker())
+ end
+ 
+ -- ---------------------------------------------------------------------------
+@@ -667,9 +784,15 @@ driver:SetScript("OnEvent", function(_, event)
+     if event == "WORLD_MAP_UPDATE" then
+         Pins:RefreshWorldMap()
+     elseif event == "PLAYER_REGEN_ENABLED" then
+-        if Pins.pendingMacro or (Pins.tracker and Pins.tracker.pendingHide) then
++        if Pins.pendingMacro then
+             Pins:UpdateTargetMacro()
+         end
++        if Pins.pendingPlacement then
++            Pins:PlaceQuestLines(Pins.pendingPlacement)
++        end
++        if Pins.pendingTarget then
++            Pins:SyncTargetButton()
++        end
+         if not Pins.zoneIndexBuilt then
+             Pins:BuildZoneIndex()
+         end
+@@ -692,6 +815,18 @@ function Pins:Init()
+             Pins:RefreshWorldMap()
+         end)
+     end
++    -- Zielfenster: nur nachträglich einhängen (hooksecurefunc), nie WatchFrame_Update selbst aufrufen
++    if WatchFrame_Update then
++        hooksecurefunc("WatchFrame_Update", function()
++            Pins:AfterWatchFrameUpdate()
++        end)
++        self:AfterWatchFrameUpdate()
++    end
++    if WatchFrame_Collapse then
++        hooksecurefunc("WatchFrame_Collapse", function()
++            Pins:RefreshTracker(Pins.lastPlayerX, Pins.lastPlayerY, Pins.lastPlayerMap)
++        end)
++    end
+     if NT.SortNemeses then
+         hooksecurefunc(NT, "SortNemeses", function()
+             Pins:Changed()

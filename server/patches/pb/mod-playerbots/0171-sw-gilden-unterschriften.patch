@@ -1,0 +1,87 @@
+Silberwacht SW-740: Unterschriften einer Gildenurkunde aus dem Urkundenspeicher des Kerns zählen (petition_sign.petitionguid bleibt 0), alle 5 s neu
+
+diff --git a/src/Ai/Base/Actions/GuildCreateActions.cpp b/src/Ai/Base/Actions/GuildCreateActions.cpp
+index b339007..cf81832 100644
+--- a/src/Ai/Base/Actions/GuildCreateActions.cpp
++++ b/src/Ai/Base/Actions/GuildCreateActions.cpp
+@@ -14,6 +14,9 @@
+ #include "ServerFacade.h"
+ #include "SharedDefines.h"
+ #include "SwGilden.h"
++#include "PetitionMgr.h"
++
++#include <algorithm>
+ 
+ bool BuyPetitionAction::Execute(Event event)
+ {
+@@ -146,21 +149,15 @@ bool PetitionOfferAction::Execute(Event event)
+     data << petitions.front()->GetGUID();
+     data << guid;
+ 
+-    QueryResult result =
+-        CharacterDatabase.Query("SELECT playerguid FROM petition_sign WHERE player_account = {} AND petitionguid = {}",
+-                                player->GetSession()->GetAccountId(), petitions.front()->GetGUID().GetCounter());
+-    if (result)
+-    {
++    // SW-740 (0171): petition_sign.petitionguid füllt der Kern nicht mehr (Schema mit petition_id) – die
++    // Unterschriften aus dem Urkundenspeicher des Kerns lesen; schon unterschrieben = dieser Charakter
++    Signatures const* signs = sPetitionMgr->GetSignature(petitions.front()->GetGUID());
++    if (signs && signs->signatureMap.count(player->GetGUID()))
+         return false;
+-    }
+ 
+     bot->GetSession()->HandleOfferPetitionOpcode(data);
+ 
+-    result = CharacterDatabase.Query("SELECT playerguid FROM petition_sign WHERE petitionguid = {}",
+-                                     petitions.front()->GetGUID().GetCounter());
+-    uint8 signs = result ? (uint8)result->GetRowCount() : 0;
+-
+-    context->GetValue<uint8>("petition signs")->Set(signs);
++    context->GetValue<uint8>("petition signs")->Set(signs ? uint8(std::min<size_t>(signs->signatureMap.size(), 255)) : 0);
+ 
+     return true;
+ }
+diff --git a/src/Ai/Base/Value/GuildValues.cpp b/src/Ai/Base/Value/GuildValues.cpp
+index 31cf6f0..6df2307 100644
+--- a/src/Ai/Base/Value/GuildValues.cpp
++++ b/src/Ai/Base/Value/GuildValues.cpp
+@@ -6,6 +6,9 @@
+ 
+ #include "GuildValues.h"
+ #include "Playerbots.h"
++#include "PetitionMgr.h"
++
++#include <algorithm>
+ 
+ uint8 PetitionSignsValue::Calculate()
+ {
+@@ -16,7 +19,8 @@ uint8 PetitionSignsValue::Calculate()
+     if (petitions.empty())
+         return 0;
+ 
+-    QueryResult result = CharacterDatabase.Query("SELECT playerguid FROM petition_sign WHERE petitionguid = {}",
+-                                                 petitions.front()->GetGUID().GetCounter());
+-    return result ? (uint8)result->GetRowCount() : 0;
++    // SW-740 (0171): petition_sign.petitionguid füllt der Kern nicht mehr (Schema mit petition_id) – die
++    // Unterschriften aus dem Urkundenspeicher des Kerns zählen
++    Signatures const* signs = sPetitionMgr->GetSignature(petitions.front()->GetGUID());
++    return signs ? uint8(std::min<size_t>(signs->signatureMap.size(), 255)) : 0;
+ }
+diff --git a/src/Ai/Base/Value/GuildValues.h b/src/Ai/Base/Value/GuildValues.h
+index fcb516c..a28d13d 100644
+--- a/src/Ai/Base/Value/GuildValues.h
++++ b/src/Ai/Base/Value/GuildValues.h
+@@ -11,10 +11,11 @@
+ 
+ class PlayerbotAI;
+ 
+-class PetitionSignsValue : public SingleCalculatedValue<uint8>
++// SW-740 (0171): alle 5 s neu zählen statt einmal – sonst sieht der Gründer neue Unterschriften nie
++class PetitionSignsValue : public CalculatedValue<uint8>
+ {
+ public:
+-    PetitionSignsValue(PlayerbotAI* botAI) : SingleCalculatedValue<uint8>(botAI, "petition signs") {}
++    PetitionSignsValue(PlayerbotAI* botAI) : CalculatedValue<uint8>(botAI, "petition signs", 5) {}
+ 
+     uint8 Calculate();
+ };

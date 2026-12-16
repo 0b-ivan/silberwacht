@@ -1,0 +1,532 @@
+[
+ {
+  "k": "verlassene",
+  "name": "Verlassene",
+  "gruppe": "Völker",
+  "volk": [
+   5
+  ],
+  "g": "w"
+ },
+ {
+  "k": "untoter",
+  "name": "Untoter",
+  "gruppe": "Völker",
+  "volk": [
+   5
+  ],
+  "g": "m"
+ },
+ {
+  "k": "apothekerin",
+  "name": "Apothekerin",
+  "gruppe": "Völker",
+  "volk": [
+   5
+  ],
+  "g": "w"
+ },
+ {
+  "k": "grabwaechter",
+  "name": "Grabwächter",
+  "gruppe": "Völker",
+  "volk": [
+   5
+  ],
+  "g": "m"
+ },
+ {
+  "k": "schattenpriesterin",
+  "name": "Schattenpriesterin",
+  "gruppe": "Völker",
+  "volk": [
+   5
+  ],
+  "g": "w"
+ },
+ {
+  "k": "pestwanderer",
+  "name": "Pestwanderer",
+  "gruppe": "Völker",
+  "volk": [
+   5
+  ],
+  "g": "m"
+ },
+ {
+  "k": "knochenjaegerin",
+  "name": "Knochenjägerin",
+  "gruppe": "Völker",
+  "volk": [
+   5
+  ],
+  "g": "w"
+ },
+ {
+  "k": "untoter-ritter",
+  "name": "Untoter Ritter",
+  "gruppe": "Völker",
+  "volk": [
+   5
+  ],
+  "g": "m"
+ },
+ {
+  "k": "draenei-kriegerin",
+  "name": "Draenei-Kriegerin",
+  "gruppe": "Völker",
+  "volk": [
+   11
+  ],
+  "g": "w"
+ },
+ {
+  "k": "ritter",
+  "name": "Ritter",
+  "gruppe": "Völker",
+  "volk": [
+   1
+  ],
+  "g": "m"
+ },
+ {
+  "k": "trollin",
+  "name": "Trollin",
+  "gruppe": "Völker",
+  "volk": [
+   8
+  ],
+  "g": "w"
+ },
+ {
+  "k": "troll",
+  "name": "Troll",
+  "gruppe": "Völker",
+  "volk": [
+   8
+  ],
+  "g": "m"
+ },
+ {
+  "k": "trollin-dunkelspeer",
+  "name": "Trollin der Dunkelspeere",
+  "gruppe": "Völker",
+  "volk": [
+   8
+  ],
+  "g": "w"
+ },
+ {
+  "k": "troll-dunkelspeer",
+  "name": "Troll der Dunkelspeere",
+  "gruppe": "Völker",
+  "volk": [
+   8
+  ],
+  "g": "m"
+ },
+ {
+  "k": "trollschamanin",
+  "name": "Trollschamanin",
+  "gruppe": "Völker",
+  "volk": [
+   8
+  ],
+  "g": "w"
+ },
+ {
+  "k": "trollschamane-alt",
+  "name": "Alter Trollschamane",
+  "gruppe": "Völker",
+  "volk": [
+   8
+  ],
+  "g": "m"
+ },
+ {
+  "k": "trollschamane",
+  "name": "Trollschamane",
+  "gruppe": "Völker",
+  "volk": [
+   8
+  ],
+  "g": "m"
+ },
+ {
+  "k": "trolljaegerin",
+  "name": "Trolljägerin",
+  "gruppe": "Völker",
+  "volk": [
+   8
+  ],
+  "g": "w"
+ },
+ {
+  "k": "trollkrieger",
+  "name": "Trollkrieger",
+  "gruppe": "Völker",
+  "volk": [
+   8
+  ],
+  "g": "m"
+ },
+ {
+  "k": "trollpriesterin",
+  "name": "Trollpriesterin",
+  "gruppe": "Völker",
+  "volk": [
+   8
+  ],
+  "g": "w"
+ },
+ {
+  "k": "trollspaeher",
+  "name": "Trollspäher",
+  "gruppe": "Völker",
+  "volk": [
+   8
+  ],
+  "g": "m"
+ },
+ {
+  "k": "orkin",
+  "name": "Orkin",
+  "gruppe": "Völker",
+  "volk": [
+   2
+  ],
+  "g": "w"
+ },
+ {
+  "k": "hornwaechter",
+  "name": "Hornwächter",
+  "gruppe": "Völker",
+  "volk": [
+   11
+  ],
+  "g": "m"
+ },
+ {
+  "k": "blutelfin",
+  "name": "Blutelfin",
+  "gruppe": "Völker",
+  "volk": [
+   10
+  ],
+  "g": "w"
+ },
+ {
+  "k": "blutelf",
+  "name": "Blutelf",
+  "gruppe": "Völker",
+  "volk": [
+   10
+  ],
+  "g": "m"
+ },
+ {
+  "k": "nachtelf",
+  "name": "Nachtelf",
+  "gruppe": "Völker",
+  "volk": [
+   4
+  ],
+  "g": "m"
+ },
+ {
+  "k": "elfenheilerin",
+  "name": "Elfenheilerin",
+  "gruppe": "Völker",
+  "volk": [
+   10
+  ],
+  "g": "w"
+ },
+ {
+  "k": "elfenjaegerin",
+  "name": "Elfenjägerin",
+  "gruppe": "Völker",
+  "volk": [
+   10,
+   4
+  ],
+  "g": "w"
+ },
+ {
+  "k": "draenei",
+  "name": "Draenei",
+  "gruppe": "Völker",
+  "volk": [
+   11
+  ],
+  "g": "w"
+ },
+ {
+  "k": "draeneimann",
+  "name": "Draenei-Mann",
+  "gruppe": "Völker",
+  "volk": [
+   11
+  ],
+  "g": "m"
+ },
+ {
+  "k": "zwergin",
+  "name": "Zwergin",
+  "gruppe": "Völker",
+  "volk": [
+   3
+  ],
+  "g": "w"
+ },
+ {
+  "k": "zwerg",
+  "name": "Zwerg",
+  "gruppe": "Völker",
+  "volk": [
+   3
+  ],
+  "g": "m"
+ },
+ {
+  "k": "zwergenkrieger",
+  "name": "Zwergenkrieger",
+  "gruppe": "Völker",
+  "volk": [
+   3
+  ],
+  "g": "m"
+ },
+ {
+  "k": "zwergenveteran",
+  "name": "Zwergenveteran",
+  "gruppe": "Völker",
+  "volk": [
+   3
+  ],
+  "g": "m"
+ },
+ {
+  "k": "gnomin",
+  "name": "Gnomin",
+  "gruppe": "Völker",
+  "volk": [
+   7
+  ],
+  "g": "w"
+ },
+ {
+  "k": "gnom",
+  "name": "Gnom",
+  "gruppe": "Völker",
+  "volk": [
+   7
+  ],
+  "g": "m"
+ },
+ {
+  "k": "gnomenmagierin",
+  "name": "Gnomenmagierin",
+  "gruppe": "Völker",
+  "volk": [
+   7
+  ],
+  "g": "w"
+ },
+ {
+  "k": "halblingin",
+  "name": "Halblingin",
+  "gruppe": "Völker",
+  "volk": [
+   1
+  ],
+  "g": "w"
+ },
+ {
+  "k": "kapuzentraegerin",
+  "name": "Kapuzenträgerin",
+  "gruppe": "Völker",
+  "volk": [
+   1
+  ],
+  "g": "w"
+ },
+ {
+  "k": "weiser",
+  "name": "Weiser mit Mondlicht",
+  "gruppe": "Schänke",
+  "volk": [
+   1
+  ],
+  "g": "m"
+ },
+ {
+  "k": "zwergenschmied",
+  "name": "Zwergenschmied",
+  "gruppe": "Schänke",
+  "volk": [
+   3
+  ],
+  "g": "m"
+ },
+ {
+  "k": "tueftlerin",
+  "name": "Tüftlerin",
+  "gruppe": "Schänke",
+  "volk": [
+   7
+  ],
+  "g": "w"
+ },
+ {
+  "k": "vermummte",
+  "name": "Vermummte",
+  "gruppe": "Schänke",
+  "volk": [
+   1
+  ],
+  "g": "w"
+ },
+ {
+  "k": "kraeuterkundige",
+  "name": "Kräuterkundige",
+  "gruppe": "Schänke",
+  "volk": [
+   1
+  ],
+  "g": "w"
+ },
+ {
+  "k": "kraeuterweib",
+  "name": "Altes Kräuterweib",
+  "gruppe": "Schänke",
+  "volk": [
+   1
+  ],
+  "g": "w"
+ },
+ {
+  "k": "laternentraegerin",
+  "name": "Laternenträgerin",
+  "gruppe": "Schänke"
+ },
+ {
+  "k": "wanderer",
+  "name": "Wanderer",
+  "gruppe": "Schänke",
+  "volk": [
+   1
+  ],
+  "g": "m"
+ },
+ {
+  "k": "orkkrieger",
+  "name": "Orkkrieger",
+  "gruppe": "Schänke",
+  "volk": [
+   2
+  ],
+  "g": "m"
+ },
+ {
+  "k": "schankmaid",
+  "name": "Schankmaid",
+  "gruppe": "Schänke",
+  "volk": [
+   1
+  ],
+  "g": "w"
+ },
+ {
+  "k": "veteran",
+  "name": "Veteran",
+  "gruppe": "Schänke",
+  "volk": [
+   1
+  ],
+  "g": "m"
+ },
+ {
+  "k": "waldlaeuferin",
+  "name": "Waldläuferin",
+  "gruppe": "Schänke",
+  "volk": [
+   10,
+   4
+  ],
+  "g": "w"
+ },
+ {
+  "k": "soeldnerin",
+  "name": "Söldnerin",
+  "gruppe": "Schänke",
+  "volk": [
+   1
+  ],
+  "g": "w"
+ },
+ {
+  "k": "barde",
+  "name": "Barde",
+  "gruppe": "Schänke",
+  "volk": [
+   1
+  ],
+  "g": "m"
+ },
+ {
+  "k": "katze",
+  "name": "Schwarze Katze",
+  "gruppe": "Schänke"
+ },
+ {
+  "k": "baer",
+  "name": "Bär",
+  "gruppe": "Schänke"
+ },
+ {
+  "k": "eule",
+  "name": "Eule",
+  "gruppe": "Schänke"
+ },
+ {
+  "k": "fuchs",
+  "name": "Fuchs",
+  "gruppe": "Schänke"
+ },
+ {
+  "k": "wolf",
+  "name": "Wolf",
+  "gruppe": "Schänke"
+ },
+ {
+  "k": "wolf-mantel",
+  "name": "Wolf im Mantel",
+  "gruppe": "Schänke"
+ },
+ {
+  "k": "rabe",
+  "name": "Rabe",
+  "gruppe": "Schänke"
+ },
+ {
+  "k": "wuerfel",
+  "name": "Würfel",
+  "gruppe": "Schänke"
+ },
+ {
+  "k": "laterne",
+  "name": "Laterne",
+  "gruppe": "Schänke"
+ },
+ {
+  "k": "schwert",
+  "name": "Schwert im Stein",
+  "gruppe": "Schänke"
+ },
+ {
+  "k": "krug",
+  "name": "Bierkrug",
+  "gruppe": "Schänke"
+ }
+]

@@ -1,0 +1,13 @@
+-- SW-433: print() aller Lua-Skripte über den Logger „ALE“ statt roh auf stdout.
+-- So bekommt jede Zeile Zeitstempel und Stufe, landet in logs/welt.jsonl (und im Übergang in Server.log)
+-- und die Welt-Konsole (docker/weltlog/konsole.pl) ordnet sie einem Bereich zu. Lädt als erste Erweiterung (Name „0_…“).
+if PrintInfo and not SW_PRINT_ROH then
+    SW_PRINT_ROH = print
+    print = function(...)
+        local n = select("#", ...)
+        local teile = {}
+        for i = 1, n do teile[i] = tostring((select(i, ...))) end
+        local text = table.concat(teile, "\t")
+        if text:find("%S") then PrintInfo(text) end
+    end
+end

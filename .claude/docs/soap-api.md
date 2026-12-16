@@ -1,0 +1,31 @@
+# SOAP-Vermittler (`dienste/soap-api`)
+
+Python, nur Standardbibliothek, im Stack unter `http://soap-api:8080`, kein Host-Port. Spricht SOAP mit `world:7878` (Benutzer/Passwort aus `SW_SOAP_USER`/`SW_SOAP_PASS`).
+Aufrufer authentisieren sich mit `Authorization: Bearer <SW_SOAP_API_KEY>`; ohne gesetzten Schlüssel ist alles außer `/gesundheit` und `/` gesperrt.
+
+| Endpunkt | Wirkung |
+|---|---|
+| `GET /gesundheit` | lebt der Vermittler, antwortet die Welt (ohne Schlüssel) |
+| `GET /` | Liste der Endpunkte |
+| `GET /server` | `server info` |
+| `POST /ankuendigung` `{text}` | `announce` |
+| `POST /post` `{empfaenger,betreff,text}` | `send mail` (Anführungszeichen entschärft) |
+| `POST /neustart` `{sekunden}` | `server restart N` (1–3600, Vorgabe 10); Docker startet die Welt neu, der Entrypoint liest die Phase |
+| `POST /halt` `{sekunden}` | `server shutdown N`; nur zusammen mit `/auftraege/welt.halt` sinnvoll (sonst startet Docker sie sofort neu) |
+| `POST /speichern` | `saveall` |
+| `POST /konten` `{name,passwort}` | `account create` (Name 2–16 Zeichen, kein GM-Recht) |
+| `POST /nachladen` `{tabelle}` | `reload <tabelle>` |
+| `POST /befehl` `{befehl}` | frei, nur Anfangswörter: `server info`, `event`, `worldstate`, `wareffort`, `kapitel`, `reload`, `ticket`, `announce`, `send mail` |
+
+Abgelehnt: Steuerzeichen/Zeilenumbrüche im Befehl, `server shutdown`, `account set gmlevel` u. a. Fehler als JSON `{ok:false,fehler}`: 401 Schlüssel, 403 nicht freigegeben,
+400 Eingabe, 503 Welt nicht erreichbar, 502 Welt meldet Fehler.
+
+## PHP-Seite
+`dienste/cms/sw-soap.php` stellt `sw_soap(string $befehl): string` bereit (wirft `RuntimeException`). Mit Option `sw_soap_api_key` (aus `SW_SOAP_API_KEY`, gesetzt von `init.sh`)
+läuft der Befehl über `/befehl`; ohne Schlüssel wie bisher über acore-cms (`getServerSoap()->executeCommand`).
+
+## Umstellung der Aufrufer (je einzeln prüfen)
+1. `features/serverstatus.php` – Code umgestellt, Test gegen laufenden Vermittler offen
+2. `features/tickets.php` (`sw_tk_soap`) → 3. `features/botpost.php` → 4. `features/erweiterung.php`, `features/aufgaben.php`
+5. `sw-zeitung.php`, `sw-register.php` → 6. Dashboard (`dienste/dashboard`, `docker-agent.js`, `serverplan/*.js`) zuletzt.
+Neue freie Befehle in `soap_api.py` (`ERLAUBT`) eintragen und in `test_soap_api.py` absichern.

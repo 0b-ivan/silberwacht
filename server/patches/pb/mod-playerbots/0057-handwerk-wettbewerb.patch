@@ -1,0 +1,49 @@
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -2205,20 +2205,31 @@
+             // SW 0051: vorher fest 2 und 5 Tage, und das Kursziel galt in jedem Alter – die Ware lag dann bis zum
+             // Ende der Position über dem Markt und belegte einen der Trader.MaxPositions-Plätze. Kursziel jetzt nur
+             // in der ersten Stufe.
++            // SW 0057 Wettbewerb der Handwerker: Hergestelltes (Barren, Ballen, Draht, Essen …) hält kein Kursziel am
++            // Marktwert und keine Untergrenze bei 70 % des Marktwerts. Der Handwerker unterbietet das billigste Angebot
++            // und geht dabei bis zu seinen Herstellkosten + Craft.MinMarginPercent herunter (nach Spec.LossHours bis
++            // zu den Kosten). Vorher hielten alle Schmelzer Barren beim Marktwert, Kupferbarren blieben doppelt so teuer wie
++            // Kupfererz (Börse 24.11.2026: 401 zu 201 Kupfer), obwohl ein Barren aus einem Erz entsteht.
++            bool const craft = spec && Opt<bool>("Craft.Compete", true) && IsCraftStrategy(si.strategy);
+             uint64 specFloor = 0;
+             if (spec)
+             {
+                 uint32 const age = Now() - si.since;
+                 uint32 const profitAge = Opt<uint32>("Spec.ProfitHours", 24) * HOUR;
+                 uint32 const lossAge = std::max<uint32>(profitAge, Opt<uint32>("Spec.LossHours", 72) * HOUR);
+-                specFloor = age < profitAge ? paid * 105 / 100 : age < lossAge ? paid * 95 / 100 : 0;
+-                if (si.target && age < profitAge)
+-                    unit = std::max<uint64>(unit, si.target * urand(97, 103) / 100);
++                if (craft)
++                    specFloor = age < lossAge ? paid * (100 + std::min(100u, Opt<uint32>("Craft.MinMarginPercent", 10))) / 100 : paid;
++                else
++                {
++                    specFloor = age < profitAge ? paid * 105 / 100 : age < lossAge ? paid * 95 / 100 : 0;
++                    if (si.target && age < profitAge)
++                        unit = std::max<uint64>(unit, si.target * urand(97, 103) / 100);
++                }
+             }
+             // Panik senkt die Untergrenzen: bis 40 Punkte näher an den Händlerpreis, bis 30 Punkte unter den Marktwert
+             uint32 const minMarketPct = Opt<uint32>("MinMarketPercent", 70);
+             uint64 const floorUnit = std::max<uint64>({uint64(proto->SellPrice) * floorPctNow / 100,
+-                                                       mi.anchor * (minMarketPct - std::min(minMarketPct > 10 ? minMarketPct - 10 : 0u,
++                                                       craft ? 0 : mi.anchor * (minMarketPct - std::min(minMarketPct > 10 ? minMarketPct - 10 : 0u,
+                                                                                             uint32(30.0 * panicMe))) / 100,
+                                                        specFloor, 1});
+             if (remembered)
+@@ -2270,6 +2281,9 @@
+                     }
+                 }
+             }
++            // SW 0057: Handwerker unterbieten das billigste Angebot, auch wenn es weit unter dem Marktwert liegt
++            if (craft && mi.offers)
++                unit = std::min(unit, mi.cheapest * urand(95, 99) / 100);
+             // Panik: losschlagen, was geht – unter dem billigsten Angebot
+             if (panicMe > 0.05 && !spec)
+             {

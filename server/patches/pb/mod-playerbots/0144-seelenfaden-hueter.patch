@@ -1,0 +1,446 @@
+SW 0144 Seelenfaden Stufe 5 (SW-470, setzt SW-82 um): Die Hüter steuern ihre Charaktere
+
+Auf 0143 (Kette 0138–0141 Seelenfaden, 0142/0143 fremd). Ungetestet im Spiel – Syntaxprüfung 6.12. ohne Fehler.
+- SwSeelenfadenHueter.cpp: Tagesplan des Hüters aus sw_spieler.heute (schreibt das CMS: Besinnung, Lebensstil-Vorlage
+  oder Regel) alle Seelenfaden.Hueter.TaktSekunden (300) in den Speicher (Welt-Thread, Sperre g_hMx ist ein Blatt).
+- Einloggen (RandomPlayerbotMgr): Charakter des Tages zuerst; Pause → keiner der Charaktere des Kontos; andere Charaktere
+  nur Hueter.AnderePct (25) %, fest je Charakter und Tag, mit Hueter.NurEiner = 1 nie; Sitzung kurz ×KurzPct (50 %),
+  lang ×LangPct (160 %). Kein Plan → wie bisher.
+- Wille: Vorhaben des Tages (leveln, farmen, berufe, instanz, stadt, pvp, gesellig, erkunden) zählt wie das Wochenziel
+  (×2), Begründung „Vorhaben heute: …“.
+- Wochenziele schlägt die Besinnung über sw_bot_ziel vor (quelle hueter); die prüft der Spielleiter aus 0140.
+- Konsole: .playerbots rndbot seelenfaden hueter | seelenfaden <Name> hueter
+Schalter: Playerbots.BotAuction.Seelenfaden.Hueter.* (über sw_bot_einstellung „Seelenfaden.Hueter.*“).
+
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.cpp b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+index 61ae99a..6cf40bc 100644
+--- a/src/Ai/World/Rpg/SwSeelenfaden.cpp
++++ b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+@@ -709,6 +709,7 @@ namespace
+         }
+         NemesisTakt(now);
+         SwSeelenfaden::Intern::ZieleTakt(now);  // 0140: eigener Takt (Ziel.TaktSekunden)
++        SwSeelenfaden::Intern::HueterTakt(now);  // 0144: Tagespläne der Hüter (Hueter.TaktSekunden)
+         ErlebnisseSchreiben();
+         // Welt-Thread, nicht parallel zu den Map-Updates
+         for (auto const& [bot, emote] : emotes)
+@@ -1197,6 +1198,8 @@ namespace SwSeelenfaden
+             g_naechsterTakt = 0;
+             return true;
+         }
++        if (name == "hueter" || was == "hueter")  // 0144
++            return g_geladen && Intern::HueterKonsole(name);
+         if (name == "wille" || name == "laden" || was == "wille")  // 0141
+             return g_geladen && SwWille::Konsole(name, was, wert);
+         if (name == "ziele" || name == "zieltakt" || was == "ziel")  // 0140
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.h b/src/Ai/World/Rpg/SwSeelenfaden.h
+index cc8e7ba..0497ba8 100644
+--- a/src/Ai/World/Rpg/SwSeelenfaden.h
++++ b/src/Ai/World/Rpg/SwSeelenfaden.h
+@@ -19,6 +19,9 @@
+  * sw_zielkatalog, sw_bot_ziel; Zuteilung, Spielleiter-Prüfung der Vorschläge, Messung. Weitere Zähler: weltboss,
+  * gabe (Almosen, Spenden, Gildenhilfe), tat (Diebstahl, Wegezoll), kopfgeld (Gesuchte gefasst).
+  *
++ * SW 0144 Stufe 5 (SW-470): Die Hüter steuern (SwSeelenfadenHueter.cpp) – Charakter des Tages, Vorhaben und Dauer
++ * aus sw_spieler.heute (CMS) für Einloggen und Willen; Wochenziele der Besinnung prüft der Spielleiter (0140).
++ *
+  * Sperren: g_sfMx ist eine Blatt-Sperre – darunter wird nichts anderes aufgerufen; Lebensglut-Werte werden vorher
+  * geholt. Anstoss() darf deshalb auch unter fremden Sperren (Lebensglut g_mx, Kriminalität) gerufen werden.
+  * Schalter: Playerbots.BotAuction.Seelenfaden.* bzw. sw_bot_einstellung „Seelenfaden.*“;
+@@ -51,7 +54,20 @@ namespace SwSeelenfaden
+     // 0141: Lebens- oder Wochenziel nach GUID (für den Willen) – jeder Thread, nimmt nur g_zMx
+     bool ZielVon(uint32 guid, bool woche, std::string& katalog, std::string& param, uint8& prozent);
+ 
+-    // Konsole: „.playerbots rndbot seelenfaden <Name> [laune <n>|anlass <art>|erlebnisse|ziel [<ID> [<Angabe>|woche]]
++    // 0144: Tagesplan des Hüters. Einloggen (Welt-Thread): Pause → nein; Charakter des Tages → ja; andere Charaktere
++    // des Kontos nur mit Hueter.AnderePct (fest je Tag), mit Hueter.NurEiner nie. Kein Plan → wie bisher.
++    enum Vorhaben : uint8
++    {
++        VH_KEINS = 0, VH_LEVELN, VH_FARMEN, VH_BERUFE, VH_INSTANZ, VH_STADT, VH_PVP, VH_GESELLIG, VH_ERKUNDEN, VH_ANZAHL
++    };
++    bool HueterDarfEinloggen(uint32 account, uint32 guid);
++    bool HueterIstHeute(uint32 guid);  // Charakter des Tages?
++    uint32 HueterSitzung(uint32 account, uint32 guid, uint32 sekunden);  // Sitzungslänge nach Dauer (kurz/lang)
++    uint8 HueterVorhaben(uint32 guid);  // Vorhaben des Tages (jeder Thread, nimmt nur g_hMx)
++    char const* VorhabenName(uint8 vh);  // leveln, farmen …
++    char const* VorhabenSatz(uint8 vh);  // „Stufen sammeln“, „Gold verdienen“ … (Website, Chat)
++    // Konsole: „.playerbots rndbot seelenfaden <Name> hueter“ bzw. „seelenfaden hueter“;
++    // „.playerbots rndbot seelenfaden <Name> [laune <n>|anlass <art>|erlebnisse|ziel [<ID> [<Angabe>|woche]]
+     // |wille [groot|aus]]“ bzw. „seelenfaden status|takt|ziele|zieltakt|wille|laden“
+     // (Ausgabe im Log)
+     bool Konsole(std::string const& args);
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenHueter.cpp b/src/Ai/World/Rpg/SwSeelenfadenHueter.cpp
+new file mode 100644
+index 0000000..5f914dc
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwSeelenfadenHueter.cpp
+@@ -0,0 +1,243 @@
++/*
++ * SW 0144 Seelenfaden Stufe 5 (SW-470, setzt SW-82 um): Die Hüter steuern ihre Charaktere
++ *
++ * Der Hüter (Spieler hinter dem Konto, sw_spieler) legt im CMS fest, welcher seiner Charaktere heute spielt, mit
++ * welchem Vorhaben und wie lange (Tabelle sw_spieler.heute, geschrieben von der Besinnung, einer Lebensstil-Vorlage
++ * oder einer Regel ohne KI). Wochenziele schlägt die Besinnung über sw_bot_ziel vor; die prüft der Spielleiter in
++ * SwSeelenfadenZiel.cpp (Stufe 3), ein Ablehnungsgrund wird ein Erlebnis.
++ *
++ * Hier: Tagespläne alle Hueter.TaktSekunden in den Speicher (Welt-Thread), Abfragen für
++ *   - das Einloggen (RandomPlayerbotMgr): Pause → keiner seiner Charaktere; der Charakter des Tages zuerst und mit
++ *     Sitzungslänge nach Dauer; andere Charaktere des Kontos nur Hueter.AnderePct % (fest je Charakter und Tag),
++ *     mit Hueter.NurEiner = 1 gar nicht;
++ *   - den Willen (Map-Thread): Vorhaben des Tages gibt den passenden Tätigkeiten Punkte.
++ * Sperre: g_hMx ist ein Blatt.
++ */
++
++#include "SwSeelenfaden.h"
++#include "SwSeelenfadenIntern.h"
++
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "Log.h"
++#include "ObjectAccessor.h"
++#include "Player.h"
++
++#include <algorithm>
++#include <mutex>
++#include <unordered_map>
++
++using SwSeelenfaden::Intern::Einstellung;
++
++namespace
++{
++    struct Plan
++    {
++        uint32 guid = 0;     // Charakter des Tages (0 = Pause)
++        uint32 bis = 0;      // gilt bis (Unix-Zeit)
++        uint32 von = 0;
++        uint8 vorhaben = 0;  // SwSeelenfaden::VH_*
++        uint8 dauer = 1;     // 0 kurz, 1 normal, 2 lang, 3 Pause
++    };
++
++    std::mutex g_hMx;
++    std::unordered_map<uint32, Plan> g_konto;    // Konto → Plan
++    std::unordered_map<uint32, uint32> g_heute;  // Charakter des Tages → Konto
++    uint32 g_naechster = 0;
++    bool g_tabelle = false;
++
++    char const* const VORHABEN[] = {"", "leveln", "farmen", "berufe", "instanz", "stadt", "pvp", "gesellig",
++                                    "erkunden"};
++    char const* const SATZ[] = {"", "Stufen sammeln", "Gold verdienen", "Berufe üben", "eine Instanz",
++                                "ein Tag in der Stadt", "Kämpfe suchen", "Zeit mit anderen", "Neues entdecken"};
++    char const* const DAUER[] = {"kurz", "normal", "lang", "pause"};
++
++    static_assert(sizeof(VORHABEN) / sizeof(*VORHABEN) == SwSeelenfaden::VH_ANZAHL);
++    static_assert(sizeof(SATZ) / sizeof(*SATZ) == SwSeelenfaden::VH_ANZAHL);
++
++    uint8 Index(std::string const& s, char const* const* tab, uint8 n, uint8 def)
++    {
++        for (uint8 i = 0; i < n; ++i)
++            if (s == tab[i])
++                return i;
++        return def;
++    }
++
++    bool HueterAn() { return SwSeelenfaden::An() && Einstellung("Hueter.Enable", 1); }
++
++    // fester Würfel je Charakter und Tag (der Login-Aufruf kommt oft – ein Zufall je Aufruf ginge fast immer durch)
++    uint32 Wurf(uint32 guid, uint32 von)
++    {
++        uint32 h = guid * 2654435761u ^ (von / 3600) * 40503u;
++        h ^= h >> 15;
++        h *= 2246822519u;
++        h ^= h >> 13;
++        return h % 100;
++    }
++
++    bool Finde(uint32 account, Plan& p)
++    {
++        std::lock_guard<std::mutex> lock(g_hMx);
++        auto it = g_konto.find(account);
++        if (it == g_konto.end() || it->second.bis < uint32(GameTime::GetGameTime().count()))
++            return false;
++        p = it->second;
++        return true;
++    }
++}
++
++namespace SwSeelenfaden
++{
++    namespace Intern
++    {
++        // Welt-Thread (aus dem Seelenfaden-Takt)
++        void HueterTakt(uint32 now)
++        {
++            if (!HueterAn())
++            {
++                std::lock_guard<std::mutex> lock(g_hMx);
++                g_konto.clear();
++                g_heute.clear();
++                return;
++            }
++            if (now < g_naechster)
++                return;
++            g_naechster = now + std::max<uint32>(60, Einstellung("Hueter.TaktSekunden", 300));
++            std::string const schema = KartenSchema();
++            if (schema.empty())
++                return;
++            if (!g_tabelle)
++            {
++                QueryResult t = CharacterDatabase.Query(
++                    "SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = '" + schema +
++                    "' AND TABLE_NAME = 'heute'");
++                if (!t)
++                    return;  // legt das CMS an (features/spieler-hueter.php)
++                g_tabelle = true;
++            }
++            std::unordered_map<uint32, Plan> konto;
++            std::unordered_map<uint32, uint32> heute;
++            // je Konto der neueste gültige Plan
++            if (QueryResult r = CharacterDatabase.Query(
++                    "SELECT s.konto, h.guid, h.von, h.bis, h.vorhaben, h.dauer FROM " + schema + ".heute h JOIN " +
++                    schema + ".spieler s ON s.id = h.spieler AND s.test = 0 WHERE h.von <= " + std::to_string(now) +
++                    " AND h.bis > " + std::to_string(now) + " ORDER BY h.von"))
++                do
++                {
++                    Field* f = r->Fetch();
++                    Plan p;
++                    p.guid = f[1].Get<uint32>();
++                    p.von = f[2].Get<uint32>();
++                    p.bis = f[3].Get<uint32>();
++                    p.vorhaben = Index(f[4].Get<std::string>(), VORHABEN, VH_ANZAHL, VH_KEINS);
++                    p.dauer = Index(f[5].Get<std::string>(), DAUER, 4, 1);
++                    if (p.dauer == 3)
++                        p.guid = 0;
++                    uint32 const k = f[0].Get<uint32>();
++                    konto[k] = p;  // späterer Plan ersetzt den früheren
++                } while (r->NextRow());
++            for (auto const& [k, p] : konto)
++                if (p.guid)
++                    heute[p.guid] = k;
++            size_t const n = konto.size();
++            {
++                std::lock_guard<std::mutex> lock(g_hMx);
++                g_konto.swap(konto);
++                g_heute.swap(heute);
++            }
++            LOG_DEBUG("playerbots", "SW Seelenfaden: {} Tagespläne der Hüter geladen", n);
++        }
++
++        bool HueterKonsole(std::string const& name)
++        {
++            if (name == "hueter")
++            {
++                g_naechster = 0;
++                HueterTakt(uint32(GameTime::GetGameTime().count()));
++                uint32 n = 0, pause = 0, je[VH_ANZAHL] = {};
++                {
++                    std::lock_guard<std::mutex> lock(g_hMx);
++                    for (auto const& [k, p] : g_konto)
++                    {
++                        ++n;
++                        pause += p.guid ? 0 : 1;
++                        ++je[p.vorhaben];
++                    }
++                }
++                std::string v;
++                for (uint8 i = 1; i < VH_ANZAHL; ++i)
++                    v += std::string(i > 1 ? ", " : "") + VORHABEN[i] + " " + std::to_string(je[i]);
++                LOG_INFO("playerbots", "SW Seelenfaden: Hüter {} – {} Tagespläne, {} in Pause; Vorhaben: {}",
++                         HueterAn() ? "an" : "aus", n, pause, v);
++                return true;
++            }
++            Player* p = ObjectAccessor::FindPlayerByName(name, false);
++            if (!p)
++                return false;
++            uint32 const account = p->GetSession() ? p->GetSession()->GetAccountId() : 0;
++            Plan pl;
++            if (!Finde(account, pl))
++            {
++                LOG_INFO("playerbots", "SW Seelenfaden: {} (Konto {}) – kein Tagesplan des Hüters", name, account);
++                return true;
++            }
++            LOG_INFO("playerbots", "SW Seelenfaden: {} (Konto {}) – heute {}, Vorhaben {}, Dauer {}, bis {}", name,
++                     account, pl.guid == p->GetGUID().GetCounter() ? "sein Tag" : (pl.guid ? "nicht dran" : "Pause"),
++                     VORHABEN[pl.vorhaben], DAUER[pl.dauer], pl.bis);
++            return true;
++        }
++    }
++
++    bool HueterDarfEinloggen(uint32 account, uint32 guid)
++    {
++        if (!HueterAn())
++            return true;
++        Plan p;
++        if (!Finde(account, p))
++            return true;  // kein Plan – wie bisher
++        if (!p.guid)
++            return false;  // Pause
++        if (p.guid == guid)
++            return true;
++        if (Einstellung("Hueter.NurEiner", 0))
++            return false;
++        return Wurf(guid, p.von) < Einstellung("Hueter.AnderePct", 25);
++    }
++
++    bool HueterIstHeute(uint32 guid)
++    {
++        if (!HueterAn())
++            return false;
++        std::lock_guard<std::mutex> lock(g_hMx);
++        return g_heute.count(guid) != 0;
++    }
++
++    uint32 HueterSitzung(uint32 account, uint32 guid, uint32 sekunden)
++    {
++        if (!HueterAn())
++            return sekunden;
++        Plan p;
++        if (!Finde(account, p) || p.guid != guid)
++            return sekunden;
++        uint32 const pct = p.dauer == 0 ? Einstellung("Hueter.KurzPct", 50)
++                         : p.dauer == 2 ? Einstellung("Hueter.LangPct", 160)
++                                        : 100;
++        return uint32(uint64(sekunden) * pct / 100);
++    }
++
++    uint8 HueterVorhaben(uint32 guid)
++    {
++        if (!HueterAn())
++            return VH_KEINS;
++        std::lock_guard<std::mutex> lock(g_hMx);
++        auto it = g_heute.find(guid);
++        if (it == g_heute.end())
++            return VH_KEINS;
++        auto k = g_konto.find(it->second);
++        return k == g_konto.end() || k->second.bis < uint32(GameTime::GetGameTime().count()) ? VH_KEINS
++                                                                                              : k->second.vorhaben;
++    }
++
++    char const* VorhabenName(uint8 vh) { return vh < VH_ANZAHL ? VORHABEN[vh] : ""; }
++    char const* VorhabenSatz(uint8 vh) { return vh < VH_ANZAHL ? SATZ[vh] : ""; }
++}
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenIntern.h b/src/Ai/World/Rpg/SwSeelenfadenIntern.h
+index b3c46a8..86f9fcf 100644
+--- a/src/Ai/World/Rpg/SwSeelenfadenIntern.h
++++ b/src/Ai/World/Rpg/SwSeelenfadenIntern.h
+@@ -1,6 +1,6 @@
+ /*
+  * SW 0140 Seelenfaden (SW-468): Schnittstelle zwischen SwSeelenfaden.cpp (Wesen, Gemüt, Erlebnisse) und
+- * SwSeelenfadenZiel.cpp (Lebensziele). Nur für diese beiden Dateien.
++ * SwSeelenfadenZiel.cpp (Lebensziele), SwSeelenfadenHueter.cpp (0144). Nur für diese Dateien.
+  */
+ 
+ #ifndef SW_SEELENFADEN_INTERN_H
+@@ -28,6 +28,9 @@ namespace SwSeelenfaden::Intern
+     void ZieleTakt(uint32 now);
+     bool ZielKonsole(std::string const& name, std::string const& was, std::string const& wert,
+                      std::string const& rest);
++    // SwSeelenfadenHueter.cpp (0144) – Welt-Thread
++    void HueterTakt(uint32 now);
++    bool HueterKonsole(std::string const& name);
+ }
+ 
+ #endif
+diff --git a/src/Ai/World/Rpg/SwWille.cpp b/src/Ai/World/Rpg/SwWille.cpp
+index 8799633..d3da568 100644
+--- a/src/Ai/World/Rpg/SwWille.cpp
++++ b/src/Ai/World/Rpg/SwWille.cpp
+@@ -329,6 +329,23 @@ namespace
+     }
+ 
+     // passt eine Tätigkeit zu einem Ziel ohne eigenen Plan? (0–10, nach Katalog-ID)
++    // 0144 (SW-470): Vorhaben des Tages, das der Hüter gewählt hat → Punkte je Tätigkeit (0–8, wie PasstZu)
++    int PasstZuVorhaben(uint8 vh, uint8 art)
++    {
++        switch (vh)
++        {
++            case SwSeelenfaden::VH_LEVELN: return art == K_AUFTRAEGE ? 8 : art == K_JAGD ? 6 : 0;
++            case SwSeelenfaden::VH_FARMEN: return art == K_JAGD ? 8 : art == K_SAMMELN ? 6 : 0;
++            case SwSeelenfaden::VH_BERUFE: return art == K_SAMMELN ? 8 : art == K_LEUTE ? 3 : 0;
++            case SwSeelenfaden::VH_INSTANZ: return art == K_LEUTE ? 6 : art == K_AUFTRAEGE ? 3 : 0;  // Gefährten suchen
++            case SwSeelenfaden::VH_STADT: return art == K_LEUTE ? 8 : art == K_RAST ? 4 : 0;
++            case SwSeelenfaden::VH_PVP: return art == K_PVP ? 8 : art == K_JAGD ? 3 : 0;
++            case SwSeelenfaden::VH_GESELLIG: return art == K_LEUTE ? 8 : art == K_LAGER ? 4 : 0;
++            case SwSeelenfaden::VH_ERKUNDEN: return art == K_FLUG ? 8 : art == K_JAGD ? 2 : 0;
++            default: return 0;
++        }
++    }
++
+     int PasstZu(std::string const& id, uint8 art)
+     {
+         if (id.size() < 2)
+@@ -528,6 +545,7 @@ namespace
+         SwSeelenfaden::ZielVon(z.guid, false, leben, angabe, prozent);
+         SwSeelenfaden::ZielVon(z.guid, true, wocheId, angabe, prozent);
+ 
++        uint8 const vorhaben = SwSeelenfaden::HueterVorhaben(z.guid);  // 0144
+         uint32 const zufall = Einstellung("Zufall", 4);
+         bool const arm = SwLebensglut::Spart(bot);
+         bool const gruppe = bot->GetGroup() != nullptr;
+@@ -555,15 +573,16 @@ namespace
+             if (arm && (art == K_JAGD || art == K_AUFTRAEGE || art == K_SAMMELN))
+                 not_ = art == K_JAGD ? 6 : 4;
+             int const wo = PasstZu(wocheId, art), le = PasstZu(leben, art);
++            int const vh = PasstZuVorhaben(vorhaben, art);  // 0144: Vorhaben des Tages zählt wie das Wochenziel
+             int bez = 0;
+             if (gruppe && (art == K_AUFTRAEGE || art == K_JAGD))
+                 bez = art == K_AUFTRAEGE ? 3 : 2;
+             if (gilde && art == K_LEUTE)
+                 bez = 1;
+             int const we = WesenPunkte(w, art), ge = GemuetPunkte(g, art);
+-            c.punkte = 3 * not_ + 2 * wo + le + we + ge + bez + int(urand(0, zufall));
++            c.punkte = 3 * not_ + 2 * wo + le + we + ge + bez + 2 * vh + int(urand(0, zufall));
+             // Begründung: der größte Anteil
+-            int const anteil[] = {3 * not_, 2 * wo, le, we - 5, ge - 3, bez};
++            int const anteil[] = {3 * not_, 2 * wo, le, we - 5, ge - 3, bez, 2 * vh};
+             int const top = int(std::max_element(std::begin(anteil), std::end(anteil)) - std::begin(anteil));
+             switch (art == K_GEWOHNT ? -1 : top)
+             {
+@@ -576,9 +595,13 @@ namespace
+                     c.warum = g.spass < 40.0f ? "gelangweilt" : g.gesellig < 40.0f ? "lange allein" : "Stimmung";
+                     break;
+                 case 5: c.grund = "gefaehrten"; c.warum = gruppe ? "mit Gefährten" : "Gilde"; break;
++                case 6:
++                    c.grund = std::string("heute:") + SwSeelenfaden::VorhabenName(vorhaben);
++                    c.warum = std::string("Vorhaben heute: ") + SwSeelenfaden::VorhabenSatz(vorhaben);
++                    break;
+                 default: c.grund = "gewohnt"; break;
+             }
+-            if (we - 5 <= 0 && ge - 3 <= 0 && !not_ && !wo && !le && !bez && art != K_GEWOHNT)
++            if (we - 5 <= 0 && ge - 3 <= 0 && !not_ && !wo && !le && !bez && !vh && art != K_GEWOHNT)
+             {
+                 c.grund = "zufall";
+                 c.warum.clear();
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 1cb4b45..00b6eec 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -1093,6 +1093,9 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
+ 
+         // Shuffle for class balance
+         std::shuffle(allCharacters.begin(), allCharacters.end(), rng);
++        // SW 0144 (SW-470): der Charakter des Tages, den der Hüter des Kontos gewählt hat, kommt zuerst
++        std::stable_partition(allCharacters.begin(), allCharacters.end(),
++                              [](CharacterInfo const& c) { return SwSeelenfaden::HueterIstHeute(c.guid); });
+ 
+         // Separate characters by faction for phased login
+         std::vector<CharacterInfo> allianceChars;
+@@ -1135,6 +1138,10 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
+             if (!SwRetire::SpielerDarfEinloggen(charInfo.accountId))
+                 return false;
+ 
++            // SW 0144 (SW-470): Tagesplan des Hüters – Pause, oder heute spielt ein anderer seiner Charaktere
++            if (!SwSeelenfaden::HueterDarfEinloggen(charInfo.accountId, charInfo.guid))
++                return false;
++
+             // SW 0030: Ruheständler loggen seltener ein (Login-Chance; höchstens MaxOnlinePct der Ziel-Botzahl)
+             bool swRuhen = false;
+             if (!SwRetire::RuhestaendlerDarfEinloggen(charInfo.guid, swRetiredOnline, swTarget, swRuhen))
+@@ -1160,6 +1167,8 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
+                                 : sPlayerbotAIConfig.PermanentlyInWorldTime;
+             // SW 0030: kürzere Sitzungen (SessionFactor)
+             add_time = SwRetire::Sitzung(charInfo.guid, add_time);
++            // SW 0144: Sitzungslänge nach dem Tagesplan (kurz/lang)
++            add_time = SwSeelenfaden::HueterSitzung(charInfo.accountId, charInfo.guid, add_time);
+             if (SwRetire::IsRetired(charInfo.guid))
+                 ++swRetiredOnline;
+ 

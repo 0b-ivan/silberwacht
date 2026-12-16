@@ -1,0 +1,90 @@
+diff --git a/packages/client/components/markdown/plugins/anchors.tsx b/packages/client/components/markdown/plugins/anchors.tsx
+index 5eb9632..1def8c0 100644
+--- a/packages/client/components/markdown/plugins/anchors.tsx
++++ b/packages/client/components/markdown/plugins/anchors.tsx
+@@ -235,6 +235,28 @@ export function RenderAnchor(
+       }
+     }
+ 
++    // Silberwacht (SW-722): Seiten der eigenen Website ohne Warnung; in der Seitenleiste öffnet sich die Seite drumherum.
++    // Ausgenommen sind alle Pfade unter /wp-* (Anmeldung, Verwaltung, REST-Schnittstelle, Uploads …) und ?rest_route=,
++    // außer der Verweis-Weiterleitung – die bekommen wie alle fremden Links die normale Warnung.
++    const swPfad = url.pathname.toLowerCase();
++    const swSicher =
++      swPfad === "/wp-json/sw/v1/schankraum-verweis" ||
++      !(swPfad.startsWith("/wp-") || url.searchParams.has("rest_route"));
++    if (url.origin === window.location.origin && swSicher) {
++      return (
++        <LinkComponent
++          {...remoteProps}
++          class={link()}
++          disabled={localProps.disabled}
++          dest={localProps.href}
++          href={localProps.href}
++          title={localProps.title ?? localProps.href}
++          target={window.top !== window.self ? "_top" : "_blank"}
++          rel="noopener"
++        />
++      );
++    }
++
+     // All other links
+     const state = useState();
+     const { openModal } = useModals();
+diff --git a/packages/client/components/markdown/sanitise.ts b/packages/client/components/markdown/sanitise.ts
+index d100e0b..15fd62c 100644
+--- a/packages/client/components/markdown/sanitise.ts
++++ b/packages/client/components/markdown/sanitise.ts
+@@ -37,9 +37,51 @@ const RE_SPOILER_URL = /(https?:\/\/[\w_.~!*''();:@&=+$,/?#[%-]+)\|\|/;
+  * @param content Input string
+  * @returns Sanitised string
+  */
++/**
++ * Silberwacht (SW-722): [[Titel]] wie in der Taverne (alle Bereiche der Website-Suche) und [Gegenstand] wie im Spiel
++ * werden Links auf die Website-Weiterleitung /wp-json/sw/v1/schankraum-verweis. Unberührt bleiben Code (`…`, ```…```
++ * auch ungeschlossen, eingerückte Blöcke), echte Markdown-Links/Bilder [text](url) und nackte URLs.
++ */
++const SW_GESCHUETZT = new RegExp(
++  [
++    "```[\\s\\S]*?(?:```|$)", // Codeblock, auch nicht geschlossen
++    "(?:^|\\n\\n)(?: {4}|\\t)[^\\n]*(?:\\n(?: {4}|\\t)[^\\n]*)*", // eingerückter Codeblock
++    "`[^`\\n]*`", // Code im Text
++    "!?\\[(?:[^\\[\\]\\n]|\\[[^\\[\\]\\n]*\\])*\\]\\([^\\s()]*(?:\\([^\\s()]*\\)[^\\s()]*)*(?:\\s+\"[^\"\\n]*\")?\\)", // [text](url), ![bild](url)
++    "https?:\\/\\/[^\\s<>]+", // nackte URL
++  ].join("|"),
++  "g",
++);
++
++function swVerweise(content: string) {
++  if (!content.includes("[")) return content;
++  const kodiert = (q: string) =>
++    encodeURIComponent(q.trim()).replace(
++      /[()!*']/g,
++      (z) => "%" + z.charCodeAt(0).toString(16).toUpperCase(),
++    );
++  const ziel = (q: string, b: string) =>
++    `${window.location.origin}/wp-json/sw/v1/schankraum-verweis?q=${kodiert(q)}${b ? `&b=${b}` : ""}`;
++  const ersetze = (teil: string) =>
++    teil
++      .replace(/\[\[([^\[\]\n]{2,80})\]\]/g, (_, t) => `[${t}](${ziel(t, "")})`)
++      // Referenzlinks [a][ref] gibt es im Chat praktisch nicht: [Schwert][Schild] sind zwei Gegenstände
++      .replace(
++        /(?<![\[!\\])\[([^\[\]\n]{2,60})\](?![(:])/g,
++        (_, t) => `[${t}](${ziel(t, "items")})`,
++      );
++  let aus = "";
++  let pos = 0;
++  for (const m of content.matchAll(SW_GESCHUETZT)) {
++    aus += ersetze(content.slice(pos, m.index)) + m[0];
++    pos = m.index! + m[0].length;
++  }
++  return aus + ersetze(content.slice(pos));
++}
++
+ export function sanitise(content: string) {
+   return (
+-    content
++    swVerweise(content)
+       // Strip excessive blockquote or list indentation
+       .replace(RE_RECURSIVE, (_, m0, m1) => m0 + m1)
+ 

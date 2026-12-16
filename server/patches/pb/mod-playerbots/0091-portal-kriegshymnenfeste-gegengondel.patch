@@ -1,0 +1,41 @@
+SW 0091: Bots nutzen das reparierte Portal Kriegshymnenfeste → Orgrimmar und die Gegen-Gondel Kamagua (SW-199, Epic SW-46)
+
+Beide Weltfehler sind in sql/world/2026-11-29-portal-gondel-fix.sql behoben: Das Portal 193206 wirkt jetzt den Zauber 17609
+wie Dalaran → Orgrimmar (nur Horde). Die Gegen-Gondel 190587 hat jetzt dieselbe Drehung wie Gondel 1 und hält unten am Ostrand
+des Bahnsteigs statt 44 yd daneben in der Luft. Dazu kommen ein Portal-Eintrag im Navi (Horde, ab WotLK) und die Gegen-Gondel in der Aufzugsgruppe 18 von Gondel 1 (Warteplätze
+per Detour: unten 612,0 / -2889,0, 11,7 yd Weg zum Warteplatz von Gondel 1; oben 694,8 / -3823,5).
+
+diff --git a/src/Mgr/Travel/SwElevator.cpp b/src/Mgr/Travel/SwElevator.cpp
+index 8b46934..fad26dc 100644
+--- a/src/Mgr/Travel/SwElevator.cpp
++++ b/src/Mgr/Travel/SwElevator.cpp
+@@ -77,10 +77,14 @@ SwElevatorDef const kElevators[] = {
+     // SW 0089 (SW-131): Forscherliga dazu – unten hält die Kabine 15 yd über dem Boden (Warteplatz am Boden, Weg zur
+     // Ausgrabungsstätte Baelgun 438 yd; zu Fuß von oben nach unten 1847 yd). Bewusst NICHT dabei: Ivalds Ruine und
+     // Ausgrabung (unten nur schwimmend erreichbar, 800–1000 yd bis zum nächsten Ziel) und die Gegen-Gondel 190587 (hält
+-    // unten 26 yd neben dem Bahnsteig in der Luft; oben stünde sie neben Gondel 1).
++    // unten 26 yd neben dem Bahnsteig in der Luft; oben stünde sie neben Gondel 1) – seit 0091 dabei, Spawn-Drehung repariert.
+     {"Vergeltungsbucht", 19, 190118, {1680.1f, -5824.4f, 0.0f}, {1680.1f, -5812.0f, 29.33f}, {1664.5f, -5808.8f, 252.02f}, 5.5f, 99.8f},
+     {"Sorlofs Strand", 20, 190118, {394.8f, -3949.3f, 0.0f}, {408.8f, -3952.9f, 30.16f}, {410.4f, -3964.9f, 262.83f}, 5.5f, 99.8f},
+     {"Baelgun 1", 21, 186761, {148.6f, -5764.9f, 0.0f}, {158.3f, -5762.3f, 38.39f}, {133.2f, -5760.8f, 282.93f}, 7.0f, 0.0f},
++    // SW 0091 (SW-199): Gegen-Gondel 190587 – seit sql/world/2026-11-29-portal-gondel-fix.sql mit derselben Drehung wie
++    // Gondel 1; hält unten am Ostrand des Bahnsteigs (≈ 617,8 / -2889,1), oben neben Gondel 1. Mitte = Aufstellungspunkt (oben).
++    // Gruppe 18 wie Gondel 1: GroupAt() nimmt die erste passende Gruppe, gewählt wird der Aufzug mit dem nächsten Warteplatz.
++    {"Gegen-Gondel Kamagua – Uralter Aufzug", 18, 190587, {700.8f, -3823.5f, 0.0f}, {612.0f, -2889.0f, 58.06f}, {694.8f, -3823.5f, 269.79f}, 6.0f, 0.0f},
+     {"Forscherliga", 23, 190118, {423.7f, -6182.1f, 0.0f}, {421.0f, -6197.4f, 69.7f}, {429.4f, -6160.9f, 309.6f}, 5.5f, 99.8f},
+     {"Baelgun 2", 22, 186762, {260.9f, -5906.4f, 0.0f}, {262.4f, -5900.6f, 75.33f}, {264.5f, -5892.9f, 255.74f}, 7.0f, 0.0f},
+     {"Narvirs Wiege 4", 17, 149046, {8026.7f, -337.7f, 0.0f}, {8031.6f, -331.8f, 898.87f}, {8034.4f, -337.9f, 925.97f}, 4.7f, 0.0f},
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index b0cfea9..45abcfc 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -266,6 +266,9 @@ namespace
+         {0, 571, 5686.8f, 773.2f, 647.8f, "Dalaran → Tausendwintersee (Allianz)", 571, 5336.9f, 2843.6f, 409.2f, 1, 2, PB_TAUSENDWINTER, true},
+         {0, 571, 5924.0f, 570.5f, 661.1f, "Dalaran → Tausendwintersee (Horde)", 571, 5336.9f, 2843.6f, 409.2f, 2, 2, PB_TAUSENDWINTER, true},
+         {0, 571, 5413.0f, 2868.2f, 418.7f, "Tausendwinter-Festung → Dalaran", 571, 5820.2f, 835.5f, 680.3f, 3, 2, PB_TAUSENDWINTER, true},
++        // SW 0091 Kriegshymnenfeste (193206): wirkt seit sql/world/2026-11-29-portal-gondel-fix.sql den Portalzauber 17609
++        // wie Dalaran → Orgrimmar (vorher 59064 ohne Ziel – das Portal tat auch für Spieler nichts)
++        {0, 571, 2830.0f, 6179.4f, 84.7f, "Kriegshymnenfeste → Orgrimmar", 1, 1469.8f, -4221.5f, 59.0f, 2, 2, PB_KEINE, true},
+         // SW 0078 Shattrath (Terrasse des Lichts, gameobject Typ 22, Ziele aus spell_target_position): der wichtigste
+         // Rückweg aus der Scherbenwelt – ohne ihn liefen Bots zum Dunklen Portal zurück. Eisenschmiede hat dort kein
+         // Zielpunkt in der Datenbank: Ziel wie Dalaran → Eisenschmiede. Quel'Danas: Folgezauber 44870.

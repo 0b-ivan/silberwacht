@@ -1,0 +1,691 @@
+SW 0147 Gasthausleben: Zimmer jede Nacht, Abendschoppen, Würfelspiel (SW-549, SW-550, SW-551)
+
+Auf 0146. Konzept _staging/KONZEPT-Gasthausleben.md. Wunsch User 7.12.: Bots sieht man zu selten im Gasthaus – sie
+sollen drinnen sitzen, reden, trinken und würfeln; alles muss gekauft, verdient oder gefunden werden.
+Neu: src/Ai/World/Rpg/SwGasthaus.{h,cpp}. Schalter sw_bot_einstellung „Lebensglut.Gasthaus.*“, Enable=0 = alt.
+- Zimmer jede Nacht (SW-549): Zimmerpreis fest Gasthaus.ZimmerKupferProStufe (50) je Stufe, einmal je Nacht bis
+  6 Uhr (vorher 1 % des Goldes). Nachtruhe mit Zimmer + Nachtruhe.PunkteZimmer (35), sonst PunkteDraussen (15) –
+  ohne Zimmer auch in der Stadt (0136 gab dort 25 umsonst). Ab Gasthaus.ZimmerAbStunde (22) gehen Bots, die sich
+  ein Zimmer leisten können (Lage ≤ Auskommen), mit Gasthaus.NachtProzent (60) zum nächsten Gastwirt (Umkreis 400)
+  und bleiben bis 6 Uhr. Ausloggen im Gasthaus zahlt denselben Preis, ein gemietetes Zimmer nicht zweimal.
+  Zähler: zimmer (sw_bot_essen), zimmer_nacht, nachtruhe_zimmer, gasthaus_nacht.
+- Abendschoppen (SW-550): ab Gasthaus.AbStunde (18) mit Gasthaus.AbendProzent (35) je Abend, Lage ≤ knapp,
+  Gasthaus.MinMinuten–MaxMinuten (30–90) sitzen. Krug alle 10–20 min für KrugKupferProStufe (8) an den Wirt,
+  ab dem 3. beschwipst; Gesten und Wortwechsel mit Tischnachbarn (RedeProzent 40). Zähler gasthaus_abend,
+  gasthaus_krug (sw_bot_essen), gasthaus_rede.
+- Würfelspiel (SW-551): Trollwürfel 36862 (2W6) / Zwergenwürfel 36863 (2W10). Kaufen beim Wirt (WuerfelKupfer
+  5 g, nur wohlhabend, WuerfelKaufProzent 5 je Besuch), unter dem Tisch finden (WuerfelFundPromille 5), handeln.
+  Wer Würfel hat, lädt bis zu 3 Tischnachbarn ein; Einsatz EinsatzKupferProStufe (20), höchstens
+  EinsatzProzentGold (2) % des Goldes jedes Spielers; Höchster gewinnt den Topf (Gold nur zwischen Bots),
+  Erinnerung im Gedächtnis. Zähler wuerfel_spiel, gasthaus_wuerfel (sw_bot_essen), wuerfel_fund.
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 2028355..a1d1629 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -9,6 +9,7 @@
+ #include "SwPortal.h"
+ #include "SwSchiff.h"
+ #include "SwQuestGedraenge.h"
++#include "SwGasthaus.h"
+ #include "SwLebensglut.h"
+ #include "SwPlatz.h"
+ #include "SwWille.h"
+@@ -580,6 +581,9 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+     switch (status)
+     {
+         case RPG_IDLE:
++            // SW 0147 (SW-549/550): abends und nachts ins Gasthaus
++            if (!info.cityStayUntil && SwGasthaus::Start(bot, botAI, info))
++                return true;
+             // SW 0102 (SW-394): glutlos kein Abenteuer – Tagwerk (ein laufender Stadtaufenthalt geht vor)
+             if (!info.cityStayUntil)
+             {
+@@ -619,6 +623,8 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+             // GO_CAMP -> WANDER_NPC
+             if (bot->GetExactDist(originalPos) < 10.0f)
+             {
++                if (SwGasthaus::Angekommen(bot, info))  // SW 0147: im Gasthaus hinsetzen
++                    return true;
+                 info.ChangeToWanderNpc();
+                 return true;
+             }
+@@ -669,6 +675,8 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+         case RPG_REST:
+         {
+             SwPlatz::RastSchritt(bot, info);  // SW 0066: zum Rastplatz gehen, dort hinsetzen
++            if (SwGasthaus::Bleibt(bot))      // SW 0147: Gasthausbesuch – sitzen bleiben
++                break;
+             // REST -> IDLE (in der Stadt länger sitzen bleiben)
+             // SW 0102 (SW-394): im Tagwerk (Ruhe, Geselligkeit) länger sitzen bleiben
+             uint8 const tagwerk =
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index e2a64a1..9226116 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "SwBotAuction.h"
++#include "SwGasthaus.h"
+ #include "SwKriminalitaet.h"
+ #include "SwLebensglut.h"
+ #include "SwTeleLog.h"
+@@ -7699,8 +7700,12 @@ namespace SwBotAuction
+         if (Opt<bool>("Food.Enable", false))
+             RepayLoan(bot);   // SW 0037: vor dem Schlafengehen Schulden beim Kartell begleichen
+         // Zimmer: Inn.ZimmerPercent % des Golds, höchstens Stufe × Inn.ZimmerMaxSilberProStufe Silber
+-        uint64 const price = std::min<uint64>(uint64(bot->GetMoney()) * Opt<uint32>("Inn.ZimmerPercent", 1) / 100,
+-                                              uint64(bot->GetLevel()) * Opt<uint32>("Inn.ZimmerMaxSilberProStufe", 5) * 100);
++        // SW 0147 (SW-549): mit Gasthausleben fester Preis je Stufe, einmal je Nacht (schon gemietet = frei)
++        uint64 const price =
++            SwGasthaus::An()
++                ? (SwGasthaus::HatZimmer(bot) ? 0 : std::min<uint64>(bot->GetMoney(), SwGasthaus::Zimmerpreis(bot)))
++                : std::min<uint64>(uint64(bot->GetMoney()) * Opt<uint32>("Inn.ZimmerPercent", 1) / 100,
++                                   uint64(bot->GetLevel()) * Opt<uint32>("Inn.ZimmerMaxSilberProStufe", 5) * 100);
+         if (price)
+         {
+             bot->ModifyMoney(-int32(price));
+diff --git a/src/Ai/World/Rpg/SwGasthaus.cpp b/src/Ai/World/Rpg/SwGasthaus.cpp
+new file mode 100644
+index 0000000..b69fef9
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwGasthaus.cpp
+@@ -0,0 +1,487 @@
++/*
++ * SW 0147 Gasthausleben – siehe SwGasthaus.h
++ */
++
++#include "SwGasthaus.h"
++
++#include "CellImpl.h"
++#include "GameTime.h"
++#include "GridNotifiers.h"
++#include "GridNotifiersImpl.h"
++#include "SwBotAuction.h"
++#include "SwLebensglut.h"
++#include "SwPlatz.h"
++#include "SwStadtgespraech.h"
++#include "NewRpgInfo.h"
++#include "ObjectAccessor.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "Playerbots.h"
++#include "Random.h"
++#include "RandomPlayerbotMgr.h"
++#include "ScriptMgr.h"
++
++#include <algorithm>
++#include <ctime>
++#include <initializer_list>
++#include <iterator>
++#include <list>
++#include <mutex>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++namespace
++{
++    uint32 U(char const* key, uint32 def)
++    {
++        return SwBotAuction::Einstellung((std::string("Lebensglut.Gasthaus.") + key).c_str(), def);
++    }
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++
++    uint32 Stunde()
++    {
++        time_t const t = time_t(Now());
++        tm lt{};
++        localtime_r(&t, &lt);
++        return uint32(lt.tm_hour);
++    }
++
++    // Nächster Morgen BisStunde (6 Uhr) Ortszeit – Ende von Zimmer und Nachtbesuch
++    uint32 Morgen()
++    {
++        time_t const t = time_t(Now());
++        tm lt{};
++        localtime_r(&t, &lt);
++        uint32 const bis = U("BisStunde", 6);
++        if (uint32(lt.tm_hour) >= bis)
++            ++lt.tm_mday;
++        lt.tm_hour = int(bis);
++        lt.tm_min = 0;
++        lt.tm_sec = 0;
++        lt.tm_isdst = -1;
++        return uint32(mktime(&lt));
++    }
++
++    // Abend-Nummer: ein Abend reicht von Mittag bis Mittag – je Abend entscheidet ein Bot einmal
++    uint32 Abend() { return (Now() - 12 * HOUR) / DAY; }
++
++    std::string Eins(std::initializer_list<char const*> l)
++    {
++        auto it = l.begin();
++        std::advance(it, urand(0, uint32(l.size()) - 1));
++        return *it;
++    }
++
++    std::string Geld(uint64 k)
++    {
++        std::string s;
++        if (k >= 10000)
++            s += std::to_string(k / 10000) + " Gold ";
++        if (k % 10000 >= 100)
++            s += std::to_string(k % 10000 / 100) + " Silber ";
++        if (k % 100 || s.empty())
++            s += std::to_string(k % 100) + " Kupfer ";
++        s.pop_back();
++        return s;
++    }
++
++    uint32 const WUERFEL[2] = {36862, 36863};  // Abgenutzte Trollwürfel (2W6), Zehnseitige Zwergenwürfel (2W10)
++    uint32 const WUERFEL_ZAUBER[2] = {47776, 47770};
++
++    struct Besuch
++    {
++        ObjectGuid guid;
++        uint32 bis = 0;
++        bool nacht = false;
++        bool angekommen = false;
++        uint32 seit = 0;       // Ankunft
++        uint32 krugAb = 0;
++        uint32 redeAb = 0;
++        uint32 spielAb = 0;
++        uint32 ohneRast = 0;   // seit wann nicht mehr in der Rast
++        uint8 kruege = 0;
++    };
++
++    std::mutex g_mx;
++    std::unordered_map<uint32, Besuch> g_besuch;     // Low-GUID → Besuch
++    std::unordered_map<uint32, uint32> g_abend;      // Low-GUID → Abend, an dem entschieden wurde
++    std::unordered_map<uint32, uint32> g_zimmerBis;  // Low-GUID → Zimmer bezahlt bis
++    uint32 g_naechsterTakt = 0;
++
++    void Stat(char const* art, uint32 n, uint64 kupfer) { SwLebensglut::Zaehle(art, n, kupfer); }
++
++    bool Zahlen(Player* bot, uint64 preis)
++    {
++        if (!preis || bot->GetMoney() < preis)
++            return false;
++        bot->ModifyMoney(-int32(preis));
++        return true;
++    }
++
++    int32 Wuerfel(Player* bot)
++    {
++        for (uint8 i = 0; i < 2; ++i)
++            if (bot->HasItemCount(WUERFEL[i]))
++                return i;
++        return -1;
++    }
++
++    // Andere Gäste am selben Tisch (angekommen, abends, sitzend in der Nähe)
++    std::vector<Player*> Tisch(Player* bot, float umkreis)
++    {
++        std::vector<Player*> r;
++        std::list<Player*> nah;
++        Acore::AnyPlayerInObjectRangeCheck check(bot, umkreis, true, true);
++        Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> such(bot, nah, check);
++        Cell::VisitObjects(bot, such, umkreis);
++        for (Player* p : nah)
++        {
++            if (p == bot || !p->IsAlive() || p->IsInCombat())
++                continue;
++            auto it = g_besuch.find(p->GetGUID().GetCounter());
++            if (it != g_besuch.end() && it->second.angekommen && !it->second.nacht)
++                r.push_back(p);
++        }
++        return r;
++    }
++
++    void Krug(Player* bot, Besuch& b, uint32 now)
++    {
++        b.krugAb = now + urand(10, 20) * MINUTE;
++        uint64 const preis = uint64(bot->GetLevel()) * U("KrugKupferProStufe", 8);
++        if (SwLebensglut::LageVon(bot) > SwLebensglut::LAGE_KNAPP || bot->GetMoney() < preis * 2 ||
++            !Zahlen(bot, preis))
++            return;
++        SwBotAuction::Statistik("gasthaus_krug", 1, preis);
++        bot->HandleEmoteCommand(EMOTE_ONESHOT_EAT_NO_SHEATHE);
++        if (++b.kruege >= 3)
++            bot->SetDrunkValue(uint8(std::min<uint32>(100, bot->GetDrunkValue() + 25)));
++        if (urand(0, 99) < 35)
++            SwStadtgespraech::Sagen(bot, b.kruege >= 3
++                                              ? Eins({"Noch einen! ...hicks.", "Wirt! Der Krug ist schon wieder leer.",
++                                                      "Auf uns! Und auf den Wirt!"})
++                                              : Eins({"Wirt, einen Krug!", "Noch eine Runde, bitte.",
++                                                      "Ein Bier für mich.", "Auf die Gesundheit!"}));
++    }
++
++    void Reden(Player* bot, Besuch& b, uint32 now)
++    {
++        b.redeAb = now + urand(3, 8) * MINUTE;
++        std::vector<Player*> tisch = Tisch(bot, 6.0f);
++        if (tisch.empty())
++            return;
++        static uint32 const gesten[] = {EMOTE_ONESHOT_TALK, EMOTE_ONESHOT_LAUGH, EMOTE_ONESHOT_CHEER,
++                                        EMOTE_ONESHOT_YES, EMOTE_ONESHOT_NO};
++        bot->HandleEmoteCommand(gesten[urand(0, 4)]);
++        Stat("gasthaus_rede", 1, 0);
++        if (urand(0, 99) >= U("RedeProzent", 40))
++            return;
++        static char const* const paare[][2] = {
++            {"Wie läuft's bei dir?", "Kann nicht klagen. Und selbst?"},
++            {"Die Preise beim Händler steigen auch jeden Tag.", "Frag mich mal. Fürs Brot zahl ich mich dumm und dämlich."},
++            {"Hast du gehört? Draußen treiben sich wieder Diebe herum.", "Ja, die Wache hat gestern erst einen geschnappt."},
++            {"Morgen geht's wieder raus.", "Pass auf dich auf da draußen."},
++            {"Was für ein Tag.", "Du sagst es. Prost!"},
++            {"Der Wirt hier zapft ein ordentliches Bier.", "Besser als das Gesöff in der letzten Stadt."},
++            {"Wo warst du zuletzt unterwegs?", "Hier und da. Viel gesehen, wenig verdient."},
++            {"Ich spar auf ein neues Schwert.", "Spar lieber auf ein Zimmer, die werden auch nicht billiger."},
++            {"Kennst du jemanden, der Arbeit hat?", "Frag den Wirt, der hört alles."},
++        };
++        auto const& p = paare[urand(0, uint32(std::size(paare)) - 1)];
++        SwStadtgespraech::Sagen(bot, p[0]);
++        Player* antwort = tisch[urand(0, uint32(tisch.size()) - 1)];
++        SwStadtgespraech::Sagen(antwort, p[1]);
++    }
++
++    // Würfel kaufen (beim Wirt) oder unter dem Tisch finden – bei der Ankunft
++    void WuerfelBesorgen(Player* bot)
++    {
++        if (Wuerfel(bot) >= 0)
++            return;
++        uint32 const welcher = urand(0, 1);
++        if (urand(0, 999) < U("WuerfelFundPromille", 5))
++        {
++            if (bot->AddItem(WUERFEL[welcher], 1))
++            {
++                Stat("wuerfel_fund", 1, 0);
++                SwLebensglut::Erinnern(bot, "Du hast unter einem Tisch im Gasthaus ein paar Würfel gefunden.", 3);
++            }
++            return;
++        }
++        uint64 const preis = U("WuerfelKupfer", 50000);
++        if (SwLebensglut::LageVon(bot) != SwLebensglut::LAGE_WOHLHABEND || bot->GetMoney() < preis * 10 ||
++            urand(0, 99) >= U("WuerfelKaufProzent", 5))
++            return;
++        if (!bot->AddItem(WUERFEL[welcher], 1))
++            return;
++        bot->ModifyMoney(-int32(preis));
++        SwBotAuction::Statistik("gasthaus_wuerfel", 1, preis);
++        SwStadtgespraech::Sagen(bot, Eins({"Wirt, was wollt Ihr für die Würfel da hinterm Tresen?",
++                                            "Ich nehm die Würfel. Mal sehen, ob sie mir Glück bringen."}));
++    }
++
++    void Spielen(Player* bot, Besuch& b, uint32 now)
++    {
++        b.spielAb = now + urand(8, 20) * MINUTE;
++        int32 const w = Wuerfel(bot);
++        if (w < 0)
++            return;
++        auto erlaubt = [](Player* p) { return SwLebensglut::LageVon(p) <= SwLebensglut::LAGE_KNAPP; };
++        if (!erlaubt(bot))
++            return;
++        std::vector<Player*> runde{bot};
++        for (Player* p : Tisch(bot, 6.0f))
++            if (runde.size() < 4 && erlaubt(p) && urand(0, 99) < 70)
++                runde.push_back(p);
++        if (runde.size() < 2)
++            return;
++        uint64 einsatz = uint64(bot->GetLevel()) * U("EinsatzKupferProStufe", 20);
++        for (Player* p : runde)
++            einsatz = std::min<uint64>(einsatz, p->GetMoney() * U("EinsatzProzentGold", 2) / 100);
++        if (einsatz < 10)
++            return;
++        SwStadtgespraech::Sagen(bot, Eins({"Wer hat Lust auf eine Runde Würfel?",
++                                            "Na, ein Spielchen? Ich hab Würfel dabei."}) +
++                                          " " + Geld(einsatz) + " Einsatz.");
++        for (size_t i = 1; i < runde.size(); ++i)
++            if (urand(0, 99) < 50)
++                SwStadtgespraech::Sagen(runde[i], Eins({"Bin dabei.", "Warum nicht.", "Na gut, eine Runde."}));
++        bot->CastSpell(bot, WUERFEL_ZAUBER[w], true);
++        uint32 const seiten = w == 0 ? 6 : 10;
++        std::vector<Player*> wer = runde;
++        Player* sieger = nullptr;
++        for (uint8 versuch = 0; versuch < 5 && !sieger; ++versuch)
++        {
++            uint32 best = 0;
++            std::vector<Player*> beste;
++            for (Player* p : wer)
++            {
++                uint32 const r = urand(1, seiten) + urand(1, seiten);
++                SwStadtgespraech::Sagen(p, Eins({"Eine ", "Ha, eine ", "Mist, nur eine "}) + std::to_string(r) + ".");
++                if (r > best)
++                {
++                    best = r;
++                    beste = {p};
++                }
++                else if (r == best)
++                    beste.push_back(p);
++            }
++            if (beste.size() == 1)
++                sieger = beste[0];
++            wer = beste;
++        }
++        if (!sieger)
++            return;  // fünfmal Gleichstand – Einsätze bleiben, wo sie sind
++        uint64 topf = 0;
++        for (Player* p : runde)
++            if (p != sieger && Zahlen(p, einsatz))
++            {
++                topf += einsatz;
++                SwLebensglut::Erinnern(p, "Du hast beim Würfeln im Gasthaus " + Geld(einsatz) + " an " +
++                                               sieger->GetName() + " verloren.", 2);
++            }
++        if (!topf)
++            return;
++        sieger->ModifyMoney(int32(topf));
++        SwStadtgespraech::Sagen(sieger, Eins({"Der Topf gehört mir!", "Heute ist mein Glückstag.",
++                                               "Danke für die Spende, Freunde."}));
++        SwLebensglut::Erinnern(sieger, "Du hast beim Würfeln im Gasthaus " + Geld(topf) + " gewonnen.", 3);
++        Stat("wuerfel_spiel", 1, topf);
++        for (Player* p : runde)
++        {
++            auto it = g_besuch.find(p->GetGUID().GetCounter());
++            if (it != g_besuch.end())
++                it->second.spielAb = now + urand(8, 20) * MINUTE;
++        }
++    }
++
++    void Takt()
++    {
++        uint32 const now = Now();
++        if (now < g_naechsterTakt)
++            return;
++        g_naechsterTakt = now + 5;
++        bool const nachtzeit = Stunde() >= U("ZimmerAbStunde", 22) || Stunde() < U("BisStunde", 6);
++        std::vector<Player*> nachtruhe;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            for (auto it = g_besuch.begin(); it != g_besuch.end();)
++            {
++                Besuch& b = it->second;
++                Player* bot = ObjectAccessor::FindConnectedPlayer(b.guid);
++                PlayerbotAI* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
++                bool raus = !bot || !ai || !bot->IsAlive() || now >= b.bis || (!b.angekommen && now > b.seit + 20 * MINUTE);
++                if (!raus && b.angekommen)
++                {
++                    if (ai->rpgInfo.GetStatus() != RPG_REST)
++                    {
++                        if (!b.ohneRast)
++                            b.ohneRast = now;
++                        raus = now > b.ohneRast + 5 * MINUTE;
++                    }
++                    else
++                        b.ohneRast = 0;
++                }
++                if (raus)
++                {
++                    it = g_besuch.erase(it);
++                    continue;
++                }
++                if (b.angekommen && ai->rpgInfo.GetStatus() == RPG_REST && !bot->IsInCombat())
++                {
++                    if (b.nacht || nachtzeit)
++                        nachtruhe.push_back(bot);
++                    else
++                    {
++                        if (now >= b.krugAb)
++                            Krug(bot, b, now);
++                        if (now >= b.redeAb)
++                            Reden(bot, b, now);
++                        if (now >= b.spielAb)
++                            Spielen(bot, b, now);
++                    }
++                }
++                ++it;
++            }
++        }
++        // Nachtruhe außerhalb der eigenen Sperre (liest Lebensglut-Zustand, mietet Zimmer)
++        for (Player* bot : nachtruhe)
++            SwLebensglut::Nickerchen(bot, false);
++    }
++
++    class GasthausWorldScript : public WorldScript
++    {
++    public:
++        GasthausWorldScript() : WorldScript("SwGasthausWorldScript", {WORLDHOOK_ON_UPDATE}) {}
++
++        void OnUpdate(uint32 /*diff*/) override
++        {
++            if (SwGasthaus::An())
++                Takt();
++        }
++    };
++}
++
++namespace SwGasthaus
++{
++    bool An() { return SwLebensglut::An() && U("Enable", 1); }
++
++    uint64 Zimmerpreis(Player* bot) { return uint64(bot->GetLevel()) * U("ZimmerKupferProStufe", 50); }
++
++    bool HatZimmer(Player* bot)
++    {
++        std::lock_guard<std::mutex> lock(g_mx);
++        auto it = g_zimmerBis.find(bot->GetGUID().GetCounter());
++        return it != g_zimmerBis.end() && Now() < it->second;
++    }
++
++    bool Zimmer(Player* bot)
++    {
++        if (!An() || !bot)
++            return false;
++        if (HatZimmer(bot))
++            return true;
++        if (!bot->HasRestFlag(REST_FLAG_IN_TAVERN))
++            return false;
++        uint8 const lage = SwLebensglut::LageVon(bot);
++        uint64 const preis = Zimmerpreis(bot);
++        if (lage > SwLebensglut::LAGE_AUSKOMMEN || !Zahlen(bot, preis))
++            return false;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            g_zimmerBis[bot->GetGUID().GetCounter()] = Morgen();
++        }
++        SwBotAuction::Statistik("zimmer", 1, preis);
++        Stat("zimmer_nacht", 1, preis);
++        if (urand(0, 99) < 30)
++            SwStadtgespraech::Sagen(bot, Eins({"Ein Zimmer für die Nacht, bitte.", "Ich bleib heute hier, Wirt.",
++                                                "Gute Nacht zusammen!"}));
++        return true;
++    }
++
++    bool Start(Player* bot, PlayerbotAI* botAI, NewRpgInfo& info)
++    {
++        if (!An() || !bot || !botAI || !SwLebensglut::Betrifft(bot) || bot->GetGroup() || bot->IsInCombat() ||
++            bot->GetMap()->Instanceable())
++            return false;
++        uint32 const h = Stunde();
++        bool const nacht = h >= U("ZimmerAbStunde", 22) || h < U("BisStunde", 6);
++        bool const abend = !nacht && h >= U("AbStunde", 18);
++        if (!nacht && !abend)
++            return false;
++        uint32 const guid = bot->GetGUID().GetCounter();
++        uint32 const now = Now();
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            if (g_besuch.count(guid))
++                return false;
++            uint32& entschieden = g_abend[guid];
++            if (entschieden == Abend())
++                return false;
++            entschieden = Abend();
++        }
++        uint8 const lage = SwLebensglut::LageVon(bot);
++        if (nacht ? lage > SwLebensglut::LAGE_AUSKOMMEN : lage > SwLebensglut::LAGE_KNAPP)
++            return false;
++        if (urand(0, 99) >= (nacht ? U("NachtProzent", 60) : U("AbendProzent", 35)))
++            return false;
++        uint64 const brauchtGeld = nacht ? Zimmerpreis(bot) : uint64(bot->GetLevel()) * U("KrugKupferProStufe", 8) * 3;
++        if (bot->GetMoney() < brauchtGeld && !HatZimmer(bot))
++            return false;
++        uint32 map = 0;
++        float x = 0, y = 0, z = 0;
++        if (!SwBotAuction::NaechsterGastwirt(bot, float(std::clamp<uint32>(U("Umkreis", 400), 50, 1500)), map, x, y, z) ||
++            map != bot->GetMapId())
++            return false;
++        Besuch b;
++        b.guid = bot->GetGUID();
++        b.nacht = nacht;
++        b.seit = now;
++        b.bis = nacht ? Morgen() : now + urand(U("MinMinuten", 30), std::max(U("MinMinuten", 30), U("MaxMinuten", 90))) * MINUTE;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            g_besuch[guid] = b;
++        }
++        info.ChangeToGoCamp(WorldPosition(map, x, y, z));
++        Stat(nacht ? "gasthaus_nacht" : "gasthaus_abend", 1, 0);
++        return true;
++    }
++
++    bool Angekommen(Player* bot, NewRpgInfo& info)
++    {
++        uint32 const now = Now();
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            auto it = g_besuch.find(bot->GetGUID().GetCounter());
++            if (it == g_besuch.end() || it->second.angekommen)
++                return false;
++            Besuch& b = it->second;
++            b.angekommen = true;
++            b.seit = now;
++            b.krugAb = now + urand(1, 3) * MINUTE;
++            b.redeAb = now + urand(2, 6) * MINUTE;
++            b.spielAb = now + urand(5, 15) * MINUTE;
++        }
++        WuerfelBesorgen(bot);
++        if (!SwPlatz::Rasten(bot, info))
++            info.ChangeToRest();
++        return true;
++    }
++
++    bool Bleibt(Player* bot)
++    {
++        std::lock_guard<std::mutex> lock(g_mx);
++        auto it = g_besuch.find(bot->GetGUID().GetCounter());
++        if (it == g_besuch.end() || !it->second.angekommen)
++            return false;
++        if (Now() >= it->second.bis || bot->IsInCombat())
++        {
++            g_besuch.erase(it);
++            return false;
++        }
++        return true;
++    }
++
++    void AddScripts() { new GasthausWorldScript(); }
++}
+diff --git a/src/Ai/World/Rpg/SwGasthaus.h b/src/Ai/World/Rpg/SwGasthaus.h
+new file mode 100644
+index 0000000..d07849b
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwGasthaus.h
+@@ -0,0 +1,42 @@
++/*
++ * SW 0147 Gasthausleben (SW-549/550/551, Konzept _staging/KONZEPT-Gasthausleben.md)
++ *
++ * Abends (Lebensglut.Gasthaus.AbStunde 18 bis ZimmerAbStunde 22) gehen Zufallsbots mit etwas Geld in das nächste
++ * Gasthaus (Gastwirt im Umkreis Gasthaus.Umkreis), setzen sich, kaufen Krüge beim Wirt, reden mit den Tischnachbarn
++ * und würfeln um kleine Einsätze, wenn einer Würfel hat (Trollwürfel 36862 / Zwergenwürfel 36863: beim Wirt gekauft,
++ * unter dem Tisch gefunden oder gehandelt). Ab 22 Uhr gehen Bots, die sich ein Zimmer leisten können, zum Schlafen
++ * hin und bleiben bis 6 Uhr. Zimmer jede Nacht: Nachtruhe im Gasthaus nur mit bezahltem Zimmer (fester Preis je
++ * Stufe, einmal je Nacht), sonst gibt sie so wenig wie draußen. Nichts geschenkt: jedes Kupfer geht an den Wirt
++ * oder von Bot zu Bot. Gasthaus.Enable=0 = altes Verhalten.
++ */
++
++#ifndef PLAYERBOTS_SWGASTHAUS_H
++#define PLAYERBOTS_SWGASTHAUS_H
++
++#include "Define.h"
++
++class Player;
++class PlayerbotAI;
++struct NewRpgInfo;
++
++namespace SwGasthaus
++{
++    bool An();
++    // RPG_IDLE (Map-Thread): abends/nachts ins Gasthaus? true = Weg zum Gastwirt begonnen
++    bool Start(Player* bot, PlayerbotAI* botAI, NewRpgInfo& info);
++    // RPG_GO_CAMP am Ziel (Map-Thread): true = es war ein Gasthausbesuch, Rast hat begonnen
++    bool Angekommen(Player* bot, NewRpgInfo& info);
++    // RPG_REST (Map-Thread): true = bleibt im Gasthaus sitzen, Rast nicht beenden
++    bool Bleibt(Player* bot);
++    // Zimmer für diese Nacht: schon bezahlt, oder jetzt im Gasthaus gemietet (zahlt). Nicht unter Lebensglut-Sperre
++    // aufrufen (liest die Lage).
++    bool Zimmer(Player* bot);
++    // Fester Zimmerpreis je Stufe (Gasthaus.ZimmerKupferProStufe)
++    uint64 Zimmerpreis(Player* bot);
++    // Zimmer für diese Nacht schon bezahlt (Ausloggen im Gasthaus zahlt dann nicht noch einmal)
++    bool HatZimmer(Player* bot);
++
++    void AddScripts();
++}
++
++#endif
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index f694bc8..e5c797b 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "SwLebensglut.h"
++#include "SwGasthaus.h"
+ #include "SwLebensglutSpieler.h"
+ 
+ #include "AuctionHouseMgr.h"
+@@ -1517,6 +1518,9 @@ namespace SwLebensglut
+             return;
+         uint32 const now = Now();
+         bool const drinnen = bot->HasRestFlag(REST_FLAG_IN_TAVERN) || bot->HasRestFlag(REST_FLAG_IN_CITY);
++        // SW 0147 (SW-549): Zimmer jede Nacht – Nachtruhe drinnen nur mit bezahltem Zimmer (vor der Sperre: mietet)
++        bool const gasthaus = nacht && SwGasthaus::An();
++        bool const zimmer = gasthaus && SwGasthaus::Zimmer(bot);
+         {
+             std::lock_guard<std::mutex> lock(g_mx);
+             Zustand* z = Finde(bot);
+@@ -1525,7 +1529,8 @@ namespace SwLebensglut
+             if (nacht && z->glut >= float(U("Nachtruhe.GlutBis", 70)))
+                 return;  // ausgeruht genug – keine Nachtruhe nötig
+             z->nickerchenAb = now + (nacht ? U("Nachtruhe.AbstandMinuten", 30) : U("Nickerchen.AbstandMinuten", 45)) * 60;
+-            float const punkte = nacht ? float(drinnen ? U("Nachtruhe.Punkte", 25) : U("Nachtruhe.PunkteDraussen", 15))
++            float const punkte = gasthaus ? float(zimmer ? U("Nachtruhe.PunkteZimmer", 35) : U("Nachtruhe.PunkteDraussen", 15))
++                               : nacht    ? float(drinnen ? U("Nachtruhe.Punkte", 25) : U("Nachtruhe.PunkteDraussen", 15))
+                                        : float(drinnen ? U("Nickerchen.Punkte", 12) : U("Nickerchen.PunkteDraussen", 6));
+             z->glut = std::min(100.0f, z->glut + punkte);
+             z->letzterSchlaf = now;
+@@ -1535,7 +1540,8 @@ namespace SwLebensglut
+                 --z->mahlzeiten;
+             z->geaendert = true;
+         }
+-        Stat(nacht ? (drinnen ? "nachtruhe_drinnen" : "nachtruhe_draussen")
++        Stat(gasthaus ? (zimmer ? "nachtruhe_zimmer" : "nachtruhe_draussen")
++             : nacht  ? (drinnen ? "nachtruhe_drinnen" : "nachtruhe_draussen")
+                    : (drinnen ? "nickerchen_drinnen" : "nickerchen_draussen"),
+              1, 0);
+     }
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index 2348427..fd1591b 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -9,6 +9,7 @@
+ #include "SwSeelenfaden.h"
+ #include "SwLebensglutSpieler.h"
+ #include "SwBotHandel.h"
++#include "SwGasthaus.h"
+ #include "SwKriminalitaet.h"
+ #include "SwStadtgespraech.h"
+ #include "SwBotWaechter.h"
+@@ -679,6 +680,7 @@ void AddPlayerbotsScripts()
+     SwBotHandel::AddScripts();          // SW 0104 (SW-396)
+     SwStadtgespraech::AddScripts();     // SW 0105 (SW-397)
+     SwKriminalitaet::AddScripts();      // SW 0107 (SW-399)
++    SwGasthaus::AddScripts();           // SW 0147 (SW-549)
+     SwBotWaechter::AddScripts();  // SW 0101 (SW-404)
+     SwSchwerkraft::AddScripts();  // SW 0122 (SW-404)
+     new PlayerbotsMiscScript();

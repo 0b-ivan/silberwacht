@@ -1,0 +1,221 @@
+mod-playerbots (nur pb), Silberwacht SW-278: Bots reisen zur Abgabe erfüllter Quests, auch weit weg
+
+Nachtspuk (seit 14.11.): Bots erfüllen reine Reise-/Klassenquests (Druiden → Mondlichtung, Reise ins Vorgebirge,
+Klassenquests), geben sie aber nie ab. Grund: Den Abgabe-Ort suchte Playerbots nur unter den Quest-POIs der Bot-Karte,
+in derselben Zone und unter 1500 yd – sonst wurde die Quest nie für DO_QUEST gewählt. Jetzt greift dann der Spawn des
+Abgebers selbst (creature_/gameobject_questender, nächster zuerst, gleiche Karte vor anderen, nur Karten des aktuellen
+Zeitalters). Den weiten Weg gehen MoveFarTo/Navi (Schiff, Zeppelin, Flugmeister). DO_QUEST bricht auf einer Navi-Reise
+erst nach 90 statt 30 min ab. Schalter Playerbots.Sw.Abgabe.Reisen (Vorgabe 1).
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index dd67108..dbfc7d0 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -597,8 +597,8 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+         }
+         case RPG_DO_QUEST:
+         {
+-            // DO_QUEST -> IDLE
+-            if (info.HasStatusPersisted(statusDoQuestDuration))
++            // DO_QUEST -> IDLE (SW 0099: auf einer Navi-Reise, z. B. zur Abgabe auf einem anderen Kontinent, dreimal so lange)
++            if (info.HasStatusPersisted(SwSchiff::Unterwegs(bot) ? 3 * statusDoQuestDuration : statusDoQuestDuration))
+             {
+                 info.ChangeToIdle();
+                 return true;
+@@ -975,14 +975,25 @@ bool NewRpgDoQuestAction::DoCompletedQuest(NewRpgInfo::DoQuest& data)
+         assert(poiInfo.size() > 0);
+         // now we get the place to get rewarded
+         float dx = poiInfo[0].pos.x, dy = poiInfo[0].pos.y;
+-        // z = MAX_HEIGHT as we do not know accurate z
+-        float dz = std::max(SwBodenHoehe(bot->GetMap(), bot->GetPhaseMask(), dx, dy), bot->GetMap()->GetWaterLevel(dx, dy));
++        WorldPosition pos;
++        if (poiInfo[0].mapId != UINT32_MAX)
++        {
++            // SW 0099 (SW-278): Spawn des Abgebers (Karte und Höhe bekannt), Weg per MoveFarTo/Navi
++            pos = WorldPosition(poiInfo[0].mapId, dx, dy, poiInfo[0].z);
++            LOG_DEBUG("playerbots", "[SW Abgabe] {} reist zur Abgabe von Quest {} (Karte {} {:.0f} {:.0f})", bot->GetName(),
++                      questId, poiInfo[0].mapId, dx, dy);
++        }
++        else
++        {
++            // z = MAX_HEIGHT as we do not know accurate z
++            float dz = std::max(SwBodenHoehe(bot->GetMap(), bot->GetPhaseMask(), dx, dy), bot->GetMap()->GetWaterLevel(dx, dy));
+ 
+-        // double check for GetQuestPOIPosAndObjectiveIdx
+-        if (dz == INVALID_HEIGHT || dz == VMAP_INVALID_HEIGHT_VALUE)
+-            return false;
++            // double check for GetQuestPOIPosAndObjectiveIdx
++            if (dz == INVALID_HEIGHT || dz == VMAP_INVALID_HEIGHT_VALUE)
++                return false;
+ 
+-        WorldPosition pos(bot->GetMapId(), dx, dy, dz);
++            pos = WorldPosition(bot->GetMapId(), dx, dy, dz);
++        }
+         data.lastReachPOI = 0;
+         data.pos = pos;
+         data.objectiveIdx = -1;
+@@ -991,7 +1002,8 @@ bool NewRpgDoQuestAction::DoCompletedQuest(NewRpgInfo::DoQuest& data)
+     if (data.pos == WorldPosition())
+         return false;
+ 
+-    if (bot->GetDistance(data.pos) > 10.0f && !data.lastReachPOI)
++    // SW 0099: Abgeber auf einer anderen Karte – Entfernung zählt erst dort
++    if ((bot->GetMapId() != data.pos.GetMapId() || bot->GetDistance(data.pos) > 10.0f) && !data.lastReachPOI)
+     {
+         if (MoveFarTo(data.pos))
+             return true;
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index a290960..dcfffd5 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -1410,21 +1410,114 @@ static std::vector<float> GenerateRandomWeights(int n)
+     return weights;
+ }
+ 
++// SW 0099 (SW-278): Abgabe-Orte aller Quests – Spawns der Abgeber (creature_/gameobject_questender) auf den Kontinenten.
++// Einmal beim ersten Bedarf gebaut, danach nur gelesen (mehrere Karten-Threads).
++namespace
++{
++    struct SwAbgabeSpawn
++    {
++        uint32 map;
++        uint32 phaseMask;
++        float x, y, z;
++    };
++    std::once_flag gSwAbgabeOnce;
++    std::unordered_map<uint32, std::vector<SwAbgabeSpawn>> gSwAbgabe;  // questId -> Spawns der Abgeber
++
++    void SwAbgabeBauen()
++    {
++        std::unordered_map<uint32, std::vector<uint32>> kreatur, objekt;  // Eintrag -> Quests, die er abnimmt
++        for (auto const& [entry, questId] : *sObjectMgr->GetCreatureQuestInvolvedRelationMap())
++            kreatur[entry].push_back(questId);
++        for (auto const& [entry, questId] : *sObjectMgr->GetGOQuestInvolvedRelationMap())
++            objekt[entry].push_back(questId);
++        auto kontinent = [](uint32 map) { return map == 0 || map == 1 || map == 530 || map == 571; };
++        for (auto const& [spawnId, d] : sObjectMgr->GetAllCreatureData())
++        {
++            if (!kontinent(d.mapid))
++                continue;
++            auto it = kreatur.find(d.id);
++            if (it == kreatur.end())
++                continue;
++            for (uint32 q : it->second)
++                gSwAbgabe[q].push_back({d.mapid, d.phaseMask, d.posX, d.posY, d.posZ});
++        }
++        for (auto const& [spawnId, d] : sObjectMgr->GetAllGOData())
++        {
++            if (!kontinent(d.mapid))
++                continue;
++            auto it = objekt.find(d.id);
++            if (it == objekt.end())
++                continue;
++            for (uint32 q : it->second)
++                gSwAbgabe[q].push_back({d.mapid, d.phaseMask, d.posX, d.posY, d.posZ});
++        }
++        LOG_INFO("playerbots", "[SW Abgabe] Abgabe-Orte für {} Quests", gSwAbgabe.size());
++    }
++
++    // Karte im aktuellen Zeitalter erreichbar? Scherbenwelt erst ab Höchststufe > 60, Nordend ab > 70 (wie SwPortal).
++    bool SwAbgabeKarteErlaubt(Player* bot, uint32 map)
++    {
++        if (map == bot->GetMapId() || map == 0 || map == 1)
++            return true;
++        uint32 maxStufe = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
++        if (map == 530)
++            return maxStufe > 60;
++        if (map == 571)
++            return maxStufe > 70;
++        return false;
++    }
++}
++
++// SW 0099 (SW-278): Liegt kein Abgabe-POI in der Nähe (andere Zone, > 1500 yd, andere Karte – z. B. Druiden-Quests zur
++// Mondlichtung, „Reise ins Vorgebirge“), reist der Bot zum Abgeber selbst: nächster Spawn, gleiche Karte zuerst.
++// Den weiten Weg übernimmt MoveFarTo (Navi, Schiff, Zeppelin, Flugmeister). Schalter Playerbots.Sw.Abgabe.Reisen.
++bool NewRpgBaseAction::SwAbgabeOrt(uint32 questId, std::vector<POIInfo>& poiInfo)
++{
++    if (!sConfigMgr->GetOption<bool>("Playerbots.Sw.Abgabe.Reisen", true))
++        return false;
++    std::call_once(gSwAbgabeOnce, SwAbgabeBauen);
++    auto it = gSwAbgabe.find(questId);
++    if (it == gSwAbgabe.end())
++        return false;
++    SwAbgabeSpawn const* best = nullptr;
++    float bestWert = 0.0f;
++    for (SwAbgabeSpawn const& s : it->second)
++    {
++        if (!(s.phaseMask & bot->GetPhaseMask()) || !SwAbgabeKarteErlaubt(bot, s.map))
++            continue;
++        // gleiche Karte nach Entfernung, andere Karten dahinter
++        float wert = s.map == bot->GetMapId() ? bot->GetDistance2d(s.x, s.y) : 1.0e7f + std::fabs(s.x) + std::fabs(s.y);
++        if (!best || wert < bestWert)
++        {
++            best = &s;
++            bestWert = wert;
++        }
++    }
++    if (!best)
++        return false;
++    POIInfo info{{best->x, best->y}, -1};
++    info.mapId = best->map;
++    info.z = best->z;
++    poiInfo.push_back(info);
++    return true;
++}
++
+ bool NewRpgBaseAction::GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector<POIInfo>& poiInfo, bool toComplete)
+ {
+     Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+     if (!quest)
+         return false;
+ 
++    QuestStatusData const& q_status = bot->getQuestStatusMap().at(questId);
++    bool abgeben = toComplete && q_status.Status == QUEST_STATUS_COMPLETE;
++
+     QuestPOIVector const* poiVector = sObjectMgr->GetQuestPOIVector(questId);
+     if (!poiVector)
+     {
+-        return false;
++        return abgeben && SwAbgabeOrt(questId, poiInfo);  // SW 0099
+     }
+ 
+-    QuestStatusData const& q_status = bot->getQuestStatusMap().at(questId);
+-
+-    if (toComplete && q_status.Status == QUEST_STATUS_COMPLETE)
++    if (abgeben)
+     {
+         for (QuestPOI const& qPoi : *poiVector)
+         {
+@@ -1462,7 +1555,7 @@ bool NewRpgBaseAction::GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector
+         }
+ 
+         if (poiInfo.empty())
+-            return false;
++            return SwAbgabeOrt(questId, poiInfo);  // SW 0099
+ 
+         return true;
+     }
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.h b/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
+index bc5e473..d854fb6 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
+@@ -22,6 +22,9 @@ struct POIInfo
+ {
+     G3D::Vector2 pos;
+     int32 objectiveIdx;
++    // SW 0099 (SW-278): Abgabe beim Abgeber selbst (Spawn), auch auf anderer Karte; UINT32_MAX = POI der Bot-Karte
++    uint32 mapId{UINT32_MAX};
++    float z{0.0f};
+ };
+ 
+ /// A base (composition) class for all new rpg actions
+@@ -60,6 +63,8 @@ protected:
+ 
+ protected:
+     bool GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector<POIInfo>& poiInfo, bool toComplete = false);
++    // SW 0099 (SW-278): Abgabe beim Abgeber selbst, wenn kein POI in der Nähe liegt
++    bool SwAbgabeOrt(uint32 questId, std::vector<POIInfo>& poiInfo);
+     static WorldPosition SelectRandomGrindPos(Player* bot);
+     static WorldPosition SelectRandomCampPos(Player* bot);
+     bool SelectRandomFlightTaxiNode(uint32& flightMasterEntry, WorldPosition& flightMasterPos, std::vector<uint32>& path);

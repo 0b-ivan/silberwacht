@@ -1,0 +1,210 @@
+--
+-- German Unity Core: gemeinsamer Baustein für schaltbare Ansagen (Sensenmann, Stufenaufstieg, ...).
+--
+-- Jede Ansage hat einen Modus:
+--   "channel"  Meldung im eigenen Chat-Channel; nur wer ihn betritt (/join <Name>), sieht sie.
+--   "welt"     Meldung an alle Spieler (Weltnachricht, wie früher).
+--   "aus"      keine Meldung.
+-- Dazu weitere Schalter (z. B. bots an|aus). Der Stand liegt in einer eigenen Tabelle in
+-- acore_characters (k/v), wird jede Minute neu gelesen und kann so auch per SQL/Website geändert werden.
+--
+-- Benutzung:
+--   local ansage = SW_Ansage.Neu{
+--       titel = "Der Sensenmann", channel = "Sensenmann", befehl = "sensenmann",
+--       tabelle = "sw_sensenmann",
+--       schalter = { bots = { standard = "an", werte = { "an", "aus" }, text = "Bot-Tode" } },
+--   }
+--   ansage.Melden(player, "Text im Channel", "Text als Weltnachricht")
+--
+-- .ext-Dateien lädt ALE vor allen .lua-Dateien, SW_Ansage steht den Skripten also global zur Verfügung.
+--
+
+SW_Ansage = {}
+
+local SMSG_MESSAGECHAT = 0x096
+local CHAT_MSG_CHANNEL = 0x11
+local LANG_UNIVERSAL   = 0
+local MODI             = { channel = true, welt = true, aus = true }
+
+-- Echte Spieler online ([guidLow] = guid); Bots bekommen keine Pakete.
+local spieler = {}
+
+local function IsBot(p)
+    if p.IsBot then return p:IsBot() end
+    return SW_IsBot and SW_IsBot(p) or false
+end
+SW_Ansage.IsBot = IsBot
+
+local function OnLogin(event, player)
+    if not IsBot(player) then spieler[player:GetGUIDLow()] = player:GetGUID() end
+end
+
+local function OnLogout(event, player)
+    spieler[player:GetGUIDLow()] = nil
+end
+
+for _, p in ipairs(GetPlayersInWorld() or {}) do OnLogin(nil, p) end -- nach "reload ale"
+RegisterPlayerEvent(3, OnLogin)
+RegisterPlayerEvent(4, OnLogout)
+
+-- Chat-Nachricht im Channel <channel>, Absender ist <sender> (Name anklickbar).
+-- Der Client zeigt sie nur an, wenn der Spieler diesen Channel betreten hat.
+function SW_Ansage.SendToChannel(channel, sender, text)
+    local guid = sender:GetGUID()
+    local pkt = CreatePacket(SMSG_MESSAGECHAT, 40 + #channel + #text)
+    pkt:WriteUByte(CHAT_MSG_CHANNEL)
+    pkt:WriteULong(LANG_UNIVERSAL)
+    pkt:WriteGUID(guid)
+    pkt:WriteULong(0)
+    pkt:WriteString(channel)
+    pkt:WriteGUID(guid)
+    pkt:WriteULong(#text + 1)
+    pkt:WriteString(text)
+    pkt:WriteUByte(0)
+    for low, g in pairs(spieler) do
+        local p = GetPlayerByGUID(g)
+        if p then
+            p:SendPacket(pkt)
+        else
+            spieler[low] = nil
+        end
+    end
+end
+
+-- Mehrere Skripte können dieselbe Ansage teilen: Neu{} mit gleichem befehl liefert das vorhandene Objekt.
+local liste = {}
+
+function SW_Ansage.Neu(o)
+    if liste[o.befehl] then return liste[o.befehl] end
+    local a = { settings = { modus = o.modus or "channel" } }
+    liste[o.befehl] = a
+    local schalter = o.schalter or {}
+    local reihenfolge = {}
+    for k, def in pairs(schalter) do
+        a.settings[k] = def.standard
+        def.erlaubt = {}
+        for _, w in ipairs(def.werte) do def.erlaubt[w] = true end
+        reihenfolge[#reihenfolge + 1] = k
+    end
+    table.sort(reihenfolge)
+    local gmRang = o.gmRang or 2
+
+    CharDBExecute("CREATE TABLE IF NOT EXISTS " .. o.tabelle .. [[ (
+        k VARCHAR(32) NOT NULL PRIMARY KEY,
+        v VARCHAR(32) NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4]])
+
+    -- WICHTIG: CharDBExecute läuft asynchron. Eine Abfrage auf eine (noch) fehlende Tabelle bricht den
+    -- ganzen Worldserver ab (MySQL-Fehler 1146 = "database structure not up to date", passiert 08.11.).
+    -- Darum erst über information_schema prüfen, ob die Tabelle schon da ist.
+    local tabelleDa = false
+    local function TabelleDa()
+        if tabelleDa then return true end
+        local q = CharDBQuery("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()" ..
+                              " AND TABLE_NAME = '" .. o.tabelle .. "'")
+        tabelleDa = q ~= nil
+        return tabelleDa
+    end
+
+    function a.Laden()
+        if not TabelleDa() then return end
+        local q = CharDBQuery("SELECT k, v FROM " .. o.tabelle)
+        if not q then return end
+        repeat
+            local k, v = q:GetString(0), q:GetString(1)
+            if k == "modus" and MODI[v] then a.settings.modus = v
+            elseif schalter[k] and schalter[k].erlaubt[v] then a.settings[k] = v end
+        until not q:NextRow()
+    end
+
+    function a.Setzen(k, v)
+        a.settings[k] = v
+        if not TabelleDa() then return end      -- nur im Speicher, bis die Tabelle angelegt ist
+        CharDBExecute("REPLACE INTO " .. o.tabelle .. " (k, v) VALUES ('" .. k .. "', '" .. v .. "')")
+    end
+
+    function a.Status()
+        local m = a.settings.modus
+        local was = (m == "channel" and ("im Channel \"" .. o.channel .. "\" (/join " .. o.channel ..
+                        " zum Mitlesen, /leave " .. o.channel .. " zum Abschalten)"))
+                 or (m == "welt" and "an alle Spieler (Weltnachricht)")
+                 or "abgeschaltet"
+        local t = "[" .. o.titel .. "] Meldungen: " .. was .. "."
+        for _, k in ipairs(reihenfolge) do
+            t = t .. " " .. (schalter[k].text or k) .. ": " .. a.settings[k] .. "."
+        end
+        return t
+    end
+
+    function a.Benutzung()
+        local t = "Benutzung: ." .. o.befehl .. " [channel|welt|aus]"
+        for _, k in ipairs(reihenfolge) do
+            t = t .. " | ." .. o.befehl .. " " .. k .. " " .. table.concat(schalter[k].werte, "|")
+        end
+        return t
+    end
+
+    -- true, wenn die Ansage für diesen Spieler gerade gemeldet würde (Modus/Bots).
+    function a.Aktiv(player)
+        if a.settings.modus == "aus" then return false end
+        if SW_IsGeist and SW_IsGeist(player) then return false end   -- Nachtspuk-Geister bleiben still
+        if a.settings.bots == "aus" and IsBot(player) then return false end
+        return true
+    end
+
+    function a.Melden(player, channelText, weltText)
+        if not a.Aktiv(player) then return end   -- prüft auch SW_IsGeist
+        if a.settings.modus == "welt" then
+            SendWorldMessage(weltText)
+        else
+            SW_Ansage.SendToChannel(o.channel, player, channelText)
+        end
+    end
+
+    local befehle = { [o.befehl] = true }
+    for _, b in ipairs(o.aliase or {}) do befehle[b] = true end
+
+    local function OnCommand(event, player, command, handler)
+        local args = {}
+        for w in command:lower():gmatch("%S+") do args[#args + 1] = w end
+        if not befehle[args[1]] then return end
+
+        local function reply(msg)
+            if handler then handler:SendSysMessage(msg)
+            elseif player then player:SendBroadcastMessage(msg)
+            else print(msg) end
+        end
+
+        local darf = (player == nil) or (player:GetGMRank() >= gmRang)
+        local k, v = args[2], args[3]
+        if k and darf then
+            if MODI[k] then
+                a.Setzen("modus", k)
+            elseif schalter[k] and schalter[k].erlaubt[v] then
+                a.Setzen(k, v)
+            else
+                reply(a.Benutzung())
+                return false
+            end
+        end
+        reply(a.Status())
+        return false
+    end
+
+    a.Laden()
+    CreateLuaEvent(a.Laden, 60000, 0)
+    RegisterPlayerEvent(42, OnCommand)
+    return a
+end
+
+-- Anmeldungen: geteilt von Benachrichtigung (betreten/verlassen), LoginAnnouncer (ist online)
+-- und Geburt (neuer Charakter). Bots standardmäßig aus – bei 800 Bots kommen Anmeldewellen.
+function SW_Ansage.Anmeldungen()
+    return SW_Ansage.Neu{
+        titel    = "Anmeldungen",
+        channel  = "Anmeldungen",
+        befehl   = "anmeldungen",
+        tabelle  = "sw_anmeldungen",
+        schalter = { bots = { standard = "aus", werte = { "an", "aus" }, text = "Bot-Anmeldungen" } },
+    }
+end

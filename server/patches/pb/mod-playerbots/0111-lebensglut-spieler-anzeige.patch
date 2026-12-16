@@ -1,0 +1,186 @@
+SW 0111 Lebensglut-Spieler: Verdauen, Nickerchen im Sitzen, Addon-Nachrichten (SW-414)
+
+Auf 0110. Stufe 0 und Serverteil von Stufe 1 des Oberflächenkonzepts (docs/lebensglut-oberflaeche-konzept.md).
+- Verdauen auch für echte Spieler: mahlzeiten sinkt je Lebensglut.Mahlzeit.VerdauenMinuten (60) ohne Mahlzeit um eine
+  Stufe (vorher erst beim Ausloggen; gleiche Regel wie Bots 0110).
+- Nickerchen: rastend sitzen (Gasthaus/Hauptstadt, nicht im Kampf) ab Spieler.Nickerchen.SitzenSekunden (120) gibt
+  Lebensglut.Nickerchen.Punkte (12), eine Stufe weniger satt, höchstens alle Nickerchen.AbstandMinuten (45).
+  Schalter Spieler.Nickerchen.Enable, Zähler spieler_nickerchen.
+- Addon: „SWN GLUT wert~trend~mahlzeiten~wirkung~bonusAb~bonus~schlafOrt~schlafVorSek~rastort~nickerchenInSek“
+  im Takt bei Änderung (sonst alle 5 min, nicht in den ersten 10 s nach dem Einloggen) und nach jeder Mahlzeit,
+  „SWN GLUTPLUS punkte~essen|trinken|nickerchen“. Schalter Spieler.Addon. Chatmeldungen blendet das Addon selbst aus.
+
+diff --git a/src/Ai/World/Rpg/SwLebensglutSpieler.cpp b/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
+index 97ddfad..69c2c89 100644
+--- a/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
++++ b/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
+@@ -20,6 +20,8 @@
+ #include "ScriptMgr.h"
+ #include "Spell.h"
+ #include "SpellInfo.h"
++#include "WorldPacket.h"
++#include "WorldSession.h"
+ #include <algorithm>
+ #include <cmath>
+ #include <mutex>
+@@ -54,6 +56,13 @@ namespace
+         bool bonus = true;          // zuletzt gemeldeter Stand (über BonusAb)
+         bool geaendert = true;
+         int32 wGlut = -1;           // zuletzt geschrieben
++        // 0111 (SW-414): Verdauen, Nickerchen, Anzeige im Addon
++        uint32 verdauZeit = 0;      // Sättigung zuletzt um eine Stufe gesunken
++        uint32 sitztSeit = 0;       // sitzt seitdem rastend (Gasthaus/Hauptstadt)
++        uint32 nickerchenAb = 0;    // nächstes Nickerchen frühestens
++        uint32 loginZeit = 0;
++        int32 gesendet = -1;        // zuletzt ans Addon gemeldete Glut
++        uint32 gesendetZeit = 0;
+     };
+ 
+     std::mutex g_mx;
+@@ -68,10 +77,48 @@ namespace
+             ChatHandler(p->GetSession()).SendSysMessage(std::string(FARBE) + "Lebensglut|r: " + text);
+     }
+ 
+-    std::string Wirkung(uint8 mahlzeiten)
++    uint32 WirkungProzent(uint8 mahlzeiten)
+     {
+         static uint32 const wirkung[] = {100, 60, 35, 20, 10};
+-        return std::to_string(wirkung[std::min<uint32>(mahlzeiten, 4)]) + " %";
++        return wirkung[std::min<uint32>(mahlzeiten, 4)];
++    }
++
++    std::string Wirkung(uint8 mahlzeiten) { return std::to_string(WirkungProzent(mahlzeiten)) + " %"; }
++
++    // 0111 (SW-414): Addon-Nachricht „SWN <text>“ an den Spieler selbst (wie Eluna SendAddonMessage, Kanal Flüstern).
++    // Das Silberwacht-Addon zeigt daraus Leiste und Tooltip; ohne Addon kommt nichts an.
++    void AnAddon(Player* p, std::string const& text)
++    {
++        if (!p || !p->GetSession() || !S("Addon", 1))
++            return;
++        WorldPacket data;
++        ChatHandler::BuildChatPacket(data, CHAT_MSG_WHISPER, LANG_ADDON, p, p, "SWN\t" + text);
++        p->GetSession()->SendPacket(&data);
++    }
++
++    // „GLUT wert~trend~mahlzeiten~nächsteWirkung~bonusAb~bonus~schlafOrt~schlafVorSek~rastort~nickerchenInSek“
++    // (unter g_mx; ~ statt |, das der Client als Steuerzeichen liest)
++    void GlutSenden(Player* p, Glut& g, uint32 now)
++    {
++        int32 const w = int32(std::lround(g.glut));
++        int32 const trend = g.gesendet < 0 || w == g.gesendet ? 0 : (w > g.gesendet ? 1 : -1);
++        bool const rastort = p->HasRestFlag(REST_FLAG_IN_TAVERN) || p->HasRestFlag(REST_FLAG_IN_CITY);
++        uint32 const nicker = !S("Nickerchen.Enable", 1) ? 99999 : (now < g.nickerchenAb ? g.nickerchenAb - now : 0);
++        std::ostringstream m;
++        m << "GLUT " << w << "~" << trend << "~" << uint32(std::min<uint8>(g.mahlzeiten, 5)) << "~"
++          << WirkungProzent(g.mahlzeiten) << "~" << S("BonusAb", 75) << "~"
++          << (g.glut >= BonusAb() ? S("BonusProzent", 5) : 0) << "~" << uint32(g.schlafOrt) << "~"
++          << (g.letzterSchlaf && now > g.letzterSchlaf ? now - g.letzterSchlaf : 0) << "~" << (rastort ? 1 : 0)
++          << "~" << nicker;
++        AnAddon(p, m.str());
++        g.gesendet = w;
++        g.gesendetZeit = now;
++    }
++
++    // „GLUTPLUS punkte~grund“ (essen, trinken, nickerchen) – schwebende Zahl im Addon
++    void PlusSenden(Player* p, float punkte, char const* grund)
++    {
++        AnAddon(p, "GLUTPLUS " + std::to_string(int32(std::lround(punkte))) + "~" + grund);
+     }
+ 
+     std::string BonusText()
+@@ -139,7 +186,45 @@ namespace
+                       (rastet ? 0.0f : dt / 60.0f * U("Verbrauch.GrundHundertstelProMin", 5) / 100.0f);
+             g.kills = g.quests = g.tode = 0;
+             g.glut = std::max(0.0f, g.glut - d * anteil);
++            // 0111 (SW-414): Sättigung sinkt je Mahlzeit.VerdauenMinuten ohne Mahlzeit um eine Stufe (wie Bots, 0110)
++            if (uint32 const verdauen = U("Mahlzeit.VerdauenMinuten", 60) * 60)
++            {
++                uint32 const ab = std::max(g.letzteMahlzeit, g.verdauZeit);
++                if (g.mahlzeiten && !ab)
++                    g.verdauZeit = now;
++                else if (g.mahlzeiten && now >= ab + verdauen)
++                {
++                    uint32 const stufen = std::min<uint32>(g.mahlzeiten, (now - ab) / verdauen);
++                    g.mahlzeiten = uint8(g.mahlzeiten - stufen);
++                    g.verdauZeit = ab + stufen * verdauen;
++                    g.geaendert = true;
++                }
++            }
++            // 0111 (SW-414): Nickerchen – rastend sitzen (Gasthaus/Hauptstadt, kein Kampf), einmal je AbstandMinuten
++            bool const sitzt = rastet && p->IsSitState() && !p->IsInCombat();
++            if (!sitzt)
++                g.sitztSeit = 0;
++            else if (!g.sitztSeit)
++                g.sitztSeit = now;
++            else if (S("Nickerchen.Enable", 1) && now >= g.sitztSeit + S("Nickerchen.SitzenSekunden", 120) &&
++                     now >= g.nickerchenAb && (g.glut < 99.5f || g.mahlzeiten))
++            {
++                g.nickerchenAb = now + U("Nickerchen.AbstandMinuten", 45) * 60;
++                float const plus = std::min(100.0f - g.glut, float(U("Nickerchen.Punkte", 12)));
++                g.glut += plus;
++                if (g.mahlzeiten)
++                    --g.mahlzeiten;
++                g.geaendert = true;
++                SwLebensglut::Zaehle("spieler_nickerchen", 1, 0);
++                Melden(p, "Du nickst kurz ein – die Glut steigt auf " + std::to_string(int32(std::lround(g.glut))) +
++                              ". Das nächste Nickerchen in " + std::to_string(U("Nickerchen.AbstandMinuten", 45)) +
++                              " Minuten.");
++                PlusSenden(p, plus, "nickerchen");
++            }
+             BonusPruefen(p, g);
++            if (now >= g.loginZeit + 10 &&
++                (int32(std::lround(g.glut)) != g.gesendet || g.geaendert || now >= g.gesendetZeit + 300))
++                GlutSenden(p, g, now);
+             int32 const w = int32(std::lround(g.glut));
+             if (g.geaendert || std::abs(w - g.wGlut) >= 2)
+             {
+@@ -204,7 +289,8 @@ namespace
+                                     (std_ == 1 ? " Stunde." : " Stunden."));
+         }
+         handler->SendSysMessage("Kämpfe, Quests, Wege und Tode zehren an der Glut. Essen facht sie an (jede Mahlzeit "
+-                                "schwächer), Ausloggen im Gasthaus oder in einer Hauptstadt entzündet sie neu.");
++                                "schwächer, nach einer Stunde ohne Essen wieder stärker). Im Gasthaus oder in einer "
++                                "Hauptstadt sitzen gibt ein Nickerchen, Ausloggen dort entzündet sie ganz.");
+         return true;
+     }
+ 
+@@ -253,6 +339,7 @@ namespace
+                                    : ganz > 0.05f ? "kurz gerastet" : "weiter wach";
+             }
+             g.bonus = g.glut >= BonusAb();
++            g.loginZeit = now;
+             Melden(p, std::to_string(int32(std::lround(g.glut))) + "/100 (" + wie + ") – " +
+                           (g.bonus ? "+" + std::to_string(S("BonusProzent", 5)) + " % Erfahrung." : BonusText() + ".") +
+                           " Mehr mit .glut");
+@@ -300,12 +387,15 @@ namespace
+                                                    100.0f * (trinken ? 0.6f : 1.0f));
+             ++g.mahlzeiten;
+             g.letzteMahlzeit = now;
++            g.verdauZeit = 0;
+             g.geaendert = true;
++            PlusSenden(p, g.glut - vorher, trinken ? "trinken" : "essen");
+             Melden(p, std::string(trinken ? "Der Trank" : "Die Mahlzeit") + " facht deine Glut an: " +
+                           std::to_string(int32(std::lround(vorher))) + " → " +
+                           std::to_string(int32(std::lround(g.glut))) + " (die nächste wirkt " + Wirkung(g.mahlzeiten) +
+                           ").");
+             BonusPruefen(p, g);
++            GlutSenden(p, g, now);
+         }
+ 
+         // Map-Thread: Bonus ab BonusAb
+diff --git a/src/Ai/World/Rpg/SwLebensglutSpieler.h b/src/Ai/World/Rpg/SwLebensglutSpieler.h
+index 780e7b3..6a2bc00 100644
+--- a/src/Ai/World/Rpg/SwLebensglutSpieler.h
++++ b/src/Ai/World/Rpg/SwLebensglutSpieler.h
+@@ -12,6 +12,11 @@
+  * Rechnen im Welt-Thread (WorldScript::OnUpdate), Haken aus den Map-Threads zählen unter einem eigenen Mutex.
+  * Schalter (sw_bot_einstellung bzw. Playerbots.BotAuction.Lebensglut.Spieler.*): Enable, VerbrauchProzent, BonusAb,
+  * BonusProzent, SchlafStunden, Meldungen. Braucht Lebensglut.Enable.
++ * 0111 (SW-414): Verdauen wie bei Bots (Lebensglut.Mahlzeit.VerdauenMinuten). Nickerchen: rastend sitzen
++ * (Gasthaus/Hauptstadt) ab Spieler.Nickerchen.SitzenSekunden gibt Lebensglut.Nickerchen.Punkte, eine Stufe weniger
++ * satt, höchstens alle Lebensglut.Nickerchen.AbstandMinuten (Schalter Spieler.Nickerchen.Enable). Anzeige im
++ * Silberwacht-Addon über Addon-Nachrichten „SWN GLUT …“ (Takt bei Änderung, sonst alle 5 min) und „SWN GLUTPLUS …“
++ * (Schalter Spieler.Addon).
+  */
+ 
+ #ifndef SW_LEBENSGLUT_SPIELER_H

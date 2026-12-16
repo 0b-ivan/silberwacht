@@ -1,0 +1,115 @@
+diff --git a/conf/playerbots_characters.conf.dist b/conf/playerbots_characters.conf.dist
+index 15b471b..ca14822 100644
+--- a/conf/playerbots_characters.conf.dist
++++ b/conf/playerbots_characters.conf.dist
+@@ -103,6 +103,13 @@ PBC.MaxMemoriesCtx = 8192
+ # CHARACTER SETTINGS
+ # --------------------------------------------
+ 
++# PBC.Locale
++#     Description: Language for prompts, narrator texts and NPC/item/quest names
++#                  (enUS, deDE, ruRU, ...). Empty = use the server's DBC locale.
++#                  Useful when the server runs enUS DBCs but the realm is German.
++#     Default:     (empty)
++PBC.Locale =
++
+ # PBC.PromptsPath
+ #     Description: Path to the directory containing prompt template files.
+ #                  This should be a relative path from the server's working directory.
+diff --git a/src/core/pbc_config.cpp b/src/core/pbc_config.cpp
+index 17bd941..9d9b0ba 100644
+--- a/src/core/pbc_config.cpp
++++ b/src/core/pbc_config.cpp
+@@ -49,6 +49,7 @@ std::string g_PBC_RelationshipUpdateSystemPrompt;
+ std::string g_PBC_RelationshipUpdateUserPrompt;
+ 
+ std::string g_PBC_PromptsPath = "../../../modules/mod-pbc/prompts";
++uint8_t g_PBC_LocaleOverride = 0xFF;
+ std::string g_PBC_CharacterCardsPath = "../../../modules/mod-pbc/characters";
+ 
+ uint32_t g_PBC_ReplyChanceWhisper   = 100;
+@@ -452,6 +453,12 @@ void PBC_LoadConfig(bool /*isStartup*/)
+     g_PBC_MaxHistoryCtx              = sConfigMgr->GetOption<uint32_t>("PBC.MaxHistoryCtx", 0);
+     g_PBC_MaxMemoriesCtx             = sConfigMgr->GetOption<uint32_t>("PBC.MaxMemoriesCtx", 8192);
+ 
++    {
++        // PBC.Locale: overrides the DBC locale (e.g. enUS DBCs with German client/DB locales)
++        std::string loc = sConfigMgr->GetOption<std::string>("PBC.Locale", "");
++        g_PBC_LocaleOverride = loc.empty() ? 0xFF : static_cast<uint8_t>(GetLocaleByName(loc));
++    }
++
+     g_PBC_PromptsPath = sConfigMgr->GetOption<std::string>("PBC.PromptsPath",
+                                     "../../../modules/mod-pbc/prompts");
+     g_PBC_CharacterCardsPath  = sConfigMgr->GetOption<std::string>("PBC.CharacterCardsPath",
+@@ -603,7 +610,7 @@ static bool PBC_GetPrompt(const std::string& promptName,
+ 
+     // Directories to try: configured locale first, then enUS fallback
+     fs::path base = PBC_PathFromUtf8(g_PBC_PromptsPath);
+-    std::string localeName = GetNameByLocaleConstant(sWorld->GetDefaultDbcLocale());
++    std::string localeName = GetNameByLocaleConstant(LocaleConstant(PBC_GetDbcLocale()));
+ 
+     std::vector<fs::path> dirs;
+     if (localeName != "enUS")
+@@ -654,7 +661,7 @@ bool PBC_LoadPrompts()
+         return false;
+     }
+ 
+-    std::string localeName = GetNameByLocaleConstant(sWorld->GetDefaultDbcLocale());
++    std::string localeName = GetNameByLocaleConstant(LocaleConstant(PBC_GetDbcLocale()));
+     PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Loading prompts (DBC.Locale={})", localeName);
+ 
+     struct PromptEntry { const char* name; std::string& target; };
+diff --git a/src/core/pbc_config.h b/src/core/pbc_config.h
+index 0ea5745..4388e47 100644
+--- a/src/core/pbc_config.h
++++ b/src/core/pbc_config.h
+@@ -57,6 +57,7 @@ extern std::string g_PBC_RelationshipUpdateUserPrompt;
+ 
+ // Paths
+ extern std::string g_PBC_PromptsPath;
++extern uint8_t g_PBC_LocaleOverride;  // 0xFF = use DBC locale
+ extern std::string g_PBC_CharacterCardsPath;
+ 
+ // Reply chances (0-100)
+diff --git a/src/helpers/pbc_utils.cpp b/src/helpers/pbc_utils.cpp
+index 143daf0..24431c9 100644
+--- a/src/helpers/pbc_utils.cpp
++++ b/src/helpers/pbc_utils.cpp
+@@ -1,6 +1,7 @@
+ #include "pbc_utils.h"
+ #include "pbc_log.h"
+ #include "pbc_locales.h"
++#include "pbc_config.h"
+ #include "Player.h"
+ #include "Group.h"
+ #include "WorldSession.h"
+@@ -324,6 +325,8 @@ bool PBC_RollChance(uint32_t chance)
+ 
+ uint8_t PBC_GetDbcLocale()
+ {
++    if (g_PBC_LocaleOverride < TOTAL_LOCALES)
++        return g_PBC_LocaleOverride;
+     return static_cast<uint8_t>(sWorld->GetDefaultDbcLocale());
+ }
+ 
+diff --git a/src/locales/pbc_locales.cpp b/src/locales/pbc_locales.cpp
+index 4ad4119..6bedd78 100644
+--- a/src/locales/pbc_locales.cpp
++++ b/src/locales/pbc_locales.cpp
+@@ -1,6 +1,7 @@
+ #include "pbc_locales.h"
+ #include "World.h"
+ #include "Common.h"
++#include "pbc_utils.h"
+ 
+ // ---------------------------------------------------------------------------
+ // Forward declarations — each locale .cpp file provides exactly one of these
+@@ -26,7 +27,7 @@ const PBC_LocaleMap* PBC_GetLocaleMap(uint8_t locale)
+ // ---------------------------------------------------------------------------
+ static std::string PBC_ResolveTemplate(const std::string& key)
+ {
+-    const PBC_LocaleMap* map = PBC_GetLocaleMap(static_cast<uint8_t>(sWorld->GetDefaultDbcLocale()));
++    const PBC_LocaleMap* map = PBC_GetLocaleMap(PBC_GetDbcLocale());
+     if (!map)
+         return key;
+ 

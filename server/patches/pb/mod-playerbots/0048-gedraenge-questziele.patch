@@ -1,0 +1,156 @@
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "NewRpgAction.h"
+ #include "SwPortal.h"
++#include "SwQuestGedraenge.h"
+ #include "PlayerbotI18n.h"
+ #include "AreaDefines.h"
+ #include "BroadcastHelper.h"
+@@ -757,6 +758,8 @@
+ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
+ {
+     uint32 questId = data.questId;
++    if (SwQuestGedraenge::Enabled())  // SW 0048: ich arbeite an dieser Quest (zählt für das Gedränge)
++        SwQuestGedraenge::Melden(questId, bot->GetGUID());
+     if (data.pos != WorldPosition())
+     {
+         /// @TODO: extract to a new function
+@@ -829,6 +832,30 @@
+         data.lastReachPOI = getMSTime();
+         return true;
+     }
++    // SW 0048: volles Ziel und nach WarteSek noch gar kein Fortschritt -> abziehen, später wiederkommen
++    // (die Quest wird nicht zurückgestellt; wer schon Fortschritt hat, bleibt)
++    if (SwQuestGedraenge::Enabled() &&
++        GetMSTimeDiffToNow(data.lastReachPOI) >= SwQuestGedraenge::WarteSek() * IN_MILLISECONDS &&
++        SwQuestGedraenge::Voll(questId, bot->GetGUID()))
++    {
++        bool fortschritt = true;
++        auto const st = bot->getQuestStatusMap().find(questId);
++        if (st != bot->getQuestStatusMap().end())
++        {
++            int32 const idx = data.objectiveIdx;
++            if (idx >= 0 && idx < QUEST_OBJECTIVES_COUNT)
++                fortschritt = st->second.CreatureOrGOCount[idx] != 0;
++            else if (idx >= QUEST_OBJECTIVES_COUNT && idx < QUEST_OBJECTIVES_COUNT + QUEST_ITEM_OBJECTIVES_COUNT)
++                fortschritt = st->second.ItemCount[idx - QUEST_OBJECTIVES_COUNT] != 0;
++        }
++        if (!fortschritt)
++        {
++            SwQuestGedraenge::Abmelden(questId, bot->GetGUID());
++            LOG_DEBUG("playerbots", "[New RPG] {} verlässt volles Questziel {}", bot->GetName(), questId);
++            botAI->rpgInfo.ChangeToIdle();
++            return true;
++        }
++    }
+     // stayed at this POI for more than 5 minutes
+     if (GetMSTimeDiffToNow(data.lastReachPOI) >= poiStayTime)
+     {
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -10,6 +10,7 @@
+ #include <cmath>
+ 
+ #include "SwBotAuction.h"
++#include "SwQuestGedraenge.h"
+ #include "Config.h"
+ #include "DBCStores.h"
+ #include "BroadcastHelper.h"
+@@ -1589,6 +1590,8 @@
+                 uint32 questId = bot->GetQuestSlotQuestId(slot);
+                 if (botAI->lowPriorityQuest.find(questId) != botAI->lowPriorityQuest.end())
+                     continue;
++                if (SwQuestGedraenge::Voll(questId, bot->GetGUID()))  // SW 0048: Ziel ist voll – vorerst etwas anderes
++                    continue;
+ 
+                 std::vector<POIInfo> poiInfo;
+                 if (GetQuestPOIPosAndObjectiveIdx(questId, poiInfo, true))
+@@ -1686,6 +1689,8 @@
+                 uint32 questId = bot->GetQuestSlotQuestId(slot);
+                 if (botAI->lowPriorityQuest.find(questId) != botAI->lowPriorityQuest.end())
+                     continue;
++                if (SwQuestGedraenge::Voll(questId, bot->GetGUID()))  // SW 0048: Ziel ist voll – vorerst etwas anderes
++                    continue;
+ 
+                 std::vector<POIInfo> poiInfo;
+                 if (GetQuestPOIPosAndObjectiveIdx(questId, poiInfo, true))
+diff --git a/src/Ai/World/Rpg/SwQuestGedraenge.h b/src/Ai/World/Rpg/SwQuestGedraenge.h
+new file mode 100644
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwQuestGedraenge.h
+@@ -0,0 +1,71 @@
++/*
++ * SW 0048: Gedränge an Questzielen. Jeder Bot, der eine Quest abarbeitet, meldet sich hier laufend. Sind schon
++ * MaxProQuest andere an derselben Quest, nehmen weitere Bots sie vorerst nicht (sie machen eine andere Quest oder
++ * grinden – wie Spieler in einem vollen Gebiet). Wer am vollen Ziel WarteSek ohne jeden Fortschritt steht, zieht ab
++ * und kommt später wieder. Meldungen verfallen nach 60 s von selbst (Logout, Statuswechsel).
++ * Playerbots.Sw.Gedraenge.Enable (1), .MaxProQuest (6), .WarteSek (90).
++ */
++#ifndef _PLAYERBOT_SWQUESTGEDRAENGE_H
++#define _PLAYERBOT_SWQUESTGEDRAENGE_H
++
++#include <ctime>
++#include <mutex>
++#include <unordered_map>
++
++#include "Config.h"
++#include "GameTime.h"
++#include "ObjectGuid.h"
++
++namespace SwQuestGedraenge
++{
++    inline std::mutex mtx;
++    inline std::unordered_map<uint32, std::unordered_map<uint32, time_t>> beiQuest;  // Quest -> Bot -> zuletzt gemeldet
++
++    inline bool Enabled() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Gedraenge.Enable", true, false); }
++    inline uint32 MaxProQuest() { return sConfigMgr->GetOption<uint32>("Playerbots.Sw.Gedraenge.MaxProQuest", 6, false); }
++    inline uint32 WarteSek() { return sConfigMgr->GetOption<uint32>("Playerbots.Sw.Gedraenge.WarteSek", 90, false); }
++
++    inline void Melden(uint32 questId, ObjectGuid bot)
++    {
++        std::lock_guard<std::mutex> lock(mtx);
++        beiQuest[questId][bot.GetCounter()] = GameTime::GetGameTime().count();
++    }
++
++    inline void Abmelden(uint32 questId, ObjectGuid bot)
++    {
++        std::lock_guard<std::mutex> lock(mtx);
++        auto it = beiQuest.find(questId);
++        if (it != beiQuest.end())
++            it->second.erase(bot.GetCounter());
++    }
++
++    // Wie viele andere Bots arbeiten gerade an dieser Quest?
++    inline uint32 Andere(uint32 questId, ObjectGuid bot)
++    {
++        std::lock_guard<std::mutex> lock(mtx);
++        auto it = beiQuest.find(questId);
++        if (it == beiQuest.end())
++            return 0;
++        time_t const jetzt = GameTime::GetGameTime().count();
++        uint32 n = 0;
++        for (auto b = it->second.begin(); b != it->second.end();)
++        {
++            if (jetzt - b->second > 60)
++            {
++                b = it->second.erase(b);
++                continue;
++            }
++            if (b->first != bot.GetCounter())
++                ++n;
++            ++b;
++        }
++        return n;
++    }
++
++    inline bool Voll(uint32 questId, ObjectGuid bot)
++    {
++        return questId && Enabled() && Andere(questId, bot) >= MaxProQuest();
++    }
++}
++
++#endif

@@ -1,0 +1,117 @@
+SW 0071: Karawanen fliegen nicht und steigen gemeinsam ein (SW-40, Epic SW-38)
+
+- Ein Händler mit beladenem Lasttier und Söldnern steigt nicht auf Greif oder Fledermaus: Wer in einer Karawane ist
+  (SwBotAuction::InKarawane), plant im Navi keine Flüge – weder im Netz (E_FLUG) noch als Abkürzung oder Notbehelf
+  (FlugPlanen). Schiffe und Zeppeline bleiben erlaubt (sie tragen Fracht), sonst geht es über Land auf den Straßen.
+- Gemeinsames Einsteigen: am Warteplatz steigt der Händler erst ein, wenn seine lebenden Söldner in der Nähe ebenfalls
+  am Kai warten (höchstens Fernhandel.KaiWarteSekunden 180), Söldner erst, wenn ihr Händler am Kai wartet oder an
+  Bord ist (SwBotAuction::KarawaneWartetAmKai).
+- Wartet ein Händler auf sein Gefolge (SwBotAuction::KarawaneHaelt), ruht seine Reise (Auslöser aus) und geht danach
+  auf demselben Weg weiter – die Karawane bleibt auf der Straße statt neu und querfeldein anzuschließen.
+- Karawanen bleiben auf der Straße, auch bei großen Umwegen (Playerbots.Sw.Navi.Strasse.FaktorKarawane 0,2 statt
+  Strasse.Faktor 0,6: querfeldein kostet ×5) – z. B. Orgrimmar → Wegekreuz → Ratschet statt quer durch Durotar.
+- Neu im Navi: SchiffsAbschnitt, WartetAmKai, ReiseAbbrechen – Söldner folgen zu Fuß dem Händler und planen nur die
+  Überfahrt selbst.
+
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 4df53f9..ebe4b35 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -674,7 +674,9 @@ namespace
+     bool FlugPlanen(Player* bot, uint32 map, float sx, float sy, float sz, float tx, float ty, float tz, bool ziel,
+                     std::vector<Leg>& out)
+     {
+-        if (!sConfigMgr->GetOption<bool>("Playerbots.Sw.Reisen.Fliegen", true) || bot->GetLevel() < 10)
++        // SW 0071: Karawanen (Händler mit Lasttier, Söldner) nehmen keinen Greif und keine Fledermaus
++        if (!sConfigMgr->GetOption<bool>("Playerbots.Sw.Reisen.Fliegen", true) || bot->GetLevel() < 10 ||
++            SwBotAuction::InKarawane(bot))
+             return false;
+         float const d = std::hypot(tx - sx, ty - sy);
+         if (d < FlugAb())
+@@ -1559,7 +1561,8 @@ namespace
+         if (fliegtSelbst)
+             tempo = 24.0f;
+         bool const gefahr = sConfigMgr->GetOption<bool>("Playerbots.Sw.Navi.Gefahr", true);
+-        bool const fliegen = sConfigMgr->GetOption<bool>("Playerbots.Sw.Reisen.Fliegen", true);
++        bool const fliegen = sConfigMgr->GetOption<bool>("Playerbots.Sw.Reisen.Fliegen", true) &&
++                             !SwBotAuction::InKarawane(bot);  // SW 0071: Karawanen ziehen über Land, Schiff und Zeppelin
+         float const anschluss = sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Anschluss", 500.0f);
+ 
+         uint32 const S = uint32(gK.size()), G = S + 1;
+@@ -1572,9 +1575,12 @@ namespace
+         // querfeldein (Fußwege abseits der Straße, Anschlüsse, direkter Weg) kostet 1/strFaktor mehr – so bleibt der
+         // Vergleich mit Flug, Schiff und Portal ehrlich (Wunsch des Users 26.11.: der Flug soll nicht verlieren, nur weil
+         // die Straße billiger gerechnet wird). Kosten steigen nur: A* mit Flugtempo bleibt zulässig.
+-        float const strFaktor = StrasseAn()
+-                                    ? std::clamp(sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Strasse.Faktor", 0.6f), 0.3f, 1.0f)
+-                                    : 1.0f;
++        // SW 0071: Karawanen (Händler mit Gespann, Söldner) bleiben auf der Straße, auch bei großen Umwegen
++        // (Playerbots.Sw.Navi.Strasse.FaktorKarawane 0,2: querfeldein kostet ×5)
++        float const strFaktor = !StrasseAn() ? 1.0f
++                                : SwBotAuction::InKarawane(bot)
++                                    ? std::clamp(sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Strasse.FaktorKarawane", 0.2f), 0.1f, 1.0f)
++                                    : std::clamp(sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Strasse.Faktor", 0.6f), 0.3f, 1.0f);
+         float const aufschlag = fliegtSelbst ? 1.0f : 1.0f / strFaktor;
+         auto kosten = [&](NKante const& e, uint32 von) -> float
+         {
+@@ -2252,6 +2258,25 @@ namespace SwSchiff
+         return r && r->idx < r->legs.size() && r->legs[r->idx].art == SCHIFF && r->phase >= P_KANTE;
+     }
+ 
++    // SW 0071 Karawane: Abschnitt Schiff/Zeppelin (Weg zum Kai, Warten, an Bord), Warten am Kai, Reise beenden
++    bool SchiffsAbschnitt(Player* bot)
++    {
++        Reise* r = bot ? Finde(bot->GetGUID().GetCounter()) : nullptr;
++        return r && r->idx < r->legs.size() && r->legs[r->idx].art == SCHIFF;
++    }
++
++    bool WartetAmKai(Player* bot)
++    {
++        Reise* r = bot ? Finde(bot->GetGUID().GetCounter()) : nullptr;
++        return r && r->idx < r->legs.size() && r->legs[r->idx].art == SCHIFF && r->phase == P_WARTEN;
++    }
++
++    void ReiseAbbrechen(Player* bot)
++    {
++        if (bot && Unterwegs(bot) && !Faehrt(bot))
++            Loeschen(bot->GetGUID().GetCounter());
++    }
++
+     bool AnderesLand(Player* bot, uint32 mapId, float x, float y, float z)
+     {
+         if (!bot || !bot->IsInWorld())
+@@ -2455,6 +2480,9 @@ namespace SwSchiff
+                 G3D::Vector3 const w = Warteplatz(bot, von);
+                 if (!t || bot->GetExactDist(w.x, w.y, w.z) > 8.0f || InBewegung(bot) || bot->HasUnitState(UNIT_STATE_CASTING))
+                     return false;
++                // SW 0071: eine Karawane steigt gemeinsam ein (Händler wartet auf sein Gefolge, Söldner auf ihren Händler)
++                if (SwBotAuction::KarawaneWartetAmKai(bot))
++                    return false;
+                 uint32 const rest = HaltRest(t, leg.route, s);
+                 if (!rest)
+                     return false;
+@@ -2685,6 +2713,9 @@ bool SwSchiffReiseTrigger::IsActive()
+         return false;
+     if (!bot->IsAlive() || bot->IsInCombat() || (bot->IsInFlight() && !flugAbschnitt) || bot->IsBeingTeleported())
+         return false;
++    // SW 0071: der Händler wartet auf sein Gefolge – die Reise ruht und geht danach auf demselben Weg weiter
++    if (SwBotAuction::KarawaneHaelt(bot))
++        return false;
+     if (r->idx < r->legs.size() && r->legs[r->idx].art == SCHIFF && r->phase >= P_KANTE)
+         return false;  // macht SwSchiff::Step
+     return true;
+diff --git a/src/Mgr/Travel/SwSchiff.h b/src/Mgr/Travel/SwSchiff.h
+index bbac347..aac5cc1 100644
+--- a/src/Mgr/Travel/SwSchiff.h
++++ b/src/Mgr/Travel/SwSchiff.h
+@@ -37,6 +37,10 @@ namespace SwSchiff
+     bool Unterwegs(uint32 guid);
+     // Bot läuft gerade an Bord, fährt oder steigt aus: die KI ruht, die Transport-Prüfung von PlayerbotAI ebenso
+     bool Faehrt(Player* bot);
++    // SW 0071 Karawane: aktueller Abschnitt ist Schiff/Zeppelin; wartet am Kai; laufende Reise beenden (nicht an Bord)
++    bool SchiffsAbschnitt(Player* bot);
++    bool WartetAmKai(Player* bot);
++    void ReiseAbbrechen(Player* bot);
+     // Ziel liegt auf einer anderen Landmasse als der Bot (Zufallsbot ohne echten Spieler in der Gruppe)
+     bool AnderesLand(Player* bot, uint32 mapId, float x, float y, float z);
+     // Reise planen und beginnen; false = kein Weg mit Transporter (dann wie bisher)

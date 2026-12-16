@@ -1,0 +1,495 @@
+From 21311e1e400546615b07577cb455e65d59385a2d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@silberwacht.invalid>
+Date: Sun, 6 Dec 2026 00:50:48 +0100
+Subject: [PATCH] Belagerungsportal: Ritual der Portalwirker, Heer tritt in
+ Wellen aus dem Portal (SW-479)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Silberwacht SW-479 (Epic SW-464, Stufe 1): Statt dass das Belagerungsheer auf einen Schlag vor der Stadt erscheint,
+öffnen Portalwirker der Angreifer in der Vorwarnung (Patch 0007) ein Portal hinter dem Sammelplatz.
+- Vorwarnung: Ritualkreis (950650) + 3 Portalwirker (9520101 Horde / 9520102 Allianz, Classic-Magiermodelle) mit
+  Kanalisierung (23017) auf ein unsichtbares Ziel; Ansagen und Ausrufer sprechen vom Ritual statt vom anmarschierenden Heer.
+- Schlachtbeginn: Ritualkreis weicht dem Heerportal (950651 Orgrimmar-Magierportal für die Horde, 950652 Sturmwind für die
+  Allianz), Lichtblitz (26638). Das eben erzeugte Heer wartet unsichtbar im Portal und tritt in Waves Wellen heraus
+  (Fußvolk zuerst, Anführer zuletzt, Teleport-Glanz 19484), läuft in seine Formation. Alle Wellen sind vor Ende der
+  Ansprache draußen; beginnt die Schlacht, kommt der Rest sofort.
+- Ansprache (RP) nur von sichtbaren Sprechern, der Spawn-Ruf des Anführers erst beim Heraustreten.
+- Ort: CitySiege.Sw.Portal.Distance hinter dem Sammelplatz, von der Stadt weg (Boden-/Wasserprüfung, sonst kürzer),
+  fest per CitySiege.<Stadt>.Portal = "x y z o".
+- Aufräumen: Ende, abgebrochene Vorwarnung, .citysiege cleanup und Herunterfahren entfernen Portal, Kreis, Wirker.
+Portalwirker sind in Stufe 1 nicht angreifbar (zerstörbar ab SW-482). Schalter CitySiege.Sw.Portal.Enable (Standard 0).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@silberwacht.invalid>
+---
+ conf/mod_city_siege.conf.dist |  21 +++
+ src/mod-city-siege.cpp        | 332 +++++++++++++++++++++++++++++++++-
+ 2 files changed, 349 insertions(+), 4 deletions(-)
+
+diff --git a/conf/mod_city_siege.conf.dist b/conf/mod_city_siege.conf.dist
+index 5e447e6..ad93cee 100644
+--- a/conf/mod_city_siege.conf.dist
++++ b/conf/mod_city_siege.conf.dist
+@@ -29,6 +29,27 @@ CitySiege.TimerMin = 120
+ #        Default:     240 (4 hours)
+ CitySiege.TimerMax = 240
+ 
++#
++#    CitySiege.Sw.Portal.*   (SW Patch 0016, SW-479)
++#        Belagerungsportal: In der Vorwarnung wirken Portalwirker am Ritualkreis hinter dem Sammelplatz,
++#        bei Schlachtbeginn öffnet sich das Heerportal, das Heer tritt in Wellen heraus.
++#        Enable 0 = wie bisher (Heer erscheint auf einen Schlag). Objekte/Kreaturen aus sql/world/2026-12-06-belagerungsportal.sql.
++#        Distance = Abstand hinter dem Sammelplatz (von der Stadt weg). CitySiege.<Stadt>.Portal = "x y z o" setzt den Ort fest.
++#
++CitySiege.Sw.Portal.Enable = 0
++CitySiege.Sw.Portal.Waves = 5
++CitySiege.Sw.Portal.WaveSeconds = 12
++CitySiege.Sw.Portal.Distance = 45
++CitySiege.Sw.Portal.Casters = 3
++CitySiege.Sw.Portal.CasterHorde = 9520101
++CitySiege.Sw.Portal.CasterAlliance = 9520102
++CitySiege.Sw.Portal.GoRitual = 950650
++CitySiege.Sw.Portal.GoHorde = 950651
++CitySiege.Sw.Portal.GoAlliance = 950652
++CitySiege.Sw.Portal.SpellChannel = 23017
++CitySiege.Sw.Portal.SpellArrive = 19484
++CitySiege.Sw.Portal.SpellOpen = 26638
++
+ #
+ #    CitySiege.EventDuration
+ #        Description: Duration (in minutes) of each siege event.
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index 8e63899..d6a0f1f 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -252,6 +252,18 @@ static bool g_CityShutdownEnabled = true;
+ static uint32 g_CityShutdownSpread = 90; // Sekunden, über die sich die Stadt während der Ansprache leert
+ // SW (Patch 0007): Vorwarnung – Späher melden das Heer, die Stadt bereitet sich vor, Unbeteiligte können gehen
+ static uint32 g_WarningMinutes = 10; // Reden sollen in der ganzen Stadt zu hören sein (Schreien reicht nur 300 m)
++// SW (Patch 0016, SW-479): Belagerungsportal – Portalwirker öffnen in der Vorwarnung ein Portal, das Heer tritt in Wellen heraus
++static bool g_SwPortalEnabled = false;
++static uint32 g_SwPortalWaves = 5;          // Wellen, in denen das Heer aus dem Portal tritt
++static uint32 g_SwPortalWaveSeconds = 12;   // Abstand der Wellen (gekürzt, damit alle vor Schlachtbeginn draußen sind)
++static float g_SwPortalDistance = 45.0f;    // Portal so weit hinter dem Sammelplatz (von der Stadt weg)
++static uint32 g_SwPortalCasters = 3;
++static uint32 g_SwPortalCasterHorde = 9520101, g_SwPortalCasterAlliance = 9520102;
++static uint32 g_SwPortalGoRitual = 950650, g_SwPortalGoHorde = 950651, g_SwPortalGoAlliance = 950652;
++static uint32 g_SwPortalSpellChannel = 23017; // Arcane Channeling (Classic)
++static uint32 g_SwPortalSpellArrive = 19484;  // Majordomo Teleport Visual (Classic)
++static uint32 g_SwPortalSpellOpen = 26638;    // Twin Teleport Visual (Classic)
++static std::string g_SwPortalOverride[8];     // CitySiege.<Stadt>.Portal = "x y z o" (leer = berechnet)
+ 
+ #ifdef MOD_PLAYERBOTS
+ // Playerbot Integration
+@@ -545,10 +557,13 @@ static uint32 SwStadtAnfuehrer(CityData const& city)
+ // Stadt. Am Ende jeder Belagerung und bei ".citysiege cleanup" wird alles daraus entfernt, was noch lebt – auch NPCs, die
+ // aus den Listen der Belagerung gefallen sind (z. B. ein Nachspawn, dessen alter Eintrag nicht mehr gefunden wurde).
+ static std::unordered_map<ObjectGuid, uint8> g_SwSiegeAll; // GUID -> Stadt
++static void SwPortalClose(int cityId); // SW (Patch 0016)
++static void SwPortalOpen(SiegeEvent& event);
+ static void SwSiegeRegister(ObjectGuid const& guid, uint32 cityId) { g_SwSiegeAll[guid] = uint8(cityId); }
+ // SW (Patch 0011): siehe g_SwSiegeAll
+ static uint32 SwSiegeSweep(int cityId)
+ {
++    SwPortalClose(cityId); // SW (Patch 0016): Portal-Objekte gehören nicht ins Kreatur-Register
+     uint32 n = 0;
+     for (auto it = g_SwSiegeAll.begin(); it != g_SwSiegeAll.end();)
+     {
+@@ -850,6 +865,7 @@ static void SwSiegeCityRestore(SiegeEvent& event)
+                         c->Respawn(true);
+     event.withdrawnNpcs.clear();
+     event.pendingWithdraw.clear();
++    SwPortalClose(int(event.cityId)); // SW (Patch 0016): abgebrochene Vorwarnung / Ende
+ }
+ 
+ void FinalizeSiegeCleanup(SiegeEvent& event, const std::string& winnerForAddon,
+@@ -1064,6 +1080,22 @@ void LoadCitySiegeConfiguration()
+     g_CityShutdownEnabled = sConfigMgr->GetOption<bool>("CitySiege.CityShutdown.Enabled", true);
+     g_CityShutdownSpread = sConfigMgr->GetOption<uint32>("CitySiege.CityShutdown.Spread", 90);
+     g_WarningMinutes = sConfigMgr->GetOption<uint32>("CitySiege.Warning.Minutes", 10);
++    g_SwPortalEnabled = sConfigMgr->GetOption<bool>("CitySiege.Sw.Portal.Enable", false);
++    g_SwPortalWaves = std::max(1u, sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.Waves", 5));
++    g_SwPortalWaveSeconds = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.WaveSeconds", 12);
++    g_SwPortalDistance = sConfigMgr->GetOption<float>("CitySiege.Sw.Portal.Distance", 45.0f);
++    g_SwPortalCasters = std::min(6u, sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.Casters", 3));
++    g_SwPortalCasterHorde = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.CasterHorde", 9520101);
++    g_SwPortalCasterAlliance = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.CasterAlliance", 9520102);
++    g_SwPortalGoRitual = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.GoRitual", 950650);
++    g_SwPortalGoHorde = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.GoHorde", 950651);
++    g_SwPortalGoAlliance = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.GoAlliance", 950652);
++    g_SwPortalSpellChannel = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.SpellChannel", 23017);
++    g_SwPortalSpellArrive = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.SpellArrive", 19484);
++    g_SwPortalSpellOpen = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.SpellOpen", 26638);
++    for (CityData const& c : g_Cities)
++        if (c.id < 8)
++            g_SwPortalOverride[c.id] = sConfigMgr->GetOption<std::string>("CitySiege." + c.name + ".Portal", "");
+ 
+ #ifdef MOD_PLAYERBOTS
+     // Playerbot Integration
+@@ -1617,8 +1649,8 @@ void SpawnSiegeCreatures(SiegeEvent& event)
+                 spawnYells.push_back(yellStr);
+             }
+             
+-            // Yell a random spawn message
+-            if (!spawnYells.empty() && creature->IsAlive())
++            // Yell a random spawn message (SW 0016: mit Portal erst beim Heraustreten)
++            if (!g_SwPortalEnabled && !spawnYells.empty() && creature->IsAlive())
+             {
+                 uint32 randomIndex = urand(0, spawnYells.size() - 1);
+                 creature->Yell(spawnYells[randomIndex].c_str(), LANG_UNIVERSAL);
+@@ -3334,6 +3366,8 @@ void StartSiegeEvent(int targetCityId = -1, bool skipWarning = false)
+ 
+     AnnounceSiege(*city, true);
+     SpawnSiegeCreatures(g_ActiveSieges.back());
++    if (g_SwPortalEnabled)
++        SwPortalOpen(g_ActiveSieges.back()); // SW (Patch 0016): Heer tritt in Wellen aus dem Portal
+ 
+     // Play RP phase music if enabled
+     if (g_MusicEnabled && g_RPMusicId > 0)
+@@ -3937,6 +3971,276 @@ static void SwSiegeGuardProclaim(CityData const& city, std::string const& text)
+         wachen[urand(0, wachen.size() - 1)]->Talk(text, CHAT_MSG_MONSTER_YELL, LANG_UNIVERSAL, g_RPTalkRange, nullptr);
+ }
+ 
++// ============================================================================================================================
++// SW (Patch 0016, SW-479): Belagerungsportal. In der Vorwarnung wirken Portalwirker am Ritualkreis hinter dem Sammelplatz,
++// bei Schlachtbeginn öffnet sich das Heerportal und das Heer tritt in Wellen heraus (erst Fußvolk, zuletzt der Anführer).
++// Die Ansprache beginnt erst, wenn die ersten Unterführer draußen sind (RP nur von sichtbaren Sprechern).
++// ============================================================================================================================
++struct SwPortalState
++{
++    Position pos;                         // Mitte von Ritualkreis/Portal, Blick zur Stadt
++    ObjectGuid ritualGo, portalGo, bunny; // bunny = unsichtbares Ziel der Kanalisierung
++    std::vector<ObjectGuid> casters;
++    bool open = false;
++    struct Pending { ObjectGuid guid; Position target; };
++    std::vector<Pending> queue;           // noch im Portal (unsichtbar), Reihenfolge = Heraustreten
++    size_t next = 0;
++    uint32 waveSize = 1, interval = 12, nextWave = 0, lastChannel = 0;
++};
++static std::unordered_map<uint32, SwPortalState> g_SwPortals; // Stadt -> Portal
++
++static Position SwPortalPos(CityData const& city, Map* map)
++{
++    float px = 0.0f, py = 0.0f, pz = 0.0f, po = 0.0f;
++    std::string const& ov = city.id < 8 ? g_SwPortalOverride[city.id] : std::string();
++    if (!ov.empty() && sscanf(ov.c_str(), "%f %f %f %f", &px, &py, &pz, &po) == 4)
++        return Position(px, py, pz, po);
++
++    // Blickrichtung: vom Sammelplatz zum ersten Wegpunkt (sonst zum Stadtanführer)
++    float const tx = city.waypoints.empty() ? city.leaderX : city.waypoints.front().x;
++    float const ty = city.waypoints.empty() ? city.leaderY : city.waypoints.front().y;
++    float const dx = tx - city.spawnX, dy = ty - city.spawnY;
++    float const o = (dx * dx + dy * dy) > 0.01f ? std::atan2(dy, dx) : 0.0f;
++
++    // hinter das Heer, von der Stadt weg; passt der Boden nicht, kürzer, zuletzt mitten auf den Sammelplatz
++    for (float d : { g_SwPortalDistance, g_SwPortalDistance * 0.6f, 0.0f })
++    {
++        float const x = city.spawnX - std::cos(o) * d, y = city.spawnY - std::sin(o) * d;
++        float const gz = map->GetHeight(x, y, city.spawnZ + 30.0f, true, 60.0f);
++        if (gz > INVALID_HEIGHT && std::fabs(gz - city.spawnZ) < 20.0f && !map->IsInWater(PHASEMASK_NORMAL, x, y, gz, 2.0f))
++            return Position(x, y, gz, Position::NormalizeOrientation(o));
++    }
++    return Position(city.spawnX, city.spawnY, city.spawnZ, Position::NormalizeOrientation(o));
++}
++
++static GameObject* SwPortalSummonGo(Map* map, uint32 entry, Position const& p)
++{
++    if (!sObjectMgr->GetGameObjectTemplate(entry))
++    {
++        LOG_ERROR("server.loading", "[City Siege] Portal: Objekt-Vorlage {} fehlt (sql/world/2026-12-06-belagerungsportal.sql)", entry);
++        return nullptr;
++    }
++    float const o = p.GetOrientation();
++    return map->SummonGameObject(entry, p.GetPositionX(), p.GetPositionY(), p.GetPositionZ(), o,
++        0.0f, 0.0f, std::sin(o / 2.0f), std::cos(o / 2.0f), 0);
++}
++
++static void SwPortalDespawnGo(Map* map, ObjectGuid& guid)
++{
++    if (map && guid)
++        if (GameObject* go = map->GetGameObject(guid))
++        {
++            // DespawnOrUnsummon() setzt ein per Map::SummonGameObject (Respawn 0) gerufenes Objekt nur auf
++            // GO_READY zurück, es bliebe stehen -> wie .gobject delete: Respawn aus, löschen
++            go->SetRespawnTime(0);
++            go->Delete();
++        }
++    guid.Clear();
++}
++
++static void SwPortalChannel(Map* map, SwPortalState& st)
++{
++    Creature* bunny = map->GetCreature(st.bunny);
++    if (!bunny || !g_SwPortalSpellChannel)
++        return;
++    for (ObjectGuid const& guid : st.casters)
++        if (Creature* c = map->GetCreature(guid))
++            if (c->IsAlive() && !c->HasUnitState(UNIT_STATE_CASTING))
++            {
++                c->SetFacingToObject(bunny);
++                c->CastSpell(bunny, g_SwPortalSpellChannel, true);
++            }
++}
++
++// Ritual: Ritualkreis, unsichtbares Ziel, Portalwirker im Kreis darum. Stufe 1: nicht angreifbar (zerstörbar ab SW-482).
++static void SwPortalRitual(CityData const& city)
++{
++    if (g_SwPortals.count(city.id))
++        return;
++    Map* map = sMapMgr->FindMap(city.mapId, 0);
++    if (!map)
++        return;
++    SwPortalState& st = g_SwPortals[city.id];
++    st.pos = SwPortalPos(city, map);
++
++    if (GameObject* go = SwPortalSummonGo(map, g_SwPortalGoRitual, st.pos))
++        st.ritualGo = go->GetGUID();
++    if (Creature* b = map->SummonCreature(12999, st.pos)) // World Invisible Trigger
++    {
++        b->SetReactState(REACT_PASSIVE);
++        b->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
++        b->SetUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
++        st.bunny = b->GetGUID();
++        SwSiegeRegister(st.bunny, city.id);
++    }
++
++    bool const allianceCity = city.id <= CITY_EXODAR;
++    uint32 const entry = allianceCity ? g_SwPortalCasterHorde : g_SwPortalCasterAlliance;
++    if (!sObjectMgr->GetCreatureTemplate(entry))
++        LOG_ERROR("server.loading", "[City Siege] Portal: Portalwirker {} fehlt (sql/world/2026-12-06-belagerungsportal.sql)", entry);
++    else
++        for (uint32 i = 0; i < g_SwPortalCasters; ++i)
++        {
++            float const a = st.pos.GetOrientation() + float(M_PI) / 2.0f + 2.0f * float(M_PI) * i / g_SwPortalCasters;
++            float x = st.pos.GetPositionX() + 7.0f * std::cos(a), y = st.pos.GetPositionY() + 7.0f * std::sin(a);
++            float z = map->GetHeight(x, y, st.pos.GetPositionZ() + 10.0f, true, 30.0f);
++            if (z <= INVALID_HEIGHT)
++                z = st.pos.GetPositionZ();
++            if (Creature* c = map->SummonCreature(entry, Position(x, y, z + 0.5f, Position::NormalizeOrientation(a + float(M_PI)))))
++            {
++                c->SetLevel(g_LevelElite);
++                c->SetFaction(35);
++                c->SetReactState(REACT_PASSIVE);
++                c->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
++                c->SetHomePosition(c->GetPosition());
++                c->GetMotionMaster()->Clear(false);
++                c->GetMotionMaster()->MoveIdle();
++                st.casters.push_back(c->GetGUID());
++                SwSiegeRegister(c->GetGUID(), city.id);
++            }
++        }
++    SwPortalChannel(map, st);
++    LOG_INFO("server.loading", "[City Siege] Portal: Ritual vor {} bei {:.1f} {:.1f} {:.1f} ({} Portalwirker)", city.name,
++        st.pos.GetPositionX(), st.pos.GetPositionY(), st.pos.GetPositionZ(), st.casters.size());
++}
++
++// Schlachtbeginn: Ritualkreis weicht dem Heerportal, das eben erzeugte Heer wartet unsichtbar im Portal
++static void SwPortalOpen(SiegeEvent& event)
++{
++    CityData const& city = g_Cities[event.cityId];
++    Map* map = sMapMgr->FindMap(city.mapId, 0);
++    if (!map)
++        return;
++    if (!g_SwPortals.count(city.id)) // ".citysiege start <Stadt> sofort" ohne Vorwarnung
++        SwPortalRitual(city);
++    auto it = g_SwPortals.find(city.id);
++    if (it == g_SwPortals.end())
++        return;
++    SwPortalState& st = it->second;
++    if (st.open)
++        return;
++    st.open = true;
++
++    bool const allianceCity = city.id <= CITY_EXODAR;
++    SwPortalDespawnGo(map, st.ritualGo);
++    if (GameObject* go = SwPortalSummonGo(map, allianceCity ? g_SwPortalGoHorde : g_SwPortalGoAlliance, st.pos))
++        st.portalGo = go->GetGUID();
++    if (Creature* b = map->GetCreature(st.bunny))
++        if (g_SwPortalSpellOpen)
++            b->CastSpell(b, g_SwPortalSpellOpen, true);
++
++    // Heer in umgekehrter Erzeugungsreihenfolge: Fußvolk zuerst, Anführer zuletzt
++    st.queue.clear();
++    st.next = 0;
++    for (auto rit = event.spawnedCreatures.rbegin(); rit != event.spawnedCreatures.rend(); ++rit)
++        if (Creature* c = map->GetCreature(*rit))
++        {
++            Position const target = c->GetPosition();
++            float const a = frand(0.0f, 2.0f * float(M_PI)), r = frand(0.0f, 2.0f);
++            c->SetVisible(false);
++            c->NearTeleportTo(st.pos.GetPositionX() + r * std::cos(a), st.pos.GetPositionY() + r * std::sin(a),
++                st.pos.GetPositionZ() + 0.5f, st.pos.GetOrientation());
++            st.queue.push_back({ c->GetGUID(), target });
++        }
++    uint32 const waves = std::min<uint32>(g_SwPortalWaves, std::max<size_t>(1, st.queue.size()));
++    st.waveSize = uint32((st.queue.size() + waves - 1) / waves);
++    // alle Wellen vor Schlachtbeginn draußen (20 s Luft für den Weg in die Formation)
++    uint32 const room = g_CinematicDelay > 25 ? (g_CinematicDelay - 25) / waves : 1;
++    st.interval = std::max(1u, std::min(g_SwPortalWaveSeconds, room));
++    st.nextWave = uint32(time(nullptr)) + 4;
++
++    std::string const msg = SwSiegeFill("|cffff0000[Stadtbelagerung]|r Das Portal vor {STADT} ist offen! "
++        "Das Heer der {FEIND} strömt heraus!", city);
++    SendSiegeScopedMessage(city, msg);
++    SwSiegeGuardProclaim(city, SwSiegeFill("Das Portal ist offen! Die {FEIND} kommt! Zu den Waffen!", city));
++    LOG_INFO("server.loading", "[City Siege] Portal vor {} offen: {} NPCs in {} Wellen alle {} s", city.name,
++        st.queue.size(), waves, st.interval);
++}
++
++static void SwPortalRelease(Map* map, SwPortalState& st, SwPortalState::Pending const& p)
++{
++    Creature* c = map->GetCreature(p.guid);
++    if (!c || !c->IsInWorld())
++        return;
++    c->SetVisible(true);
++    if (g_SwPortalSpellArrive)
++        c->CastSpell(c, g_SwPortalSpellArrive, true);
++    c->SetWalk(false);
++    c->SetHomePosition(p.target);
++    c->GetMotionMaster()->Clear(false);
++    c->GetMotionMaster()->MovePoint(0, p.target);
++
++    uint32 const entry = c->GetEntry();
++    bool const leader = std::find(g_AllianceCityLeaders.begin(), g_AllianceCityLeaders.end(), entry) != g_AllianceCityLeaders.end() ||
++                        std::find(g_HordeCityLeaders.begin(), g_HordeCityLeaders.end(), entry) != g_HordeCityLeaders.end();
++    if (leader && c->IsAlive() && !g_YellLeaderSpawn.empty())
++    {
++        std::vector<std::string> yells;
++        std::string rest = g_YellLeaderSpawn;
++        for (size_t pos; (pos = rest.find(';')) != std::string::npos; rest.erase(0, pos + 1))
++            if (pos)
++                yells.push_back(rest.substr(0, pos));
++        if (!rest.empty())
++            yells.push_back(rest);
++        if (!yells.empty())
++            c->Yell(yells[urand(0, yells.size() - 1)].c_str(), LANG_UNIVERSAL);
++    }
++    (void)st;
++}
++
++static void SwPortalUpdate(SiegeEvent& event, uint32 now)
++{
++    auto it = g_SwPortals.find(event.cityId);
++    if (it == g_SwPortals.end())
++        return;
++    SwPortalState& st = it->second;
++    Map* map = sMapMgr->FindMap(g_Cities[event.cityId].mapId, 0);
++    if (!map)
++        return;
++
++    if (now - st.lastChannel >= 3) // Kanalisierung reißt ab (Sichtlinie, Neuladen der Zelle) -> neu wirken
++    {
++        st.lastChannel = now;
++        SwPortalChannel(map, st);
++    }
++
++    if (!st.open || st.next >= st.queue.size())
++        return;
++    bool const all = !event.cinematicPhase; // Schlacht begonnen: wer noch drin ist, kommt sofort
++    if (!all && now < st.nextWave)
++        return;
++    for (uint32 n = 0; st.next < st.queue.size() && (all || n < st.waveSize); ++n)
++        SwPortalRelease(map, st, st.queue[st.next++]);
++    st.nextWave = now + st.interval;
++}
++
++static void SwPortalClose(int cityId)
++{
++    for (auto it = g_SwPortals.begin(); it != g_SwPortals.end();)
++    {
++        if (cityId >= 0 && int(it->first) != cityId)
++        {
++            ++it;
++            continue;
++        }
++        Map* map = it->first < g_Cities.size() ? sMapMgr->FindMap(g_Cities[it->first].mapId, 0) : nullptr;
++        if (map)
++        {
++            SwPortalDespawnGo(map, it->second.ritualGo);
++            SwPortalDespawnGo(map, it->second.portalGo);
++            std::vector<ObjectGuid> npcs = it->second.casters;
++            npcs.push_back(it->second.bunny);
++            for (ObjectGuid const& guid : npcs) // auch bei abgebrochener Vorwarnung (dort läuft kein Register-Aufräumen)
++                if (Creature* c = map->GetCreature(guid))
++                    c->DespawnOrUnsummon();
++            for (SwPortalState::Pending const& p : it->second.queue) // nie herausgetreten -> wieder sichtbar machen, Aufräumen übernimmt das Register
++                if (Creature* c = map->GetCreature(p.guid))
++                    c->SetVisible(true);
++        }
++        it = g_SwPortals.erase(it);
++    }
++}
++
+ // Verteidiger gleichmäßig auf die Wegpunkte (Tor bis Thron) verteilen, je ein paar Meter versetzt
+ static void SwSiegeAssignPosts(SiegeEvent& e)
+ {
+@@ -3975,13 +4279,26 @@ void SwSiegeAnnounce(CityData* city)
+     p.lastAddonBroadcast = 0;
+ 
+     std::string const minuten = std::to_string(g_WarningMinutes);
++    if (g_SwPortalEnabled) // SW (Patch 0016)
++    {
++        sWorldSessionMgr->SendServerMessage(SERVER_MSG_STRING, SwSiegeFill("|cffff0000[Stadtbelagerung]|r Späher aus {STADT} melden: "
++            "Portalwirker der {FEIND} beginnen vor der Stadt ein Ritual! In " + minuten + " Minuten öffnet sich ihr Portal, "
++            "dann steht das Heer vor den Toren. Wer nicht kämpfen will, verlasse {STADT} rechtzeitig!", *city));
++        SwSiegeGuardProclaim(*city, SwSiegeFill("Portalwirker der {FEIND} öffnen ein Portal vor unseren Toren! In " + minuten +
++            " Minuten kommt ihr Heer hindurch! Verteidiger auf die Posten, alle anderen raus aus {STADT}!", *city));
++    }
++    else
++    {
+     sWorldSessionMgr->SendServerMessage(SERVER_MSG_STRING, SwSiegeFill("|cffff0000[Stadtbelagerung]|r Späher aus {STADT} melden: "
+         "Ein Heer der {FEIND} marschiert auf die Stadt zu! In " + minuten + " Minuten beginnt die Belagerung. "
+         "Wer nicht kämpfen will, verlasse {STADT} rechtzeitig!", *city));
+     SwSiegeGuardProclaim(*city, SwSiegeFill("Späher melden ein Heer der {FEIND}! In " + minuten + " Minuten steht es vor "
+         "unseren Toren! Verteidiger auf die Posten, alle anderen raus aus {STADT}!", *city));
++    }
+ 
+     g_PendingSieges.push_back(std::move(p));
++    if (g_SwPortalEnabled)
++        SwPortalRitual(*city); // SW (Patch 0016)
+ #ifdef MOD_PLAYERBOTS
+     if (g_PlayerbotsEnabled)
+     {
+@@ -4009,7 +4326,9 @@ static void SwSiegeUpdatePending()
+             {
+                 p.warningStep = schwelle;
+                 std::string const zeit = schwelle == 60 ? "1 Minute" : std::to_string(schwelle / 60) + " Minuten";
+-                std::string const zusatz = schwelle == 300 ? " Das Heer der {FEIND} schlägt sein Lager vor den Toren auf."
++                std::string const zusatz = schwelle == 300 ? (g_SwPortalEnabled
++                        ? " Das Portal der {FEIND} vor den Toren flackert immer heller."
++                        : " Das Heer der {FEIND} schlägt sein Lager vor den Toren auf.")
+                     : schwelle == 120 ? " Die Verteidiger beziehen Stellung. Wer nicht kämpfen will: jetzt raus aus {STADT}!"
+                     : " Letzte Gelegenheit, die Stadt zu verlassen!";
+                 SendSiegeScopedMessage(city, SwSiegeFill("|cffff0000[Stadtbelagerung]|r Noch |cffFFFF00" + zeit +
+@@ -4020,6 +4339,8 @@ static void SwSiegeUpdatePending()
+         }
+ 
+         SwSiegeCitySweep(p); // Zivilisten bringen sich nach und nach in Sicherheit
++        if (g_SwPortalEnabled)
++            SwPortalUpdate(p, now); // SW (Patch 0016): Ritual am Laufen halten
+ #ifdef MOD_PLAYERBOTS
+         if (g_PlayerbotsEnabled && now - p.lastBotSteer >= 2)
+         {
+@@ -4073,6 +4394,9 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+             continue;
+         }
+ 
++        if (g_SwPortalEnabled)
++            SwPortalUpdate(event, currentTime); // SW (Patch 0016): Wellen aus dem Portal, Ritual am Laufen halten
++
+         // Broadcast addon updates every 30 seconds (SILENTLY in background)
+         if ((currentTime - event.lastAddonBroadcast) >= 30)
+         {
+@@ -4151,7 +4475,7 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+                                                (std::find(g_HordeCityLeaders.begin(), g_HordeCityLeaders.end(), entry) != g_HordeCityLeaders.end());
+                                 bool isMiniBoss = (entry == g_CreatureAllianceMiniBoss || entry == g_CreatureHordeMiniBoss);
+                                 
+-                                if (creature->IsAlive() && (isLeader || isMiniBoss))
++                                if (creature->IsAlive() && creature->IsVisible() && (isLeader || isMiniBoss)) // SW 0016
+                                 {
+                                     rpCreatures.push_back(creature);
+                                 }
+-- 
+2.56.0
+

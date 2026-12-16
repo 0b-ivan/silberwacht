@@ -1,0 +1,172 @@
+diff --git a/packages/client/src/interface/Sidebar.tsx b/packages/client/src/interface/Sidebar.tsx
+--- a/packages/client/src/interface/Sidebar.tsx
++++ b/packages/client/src/interface/Sidebar.tsx
+@@ -10,8 +10,9 @@
+ } from "@revolt/app";
+ import { useClient, useUser } from "@revolt/client";
+ import { useModals } from "@revolt/modal";
+-import { useLocation, useParams, useSmartParams } from "@revolt/routing";
++import { A, useLocation, useParams, useSmartParams } from "@revolt/routing";
+ import { useState } from "@revolt/state";
++import { Symbol } from "@revolt/ui";
+ import { LAYOUT_SECTIONS } from "@revolt/state/stores/Layout";
+ 
+ import { HomeSidebar, ServerList, ServerSidebar } from "./navigation";
+@@ -31,6 +32,71 @@
+ });
+ 
+ /**
++ * Silberwacht: Spalte aus Kanalliste + Fußleiste (statt der Server-Leiste für normale Spieler)
++ */
++const SwSpalte = styled("div", {
++  base: {
++    display: "flex",
++    flexDirection: "column",
++    minHeight: 0,
++    height: "100%",
++    "& > :first-child": { flexGrow: 1, minHeight: 0 },
++  },
++});
++
++const SwLeiste = styled("nav", {
++  base: {
++    display: "flex",
++    gap: "4px",
++    padding: "6px 8px 8px",
++    flexShrink: 0,
++    // so breit wie die Kanalliste, nie breiter (trägt nichts zur Breite der Spalte bei)
++    width: 0,
++    minWidth: "100%",
++    boxSizing: "border-box",
++    borderTop: "1px solid var(--md-sys-color-outline-variant)",
++    "& a, & button": {
++      flex: 1,
++      display: "flex",
++      alignItems: "center",
++      justifyContent: "center",
++      gap: "6px",
++      padding: "8px 6px",
++      borderRadius: "10px",
++      color: "var(--md-sys-color-on-surface)",
++      background: "transparent",
++      border: "none",
++      cursor: "pointer",
++      font: "inherit",
++      fontSize: "13px",
++      whiteSpace: "nowrap",
++      minWidth: 0,
++      textDecoration: "none",
++      position: "relative",
++    },
++    "& button": { flex: "0 0 36px" },
++    "& a:hover, & button:hover": {
++      background: "var(--md-sys-color-surface-container-high)",
++    },
++    "& a[data-aktiv='ja']": {
++      background: "var(--md-sys-color-secondary-container)",
++      color: "var(--md-sys-color-on-secondary-container)",
++    },
++    "& .sw-zahl": {
++      minWidth: "18px",
++      height: "18px",
++      padding: "0 5px",
++      borderRadius: "9px",
++      fontSize: "11px",
++      lineHeight: "18px",
++      textAlign: "center",
++      background: "var(--md-sys-color-error)",
++      color: "var(--md-sys-color-on-error)",
++    },
++  },
++});
++
++/**
+  * Left-most channel navigation sidebar
+  */
+ export const Sidebar = (props: {
+@@ -47,8 +113,23 @@
+   const params = useParams<{ server: string }>();
+   const location = useLocation();
+ 
++  /**
++   * Silberwacht: keine Server-Leiste – es gibt genau eine Halle; dorthin, zu den Direktnachrichten und zu den
++   * Einstellungen geht es über die Fußleiste der Spalte.
++   */
++  // User 12.12.: auch für die Spielleitung keine Server-Leiste – es gibt nur die eine Halle; verwalten geht über ⚙ im Kopf der Halle
++  const spielleitung = () => false;
++  const halle = createMemo(() => [...client()!.servers.values()][0]);
++  const ungelesen = createMemo(
++    () =>
++      state.ordering
++        .orderedConversations(client())
++        .filter((channel) => channel.unread).length,
++  );
++
+   return (
+     <MainBar class="main_bar">
++      <Show when={spielleitung()}>
+       <ServerList
+         orderedServers={state.ordering.orderedServers(client())}
+         orderedEntries={state.ordering.orderedEntries(client())}
+@@ -69,17 +150,56 @@
+         }
+         menuGenerator={props.menuGenerator}
+       />
++      </Show>
+       <Show
+         when={
+           state.layout.getSectionState(LAYOUT_SECTIONS.PRIMARY_SIDEBAR, true) &&
+           !location.pathname.startsWith("/discover")
+         }
+       >
+-        <Switch fallback={<Home />}>
+-          <Match when={params.server}>
+-            <Server />
+-          </Match>
+-        </Switch>
++        <SwSpalte class="sw-spalte">
++          <Switch fallback={<Home />}>
++            <Match when={params.server}>
++              <Server />
++            </Match>
++          </Switch>
++          <Show when={!spielleitung()}>
++            <SwLeiste class="sw-leiste" aria-label="Schankraum">
++              <A
++                href={
++                  halle()
++                    ? state.layout.getLastActiveServerPath(halle()!.id)
++                    : "/app"
++                }
++                data-aktiv={params.server ? "ja" : "nein"}
++              >
++                <Symbol>forum</Symbol>
++                Halle
++              </A>
++              <A href="/app" data-aktiv={params.server ? "nein" : "ja"}>
++                <Symbol>mail</Symbol>
++                Nachrichten
++                <Show when={ungelesen()}>
++                  <span class="sw-zahl">{ungelesen()}</span>
++                </Show>
++              </A>
++              <button
++                type="button"
++                title="Sprache & Video (weitere Einstellungen im selben Fenster)"
++                aria-label="Sprache & Video"
++                onClick={() =>
++                  openModal({
++                    type: "settings",
++                    config: "user",
++                    context: { page: "voice" },
++                  })
++                }
++              >
++                <Symbol>mic</Symbol>
++              </button>
++            </SwLeiste>
++          </Show>
++        </SwSpalte>
+       </Show>
+     </MainBar>
+   );

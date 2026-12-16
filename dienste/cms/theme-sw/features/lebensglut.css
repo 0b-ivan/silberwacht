@@ -1,0 +1,162 @@
+/* SW-400 Lebensglut – Kasten im Bot-Steckbrief und Seite /lebensglut/ */
+.glg-geld { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.glg-g { color: #c9a227; margin-left: .05em; }
+.glg-s { color: #9fa4a8; margin-left: .05em; }
+.glg-k { color: #b87333; margin-left: .05em; }
+
+.glg-lage { display: inline-block; padding: .05rem .5rem; border-radius: 999px; font-size: .82em; font-weight: 700;
+  color: #fff; background: var(--lg, #777); line-height: 1.5; }
+
+.glg-glut { display: flex; align-items: center; gap: .6rem; margin: .2rem 0 .5rem; }
+.glg-glut-bar { flex: 1; max-width: 22rem; height: .9rem; border-radius: 999px; background: #2b211633;
+  box-shadow: inset 0 1px 2px #0005; overflow: hidden; }
+.glg-glut-bar > span { display: block; height: 100%; border-radius: inherit;
+  background: linear-gradient(90deg, #5a1a0a, #c2410c 40%, #f59e0b 80%, #fde68a); }
+.glg-glut-txt { white-space: nowrap; }
+
+.glg-fakten { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: .4rem 0; }
+.glg-fakten dt { font-weight: 700; opacity: .8; }
+.glg-fakten dd { margin: 0; display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.glg-spark { width: 9rem; height: 1.6rem; }
+.glg-spark polyline { fill: none; stroke: #c9a227; stroke-width: 2; vector-effect: non-scaling-stroke; }
+
+.glg-chronik { list-style: none; margin: .3rem 0; padding: 0; }
+.glg-chronik li { padding: .25rem 0; border-bottom: 1px solid #8884; }
+.glg-chronik time { opacity: .7; font-size: .88em; margin-right: .3rem; font-variant-numeric: tabular-nums; }
+.glg-art { font-size: .78em; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; opacity: .85; margin-right: .2rem; }
+.glg-art-spende, .glg-art-almosen_bekommen, .glg-art-aus_der_armut, .glg-art-aufstieg, .glg-art-gluecksfund { color: #5d8a3a; }
+.glg-art-gepfaendet, .glg-art-landstreicher, .glg-art-pfand_verfallen { color: #a5522c; }
+
+/* Lagen auf einen Blick: Landstreicher in Lumpen (geflickt), Gesindel nackt (nur Umriss) – SW-407 */
+.glg-lage-5 { background: repeating-linear-gradient(-35deg, #5a4a3a 0 6px, #6e5b45 6px 9px, #4b3d2f 9px 13px);
+  border: 1px dashed #c9b59466; }
+.glg-lage-6 { background: transparent; color: inherit; border: 1px dashed currentColor; }
+
+/* Seite (SW-406) */
+.glg-sec { margin: 2rem 0; scroll-margin-top: 5rem; }
+.glg-sec h3 { margin: 1.1rem 0 .4rem; font-size: 1rem; }
+.glg-klein { font-size: .8rem; }
+.glg-kacheln { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.2rem, 1fr)); gap: .6rem; margin: 1rem 0 1.6rem; }
+.glg-kachel { display: grid; grid-template-columns: 32px 1fr; grid-template-rows: auto auto auto auto; column-gap: .55rem; align-content: start;
+  padding: .7rem .8rem .5rem; border: 1px solid #8885; border-radius: .5rem; background: #0000001a; color: inherit;
+  text-decoration: none; transition: border-color .15s, background .15s; }
+.glg-kachel:hover, .glg-kachel:focus-visible { border-color: #c9a227; background: #c9a2270f; }
+.glg-kachel img { grid-row: 1 / 3; border-radius: .3rem; box-shadow: 0 0 0 1px #0008; }
+.glg-kachel b { grid-column: 2; grid-row: 1; font-size: 1.35rem; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.glg-kachel .glg-d { grid-column: 2; grid-row: 2; align-self: start; }
+.glg-kachel > span:not(.glg-d) { grid-column: 1 / 3; grid-row: 3; font-size: .78rem; opacity: .85; margin-top: .3rem; line-height: 1.3; }
+.glg-kachel .glg-spark { grid-column: 1 / 3; grid-row: 4; width: 100%; height: 1.4rem; margin-top: .3rem; opacity: .8; }
+.glg-deine { border-color: #e07a1f88; }
+.glg-d { font-size: .75rem; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.glg-d-gut { color: #7fbf5a; }
+.glg-d-schlecht { color: #e0714a; }
+.glg-d-gleich, .glg-d-neutral { color: inherit; opacity: .65; }
+
+.glg-stapel { display: flex; height: 1.7rem; border-radius: .35rem; overflow: hidden; border: 1px solid #0004; }
+.glg-stapel span { background: var(--lg); color: #fff; font-size: .72rem; font-weight: 700; display: flex; align-items: center;
+  justify-content: center; overflow: hidden; white-space: nowrap; min-width: 2px; text-shadow: 0 1px 1px #0008; }
+.glg-stapel .glg-l5 { background: repeating-linear-gradient(-35deg, #5a4a3a 0 6px, #6e5b45 6px 9px, #4b3d2f 9px 13px); }
+.glg-legende { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .6rem; }
+button.glg-lage { cursor: pointer; font: inherit; font-size: .82rem; border: 1px solid transparent; padding: .15rem .6rem; }
+button.glg-lage small { opacity: .8; font-weight: 400; }
+button.glg-lage[aria-expanded="true"] { outline: 2px solid #fde68a; outline-offset: 1px; }
+button.glg-lage:disabled { opacity: .45; cursor: default; }
+.glg-leute { margin: .7rem 0; padding: .6rem .8rem; border: 1px solid #8884; border-radius: .4rem; max-height: 22rem; overflow: auto; }
+.glg-leute ul { list-style: none; margin: 0; padding: 0; columns: 2 22rem; column-gap: 1.5rem; }
+.glg-leute li { break-inside: avoid; padding: .15rem 0; font-size: .9rem; }
+.glg-tw { font-size: .8rem; opacity: .75; }
+.glg-schuld { color: #e0714a; }
+.glg-baender { display: grid; gap: .35rem; }
+.glg-band { display: grid; grid-template-columns: 9rem 1fr; align-items: center; gap: .6rem; font-size: .85rem; }
+.glg-band .glg-stapel { height: 1.2rem; }
+.glg-tage { display: flex; gap: 3px; align-items: flex-end; overflow-x: auto; padding-bottom: .2rem; }
+.glg-tag { flex: 1 0 1.6rem; display: flex; flex-direction: column; gap: .15rem; }
+.glg-tag .glg-stapel { flex-direction: column-reverse; height: 7rem; border-radius: .2rem; }
+.glg-tag small { font-size: .62rem; text-align: center; opacity: .7; }
+.glg-tag.glg-marke .glg-stapel { box-shadow: 0 0 0 2px #fde68a; }
+
+.glg-ort { white-space: nowrap; }
+a.glg-ort { text-decoration: underline dotted; text-underline-offset: 2px; }
+.glg-in { opacity: .85; }
+.glg-zwei, .glg-ranglisten { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1.4rem 2rem; }
+.glg-tabelle { overflow-x: auto; }
+.glg-tabelle table, .glg-liste { border-collapse: collapse; width: 100%; font-size: .88rem; }
+.glg-tabelle th, .glg-tabelle td, .glg-liste th, .glg-liste td { padding: .3rem .5rem; border-bottom: 1px solid #8884; text-align: right; white-space: nowrap; }
+.glg-tabelle th:first-child, .glg-liste td:first-child, .glg-liste th:first-child { text-align: left; }
+.glg-tabelle tr.glg-marke th { color: #fde68a; }
+.glg-lager { list-style: none; padding: 0; margin: .3rem 0; }
+.glg-lager li { padding: .2rem 0; display: flex; gap: .4rem; align-items: center; }
+.glg-feuer { width: .7rem; height: .9rem; border-radius: 50% 50% 40% 40%; background: radial-gradient(circle at 50% 70%, #fde68a, #f59e0b 45%, #c2410c 75%);
+  box-shadow: 0 0 6px #f59e0b; }
+
+.glg-kurve { width: 100%; max-width: 46rem; height: auto; }
+.glg-gitter { stroke: currentColor; opacity: .12; }
+.glg-ax { font-size: 11px; fill: currentColor; opacity: .65; }
+.glg-bots { fill: currentColor; opacity: .08; }
+polyline.glg-linie-heute { fill: none; stroke: #f59e0b; stroke-width: 2.5; }
+polyline.glg-linie-schnitt { fill: none; stroke: #9fa4a8; stroke-width: 2; stroke-dasharray: 5 4; }
+circle.glg-linie-heute { fill: #f59e0b; }
+circle.glg-linie-schnitt { fill: #9fa4a8; }
+.glg-key { display: inline-flex; align-items: center; gap: .3rem; margin-right: .8rem; }
+.glg-key::before { content: ""; width: 1.2rem; height: 3px; background: #f59e0b; }
+.glg-key-schnitt::before { background: repeating-linear-gradient(90deg, #9fa4a8 0 5px, transparent 5px 9px); }
+.glg-key-bots::before { height: .7rem; width: .5rem; background: currentColor; opacity: .2; }
+
+.glg-deutung { font-size: 1.02rem; border-left: 3px solid #c9a227; padding-left: .7rem; }
+.glg-posten { display: grid; gap: .3rem; }
+.glg-p { display: grid; grid-template-columns: 11rem 1fr 9rem 4rem; align-items: center; gap: .6rem; font-size: .88rem; }
+.glg-p-balken { height: .8rem; border-radius: .2rem; background: #8882; overflow: hidden; }
+.glg-p-balken > span { display: block; height: 100%; background: #b9852e; }
+.glg-p-balken.glg-ein > span { background: #5d8a3a; }
+.glg-p-wert { text-align: right; }
+.glg-p-wert small { opacity: .7; }
+.glg-schuldenberg { margin-top: .8rem; }
+.glg-alle { margin-top: 1rem; }
+.glg-alle summary { cursor: pointer; font-weight: 700; }
+
+.glg-ranglisten ol { margin: .3rem 0 0 1.3rem; padding: 0; }
+.glg-ranglisten li { padding: .2rem 0; }
+.glg-ranglisten li > span { float: right; margin-left: .5rem; }
+.glg-faktor { color: #c9a227; font-weight: 700; }
+.glg-echt { color: #fde68a; font-weight: 700; }
+
+.glg-schicksale { list-style: none; padding: 0; margin: 0; }
+.glg-schicksale li { padding: .45rem 0; border-bottom: 1px solid #8884; line-height: 1.5; }
+.glg-schicksale time, .glg-chronik time { opacity: .7; font-size: .85em; margin-right: .35rem; font-variant-numeric: tabular-nums; }
+.glg-filter { display: flex; flex-wrap: wrap; gap: .35rem; margin: .4rem 0 .6rem; }
+.glg-filter button, .glg-mehr { font: inherit; font-size: .82rem; cursor: pointer; padding: .2rem .7rem; border-radius: 999px;
+  border: 1px solid #8886; background: transparent; color: inherit; }
+.glg-filter button[aria-pressed="true"] { background: #c9a227; border-color: #c9a227; color: #1a140c; font-weight: 700; }
+.glg-mehr { margin-top: .6rem; border-radius: .3rem; }
+.glg-erklaerung summary { cursor: pointer; list-style: none; }
+.glg-erklaerung summary h2 { display: inline; }
+.glg-erklaerung summary::after { content: " ▸"; opacity: .6; }
+.glg-erklaerung[open] summary::after { content: " ▾"; }
+.sw-lg-mehr { font-size: .85rem; }
+
+@media (max-width: 640px) {
+  .glg-fakten { grid-template-columns: 1fr; }
+  .glg-kacheln { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .glg-kachel b { font-size: 1.2rem; }
+  .glg-p { grid-template-columns: 1fr auto; }
+  .glg-p-balken { grid-column: 1 / 3; grid-row: 2; }
+  .glg-band { grid-template-columns: 1fr; gap: .15rem; }
+  .glg-p .glg-d { display: none; }
+  .glg-liste th, .glg-liste td { padding: .3rem .25rem; }
+  .glg-liste td small { display: none; }
+}
+/* Magier-Farbe: die Börsen-Regel main [style*="#69CCF0"] gäbe Magier-Namen einen silbernen Kasten */
+.glg a.sw-char span[style*="#69CCF0" i], .glg-kasten a.sw-char span[style*="#69CCF0" i] { background-color: transparent !important; }
+/* SW-415 Kriminalität in der Chronik */
+.glg-art-diebstahl, .glg-art-wegezoll, .glg-art-gesindel { color: #c0563a; }
+.glg-art-bestohlen, .glg-art-ueberfallen { color: #b9852e; }
+.glg-art-gefasst, .glg-art-verhaftet, .glg-art-kein_gesindel, .glg-art-gildenhilfe { color: #6f9bc4; }
+
+/* SW-634 Am Krug: Stufen als Plaketten (wie Lebenslagen), leere blass; Namensliste ohne Aufzählungspunkte */
+.sw-tr-zahlen .glg-lage { font-size: .85rem; padding: .15rem .6rem; }
+.sw-tr-zahlen .glg-lage b { margin-left: .2em; }
+.sw-tr-zahlen .glg-lage small { font-weight: 400; opacity: .8; }
+.glg-lage.sw-tr-leer { opacity: .45; }
+#krug .glg-leute-liste { list-style: none; padding-left: 0; }
+#krug .glg-leute-liste li { padding: .2rem 0; }
+#krug .glg-leute-liste li::before { content: none; }

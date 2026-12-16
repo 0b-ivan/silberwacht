@@ -1,0 +1,1471 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Silberwacht – gleich wieder da</title>
+<!-- Wartungsseite: Caddy zeigt sie bei 502/503/504 (WordPress steht, z. B. während der kalten Sicherung oder eines
+     Erweiterungswechsels). Was gerade geschieht, steht in /_wartung/stand.json (geschrieben von docker/sw-nullpunkt.sh
+     und docker/sw-erweiterung.sh, danach gelöscht; von Hand: docker/sw-wartung.sh; bei Ausfall der Welt: docker/sw-weltwaechter.sh,
+     dann mit lage = Zeile unter dem Text und quelle = "welt"). Felder: art, ziel, seit, bis (voraussichtliches
+     Ende), grund (ein Satz). Zeitalter für Farben/Bilder und Kapitel-Tipps: /_wartung/phase.json, Kapitel: kapitel.json (tools/wartung_kapitel.py). Bilder: bild/liste.json (tools/wartung_bilder.py)
+     – je Aufruf ein zufälliges Motiv des Zeitalters; fehlt die Liste, bleiben tbc.jpg/wotlk.jpg bzw. der Verlauf. -->
+<style>
+	:root { --gold: #E2B04A; --text: #F1E6CF; --muted: #CDBFA4; --farbe: var(--gold); --glut: rgba(226, 176, 74, .18); }
+	* { box-sizing: border-box; }
+	html, body { margin: 0; min-height: 100%; }
+	body { min-height: 100vh; display: flex; align-items: flex-end; color: var(--text); background: #0f0c09;
+		font: 17px/1.55 "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif; }
+	body.classic { --farbe: #E2B04A; --glut: rgba(226, 176, 74, .18); }
+	body.tbc { --farbe: #9be25a; --glut: rgba(120, 220, 70, .2); }
+	body.wotlk { --farbe: #8fd0ff; --glut: rgba(110, 180, 255, .2); }
+	.bild { position: fixed; inset: 0; background-color: #0f0c09; background-size: cover; background-position: center 35%;
+		background-image: radial-gradient(90% 70% at 50% 30%, var(--glut), transparent 70%); }
+	.bild::after { content: ""; position: absolute; inset: 0;
+		background: linear-gradient(180deg, rgba(10, 8, 6, .15) 0%, rgba(10, 8, 6, .55) 45%, rgba(10, 8, 6, .94) 100%); }
+	@media (max-width: 640px) { .bild::after { background: linear-gradient(180deg, rgba(10, 8, 6, .35) 0%, rgba(10, 8, 6, .78) 40%, rgba(10, 8, 6, .95) 100%); } }
+	main { position: relative; z-index: 1; width: 100%; max-width: 760px; margin: 0 auto 0 clamp(0px, 5vw, 96px); padding: 0 16px 9vh;
+		opacity: 0; transition: opacity .4s; animation: sichtbar 0s 1.2s forwards; }   /* erst zeigen, wenn klar ist, was passiert */
+	main.da { opacity: 1; }
+	@keyframes sichtbar { to { opacity: 1; } }
+	.kicker { margin: 0; font-size: .78rem; letter-spacing: .14em; text-transform: uppercase; color: var(--farbe); }
+	h1 { margin: .35rem 0 .9rem; font: 600 clamp(2rem, 6vw, 3.6rem)/1.1 "Cinzel", Georgia, serif; text-shadow: 0 2px 18px rgba(0, 0, 0, .6); }
+	.zeilen p { margin: 0 0 .7rem; max-width: 46em; color: var(--text); text-shadow: 0 1px 8px rgba(0, 0, 0, .7); }
+	.zeilen p + p { color: var(--muted); }
+	.lage { margin-top: 1.4rem; display: inline-flex; align-items: center; gap: .6rem; padding: .55rem .9rem; border-radius: 999px;
+		border: 1px solid var(--farbe); background: rgba(15, 12, 9, .6); font-size: .9rem; }
+	.lage i { width: .6rem; height: .6rem; border-radius: 50%; background: var(--farbe); animation: puls 1.3s ease-in-out infinite; }
+	@keyframes puls { 50% { opacity: .2; } }
+	@media (prefers-reduced-motion: reduce) { .lage i { animation: none; } }
+	/* Absperrbänder (Canvas, Zeichnung und Federn im Skript unten): laufen langsam, lassen sich mit Maus oder Finger
+	   greifen und herunterziehen und federn beim Loslassen zurück. Klicks gehen durch das Canvas hindurch. */
+	/* Lichtquellen im Bild (Kerzen, Esse, Funken, Kristalle; Lage aus bild/leuchten.json): glühen und flackern */
+	#teilchen { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; mix-blend-mode: screen; }
+	#leuchten { position: fixed; inset: 0; z-index: 0; pointer-events: none; mix-blend-mode: screen; overflow: hidden; }
+	.zeiger { position: absolute; background-repeat: no-repeat; will-change: transform; pointer-events: none; }
+	#leuchten i { position: absolute; border-radius: 50%; will-change: opacity, transform; }
+	#baender { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+	html.greifbar, html.greifbar body { cursor: grab; }
+	/* Tipp-Box als Pergament-Aushang der Goblin-Werkstatt: Bronzerahmen, Tinte, Wachssiegel in der Farbe des Zeitalters.
+	   Rechts unten neben dem Text, schmal darunter; wechselt alle paar Sekunden. */
+	.tipps { --tinte: #3a2614; --bronze: #8a6a3a; position: relative; margin-top: 2rem; max-width: 470px;
+		padding: 1.35rem 1.5rem 1.2rem; color: var(--tinte); border-radius: 6px;
+		background:
+			radial-gradient(120% 90% at 20% 10%, rgba(255, 248, 225, .55), transparent 60%),
+			radial-gradient(90% 120% at 100% 100%, rgba(120, 80, 30, .28), transparent 55%),
+			linear-gradient(160deg, #efe0bd 0%, #e3cd9d 55%, #d2b57f 100%);
+		border: 2px solid var(--bronze);
+		box-shadow: 0 0 0 4px rgba(20, 14, 8, .85), 0 0 0 5px rgba(138, 106, 58, .7), inset 0 0 28px rgba(110, 70, 25, .45),
+			0 18px 40px rgba(0, 0, 0, .55); }
+	.tipps::before { content: ""; position: absolute; inset: 6px; border: 1px solid rgba(110, 78, 38, .45); border-radius: 3px; pointer-events: none; }
+	@media (min-width: 1100px) { .tipps { position: fixed; right: clamp(20px, 4vw, 76px); bottom: 9vh; width: 450px; margin: 0; } }
+	/* Wachssiegel oben rechts */
+	.tipps-siegel { position: absolute; top: -16px; right: 18px; width: 44px; height: 44px; border-radius: 50%;
+		background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--farbe) 70%, #fff) 0%, var(--farbe) 35%, color-mix(in srgb, var(--farbe) 55%, #000) 100%);
+		box-shadow: 0 3px 8px rgba(0, 0, 0, .5), inset 0 0 0 3px color-mix(in srgb, var(--farbe) 60%, #000);
+		display: grid; place-items: center; }
+	/* eingeprägtes Zahnrad: dunkle Prägung mit heller Kante unten rechts, genau in der Mitte */
+	.tipps-siegel svg { display: block; fill: color-mix(in srgb, var(--farbe) 45%, #2a1a08);
+		filter: drop-shadow(.6px .8px 0 color-mix(in srgb, var(--farbe) 60%, #fff)) drop-shadow(-.4px -.5px 0 rgba(0, 0, 0, .35)); }
+	.tipps-kopf { display: flex; align-items: flex-end; justify-content: space-between; gap: .8rem; margin: 0 2.6rem .6rem 0;
+		padding-bottom: .5rem; border-bottom: 1px solid rgba(110, 78, 38, .45); }
+	.tipps-titel { margin: 0; font: 600 1.15rem/1.15 "Cinzel", Georgia, serif; color: #4a2e12; letter-spacing: .02em; }
+	.tipps-art { display: block; margin-top: .25rem; font: italic .82rem/1.2 Georgia, serif; color: #6b4a24; }
+	.tipps-knoepfe { display: flex; gap: .35rem; flex: none; }
+	.tipps-knoepfe button { width: 1.9rem; height: 1.9rem; border-radius: 50%; cursor: pointer; font: 700 1rem/1 Georgia, serif;
+		color: #f3e3bf; background: radial-gradient(circle at 35% 30%, #b08850, #6e4f25); border: 1px solid #4a3218;
+		box-shadow: 0 1px 3px rgba(0, 0, 0, .4); }
+	.tipps-knoepfe button:hover { filter: brightness(1.15); }
+	.tipps-text { margin: 0; min-height: 5.4em; font: 1.06rem/1.55 Georgia, "Times New Roman", serif; color: var(--tinte);
+		text-shadow: 0 1px 0 rgba(255, 245, 220, .4); transition: opacity .35s; }
+	.tipps-text.weg { opacity: 0; }
+	.tipps-text code { font: 700 .86em/1 ui-monospace, Menlo, monospace; padding: .1rem .35rem; border-radius: 3px;
+		background: rgba(90, 55, 20, .14); color: #5a2a08; border: 1px solid rgba(90, 55, 20, .25); }
+	.tipps-fuss { margin: .7rem 0 0; font: italic .78rem/1.3 Georgia, serif; color: #7a5a32; text-align: right; }
+	.tipps-uhr { position: absolute; left: 10px; right: 10px; bottom: 8px; height: 2px; background: linear-gradient(90deg, #8a6a3a, #b88a44);
+		opacity: .75; transform-origin: left; transform: scaleX(0); }
+	.tipps-uhr.laeuft { animation: tippuhr var(--dauer, 20s) linear forwards; }
+	.tipps:hover .tipps-uhr.laeuft { animation-play-state: paused; }
+	@keyframes tippuhr { to { transform: scaleX(1); } }
+	@media (prefers-reduced-motion: reduce) { .tipps-text { transition: none; } }
+	html.gegriffen, html.gegriffen body { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+	.infos { margin: 1.2rem 0 0; padding: 0; list-style: none; display: grid; gap: .35rem; }
+	.infos li { display: flex; gap: .6rem; align-items: baseline; color: var(--text); text-shadow: 0 1px 8px rgba(0, 0, 0, .7); }
+	.infos li b { min-width: 9.5em; font-weight: 600; color: var(--farbe); font-size: .85rem; letter-spacing: .04em; text-transform: uppercase; }
+	@media (max-width: 640px) { .infos li { flex-direction: column; gap: 0; } }
+	.quelle { margin-top: 1.6rem; font-size: .72rem; color: rgba(205, 191, 164, .6); }
+	a { color: var(--farbe); }
+</style>
+</head>
+<body class="classic">
+<div class="bild" id="bild" aria-hidden="true"></div>
+<canvas id="teilchen" aria-hidden="true"></canvas>
+<div id="leuchten" aria-hidden="true"></div>
+<canvas id="baender" aria-hidden="true"></canvas>
+<main>
+	<p class="kicker" id="kicker">Silberwacht</p>
+	<h1 id="titel">Gleich wieder da</h1>
+	<div class="zeilen" id="zeilen">
+		<p>Die Website ist gerade nicht erreichbar – meist ist es nur ein kurzer Neustart.</p>
+		<p>Diese Seite lädt sich von selbst neu, sobald alles wieder läuft.</p>
+	</div>
+	<ul class="infos" id="infos" hidden></ul>
+	<p class="lage"><i></i><span id="lage">Wir prüfen alle 15 Sekunden, ob es weitergeht …</span></p>
+	<p class="quelle" id="quelle" hidden></p>
+	<aside class="tipps" id="tipps" aria-live="polite" hidden>
+		<span class="tipps-siegel" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><path fill-rule="evenodd" d="M19.10 10.78 L21.54 10.95 L21.54 13.05 L19.10 13.22 L18.46 15.19 L20.34 16.76 L19.10 18.46 L17.02 17.16 L15.35 18.37 L15.95 20.75 L13.95 21.40 L13.03 19.13 L10.97 19.13 L10.05 21.40 L8.05 20.75 L8.65 18.37 L6.98 17.16 L4.90 18.46 L3.66 16.76 L5.54 15.19 L4.90 13.22 L2.46 13.05 L2.46 10.95 L4.90 10.78 L5.54 8.81 L3.66 7.24 L4.90 5.54 L6.98 6.84 L8.65 5.63 L8.05 3.25 L10.05 2.60 L10.97 4.87 L13.03 4.87 L13.95 2.60 L15.95 3.25 L15.35 5.63 L17.02 6.84 L19.10 5.54 L20.34 7.24 L18.46 8.81 Z M12 8.6 A3.4 3.4 0 1 0 12 15.4 A3.4 3.4 0 1 0 12 8.6 Z"/></svg></span>
+		<div class="tipps-kopf">
+			<div><p class="tipps-titel">Aus dem Notizbuch des Goblin-Technikers</p><span class="tipps-art" id="tipp-art"></span></div>
+			<span class="tipps-knoepfe"><button type="button" id="tipp-zurueck" aria-label="Vorheriger Tipp">‹</button>
+				<button type="button" id="tipp-weiter" aria-label="Nächster Tipp">›</button></span>
+		</div>
+		<p class="tipps-text" id="tipp-text"></p>
+		<p class="tipps-fuss" id="tipp-fuss"></p>
+		<div class="tipps-uhr" id="tipp-uhr"></div>
+	</aside>
+</main>
+<script>
+(function () {
+	'use strict';
+	var ERA = [
+		{ slug: 'classic', name: 'Classic' },
+		{ slug: 'tbc', name: 'The Burning Crusade', bild: 'bild/tbc.jpg', pos: '78% 40%' },     // das Portal rechts im Bild
+		{ slug: 'wotlk', name: 'Wrath of the Lich King', bild: 'bild/wotlk.jpg', pos: '30% 25%' }  // der Lichkönig links
+	];
+	// Höchststufe aus dem Phasennamen wie sw_wg_cap(): 60_x/70_x/80_x → 60/70/80, sonst die zweite Zahl (61_64 → 64)
+	function cap(z) { var t = String(z || '').split('_'); return ['60', '70', '80'].indexOf(t[0]) >= 0 ? +t[0] : +(t[1] || t[0] || 0); }
+	function era(z) { var c = cap(z); return c <= 60 ? 0 : (c <= 70 ? 1 : 2); }
+	function $(id) { return document.getElementById(id); }
+	function merken(k, v) { try { if (v == null) sessionStorage.removeItem('sw_wartung_' + k); else sessionStorage.setItem('sw_wartung_' + k, v); } catch (e) { /* ohne Speicher */ } }
+	function gemerkt(k) { try { return sessionStorage.getItem('sw_wartung_' + k); } catch (e) { return null; } }
+	function uhr(ts) { return new Date(ts * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr'; }
+	function holen(url) {
+		return fetch('/_wartung/' + url + '?' + Date.now(), { cache: 'no-store' })
+			.then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+	}
+
+	// Bildunterschriften zu den Motiven (bild/<zeitalter>-<motiv>.jpg, tools/wartung_bilder.py)
+	var MOTIV = {
+		dampfserver: 'Ein Goblin-Techniker hat den großen Schraubenschlüssel gezückt.',
+		zahnrad: 'In der Schmiede wird gerade ein neues Zahnrad gehämmert.',
+		streit: 'Gnom und Goblin sind sich noch nicht ganz einig, welches Kabel wohin gehört.',
+		zeppelin: 'Der Mechaniker hängt gerade kopfüber am Zeppelin.',
+		leck: 'Die Goblins stopfen die letzten Dampflecks.',
+		kobolde: 'Die Kobolde bringen Ersatzteile – Kerzen inklusive.',
+		roboter: 'Der große Blechkamerad bekommt neue Kabel.',
+		kristall: 'Ein neuer Kristall wird eingesetzt – vorsichtig, die Leiter wackelt.'
+	};
+	var BAND = [
+		['WARTUNG', 'BITTE NICHT DEN GOBLIN STÖREN', 'VORSICHT, DAMPF', 'GLEICH WIEDER DA', 'ZAHNRÄDER IM EINSATZ', 'FRISCH GESCHMIERT',
+			'NICHT AN DEN HEBELN ZIEHEN', 'GOBLIN-ARBEITSZONE', 'HELM AUFSETZEN', 'FUNKENFLUG MÖGLICH'],
+		['GLEICH WIEDER DA', 'BETRETEN AUF EIGENE GEFAHR', 'WARTUNG', 'EXPLOSIONEN SIND NORMAL', 'KEINE PANIK', 'WIR SCHRAUBEN FÜR EUCH',
+			'BITTE NICHT FÜTTERN: KOBOLDE', 'ACHTUNG, WACKELNDE LEITER', 'WARTUNG', 'KAFFEEPAUSE VERBOTEN']
+	];
+
+	// Tipps für die Wartezeit: Spiel (aus den Artikeln der Wissensdatenbank im Spiel) und Website (Funktionen von Silberwacht).
+	// Jede Notiz ist ein Kniff: Anlass oder Problem → was du tust → was es dir bringt. Allgemein für alle Spieler, keine eigenen Charaktere.
+	var TIPPS = [
+		['Spiel', 'Irgendwo zwischen Fels und Zaun festgeklemmt? `.unstuck` in den Chat – oder im Hilfe-Fenster auf „Feststecken“ klicken.'],
+		['Spiel', 'Dir fehlt ein Heiler? Die Bots da draußen lädst du ein wie echte Spieler: Rechtsklick → „Einladen“ oder `/einladen Name`.'],
+		['Spiel', 'Deine Zweitcharaktere langweilen sich? Hol sie als Bot in die Gruppe: `.playerbots bot add Name` – und mit `.playerbots bot remove Name` wieder ins Bett.'],
+		['Spiel', 'Bots hören aufs Wort: `follow`, `stay`, `flee`, `summon` oder `attack` in den Gruppenchat. Wer lieber klickt, nimmt die Knopfleiste „UnBot“.'],
+		['Spiel', 'Nicht jeder Bot ist ein Blechkopf: Viele haben eine eigene Persönlichkeit und antworten auf Deutsch. Sprich sie einfach an – mit `/sagen` oder per Flüstern.'],
+		['Spiel', 'Nach dem Gemetzel nicht jede Leiche einzeln abklappern: Eine plündern reicht, die Beute aller Leichen im Umkreis von 55 Metern kommt mit. An und aus mit `.aoeloot on` / `off`.'],
+		['Spiel', 'Taschen voller Grauzeug und kein Händler weit und breit? `.sell grey` macht überall Gold daraus. Was Falsches erwischt? Beim Händler kaufst du es zurück.'],
+		['Spiel', 'Dranbleiben lohnt sich: Jede volle Stunde im Spiel bringt einen zufälligen Gegenstand. Sind die Taschen voll, liegt er im Briefkasten.'],
+		['Spiel', 'Gestorben? Halb so wild: Als Geist läufst du doppelt so schnell, als Nachtelf sogar dreimal. Und wer in einer Instanz fällt, steht als Geist direkt vor dem Portal.'],
+		['Spiel', 'Plündern für die Gilde, ohne zu teilen: 10 % des geplünderten Goldes und 3 % des Questgoldes legt der Server obendrauf in die Gildenkasse. Dir fehlt kein Kupfer.'],
+		['Spiel', 'Berufe leveln mit: Orange Rezepte bringen die meiste Erfahrung, gelbe normal, grüne wenig, graue gar nichts. Also immer zuerst das Orangene herstellen.'],
+		['Spiel', 'Zu schnell gelevelt? Im Smartstone in deiner Tasche schaltest du den Erfahrungsgewinn ab. Haustiere und Kostüme gibt es dort auch.'],
+		['Spiel', 'Lange weg gewesen? Nach mindestens 30 Tagen Pause füllt sich 14 Tage lang bei jedem Einloggen dein Erholungsbalken (bis Stufe 69). Den Stand zeigt `.rscroll info`.'],
+		['Spiel', 'Dungeon zu leicht? Mit Schlüsselsteinen geht er auch im Mythisch+-Modus. `.mythic info` zeigt vorher, worauf du dich einlässt.'],
+		['Spiel', 'Fehler entdeckt? Im Hilfe-Fenster auf „Fehler melden“ klicken oder `/bug` eingeben – ein Bildschirmfoto geht gleich mit. Ideen schickst du mit `/idee`.'],
+		['Spiel', 'Brauchst du einen GM? Im Hilfe-Fenster „Einen GM sprechen“ wählen. Die Antwort kommt im Spiel an, auch wenn du erst morgen wieder einloggst.'],
+		['Spiel', 'Erst nachschlagen, dann rätseln: Das Hilfe-Fenster ist die Wissensdatenbank im Spiel. Befehle, Phasen, Reiten und Berufe stehen dort auf Deutsch.'],
+		['Spiel', 'Questgeber nicht zu finden? Der Almanach im Hilfe-Fenster kennt jede Quest und jeden Gegenstand dieses Servers – samt Koordinaten.'],
+		['Spiel', 'Hat dich ein Gegner umgehauen, merkt er sich das und wird vielleicht zu deinem Erzfeind. Das Addon „NemesisTracker“ hilft dir, ihn wiederzufinden.'],
+		['Spiel', 'Hauptstadt belagert? Hingehen lohnt sich: Wer während einer Belagerung in der Stadt ist, bekommt 50 Ruhmespunkte.', { ab: 59, art: 'Spiel' }],
+		['Spiel', 'Zu still beim Farmen? Klick den Ghettoblaster an der Minikarte an oder gib `/radio` ein, dann läuft Musik.'],
+		['Spiel', 'Keine Lust, das Auktionshaus zu durchwühlen? Das Handelskontor dort zeigt nur Ware, die du in diesem Kapitel schon tragen kannst.'],
+		['Spiel', 'Was deine Charaktere über die Geschichte Azeroths herausfinden, landet im Lore-Kodex. Nachlesen kannst du alles auf der Website.'],
+		['Website', 'Ruhmespunkte gibt es schon fürs Spielen: 10 pro Stunde, dazu für Stufen, Bosse, Erfolge und Erzfeinde. Ausgeben kannst du sie im Ruhm-Shop.'],
+		['Website', 'Bevor du etwas ins Auktionshaus stellst: Die Börse von Azeroth zeigt die Preise aller drei Auktionshäuser im Verlauf. Wer den Preis kennt, verschenkt nichts.'],
+		['Website', 'Was letzte Woche auf dem Server los war, steht im Azeroth-Kurier – sonntags als ganze Wochenzeitung.'],
+		['Website', 'Wer läuft da eigentlich neben dir? Jeder Bot hat einen Steckbrief mit Lebensgeschichte, Eigenheiten und Taten. Täglich gibt es einen Bot des Tages.'],
+		['Website', 'Lust auf ein Schwätzchen? In der Taverne auf der Website schreibst du mit, und die Bots antworten in ihrer Rolle.'],
+		['Website', 'Schreib einem Bot einen Brief auf der Website. Die Antwort kommt per Spielpost – sie wartet im Briefkasten, wenn du wieder einloggst.'],
+		['Website', 'Lust auf Klatsch? Unter „Belauscht“ liest du live mit, worüber die Bots gerade miteinander reden.'],
+		['Website', 'Bevor du Bots zusammen einlädst: Im Beziehungsnetz siehst du, wer befreundet ist, wer zusammen unterwegs ist – und wer sich nicht ausstehen kann.'],
+		['Website', 'Mitspieler in deiner Gegend gesucht? Die Weltkarte zeigt, wo die Bots gerade unterwegs sind.'],
+		['Website', 'Ruhm nebenbei: Wochenaufgaben, Rätsel der Woche und das Tippspiel auf Belagerungen bringen zusätzliche Punkte.'],
+		['Website', 'Rache bringt Ruhm: Das Kopfgeldbrett zeigt die Steckbriefe der Erzfeinde. Wer einen erlegt, kassiert.'],
+		['Website', 'Auf der Jagd nach Seltenen? Das Bestiarium verrät Fundort und letzte Sichtung – und wer dir zuvorgekommen ist.'],
+		['Website', 'Bevor du in eine neue Gegend ziehst: Die Gedenkstätte zeigt, wo die meisten Helden fallen. Und wer gerade Pechvogel des Monats ist.'],
+		['Website', 'Allianz oder Horde vorn? Beim Fraktionskrieg auf der Website siehst du den Stand der Woche und die Moral jeder Hauptstadt.'],
+		['Website', 'Leg dir die Website wie eine App aufs Handy. Dann meldet sie sich, sobald eine Belagerung beginnt.'],
+		['Website', 'Was der Goblin hier gerade schraubt? Unter „Werkstatt“ steht, was zuletzt neu kam und was als Nächstes geplant ist.'],
+		['Website', 'Ist dein Realm-First noch zu haben? Die Bestenliste zeigt, wer welches schon geholt hat.'],
+
+		// Nur in bestimmten Kapiteln (3. Feld): p = Phase(n) wie in phase.json, ab/bis = Höchststufe des Kapitels, era = Zeitalter
+		// (0 Classic, 1 TBC, 2 WotLK). {stufe} = Höchststufe. Fakten geprüft am 24.11.2026 gegen Datenbank und Konfiguration (Namen deDE).
+		// Dazu kommen „Dieses Kapitel“, „Neu in diesem Kapitel“ und „Als Nächstes“ aus kapitel.json (tools/wartung_kapitel.py).
+		// ---- Prolog
+		['Spiel', 'Bis Stufe 19 gibt es kein Reiten. Sprich deshalb jeden Flugmeister an, an dem du vorbeikommst – jede bekannte Flugroute spart dir später einen langen Fußmarsch.', { p: '1_19' }],
+		['Spiel', 'Die Todesminen liegen unter Mondbruch in Westfall. Hol dir vorher die Questreihe „Die Bruderschaft der Defias“ bei Gryan Starkmantel auf der Späherkuppe, sonst läufst du zweimal.', { p: '1_19' }],
+		['Spiel', 'Horde-Neuling? Dein erster Dungeon liegt gleich um die Ecke: Den Flammenschlund findest du mitten in Orgrimmar, in der Kluft der Schatten.', { p: '1_19' }],
+		['Spiel', 'Die Höhlen des Wehklagens liegen im Brachland, südwestlich vom Wegekreuz. Sammle die Gruppe am Wegekreuz, dann ist es nur ein kurzer Fußweg.', { p: '20_29' }],
+		['Spiel', 'Die Tiefschwarze Grotte liegt an der Westküste des Eschentals. Zum Eingang musst du ein Stück tauchen – behalte die Atemleiste im Auge.', { p: '20_29' }],
+		['Spiel', 'Burg Schattenfang im Silberwald beißt zurück: Geh nur mit voller Fünfergruppe und Heiler hinein. Fehlt jemand, lad einen Bot ein.', { p: '20_29' }],
+		['Spiel', 'Alle Bots sind in diesem Kapitel höchstens Stufe {stufe} – genau dein Kaliber. Rechtsklick → „Einladen“, und die Dungeon-Gruppe steht.', { bis: 49 }],
+		['Spiel', 'Belagerungen laufen auch im Prolog, aber die Angreifer sind Stufe 58 bis 63. Zuschauen aus sicherer Entfernung: ja. Mitkämpfen: lieber nicht.', { bis: 49 }],
+		['Spiel', 'Stufe 20 geschafft? Ab zum Reitlehrer: Lehrling kostet 4 Gold, das Volks-Reittier 1 Gold. Leg das Gold rechtzeitig zurück.', { p: '20_29' }],
+		['Spiel', 'Paladin oder Hexenmeister? Spar dir das Volks-Reittier – ab Stufe 20 bekommst du dein eigenes Klassen-Reittier.', { p: '20_29' }],
+		['Spiel', 'Gnomeregan in Dun Morogh, westlich von Eisenschmiede, ist eine lange Instanz. Plan genug Zeit ein und pack Essen und Trinken ein.', { p: '20_29' }],
+		['Spiel', 'Der Kral der Klingenhauer liegt im Süden des Brachlands – für die Horde ein kurzer Weg, für die Allianz eine Reise.', { p: '20_29' }],
+		['Spiel', 'Das Verlies liegt mitten in Sturmwind. Für die Horde ist der Weg weit und gefährlich – bildet die Gruppe also vorher, nicht unterwegs.', { p: '20_29' }],
+		['Spiel', 'Das Scharlachrote Kloster in Tirisfal hat vier Flügel. Fang beim Friedhof an, dann Bibliothek, Waffenkammer und Kathedrale – genau in dieser Reihenfolge wird es schwerer.', { p: '30_39' }],
+		['Spiel', 'Uldaman liegt im Ödland, der Hügel der Klingenhauer im Süden des Brachlands. Lern die Flugrouten dorthin früh, dann ist die Gruppe schneller am Eingang.', { p: '30_39' }],
+		['Spiel', 'Zeit ist Geld, Freund! Ab Stufe 40 kosten Geselle im Reiten 50 Gold und das schnelle Reittier 10 Gold. Fang jetzt an zu sparen – und lass nichts Graues liegen.', { p: '30_39' }],
+		['Spiel', 'Stufe 40? Ab zum Reitlehrer: Geselle im Reiten kostet 50 Gold, das schnelle Reittier 10 Gold. Danach fühlt sich alles andere wie Schneckentempo an.', { p: '40_49' }],
+		['Spiel', 'Ab Stufe 40 gibt es die duale Talentspezialisierung: eine Skillung für Dungeons, eine zum Questen – gewechselt wird mit einem Klick.', { p: '40_49' }],
+		['Spiel', 'Drei Dungeons, drei Ecken der Welt: der Tempel von Atal\'Hakkar in den Sümpfen des Elends, Zul\'Farrak im Norden von Tanaris, Maraudon in Desolace. Such dir einen aus, der zu deinen Quests passt.', { p: '40_49' }],
+		['Spiel', 'In die Schwarzfelstiefen kommst du über den Schwarzfels zwischen Sengender Schlucht und Brennender Steppe. Die Instanz ist riesig – merk dir den Weg, sonst irrt die Gruppe.', { p: '50_59_1' }],
+		['Spiel', 'Stratholme liegt in den Östlichen Pestländern, die Scholomance auf Caer Darrow in den Westlichen Pestländern. Beide lohnen sich für die erste gute Ausrüstung.', { p: '50_59_1' }],
+		['Spiel', 'Düsterbruch in Feralas hat drei Flügel: Ost, West und Nord. Nimm dir nicht alles auf einmal vor – ein Flügel pro Abend reicht.', { p: '50_59_1' }],
+		['Spiel', 'Ab Stufe 50 ziehen Bots bei Belagerungen mit. Wer jetzt in der Stadt ist, kämpft nicht mehr allein.', { p: ['50_59_1', '50_59_2'] }],
+		['Spiel', 'Untere und Obere Schwarzfelsspitze liegen im selben Berg wie die Schwarzfelstiefen. Ganz oben wartet Drakkisath.', { p: '50_59_2' }],
+		['Spiel', 'Schau bei den PvP-Rüstmeistern vorbei: Es gibt neue Ausrüstung, und vielleicht schaltet dein Rang schon etwas frei.', { p: ['50_59_2', '60_1_1'] }],
+		// ---- Classic, Stufe 60
+		['Spiel', 'Die erste Ausrüstung der Stufe 60 holst du dir in Schwarzfels, Scholomance und Stratholme. Für jeden weiteren Lauf stehen die Bots bereit.', { p: '60_1_1' }],
+		['Spiel', 'Der Geschmolzene Kern liegt tief in den Schwarzfelstiefen. Merk dir den Weg zum Eingang, bevor die Schlachtzugsgruppe wartet.', { p: '60_1_2' }],
+		['Spiel', 'Sammle Feuerresistenz, bevor du in den Geschmolzenen Kern gehst – vor allem Ragnaros wird es dir danken.', { p: '60_1_2' }],
+		['Spiel', 'Die Runen der Feuerfürsten im Kern löschst du mit Wässriger Quintessenz. Die gibt es bei Fürst Hydraxis in Azshara.', { p: ['60_1_2', '60_2_1', '60_2_2'] }],
+		['Spiel', 'Ohne Drachenfeueramulett kommst du nicht in Onyxias Hort. Die Einstimmung ist eine lange Questreihe – fang früh damit an.', { p: ['60_2_1', '60_2_2', '60_3_1'] }],
+		['Spiel', 'Lord Kazzak streift durch die Verwüsteten Lande, Azuregos durch Azshara. Für diese Weltbosse brauchst du eine große Gruppe.', { p: '60_2_1' }],
+		['Spiel', 'Gegen Nefarian brauchst du den Onyxiaschuppenumhang – ohne ihn verbrennt dich sein Schattenflammenatem.', { p: ['60_2_2', '60_3_1', '60_3_2', '60_3_3'] }],
+		['Spiel', 'Der Pechschwingenhort liegt ganz oben im Schwarzfels, über der Oberen Schwarzfelsspitze.', { p: '60_2_2' }],
+		['Spiel', 'Ruf beim Stamm der Zandalar verdienst du in Zul\'Gurub. Abgeben kannst du im Lager der Zandalar auf einer Insel vor der Küste des Schlingendorntals.', { p: '60_3_1' }],
+		['Spiel', 'Die Drachen des Alptraums erscheinen an den großen Bäumen im Dämmerwald, im Hinterland, im Eschental und in Feralas. Halte die Gruppe bereit.', { p: '60_3_1' }],
+		['Spiel', 'Kriegsanstrengung: Rohstoffe gibst du bei den Sammel-Beauftragten ab. Wie weit es ist, verraten Kriegsherr Gorchuk in Orgrimmar und Feldmarschall Schneefall in Eisenschmiede.', { p: '60_3_2' }],
+		['Spiel', 'Das letzte Kapitel der alten Welt: Was du in Azeroth noch erledigen willst, erledigst du jetzt. Danach öffnet sich das Dunkle Portal.', { p: '60_3_3' }],
+		// ---- The Burning Crusade
+		['Spiel', 'Durchs Dunkle Portal in den Verwüsteten Landen kommst du ab Stufe 58.', { p: '61_64' }],
+		['Spiel', 'Häng nicht zu sehr an deinen Classic-Epics: Schon die ersten Quest-Belohnungen der Scherbenwelt schlagen viele davon.', { p: '61_64' }],
+		['Spiel', 'Überleg dir die Wahl gut: In Shattrath entscheidest du dich zwischen Aldor und Sehern. Wechseln geht, kostet aber viel Ruf.', { p: '65_69' }],
+		['Spiel', 'Den Schwarzen Morast betrittst du erst nach der Quest „Rückkehr zu Andormu“ – also erst nach dem Vorgebirge des Alten Hügellands.', { p: ['65_69', '70_1_1', '70_1_2'] }],
+		['Spiel', 'Mit Stufe 70 lernst du Expertenreiten – leg Gold zurück. Fliegen geht allerdings nur in der Scherbenwelt.', { p: '70_1_1' }],
+		['Spiel', 'Keine Sorge, die Bots fliegen dir nicht davon: Auch sie bekommen ihre Flugtiere in diesem Zeitalter erst mit Stufe 70.', { p: '70_1_1' }],
+		['Spiel', 'Die Schlüssel für heroische Dungeons gibt es bei ehrfürchtigem Ruf: Ehrenfeste oder Thrallmar, Expedition des Cenarius, Unteres Viertel, Sha\'tar und Hüter der Zeit.', { p: ['70_1_2', '70_2_1'] }],
+		['Spiel', 'Gruul wartet im Schergrat, Magtheridon in den Tiefen der Höllenfeuerzitadelle. Für beide brauchst du einen großen Schlachtzug.', { p: '70_2_1' }],
+		['Spiel', 'Nach Karazhan kommst du nur mit dem Schlüssel des Meisters. Die Questreihe beginnt bei Erzmagier Alturus vor dem Turm.', { p: ['70_2_2', '70_2_3'] }],
+		['Spiel', 'Ogri\'la liegt auf den Gipfeln des Schergrats – ohne Flugtier kommst du nicht hinauf.', { p: '70_2_3' }],
+		['Spiel', 'Die Höhle des Schlangenschreins liegt im Echsenkessel in den Zangarmarschen.', { p: '70_3_1' }],
+		['Spiel', 'Die Himmelswache der Sha\'tari kämpft gegen die Arakkoa von Skettis im Wald von Terokkar – dort gibt es Ruf zu holen.', { p: '70_3_2' }],
+		['Spiel', 'Die Netherschwingen haben ihr Lager im Schattenmondtal. Bei ehrfürchtigem Ruf bekommst du einen Netherdrachen.', { p: '70_4_1' }],
+		['Spiel', 'Akama und die Aschenzungen öffnen den Weg in den Schwarzen Tempel.', { p: '70_4_2' }],
+		['Spiel', 'In Zul\'Aman zählt die Zeit: Die schnellsten Gruppen retten alle Gefangenen und bekommen den Amani-Kriegsbär.', { p: '70_5' }],
+		['Spiel', 'Die Offensive der Zerschmetterten Sonne rückt mit jeder erledigten Tagesquest auf Quel\'Danas vor. Jeder Tag zählt.', { p: ['70_6_1', '70_6_2'] }],
+		// ---- Wrath of the Lich King
+		['Spiel', 'Nach Nordend fährst du mit Schiff oder Zeppelin: Allianz von Sturmwind zur Tundra und von Menethil zum Fjord, Horde von Orgrimmar zur Tundra und von Unterstadt zum Fjord.', { p: ['71_74', '75_79'] }],
+		['Spiel', 'Bots fahren wirklich mit nach Nordend – auf dem Schiff stehen sie neben dir.', { p: '71_74' }],
+		['Spiel', 'Leg 1000 Gold zurück: Kaltwetterflug gibt es ab Stufe 77, vorher bleibst du in Nordend am Boden.', { p: '75_79' }],
+		['Spiel', 'Dalaran schwebt über dem Kristallsangwald. Dort triffst du dich, kaufst ein und nimmst Portale in alle Hauptstädte.', { p: '80_1_1' }],
+		['Spiel', 'Heroische Dungeons geben Embleme des Heldentums. Sammle sie fleißig – sie sind der Grundstein für die Schlachtzugsausrüstung.', { p: '80_1_2' }],
+		['Spiel', 'Tausendwintersee lohnt sich doppelt: Archavons Kammer öffnet sich nur der Fraktion, die den See hält.', { p: ['80_1_3', '80_2', '80_3', '80_4_1', '80_4_2'] }],
+		['Spiel', 'Ulduar in den Sturmgipfeln ist der größte Schlachtzug Nordends. Plan für die Titanenstadt mehrere Abende ein.', { p: '80_2' }],
+		['Spiel', 'Den Eingang zum Rubinsanktum suchst du unter dem Wyrmruhtempel in der Drachenöde.', { p: '80_4_2' }],
+		// ---- je Zeitalter
+		['Spiel', 'Du willst einen Draenei oder Blutelfen spielen? Geduld – die beiden Völker kommen erst mit The Burning Crusade.', { era: 0 }],
+		['Spiel', 'Flugtier-Pläne für die alte Welt kannst du vergessen: Fliegen gibt es nur in der Scherbenwelt und in Nordend.', { era: 0 }],
+		['Spiel', 'Spar dir die Suche nach Zukunftsware: Gegenstände späterer Zeitalter sind gesperrt, auch im Auktionshaus.', { era: [0, 1] }],
+		['Spiel', 'Exodar und Silbermond aufgepasst: Mit The Burning Crusade können auch eure Städte belagert werden.', { era: 1 }],
+		['Spiel', 'Spar dir die Überfahrt: Nordend bleibt bis Wrath of the Lich King gesperrt.', { era: 1 }],
+		['Spiel', 'Bots kommen wie Spieler durchs Dunkle Portal und ziehen Gebiet für Gebiet durch die Scherbenwelt – du triffst sie dort, wo du gerade questest.', { era: 1 }],
+		['Spiel', 'Todesritter tauchen nach und nach auch bei den Bots auf – auf alten Konten mit einem Charakter ab Stufe 55.', { era: 2 }],
+		['Spiel', 'Bots ziehen Gebiet für Gebiet durch Nordend, vom Fjord und der Tundra bis zur Eiskrone – du bist dort selten allein.', { era: 2 }]
+	];
+
+	var TEXTE = {
+		'61_64': ['Das Dunkle Portal öffnet sich', [
+			'Silberwacht wird gerade auf die Scherbenwelt vorbereitet. Wir sichern jeden Helden, jede Münze und jede Zeile im Kurier – dann gibt das Tor den Weg nach Draenor frei.',
+			'Hinter dem Portal warten die Höllenfeuerhalbinsel, Ehrenfeste und Thrallmar. Draenei und Blutelfen treten aus dem Schatten, die Höchststufe steigt.',
+			'Wichtig: Danach den Silberwacht-Client einmal ganz beenden und neu starten.']],
+		'tbc': ['Die Scherbenwelt wächst', [
+			'Silberwacht schaltet gerade das nächste Kapitel der Scherbenwelt frei. Alles wird vorher gesichert.',
+			'Neue Gebiete, Verliese und Herausforderungen warten jenseits des Portals.']],
+		'71_74': ['Der Lichkönig erwacht', [
+			'Die Flotten stechen in See: Silberwacht wird gerade auf Nordend vorbereitet. Wir sichern die Welt, bevor der Frost kommt.',
+			'Im Heulenden Fjord und in der Boreanischen Tundra gehen Allianz und Horde an Land. Auf der Eiskrone wartet Arthas.',
+			'Wichtig: Danach den Silberwacht-Client einmal ganz beenden und neu starten.']],
+		'wotlk': ['Nordend ruft', [
+			'Silberwacht schaltet gerade das nächste Kapitel im Krieg gegen den Lichkönig frei. Alles wird vorher gesichert.',
+			'Neue Herausforderungen warten zwischen Dalaran und der Eiskrone.']],
+		'classic': ['Ein neues Kapitel beginnt', [
+			'Silberwacht schaltet gerade die nächste Phase der alten Welt frei. Alles wird vorher gesichert.',
+			'Neue Schlachtzüge und Abenteuer warten auf die Helden Azeroths.']],
+		'sicherung': ['Silberwacht hält kurz den Atem an', [
+			'Wir sichern gerade die ganze Welt: Charaktere, Gilden, Auktionshaus, Kurier und Shop – alles auf einmal, damit nichts verloren geht.',
+			'Diese Seite lädt sich von selbst neu, sobald alles wieder läuft.']],
+		'ruecksprung': ['Die Zeit wird zurückgedreht', [
+			'Silberwacht spielt gerade einen früheren Stand der Welt ein. Danach steht alles wieder so da wie zu diesem Zeitpunkt.',
+			'Diese Seite lädt sich von selbst neu.']],
+		'wartung': ['Kurze Wartung', [
+			'Die Goblins schrauben gerade an Silberwacht. Charaktere, Gold und Gegenstände sind sicher.',
+			'Diese Seite lädt sich von selbst neu, sobald alles wieder läuft.']],
+		// vom Weltwächter (docker/sw-weltwaechter.sh): Welt geplant neu gestartet bzw. unerwartet ausgefallen
+		'neustart': ['Die Welt startet neu', [
+			'Silberwacht macht gerade einen geplanten Neustart. Charaktere, Gold und Gegenstände sind gespeichert.',
+			'Diese Seite lädt sich von selbst neu, sobald die Welt wieder offen ist.']],
+		'absturz': ['Unerwarteter Ausfall', [
+			'Der Weltserver von Silberwacht ist unerwartet ausgefallen. Wir bringen ihn gerade automatisch wieder hoch.',
+			'Charaktere werden laufend gespeichert – höchstens die letzten Minuten vor dem Ausfall können fehlen.',
+			'Diese Seite lädt sich von selbst neu, sobald die Welt wieder offen ist.']],
+		// Welt läuft, aber Datenbank oder Anmeldung nicht
+		'stoerung': ['Störung im Spiel', [
+			'Ein Teil von Silberwacht ist gerade gestört – Einloggen oder Spielen klappt im Moment nicht zuverlässig.',
+			'Charaktere, Gold und Gegenstände sind sicher. Wir bringen alles automatisch wieder in Gang.',
+			'Diese Seite lädt sich von selbst neu, sobald die Welt wieder offen ist.']]
+	};
+	var GRUND = {
+		sicherung: 'Die ganze Welt wird gesichert',
+		ruecksprung: 'Ein früherer Stand der Welt wird eingespielt',
+		erweiterung: 'Wechsel ins nächste Zeitalter',
+		wartung: 'Geplante Wartung',
+		neustart: 'Geplanter Neustart',
+		absturz: 'Unerwarteter Ausfall des Weltservers',
+		stoerung: 'Störung bei Anmeldung oder Datenbank'
+	};
+
+	var st = null;
+	function infos() {
+		var ul = $('infos'), z = [];
+		if (st && (st.grund || GRUND[st.art])) z.push(['Grund', st.grund || GRUND[st.art]]);
+		else z.push(['Grund', 'Vermutlich nur ein kurzer Neustart']);
+		if (st && st.seit) z.push(['Begonnen', uhr(st.seit)]);
+		if (st && st.bis) {
+			var rest = Math.round((st.bis * 1000 - Date.now()) / 60000);
+			z.push(['Zurück gegen', rest > 0 ? 'ca. ' + uhr(st.bis) + (rest <= 90 ? ' (in etwa ' + rest + ' Minute' + (rest === 1 ? '' : 'n') + ')' : '')
+				: 'Dauert etwas länger als gedacht – gleich geschafft']);
+		} else if (st && (st.art === 'absturz' || st.art === 'stoerung' || (st.art === 'wartung' && st.quelle === 'welt'))) z.push(['Zurück gegen', 'Steht noch nicht fest']);
+		ul.textContent = '';
+		z.forEach(function (r) {
+			var li = document.createElement('li'), b = document.createElement('b'), s = document.createElement('span');
+			b.textContent = r[0]; s.textContent = r[1]; li.appendChild(b); li.appendChild(s); ul.appendChild(li);
+		});
+		ul.hidden = false;
+	}
+	// Absperrbänder auf einem Canvas: jedes Band ist eine Kette aus Federn (Knoten mit Auslenkung u, Geschwindigkeit v).
+	// Gegriffen folgt der nächste Knoten dem Zeiger (gummiartig gebremst), die Nachbarn ziehen mit; losgelassen schwingt
+	// das Band gedämpft zurück. Gezeichnet wird es in schmalen Scheiben entlang der Kurve – Knicke werfen Falten.
+	function baender() {
+		var cv = $('baender'), ctx = cv.getContext('2d'), ebene = document.createElement('canvas'), lx = ebene.getContext('2d');
+		var farbe = getComputedStyle(document.body).getPropertyValue('--farbe').trim() || '#E2B04A';
+		var ruhig = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+		var dpr = Math.min(2, window.devicePixelRatio || 1);
+		var N = 64, S = 4, K = 9000, R = 14, C = 6.5, W = 0, H = 0, griff = null, baender = [];
+
+		// Textur einer Bandhälfte: diagonale Streifen, darauf lückenlos aneinander die Schilder mit den Sprüchen
+		function textur(sprueche, h, fs) {
+			var mess = document.createElement('canvas').getContext('2d');
+			var font = '700 ' + fs + 'px "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif', sp = fs * .32;
+			mess.font = font;
+			var zeile = sprueche.join('  •  ') + '  •  ';
+			var breite = function (s) { var w = 0; for (var i = 0; i < s.length; i++) w += mess.measureText(s[i]).width + sp; return w; };
+			var P = 37;                                            // Streifenbreite × √2, Muster wiederholt sich alle P px
+			var tw = Math.ceil((breite(zeile) + fs) / P) * P;      // ein Vielfaches von P → nahtlos
+			var c = document.createElement('canvas');
+			c.width = Math.ceil(2 * tw * dpr); c.height = Math.ceil(h * dpr);
+			var g = c.getContext('2d');
+			g.scale(dpr, dpr);
+			g.fillStyle = '#14110d'; g.fillRect(0, 0, 2 * tw, h);
+			g.fillStyle = farbe;
+			for (var x = -h; x < 2 * tw + h; x += P) {
+				g.beginPath(); g.moveTo(x, 0); g.lineTo(x + P / 2, 0); g.lineTo(x + P / 2 + h, h); g.lineTo(x + h, h); g.closePath(); g.fill();
+			}
+			var kh = Math.round(h * .62), ky = Math.round((h - kh) / 2);
+			g.fillRect(0, ky, 2 * tw, kh);                          // ein durchgehender Schildstreifen, keine Lücken
+			g.font = font; g.textBaseline = 'middle'; g.fillStyle = '#14110d';
+			var cx = fs / 2;
+			for (var i = 0; i < zeile.length; i++) { g.fillText(zeile[i], cx, h / 2 + 1); cx += mess.measureText(zeile[i]).width + sp; }
+			verschmutzen(g, tw, h);
+			// zweite Hälfte = Kopie der ersten (mit Löchern), damit das Laufband nahtlos bleibt
+			g.setTransform(1, 0, 0, 1, 0, 0);
+			g.clearRect(Math.round(tw * dpr), 0, c.width, c.height);
+			g.drawImage(c, 0, 0, Math.round(tw * dpr), c.height, Math.round(tw * dpr), 0, Math.round(tw * dpr), c.height);
+			return { bild: c, tw: tw };
+		}
+
+		// Altes, ranziges Band: Schlieren und Flecken, ausgeblichene Stellen, Kratzer, Tropfen, ausgefranste Kanten und Einrisse
+		function verschmutzen(g, tw, h) {
+			var zufall = (function (s) { return function () { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; })(Math.round(tw * 7 + h));
+			var i, x, y, r, n;
+			// große Schmutzschlieren (bräunlich-schwarz) und ausgeblichene Flecken (hell)
+			for (i = 0; i < tw / 55; i++) {
+				x = zufall() * tw; y = zufall() * h; r = 8 + zufall() * 34;
+				var grd = g.createRadialGradient(x, y, 0, x, y, r), dunkel = zufall() < .72;
+				grd.addColorStop(0, dunkel ? 'rgba(48,30,12,' + (.18 + zufall() * .32).toFixed(2) + ')' : 'rgba(255,245,215,' + (.12 + zufall() * .18).toFixed(2) + ')');
+				grd.addColorStop(1, 'rgba(0,0,0,0)');
+				g.save(); g.translate(x, y); g.scale(1 + zufall() * 2.5, .5 + zufall() * .7); g.translate(-x, -y);
+				g.fillStyle = grd; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); g.restore();
+			}
+			// feine Sprenkel (Staub, Öl)
+			for (i = 0; i < tw * h / 160; i++) {
+				g.fillStyle = 'rgba(30,18,6,' + (.15 + zufall() * .45).toFixed(2) + ')';
+				g.fillRect(zufall() * tw, zufall() * h, .6 + zufall() * 1.6, .6 + zufall() * 1.6);
+			}
+			// Kratzer längs und schräg
+			g.lineCap = 'round';
+			for (i = 0; i < tw / 90; i++) {
+				x = zufall() * tw; y = zufall() * h; var l = 10 + zufall() * 60, a = (zufall() - .5) * .5;
+				g.strokeStyle = zufall() < .5 ? 'rgba(255,240,200,.35)' : 'rgba(25,15,5,.4)';
+				g.lineWidth = .5 + zufall() * .9;
+				g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+			}
+			// Ölflecken mit Rand
+			for (i = 0; i < tw / 420; i++) {
+				x = zufall() * tw; y = h * (.2 + zufall() * .6); r = 3 + zufall() * 6;
+				g.fillStyle = 'rgba(20,12,4,.5)'; g.beginPath(); g.ellipse(x, y, r * 1.6, r, zufall() * 3, 0, Math.PI * 2); g.fill();
+			}
+			// ausgefranste Kanten, Kerben und Einrisse: ausstanzen (durchsichtig)
+			g.save(); g.globalCompositeOperation = 'destination-out';
+			for (x = 0; x < tw; x += 2 + zufall() * 3) {           // Fransen: winzige Kerben an beiden Kanten
+				g.fillRect(x, 0, 1 + zufall() * 2, zufall() * 1.8);
+				g.fillRect(x, h - zufall() * 1.8, 1 + zufall() * 2, 2);
+			}
+			for (i = 0; i < tw / 120; i++) {                       // Kerben (Dreiecke) von oben oder unten
+				x = zufall() * tw; var oben = zufall() < .5, t2 = 4 + zufall() * h * .3, w2 = 4 + zufall() * 10;
+				g.beginPath(); g.moveTo(x - w2 / 2, oben ? 0 : h); g.lineTo(x + w2 / 2, oben ? 0 : h); g.lineTo(x + (zufall() - .5) * 4, oben ? t2 : h - t2); g.closePath(); g.fill();
+			}
+			for (i = 0; i < tw / 380; i++) {                       // lange Einrisse: gezackter Riss schräg von der Kante ins Band
+				x = zufall() * tw; var von = zufall() < .5, tief = h * (.35 + zufall() * .3), steps = 6, px = x, py = von ? 0 : h;
+				g.beginPath(); g.moveTo(px - 1.5, py);
+				var pts = [];
+				for (n = 1; n <= steps; n++) { px = x + n * (2 + zufall() * 3); py = von ? tief * n / steps : h - tief * n / steps; pts.push([px + (zufall() - .5) * 3, py]); }
+				pts.forEach(function (q) { g.lineTo(q[0] - 1.2, q[1]); });
+				for (n = pts.length - 1; n >= 0; n--) g.lineTo(pts[n][0] + 1.2 + (n === pts.length - 1 ? 0 : 1.5), pts[n][1]);
+				g.lineTo(x + 3, von ? 0 : h); g.closePath(); g.fill();
+			}
+			for (i = 0; i < tw / 900; i++) {                       // kleine Löcher
+				x = zufall() * tw; y = h * (.25 + zufall() * .5);
+				g.beginPath(); g.ellipse(x, y, 1.5 + zufall() * 3, 1 + zufall() * 2, zufall() * 3, 0, Math.PI * 2); g.fill();
+			}
+			g.restore();
+			// Ränder der Risse leicht dunkel nachziehen wirkt sonst zu sauber – stattdessen eine schmutzige Kante oben und unten
+			var kante = g.createLinearGradient(0, 0, 0, h);
+			kante.addColorStop(0, 'rgba(40,24,8,.35)'); kante.addColorStop(.12, 'rgba(40,24,8,0)');
+			kante.addColorStop(.88, 'rgba(40,24,8,0)'); kante.addColorStop(1, 'rgba(40,24,8,.4)');
+			g.save(); g.globalCompositeOperation = 'source-atop'; g.fillStyle = kante; g.fillRect(0, 0, tw, h); g.restore();
+		}
+
+		function band(sprueche, obenVh, h, fs, grad, richtung, tempo) {
+			var b = { sprueche: sprueche, obenVh: obenVh, h: h, fs: fs, a: grad * Math.PI / 180, richtung: richtung, tempo: tempo,
+				lauf: 0, u: [], v: [], ruhe: [] };
+			for (var i = 0; i < N; i++) { b.u.push([0, 0]); b.v.push([0, 0]); }
+			b.tex = textur(sprueche, h, fs);
+			return b;
+		}
+		function aufbauen() {
+			W = innerWidth; H = innerHeight;
+			cv.width = ebene.width = Math.round(W * dpr); cv.height = ebene.height = Math.round(H * dpr);
+			var klein = W <= 640, flach = H <= 780;
+			if (!baender.length) {
+				baender = [band(BAND[0], 14, 46, 15, -4, 1, 26), band(BAND[1], 31, 34, 12.5, 3, -1, 18)];
+			}
+			baender[0].obenVh = klein ? 9 : 14; baender[0].aus = false;
+			baender[1].grundAus = klein || flach;
+			ruhelagen();
+		}
+		// Ruhelagen der Bänder: gewünscht bei obenVh, aber über der Textspalte nie tiefer als bis kurz über die Kicker-Zeile –
+		// sonst liegt das Band (schräg, also an einem Ende tiefer) auf der Überschrift. Passt das zweite Band nicht mehr
+		// darüber, entfällt es. Läuft auch, wenn sich der Text ändert (Zeitalter-Inhalte kommen nachträglich).
+		var hauptteil = document.querySelector('main'), oberkante = document.getElementById('kicker');
+		function ruhelagen() {
+			if (!W) return;
+			var spalte = hauptteil.getBoundingClientRect(), textOben = oberkante.getBoundingClientRect().top - 12;
+			baender.forEach(function (b, k) {
+				var L = W * 1.24, cx = W / 2, ca = Math.cos(b.a), sa = Math.sin(b.a), t = sa / ca, halb = b.h / 2 / ca;
+				var tiefer = Math.max((spalte.left - cx) * t, (spalte.right - cx) * t);     // tiefster Punkt der Mittellinie über der Spalte
+				var hoeher = Math.min((spalte.left - cx) * t, (spalte.right - cx) * t);
+				var cy = Math.min(b.obenVh * H / 100 + b.h / 2, textOben - halb - tiefer);
+				if (k > 0) b.aus = b.grundAus || cy + hoeher - halb < 0;                     // kein Platz mehr über dem Text
+				b.L = L; b.ruhe = [];
+				for (var i = 0; i < N; i++) {
+					var s = (i / (N - 1) - .5) * L;
+					b.ruhe.push([cx + s * ca, cy + s * sa]);
+				}
+			});
+		}
+
+		// Physik: Federn zwischen Nachbarn (K), schwache Feder zur Ruhelage (R), Dämpfung (C); Enden fest
+		// erst alle Kräfte aus dem alten Stand, dann alle Knoten bewegen (der Reihe nach aktualisiert schaukelt sich die Kette auf)
+		var acc = [];
+		function schritt(b, dt) {
+			var i, d;
+			for (i = 1; i < N - 1; i++) {
+				acc[i] = acc[i] || [0, 0];
+				for (d = 0; d < 2; d++) acc[i][d] = K * (b.u[i - 1][d] + b.u[i + 1][d] - 2 * b.u[i][d]) - R * b.u[i][d] - C * b.v[i][d];
+			}
+			for (i = 1; i < N - 1; i++) {
+				if (griff && griff.b === b && griff.j === i) continue;
+				for (d = 0; d < 2; d++) { b.v[i][d] += acc[i][d] * dt; b.u[i][d] += b.v[i][d] * dt; }
+			}
+		}
+		function punkte(b) {
+			var p = [];
+			for (var i = 0; i < N; i++) p.push([b.ruhe[i][0] + b.u[i][0], b.ruhe[i][1] + b.u[i][1]]);
+			return p;
+		}
+		// Catmull-Rom zwischen den Knoten: S Zwischenpunkte je Abschnitt, dazu die Texturstelle (Ruhelänge)
+		function kurve(p) {
+			var q = [];
+			for (var i = 0; i < N - 1; i++) {
+				var p0 = p[Math.max(0, i - 1)], p1 = p[i], p2 = p[i + 1], p3 = p[Math.min(N - 1, i + 2)];
+				for (var s = 0; s < S; s++) {
+					var t = s / S, t2 = t * t, t3 = t2 * t;
+					q.push([0, 1].map(function (d) {
+						return .5 * (2 * p1[d] + (-p0[d] + p2[d]) * t + (2 * p0[d] - 5 * p1[d] + 4 * p2[d] - p3[d]) * t2 + (-p0[d] + 3 * p1[d] - 3 * p2[d] + p3[d]) * t3);
+					}));
+				}
+			}
+			q.push(p[N - 1]);
+			return q;
+		}
+		function zeichnen(b) {
+			var q = kurve(punkte(b)), h = b.h, tex = b.tex, rs = b.L / ((N - 1) * S);
+			var ctx = lx, alt = null;   // in die Bandebene; Schatten wirft später die ganze Ebene (Risse bleiben durchsichtig)
+			for (var k = 0; k < q.length - 1; k++) {
+				var dx = q[k + 1][0] - q[k][0], dy = q[k + 1][1] - q[k][1], len = Math.sqrt(dx * dx + dy * dy), w = Math.atan2(dy, dx);
+				var knick = alt === null ? 0 : Math.abs(((w - alt + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+				alt = w;
+				var dehnung = len / rs;
+				// Falten: an Knicken wird das Band schmaler und abwechselnd dunkler (wellig), gedehnt etwas dünner
+				var falte = Math.min(1, knick * 9);
+				var f = (1 - .2 * falte * (.5 + .5 * Math.sin(k * 2.3))) * Math.max(.78, Math.min(1, 1 / Math.sqrt(dehnung)));
+				var tx = ((k * rs + b.lauf) % tex.tw + tex.tw) % tex.tw;
+				ctx.save();
+				ctx.translate(q[k][0], q[k][1]); ctx.rotate(w);
+				ctx.drawImage(tex.bild, tx * dpr, 0, rs * dpr, h * dpr, 0, -h * f / 2, len + .8, h * f);
+				var schatten = .45 * falte * (.5 + .5 * Math.sin(k * 2.3 + 1.2)) + Math.max(0, dehnung - 1) * .12;
+				if (schatten > .01) { ctx.fillStyle = 'rgba(0,0,0,' + Math.min(.55, schatten).toFixed(3) + ')'; ctx.fillRect(0, -h * f / 2, len + .8, h * f); }
+				ctx.restore();
+			}
+		}
+
+		// Greifen: Abstand des Zeigers zur Bandkurve
+		function treffer(x, y) {
+			for (var n = baender.length - 1; n >= 0; n--) {
+				var b = baender[n];
+				if (b.aus) continue;
+				var p = punkte(b), best = -1, bd = 1e9;
+				for (var i = 1; i < N - 1; i++) { var d = Math.hypot(p[i][0] - x, p[i][1] - y); if (d < bd) { bd = d; best = i; } }
+				if (bd < b.h / 2 + 14) return { b: b, j: best };
+			}
+			return null;
+		}
+		function zeiger(e) { return [e.clientX, e.clientY]; }
+		function ziehen(x, y) {
+			var b = griff.b, j = griff.j, r = b.ruhe[j];
+			var dx = x - griff.dx - r[0], dy = y - griff.dy - r[1], d = Math.hypot(dx, dy), max = H * .3;
+			var e = d > 0 ? max * (1 - Math.exp(-d / max)) / d : 0;   // je weiter, desto zäher – nie aus dem Bild
+			b.u[j] = [dx * e, dy * e]; b.v[j] = [0, 0];
+		}
+		window.addEventListener('pointerdown', function (e) {
+			var p = zeiger(e), t = treffer(p[0], p[1]);
+			if (!t) return;
+			var r = t.b.ruhe[t.j], u = t.b.u[t.j];
+			griff = { b: t.b, j: t.j, id: e.pointerId, dx: p[0] - r[0] - u[0], dy: p[1] - r[1] - u[1] };
+			document.documentElement.classList.add('gegriffen');
+			try { document.body.setPointerCapture(e.pointerId); } catch (x) { /* egal */ }
+			e.preventDefault();
+		});
+		window.addEventListener('pointermove', function (e) {
+			var p = zeiger(e);
+			if (griff && e.pointerId === griff.id) { ziehen(p[0], p[1]); return; }
+			if (e.pointerType === 'mouse') document.documentElement.classList.toggle('greifbar', !!treffer(p[0], p[1]));
+		}, { passive: true });
+		function los(e) {
+			if (!griff || (e && e.pointerId !== griff.id)) return;
+			griff = null;
+			document.documentElement.classList.remove('gegriffen');
+		}
+		window.addEventListener('pointerup', los);
+		window.addEventListener('pointercancel', los);
+		// Finger auf dem Band: nicht die Seite verschieben
+		window.addEventListener('touchstart', function (e) {
+			var t = e.touches[0];
+			if (t && treffer(t.clientX, t.clientY)) e.preventDefault();
+		}, { passive: false });
+		window.addEventListener('resize', function () { aufbauen(); });
+		if (window.ResizeObserver) new ResizeObserver(function () { ruhelagen(); }).observe(hauptteil);
+		window.addEventListener('scroll', ruhelagen, { passive: true });   // Text rollt unter den Bändern: sie weichen mit aus
+
+		aufbauen();
+		window.swBaender = function () { return baender; };   // zum Nachsehen in der Konsole
+		var zuletzt = 0;
+		(function bild(t) {
+			var dt = Math.min(.05, zuletzt ? (t - zuletzt) / 1000 : 0);
+			zuletzt = t;
+			var n = Math.max(1, Math.ceil(dt / (1 / 240)));
+			baender.forEach(function (b) {
+				if (b.aus) return;
+				if (!ruhig) b.lauf += b.richtung * b.tempo * dt;
+				for (var i = 0; i < n; i++) schritt(b, dt / n);
+			});
+			lx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			lx.clearRect(0, 0, W, H);
+			baender.forEach(function (b) { if (!b.aus) zeichnen(b); });
+			ctx.setTransform(1, 0, 0, 1, 0, 0);
+			ctx.clearRect(0, 0, cv.width, cv.height);
+			ctx.save();
+			ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = 20 * dpr; ctx.shadowOffsetY = 7 * dpr;
+			ctx.drawImage(ebene, 0, 0);
+			ctx.restore();
+			requestAnimationFrame(bild);
+		})(0);
+	}
+	// Tipps zum Kapitel: ph = Phase (phase.json, beim Erweiterungswechsel das Ziel), kap = kapitel.json. Zuerst „Dieses Kapitel“,
+	// danach abwechselnd Kapitel-Tipps (Neu, eigene, Als Nächstes) und die übrigen (Zeitalter, Spiel, Website) gemischt.
+	function mischen(a) {
+		for (var k = a.length - 1; k > 0; k--) { var j = Math.floor(Math.random() * (k + 1)), x = a[k]; a[k] = a[j]; a[j] = x; }
+		return a;
+	}
+	function tippListe(ph, kap) {
+		var c = cap(ph), e = era(ph), eigen = [], sonst = [], chronik = [], kopf = [];
+		function passt(b) {
+			if (!b) return true;
+			if (!ph) return false;
+			if (b.p) return [].concat(b.p).indexOf(ph) >= 0;
+			if (b.era != null) return [].concat(b.era).indexOf(e) >= 0;
+			return (b.ab == null || c >= b.ab) && (b.bis == null || c <= b.bis);
+		}
+		TIPPS.forEach(function (t) {
+			var b = t[2];
+			if (!passt(b)) return;
+			var x = [b ? (b.art || (b.era != null ? 'Zeitalter' : 'Kapitel')) : t[0], t[1].replace(/\{stufe\}/g, c)];
+			(x[0] === 'Kapitel' ? eigen : sonst).push(x);
+		});
+		var liste = (kap && kap.kapitel) || [], n = -1;
+		liste.forEach(function (k, i) { if (k.phase === ph) n = i; });
+		if (n >= 0) {
+			var k = liste[n], nx = liste[n + 1];
+			function satz(s) { return /[.!?…]$/.test(s) ? s : s + '.'; }
+			kopf.push(['Chronik', (k.akt ? k.akt + ' · ' : '') + '„' + k.titel + '“: ' + k.satz]);
+			(k.neu || []).forEach(function (s) { chronik.push(['Chronik', 'Neu in diesem Kapitel: ' + satz(s)]); });
+			if (nx) chronik.push(['Chronik', 'Als Nächstes: „' + nx.titel + '“ – ' + satz((nx.neu || []).slice(0, 2).join(' · ') || nx.satz)]);
+		}
+		var a = chronik.concat(mischen(eigen)), b2 = mischen(sonst), aus = kopf;
+		while (a.length || b2.length) { if (a.length) aus.push(a.shift()); if (b2.length) aus.push(b2.shift()); }
+		return aus;
+	}
+	// Tipp-Box: alle 20 s ein neuer Tipp (beim Darüberfahren angehalten), Knöpfe vor/zurück
+	function tipps(ph, kap) {
+		var box = $('tipps'), art = $('tipp-art'), text = $('tipp-text'), uhr = $('tipp-uhr');
+		var liste = tippListe(ph, kap), i = 0, timer = null, halt = false, rest = 0, start = 0, DAUER = 20000;
+		var ART = {
+			Spiel: 'Kniff für unterwegs in Azeroth', Website: 'Kniff für die Website von Silberwacht',
+			Kapitel: 'Kniff für dieses Kapitel' + (ph ? ' (bis Stufe ' + cap(ph) + ')' : ''),
+			Zeitalter: 'Kniff für dieses Zeitalter (' + ERA[era(ph)].name + ')', Chronik: 'Aus der Chronik von Silberwacht'
+		};
+		function setzen(n) {
+			i = (n + liste.length) % liste.length;
+			text.classList.add('weg');
+			setTimeout(function () {
+				var t = liste[i];
+				art.textContent = ART[t[0]] || ART.Spiel;
+				$('tipp-fuss').textContent = 'Notiz ' + (i + 1) + ' von ' + liste.length;
+				text.innerHTML = t[1].replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; })
+					.replace(/`([^`]+)`/g, '<code>$1</code>');
+				text.classList.remove('weg');
+				uhr.classList.remove('laeuft'); void uhr.offsetWidth; uhr.classList.add('laeuft');
+			}, 250);
+			planen(DAUER + 250);
+		}
+		function planen(ms) { clearTimeout(timer); rest = ms; start = Date.now(); if (!halt) timer = setTimeout(function () { setzen(i + 1); }, ms); }
+		box.addEventListener('mouseenter', function () { halt = true; clearTimeout(timer); rest -= Date.now() - start; });
+		box.addEventListener('mouseleave', function () { halt = false; planen(Math.max(500, rest)); });
+		$('tipp-weiter').addEventListener('click', function () { setzen(i + 1); });
+		$('tipp-zurueck').addEventListener('click', function () { setzen(i - 1); });
+		uhr.style.setProperty('--dauer', DAUER / 1000 + 's');
+		box.hidden = false;
+		setzen(0);
+	}
+	// Glühen: an den hellsten Stellen des Bildes (vorab gefunden, bild/leuchten.json) je ein Lichthof. Warme Lichter
+	// (Flammen, Funken, Esse) flackern unruhig, kalte (Kristalle, Eis, Teufelsfeuer) pulsieren langsam.
+	function leuchten(datei, img, pos) {
+		holen('bild/leuchten.json').then(function (alle) {
+			var punkte = alle && alle[datei];
+			if (!punkte || !punkte.length) return;
+			var box = $('leuchten'), ruhig = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches, spots = [];
+			// je Szene: tempo (Flackern), hub (Stärke des Flackerns), licht (Grundhelligkeit)
+			var SZENE = {
+				dampfserver: { tempo: .55, hub: .55, licht: .55 },   // Funken am Schraubenschlüssel, Lämpchen
+				zahnrad: { tempo: .6, hub: .6, licht: .6 },          // Esse und glühendes Zahnrad
+				roboter: { tempo: .5, hub: .5, licht: .5 },          // Schweißfunken, Kerzen
+				kobolde: { tempo: .4, hub: .4, licht: .5 },          // Kerzen auf den Helmen
+				streit: { tempo: .4, hub: .45, licht: .5 },          // Öllampen, Kerzen
+				leck: { tempo: .3, hub: .3, licht: .45 },            // Kesselglut hinter dem Dampf
+				kristall: { tempo: .18, hub: .35, licht: .5 },       // Kristall pulsiert ruhig
+				zeppelin: { tempo: .22, hub: .3, licht: .4 }         // Triebwerksglut, Himmel
+			}[(datei.match(/^[a-z]+-([a-z]+)\./) || [])[1]] || { tempo: .4, hub: .4, licht: .5 };
+			punkte.forEach(function (q) {
+				var c = q[3], r = parseInt(c.substr(1, 2), 16), g = parseInt(c.substr(3, 2), 16), b = parseInt(c.substr(5, 2), 16);
+				var el = document.createElement('i');
+				var st = (q[2] > .06 ? .35 : .7) * (SZENE.licht / .55);   // große helle Flächen (Himmel, Dampf) nur sanft
+				el.style.background = 'radial-gradient(circle, rgba(' + r + ',' + g + ',' + b + ',' + st + ') 0%, rgba(' + r + ',' + g + ',' + b + ',' + (st * .38).toFixed(2) + ') 28%, rgba(' + r + ',' + g + ',' + b + ',0) 68%)';
+				box.appendChild(el);
+				spots.push({ el: el, x: q[0], y: q[1], r: q[2], warm: r > b + 40 && r >= g * .85, ph: Math.random() * 100,
+					f: [5 + Math.random() * 4, 9 + Math.random() * 5, 1.1 + Math.random() * .8] });
+			});
+			var py = parseFloat(String(pos || '').split(' ')[1]) / 100; if (!(py >= 0)) py = .35;
+			function lage() {
+				var W = innerWidth, H = innerHeight, s = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+				var ox = (W - img.naturalWidth * s) / 2, oy = (H - img.naturalHeight * s) * py;
+				spots.forEach(function (o) {
+					var d = Math.max(28, Math.min(o.r, .06) * img.naturalWidth * s * 4.2);
+					o.el.style.width = o.el.style.height = d + 'px';
+					o.el.style.left = (ox + o.x * img.naturalWidth * s - d / 2) + 'px';
+					o.el.style.top = (oy + o.y * img.naturalHeight * s - d / 2) + 'px';
+				});
+			}
+			lage();
+			window.addEventListener('resize', lage);
+			(function flackern(t) {
+				var z = t / 1000 * SZENE.tempo, hub = SZENE.hub;
+				spots.forEach(function (o) {
+					var n;
+					if (ruhig) n = .7;
+					else if (o.warm) n = .7 + hub * (.16 * Math.sin(z * o.f[0] + o.ph) + .1 * Math.sin(z * o.f[1] + o.ph * 1.7) + .12 * Math.sin(z * o.f[2] + o.ph * .3)
+						- (Math.sin(z * 2.3 + o.ph) > .985 ? .2 : 0));   // selten kurz einknicken wie eine Flamme im Luftzug
+					else n = .65 + hub * .3 * Math.sin(z * o.f[2] * .6 + o.ph);
+					o.el.style.opacity = Math.max(0, Math.min(1, n)).toFixed(3);
+					o.el.style.transform = 'scale(' + (o.warm ? .94 + .1 * n : .92 + .12 * n).toFixed(3) + ')';
+				});
+				if (!ruhig) requestAnimationFrame(flackern);
+			})(0);
+		});
+	}
+	// Bewegliche Teile im Bild: ein Ausschnitt desselben Bildes (unter der Abdunklung) bewegt sich – Zeiger zittern,
+	// Zahnräder drehen ruckelig um je einen Zahn weiter, Ketten pendeln. Lage in Bildanteilen (0…1), r/breite in Bildpixeln
+	// (Bildbreite 1920), vermessen je Bild mit einem Raster.
+	var TEILE = {
+		'classic-leck.jpg': [
+			{ art: 'zeiger', dreh: [.67188, .07703], spitze: [.68555, .05065], ende: [.66536, .08987], unruhe: 1.6 },
+			{ art: 'flamme', fuss: [.4786, .5229], hoehe: 32, breite: 12 },
+			{ art: 'flamme', fuss: [.4901, .5070], hoehe: 28, breite: 12 },
+			{ art: 'flamme', fuss: [.9688, .5341], hoehe: 50, breite: 16 },
+			{ art: 'flamme', fuss: [.9443, .5836], hoehe: 42, breite: 14 }],
+		'classic-dampfserver.jpg': [
+			{ art: 'flamme', fuss: [0.0375, 0.3819], hoehe: 73, breite: 26 }, { art: 'flamme', fuss: [0.0776, 0.4575], hoehe: 46, breite: 18 }, { art: 'flamme', fuss: [0.1255, 0.1111], hoehe: 51, breite: 18 },{ art: 'zeiger', dreh: [0.4360, 0.0641], spitze: [0.4315, 0.0445], ende: [0.4383, 0.0728], unruhe: 1.8 }, { art: 'zeiger', dreh: [0.4857, 0.0863], spitze: [0.4947, 0.0728], ende: [0.4819, 0.0917], unruhe: 1.8 }, { art: 'zeiger', dreh: [0.5304, 0.1578], spitze: [0.5289, 0.1430], ende: [0.5311, 0.1645], unruhe: 1.8 }, { art: 'zeiger', dreh: [0.9094, 0.6707], spitze: [0.9167, 0.6473], ende: [0.9054, 0.6800], unruhe: 1.6 }, { art: 'zeiger', dreh: [0.9702, 0.6272], spitze: [0.9887, 0.6069], ende: [0.9632, 0.6365], unruhe: 1.4, dicke: 1.4 }, { art: 'seil', pfad: [[0.8542, 0.0056], [0.8542, 0.0467], [0.8542, 0.1027], [0.8542, 0.1625]], breite: [22, 84, 84, 78], takt: 3.9, hub: 1.2 }, { art: 'seil', pfad: [[0.9120, 0.1317], [0.9120, 0.2007], [0.9120, 0.2614], [0.9120, 0.3175]], breite: [14, 56, 56, 52], takt: 3.3, hub: 1.6 }, { art: 'seil', pfad: [[0.9578, 0.1858], [0.9578, 0.2073], [0.9578, 0.2708], [0.9578, 0.3287]], breite: [16, 86, 84, 80], takt: 4.4, hub: 1.3 }],
+		'tbc-dampfserver.jpg': [{ art: 'zeiger', dreh: [0.7647, 0.1837], spitze: [0.7694, 0.1681], ende: [0.7635, 0.1861], unruhe: 1.8 }],
+		'wotlk-dampfserver.jpg': [{ art: 'zeiger', dreh: [0.8042, 0.0731], spitze: [0.8087, 0.0576], ende: [0.8035, 0.0754], unruhe: 1.8 }],
+		'tbc-leck.jpg': [{ art: 'zeiger', dreh: [.6460, .1516], spitze: [.6763, .1006], ende: [.6350, .1658], unruhe: 1.6 }],
+		'wotlk-leck.jpg': [{ art: 'zeiger', dreh: [.6703, .1764], spitze: [.7077, .1035], ende: [.6516, .2119], unruhe: 1.4, dicke: 1.7 }],
+		'classic-streit.jpg': [
+			{ art: 'flamme', fuss: [0.3632, 0.2204], hoehe: 15, breite: 7 },
+			{ art: 'flamme', fuss: [0.3793, 0.2132], hoehe: 28, breite: 10 },
+			{ art: 'flamme', fuss: [0.3941, 0.1967], hoehe: 26, breite: 11 },
+			{ art: 'flamme', fuss: [0.4795, 0.2864], hoehe: 23, breite: 9 },
+			{ art: 'flamme', fuss: [0.4340, 0.4902], hoehe: 18, breite: 9 },
+			{ art: 'flamme', fuss: [0.4548, 0.4871], hoehe: 27, breite: 9 },
+			{ art: 'flamme', fuss: [0.9531, 0.7205], hoehe: 42, breite: 15 },
+			{ art: 'flamme', fuss: [0.9757, 0.6956], hoehe: 50, breite: 16 },
+			{ art: 'rad', mitte: [.7575, .3382], r: 57, zaehne: 12, richtung: 1 },
+			{ art: 'rad', mitte: [.7147, .4088], r: 46, zaehne: 10, richtung: -1 }],
+		'classic-kobolde.jpg': [
+			{ art: 'flamme', fuss: [0.5142, 0.2988], hoehe: 22, breite: 10 },
+			{ art: 'flamme', fuss: [0.5931, 0.3231], hoehe: 32, breite: 12 },
+			{ art: 'flamme', fuss: [0.6448, 0.2969], hoehe: 28, breite: 10 },
+			{ art: 'seil', pfad: [[0.8953, 0.0000], [0.8953, 0.0560], [0.8958, 0.1214], [0.8964, 0.1867], [0.8969, 0.2446]], breite: [26, 26, 26, 30, 42], takt: 4.1, hub: 1.0 }],
+		'classic-roboter.jpg': [
+			{ art: 'flamme', fuss: [0.3840, 0.1603], hoehe: 18, breite: 8 },
+			{ art: 'flamme', fuss: [0.3967, 0.1332], hoehe: 24, breite: 9 },
+			{ art: 'flamme', fuss: [0.4103, 0.1768], hoehe: 12, breite: 7 },
+			{ art: 'flamme', fuss: [0.1875, 0.4715], hoehe: 22, breite: 9 },
+			{ art: 'flamme', fuss: [0.9458, 0.4809], hoehe: 20, breite: 8 },
+			{ art: 'flamme', fuss: [0.9323, 0.5089], hoehe: 11, breite: 5 }],
+		'classic-zahnrad.jpg': [
+			{ art: 'flamme', fuss: [0.9651, 0.1083], hoehe: 36, breite: 12 }, { art: 'flamme', fuss: [0.9349, 0.1391], hoehe: 34, breite: 12 },
+			{ art: 'seil', pfad: [[0.1146, 0.0019], [0.1146, 0.0560], [0.1151, 0.0887], [0.1151, 0.1307], [0.1151, 0.1737]], breite: [16, 22, 78, 68, 60], takt: 3.6, hub: 1.3 },
+			{ art: 'seil', pfad: [[0.5750, 0.0261], [0.5750, 0.0747], [0.5750, 0.1195], [0.5750, 0.1587], [0.5750, 0.1998]], breite: [16, 24, 84, 70, 62], takt: 4.3, hub: 1.1 }],
+		'classic-zeppelin.jpg': [{ art: 'seil', pfad: [[0.6031, 0.4276], [0.5875, 0.4855], [0.5797, 0.5602], [0.5854, 0.6349], [0.5990, 0.6928], [0.6177, 0.7395], [0.6344, 0.7862]], breite: 54, takt: 3.8, hub: 1.5 }],
+		'classic-kristall.jpg': [
+			{ art: 'flamme', fuss: [0.0714, 0.2960], hoehe: 31, breite: 13 }, { art: 'flamme', fuss: [0.1203, 0.3679], hoehe: 37, breite: 12 },
+			{ art: 'lauflicht', mitte: [.72292, .28478], innen: 214, aussen: 275 },
+			{ art: 'kette', oben: [.4219, .0233], unten: [.4167, .1961], breite: 16, takt: 3.4 },
+			{ art: 'kette', oben: [.9495, 0], unten: [.9479, .4155], breite: 20, takt: 4.6 }],
+		'tbc-kobolde.jpg': [{ art: 'flamme', fuss: [0.5057, 0.2353], hoehe: 43, breite: 16 }, { art: 'flamme', fuss: [0.8354, 0.4659], hoehe: 40, breite: 20 }],
+		'wotlk-kobolde.jpg': [{ art: 'flamme', fuss: [0.8839, 0.4790], hoehe: 40, breite: 18 }, { art: 'flamme', fuss: [0.4781, 0.4202], hoehe: 23, breite: 11 }, { art: 'flamme', fuss: [0.5724, 0.3950], hoehe: 23, breite: 10 }]
+	};
+	// Kerzen, von Hand aus den erkannten Kandidaten ausgewählt (je [Mitte x, Docht y, Höhe, Breite] in Bildpixeln 1920×1071)
+	var KERZEN = {};   // alle Kerzen stehen von Hand vermessen in TEILE (erkannte tanzten)
+
+	// Lichtquellen ohne Verzerrung: nur Helligkeit/Leuchtkraft ändern sich (Lampe flackert, Glut atmet, Funke blitzt,
+	// Teufelsglas/Frost/Runen pulsieren). Je [Modus, Mitte x, Unterkante y, Höhe, Breite] in Bildpixeln, ausgewählt von Hand.
+	var LICHTER = {
+		"classic-roboter.jpg":[["rune",540,200,32,28],["rune",505,237,32,30],["rune",545,310,32,28]],
+		"classic-dampfserver.jpg":[["lampe",1851,302,54,10],["glut",605,442,44,38],["glut",1005,798,86,14],["glut",984,794,78,12],["glut",72,488,66,52],["glut",1643,142,66,38],["glut",1038,308,58,48],["glut",1825,314,78,22]],
+		"classic-kobolde.jpg":[["fackel",713,168,110,50],["fackel",713,265,32,16],["glut",1575,340,44,26],["glut",1150,744,26,16],["glut",1622,366,130,144],["glut",666,192,112,56],["glut",1659,486,56,94],["glut",1418,254,58,44]],
+		"classic-streit.jpg":[["lampe",1280,244,82,24],["lampe",1659,268,52,34],["lampe",1243,192,44,34],["lampe",1482,172,48,28],["kamin",1206,336,54,40],["glut",1404,408,50,60],["kamin",1206,320,70,60],["glut",856,568,36,56],["glut",1458,420,24,56]],
+		"classic-zahnrad.jpg":[["lampe",227,148,30,22],["kamin",1773,596,124,186],["kamin",1743,646,16,86]],
+		"classic-zeppelin.jpg":[["glut",1232,264,72,20],["glut",1413,352,68,38],["rune",1141,326,28,14],["rune",1149,360,28,14]],
+		"tbc-dampfserver.jpg":[["fel",1643,202,44,30],["fel",1711,220,46,38],["fel",1669,174,36,14],["fel",1678,198,44,16],["lampe",1072,744,30,12],["glut",1321,740,76,54],["glut",1457,426,74,78],["glut",1703,598,46,66],["glut",1411,598,36,38]],
+		"tbc-kobolde.jpg":[["fel",1089,392,52,26],["fel",1140,408,34,28],["fel",1069,394,22,18],["glut",1792,490,34,12],["glut",395,430,206,114],["glut",1826,522,88,100],["glut",1175,380,90,66],["glut",1573,442,66,74]],
+		"tbc-kristall.jpg":[["fel",1690,622,38,28],["fel",1088,616,10,8],["fel",1270,158,22,12]],
+		"tbc-roboter.jpg":[["fel",1771,904,34,26],["fel",1825,694,48,30],["fel",803,534,34,14],["fel",1865,872,32,18],["fel",1870,698,20,16],["fel",1500,318,30,20],["glut",853,318,318,222],["glut",652,194,112,80],["glut",725,304,52,74],["glut",1882,710,62,44]],
+		"tbc-streit.jpg":[["fel",1347,488,46,22],["fel",1375,488,36,18],["fel",1321,326,44,6],["glut",908,394,70,44],["glut",1370,338,66,48]],
+		"tbc-zahnrad.jpg":[["fel",442,400,44,32],["fel",647,142,22,6],["funke",975,336,28,22],["funke",1050,366,14,8],["funke",1006,334,28,16],["glut",1261,234,102,214],["glut",1063,358,182,134],["glut",997,436,98,106],["glut",1094,506,68,156]],
+		"tbc-zeppelin.jpg":[["lampe",1601,196,50,30],["lampe",929,234,34,18],["lampe",1622,198,40,12],["lampe",908,244,28,8],["fel",400,206,68,20]],
+		"wotlk-dampfserver.jpg":[["lampe",1493,176,54,38],["lampe",1349,238,84,42],["glut",1358,836,102,16],["glut",1383,810,58,14],["glut",1409,832,48,10],["glut",1329,826,48,14],["funke",1689,228,34,26],["glut",1732,774,132,104],["glut",1311,226,66,42],["glut",1679,344,56,50],["glut",1489,174,52,42]],
+		"wotlk-kobolde.jpg":[["frost",1170,474,46,12],["frost",1154,488,10,4],["glut",1021,502,38,46],["glut",768,452,38,32]],
+		"wotlk-streit.jpg":[["glut",1404,600,44,36],["lampe",1322,358,64,16],["glut",1254,378,48,36]],
+		"wotlk-zahnrad.jpg":[["lampe",1797,318,28,22],["funke",1078,552,22,16],["funke",1018,514,14,12],["funke",1049,552,12,10],["glut",1196,676,42,100],["glut",1228,698,26,84],["glut",1098,596,52,44],["glut",1165,462,38,34]],
+		"wotlk-roboter.jpg":[["funke",1152,442,42,24]],
+		"wotlk-zeppelin.jpg":[["lampe",1208,560,10,8]]
+	};
+	// Flammen und Feuer aus der automatischen Erkennung (bild/flammen.json: [art, Mitte x, Unterkante y, Höhe, Breite] in
+	// Bildpixeln) kommen zu den vermessenen Teilen dazu – außer in Bildern, deren Flammen schon von Hand eingetragen sind.
+	function teile(datei, img, pos) {
+		holen('bild/flammen.json').then(function (alle) {
+			var hand = TEILE[datei] || [], liste = hand.slice(), iw = img.naturalWidth, ih = img.naturalHeight;
+			var vonHand = hand.some(function (q) { return q.art === 'flamme'; });
+			(LICHTER[datei] || []).forEach(function (q) {
+				// Licht in einer schwingenden Laterne: das Flackern gehört an die Laterne selbst (sonst bliebe die Flamme stehen)
+				var mx = q[1] / iw, my = (q[2] - q[3] / 2) / ih, haenger = null;
+				hand.forEach(function (h3) {
+					if (h3.art !== 'seil' || haenger) return;
+					var bmax = (Array.isArray(h3.breite) ? Math.max.apply(null, h3.breite) : h3.breite) / 1920;
+					var y0 = h3.pfad[0][1], y1 = h3.pfad[h3.pfad.length - 1][1];
+					if (my >= y0 && my <= y1 + .01 && Math.abs(mx - h3.pfad[0][0]) < bmax / 2 + .005) haenger = h3;
+				});
+				if (haenger) { haenger.licht = q[0]; return; }
+				liste.push({ art: 'licht', modus: q[0], fuss: [q[1] / iw, q[2] / ih], hoehe: q[3] * 1920 / iw, breite: q[4] * 1920 / iw });
+			});
+			(KERZEN[datei] || []).forEach(function (q) {   // flackern etwas größer als der hellste Kern der Flamme
+				liste.push({ art: 'flamme', fuss: [q[0] / iw, q[1] / ih], hoehe: q[2] * 1.15 * 1920 / iw, breite: q[3] * 1.15 * 1920 / iw });
+			});
+			((alle && alle[datei]) || []).forEach(function (q) {
+				return;   // automatisch erkannte Flammen/Feuer aus: trafen auch Laternen, Schornsteine, Glut – wirkte wie Hitzeflimmern.
+				          // Es wabern nur von Hand vermessene Kerzen (TEILE); flammen.json bleibt als Vorlage zum Vermessen.
+				if (q[0] === 'flamme' && vonHand) return;
+				if (/zeppelin/.test(datei)) return;   // Triebwerksglut am Zeppelin wirkte wabernd wie Hitzeflimmern
+				if (q[0] === 'feuer' && /kristall/.test(datei)) return;   // der leuchtende Kristall ist kein Feuer
+				// nichts in vermessenen Zahnrädern und Runenringen (der Kristall leuchtet dort, ist aber keine Flamme)
+				var mx = q[1] / iw, my = q[2] / ih;
+				if (hand.some(function (h2) {
+					if (h2.art !== 'rad' && h2.art !== 'lauflicht') return false;
+					var rr = (h2.r || h2.aussen) / 1920;
+					return Math.hypot(mx - h2.mitte[0], (my - h2.mitte[1]) * ih / iw) < rr;
+				})) return;
+				liste.push({ art: q[0], fuss: [q[1] / iw, q[2] / ih], hoehe: q[3] * 1920 / iw, breite: q[4] * 1920 / iw });
+			});
+			liste = liste.filter(function (q) {   // ungültige Einträge nie als Bildkopie anlegen (ohne Zuschnitt wackelte das ganze Bild)
+				var p2 = q.fuss || q.mitte || q.dreh || q.oben || (q.pfad && q.pfad[0]);
+				return p2 && isFinite(p2[0]) && isFinite(p2[1]);
+			});
+			if (liste.length) teileStarten(liste, img, pos);
+		});
+	}
+	function teileStarten(liste, img, pos) {
+		var ruhig = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+		var py = parseFloat(String(pos || '').split(' ')[1]) / 100; if (!(py >= 0)) py = .35;
+		var stuecke = liste.map(function (z) {
+			var el = document.createElement('div'), dreh = el;
+			el.className = 'zeiger';
+			if (z.art === 'lauflicht') {
+				// Lichtschein auf dem Runenband: Lichtkegel (conic), auf den Ring maskiert; liegt bei den Lichtern (aufhellend)
+				el.style.borderRadius = '50%';
+				el.style.background = 'conic-gradient(from 0deg, rgba(255,214,140,0) 0deg, rgba(255,224,160,.75) 22deg, rgba(255,200,120,.25) 48deg, rgba(255,200,120,0) 80deg, rgba(255,200,120,0) 360deg)';
+				$('leuchten').appendChild(el);
+			} else if (z.art === 'rad') {
+				// Zahnrad: Hülle mit festem Ausschnitt (ggf. mit ausgespartem Keil), darin dreht sich das Bild
+				dreh = document.createElement('div');
+				dreh.style.cssText = 'position:absolute;inset:0;background-repeat:no-repeat;background-image:url("' + img.src + '")';
+				el.appendChild(dreh);
+				$('bild').appendChild(el);
+			} else {
+				el.style.backgroundImage = 'url("' + img.src + '")';
+				$('bild').appendChild(el);
+			}
+			return { el: el, dreh: dreh, z: z, ph: Math.random() * 10, winkel: 0 };
+		});
+		function lage() {
+			var W = innerWidth, H = innerHeight, iw = img.naturalWidth, ih = img.naturalHeight, s = Math.max(W / iw, H / ih), k = iw / 1920 * s;
+			var ox = (W - iw * s) / 2, oy = (H - ih * s) * py;
+			stuecke.forEach(function (n) {
+				var z = n.z, el = n.el, P = function (q) { return [q[0] * iw * s, q[1] * ih * s]; }, o;
+				if (z.art === 'lauflicht') {
+					o = P(z.mitte);
+					var ra = z.aussen * k, ri = z.innen * k;
+					el.style.left = (ox + o[0] - ra) + 'px'; el.style.top = (oy + o[1] - ra) + 'px';
+					el.style.width = el.style.height = 2 * ra + 'px';
+					var maske = 'radial-gradient(circle, transparent ' + (ri / ra * 100 - 2).toFixed(1) + '%, #000 ' + (ri / ra * 100 + 3).toFixed(1) + '%, #000 95%, transparent 100%)';
+					el.style.webkitMaskImage = el.style.maskImage = maske;
+					el.style.transformOrigin = '50% 50%';
+					return;
+				}
+				el.style.left = ox + 'px'; el.style.top = oy + 'px';
+				el.style.width = iw * s + 'px'; el.style.height = ih * s + 'px';
+				n.dreh.style.backgroundSize = el.style.backgroundSize = iw * s + 'px ' + ih * s + 'px';
+				if (z.art === 'rad') {
+					o = P(z.mitte);
+					var rr = z.r * k, pts = [], von2 = z.ohne ? z.ohne[0] : 999, bis2 = z.ohne ? z.ohne[1] : 999;
+					for (var gw = -180; gw < 180; gw += 6) {
+						if (gw >= von2 && gw <= bis2) { if (!pts.mitte) { pts.push([o[0], o[1]]); pts.mitte = 1; } continue; }
+						pts.push([o[0] + Math.cos(gw * Math.PI / 180) * rr, o[1] + Math.sin(gw * Math.PI / 180) * rr]);
+					}
+					el.style.clipPath = 'polygon(' + pts.map(function (q2) { return q2[0].toFixed(1) + 'px ' + q2[1].toFixed(1) + 'px'; }).join(',') + ')';
+					n.dreh.style.transformOrigin = o[0].toFixed(1) + 'px ' + o[1].toFixed(1) + 'px';
+					return;
+				} else if (z.art === 'licht') {
+					// weich auslaufende Kopie um die Lichtquelle (Maske statt harter Kante), nur die Helligkeit ändert sich
+					o = P(z.fuss);
+					var lx = Math.max(10, z.breite * k * 1.1 + 8), ly = Math.max(10, z.hoehe * k * .8 + 8), my2 = o[1] - z.hoehe * k / 2;
+					var lm = 'radial-gradient(ellipse ' + lx.toFixed(1) + 'px ' + ly.toFixed(1) + 'px at ' + o[0].toFixed(1) + 'px ' + my2.toFixed(1) + 'px, #000 35%, transparent 100%)';
+					el.style.webkitMaskImage = el.style.maskImage = lm;
+					el.style.clipPath = 'none';
+				} else if (z.art === 'seil') {
+					// Streifen entlang des Seils (beidseitig um breite/2 versetzt), pendelt um den oberen Punkt
+					var ps = z.pfad.map(P), li = [], re = [];
+					ps.forEach(function (q2, i2) {
+						var hb2 = (Array.isArray(z.breite) ? z.breite[i2] : z.breite) * k / 2;
+						var a2 = ps[Math.min(ps.length - 1, i2 + 1)], b3 = ps[Math.max(0, i2 - 1)];
+						var dx = a2[0] - b3[0], dy = a2[1] - b3[1], l2 = Math.hypot(dx, dy) || 1;
+						li.push([q2[0] - dy / l2 * hb2, q2[1] + dx / l2 * hb2]); re.unshift([q2[0] + dy / l2 * hb2, q2[1] - dx / l2 * hb2]);
+					});
+					el.style.clipPath = 'polygon(' + li.concat(re).map(function (q2) { return q2[0].toFixed(1) + 'px ' + q2[1].toFixed(1) + 'px'; }).join(',') + ')';
+					o = ps[0];
+				} else if (z.art === 'flamme' || z.art === 'feuer') {
+					// Oval um die Flamme bzw. das Feuer, Drehpunkt unten (Docht, Glutbett): dort fest, oben wabert es
+					o = P(z.fuss);
+					var ry = z.hoehe * k / 2 + 3, rx = z.breite * k * .75 + 2;
+					el.style.clipPath = 'ellipse(' + rx.toFixed(1) + 'px ' + ry.toFixed(1) + 'px at ' + o[0].toFixed(1) + 'px ' + (o[1] - z.hoehe * k / 2 - 1).toFixed(1) + 'px)';
+				} else {
+					var von = P(z.art === 'kette' ? z.oben : z.dreh), bis = P(z.art === 'kette' ? z.unten : z.spitze);
+					var a = Math.atan2(bis[1] - von[1], bis[0] - von[0]), L = Math.hypot(bis[0] - von[0], bis[1] - von[1]);
+					var nx = -Math.sin(a), ny = Math.cos(a), ux = Math.cos(a), uy = Math.sin(a), pkt;
+					if (z.art === 'kette') {
+						var hb = z.breite * k / 2 + 3;
+						pkt = [[-2, hb], [L + 6 * k, hb], [L + 6 * k, -hb], [-2, -hb]];
+					} else {
+						var e = P(z.ende), E = Math.hypot(e[0] - von[0], e[1] - von[1]), b2 = 8 * k * (z.dicke || 1);
+						pkt = [[-E - 4 * k, b2], [-2 * k, b2 * 1.9], [L * .55, b2 * 1.1], [L + 5 * k, b2 * .7], [L + 5 * k, -b2 * .7], [L * .55, -b2 * 1.1], [-2 * k, -b2 * 1.9], [-E - 4 * k, -b2]];
+					}
+					el.style.clipPath = 'polygon(' + pkt.map(function (q) { return (von[0] + ux * q[0] + nx * q[1]).toFixed(1) + 'px ' + (von[1] + uy * q[0] + ny * q[1]).toFixed(1) + 'px'; }).join(',') + ')';
+					o = von;
+				}
+				el.style.transformOrigin = o[0].toFixed(1) + 'px ' + o[1].toFixed(1) + 'px';
+			});
+		}
+		lage();
+		window.addEventListener('resize', lage);
+		if (ruhig) return;
+		// Zahnräder: gemeinsamer Takt (ineinandergreifend): ruckartig einen Zahn weiter, kurz nachfedern, dann haken.
+		// Manchmal klemmt es (kein Schritt) oder zuckt kurz zurück.
+		var takt = { naechster: 0, start: -1, art: 'schritt' };
+		function ruck(x) { var c = 2.2; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); }   // mit Überschwingen
+		(function bewegen(t) {
+			var z = t / 1000;
+			if (z >= takt.naechster) {
+				var w = Math.random(), uhr = stuecke.some(function (s2) { return s2.z.uhr; });
+				takt.art = uhr ? 'schritt' : (w < .12 ? 'klemmt' : (w < .22 ? 'zuckt' : 'schritt'));
+				takt.start = z; takt.naechster = z + (uhr ? 1 : 1.5 + Math.random() * 1.5);
+				takt.sek = (takt.sek || 0) + 1;
+				stuecke.forEach(function (n) { n.basis = n.winkel || 0; n.fertig = false; });
+			}
+			var x = Math.min(1, (z - takt.start) / .22);
+			stuecke.forEach(function (n) {
+				var q = n.z, w;
+				if (q.art === 'rad') {
+					var schritt = 360 / q.zaehne * q.richtung * (q.uhr ? .25 : 1), b0 = n.basis || 0;
+					if (n.fertig) w = n.winkel;                                    // Ruck vorbei: stehen bis zum nächsten Takt
+					else {
+						if (takt.art === 'schritt') w = b0 + schritt * ruck(x);
+						else if (takt.art === 'zuckt') w = b0 - schritt * .18 * Math.sin(Math.PI * x);
+						else w = b0 + schritt * .05 * Math.sin(Math.PI * x * 3) * (1 - x);
+						if (x >= 1) { n.fertig = true; w = takt.art === 'schritt' ? b0 + schritt : b0; }
+						n.winkel = w;
+					}
+				} else if (q.art === 'lauflicht') {
+					// wie ein Sekundenzeiger: jede Sekunde ruckt der Lichtschein 6° weiter
+					var sek = Math.floor(z);
+					w = (sek + ruck(Math.min(1, (z - sek) / .18))) * 6;
+				} else if (q.art === 'flamme') {
+					// unruhig: schnelle kleine Höhenwechsel, langsames Neigen wie im Luftzug, selten ein kurzes Ducken
+					var f1 = Math.sin(z * 11.3 + n.ph) * .55 + Math.sin(z * 17.9 + n.ph * 1.7) * .3 + Math.sin(z * 5.1 + n.ph * .6) * .4;
+					var f2 = Math.sin(z * 1.7 + n.ph) * .7 + Math.sin(z * 4.3 + n.ph * 2.2) * .3;
+					var duck = Math.sin(z * .9 + n.ph) > .96 ? .12 : 0;
+					var fk = q.fackel ? 1.3 : 1;
+					n.el.style.transform = 'skewX(' + (f2 * 2.2 * fk).toFixed(2) + 'deg) scale(' + (1 - f1 * .02).toFixed(3) + ',' + (1 + f1 * .05 * fk - duck * .5).toFixed(3) + ')';
+					if (q.fackel) n.el.style.filter = 'brightness(' + (1.05 + f1 * .08).toFixed(3) + ')';
+					return;
+				} else if (q.art === 'licht') {
+					var b, sat = 1;
+					if (q.modus === 'lampe') b = 1.09 + .13 * (Math.sin(z * 7.3 + n.ph) * .5 + Math.sin(z * 12.1 + n.ph * 1.3) * .3 + Math.sin(z * 2.2 + n.ph) * .2)
+						- (Math.sin(z * .8 + n.ph) > .97 ? .15 : 0);
+					else if (q.modus === 'glut') { b = 1.06 + .13 * Math.sin(z * .9 + n.ph) + .05 * Math.sin(z * 3.1 + n.ph * 2); sat = 1.08; }
+					else if (q.modus === 'fackel') { b = 1.06 + .1 * Math.sin(z * 6.7 + n.ph) + .07 * Math.sin(z * 11.3 + n.ph * 1.7) + .05 * Math.sin(z * 1.9 + n.ph); sat = 1.1; }
+					else if (q.modus === 'kamin') { b = 1.08 + .07 * Math.sin(z * .7 + n.ph) + .06 * Math.sin(z * 5.3 + n.ph * 1.4) + .04 * Math.sin(z * 8.9 + n.ph * 2.1); sat = 1.1; }
+					else if (q.modus === 'funke') { var bl = Math.sin(z * 2.7 + n.ph) * Math.sin(z * 4.1 + n.ph * 1.7); b = 1 + (bl > .55 ? (bl - .55) * 1.6 : 0); }
+					else if (q.modus === 'rune') { b = 1 + .55 * Math.pow(.5 + .5 * Math.sin(z * .9 + n.ph), 1.5); sat = 1.25; }   // Runen: deutlich auf- und abglühen
+					else { b = 1.04 + .22 * (.5 + .5 * Math.sin(z * 1.3 + n.ph)); sat = 1.15; }   // fel, frost
+					n.el.style.filter = 'brightness(' + b.toFixed(3) + ') saturate(' + sat + ')';
+					return;
+				} else if (q.art === 'feuer') {
+					// Kamin, Esse, Lagerfeuer: Flammen züngeln (Höhe), Glut atmet (Helligkeit), langsamer als Kerzen
+					var g1 = Math.sin(z * 6.1 + n.ph) * .5 + Math.sin(z * 9.7 + n.ph * 1.3) * .3 + Math.sin(z * 2.3 + n.ph * .7) * .4;
+					var g2 = Math.sin(z * 1.1 + n.ph) * .6 + Math.sin(z * 3.7 + n.ph * 2) * .4;
+					n.el.style.transform = 'skewX(' + (g2 * 2).toFixed(2) + 'deg) scale(' + (1 + g1 * .02).toFixed(3) + ',' + (1 + g1 * .05).toFixed(3) + ')';
+					n.el.style.filter = 'brightness(' + (1.04 + g1 * .08 + g2 * .05).toFixed(3) + ')';
+					return;
+				} else if (q.art === 'seil') {
+					w = q.hub * Math.sin(z * 2 * Math.PI / q.takt + n.ph) + q.hub * .25 * Math.sin(z * 2 * Math.PI / (q.takt * .41) + n.ph * 2);
+					if (q.licht) n.el.style.filter = 'brightness(' + (1.07 + .1 * (Math.sin(z * 7.3 + n.ph) * .5 + Math.sin(z * 12.1 + n.ph * 1.3) * .3 + Math.sin(z * 2.2 + n.ph) * .2)).toFixed(3) + ')';
+				} else if (q.art === 'kette') {
+					w = 1.1 * Math.sin(z * 2 * Math.PI / q.takt + n.ph) + .25 * Math.sin(z * 2 * Math.PI / (q.takt * .37) + n.ph * 2);
+				} else {
+					var u = q.unruhe;
+					w = u * (.9 * Math.sin(z * 37 + n.ph) + .6 * Math.sin(z * 23.7 + n.ph * 2) + .5 * Math.sin(z * 2.1 + n.ph))
+						+ (Math.sin(z * 1.3 + n.ph) > .93 ? 2.6 * u * Math.sin((z * 1.3 + n.ph) * 6) : 0);
+				}
+				n.dreh.style.transform = 'rotate(' + w.toFixed(2) + 'deg)';   // Zahnrad: nur das Bild darin, die Aussparung bleibt
+			});
+			requestAnimationFrame(bewegen);
+		})(0);
+	}
+	// Teilchen: je Zeitalter eine Stimmung (Classic: Staub im Licht, TBC: aufsteigende Teufelsglut, WotLK: Schnee),
+	// dazu Funkenflug an Schraubenschlüssel, Schweißbrenner und Amboss (Quelle in Bildanteilen, je Bild eingetragen).
+	var FUNKEN = {
+		'classic-dampfserver.jpg': [.4514, .4949, 'tuer'],
+		'classic-roboter.jpg': [.6547, .4669],
+		'tbc-roboter.jpg': [.742, .452],
+		'wotlk-roboter.jpg': [.5766, .4435]
+	};
+
+	// Herabfallende Kleinteile (Schrauben, Muttern, Zahnräder): Abfallkanten [x1, y1, x2, y2] in Bildpixeln (1920), dazu ein
+	// Umriss (Goblin und Seil), hinter dem sie verschwinden – sie fallen hinter ihm, nicht vor ihm
+	var KLEINTEILE = {
+		'classic-zeppelin.jpg': { kanten: [[1050, 440, 1450, 470], [1500, 495, 1840, 505], [1530, 750, 1600, 770]],
+			verdeckt: [[1095, 330], [1420, 330], [1440, 470], [1560, 500], [1565, 620], [1475, 650], [1475, 840], [1330, 855], [1245, 870], [1195, 885], [1150, 865], [1100, 700], [1088, 520]] }
+	};
+	// Fackeln: Fackelkopf (Mitte x, Oberkante y), Breite und Flammenhöhe in Bildpixeln (1920) – darüber züngelt ein
+	// gezeichnetes Feuer (aufhellend), die gemalte Flamme bleibt unverbogen
+	var FACKELN = {
+		'classic-kobolde.jpg': [[713, 158, 40, 105], [713, 262, 14, 32]]
+	};
+	// Schweißtropfen: Laufwege übers Gesicht in Bildpixeln (Breite 1920)
+	var TROPFEN = {
+		'classic-zahnrad.jpg': [[[1302, 318], [1300, 345], [1304, 368], [1310, 390]], [[1380, 325], [1383, 345], [1388, 366]]]
+	};
+	// Dampfstrahlen: Austritt (Bildanteile), Richtung in Grad (0 = rechts, -90 = nach oben), Stärke, optional Breite in
+	// Bildpixeln (Bodendampf: steigt über eine Fläche auf statt aus einem Punkt)
+	var DAMPF = {
+		'classic-leck.jpg': [[.5365, .2614, -146, 1], [.6797, .2474, -142, .8], [.8021, .1727, -33, .8], [.7266, .4482, -90, .6]],
+		'classic-streit.jpg': [[.6276, .2615, -118, .9, 40, 'rauch'], [.6250, .2800, -100, .6, 30, 'rauch']],
+		'classic-roboter.jpg': [[0.5644, 0.0654, -95, .6, 30], [0.6865, 0.0616, -92, .7, 46], [0.6432, 0.0523, -86, .45, 18]],
+		'classic-zahnrad.jpg': [[0.2333, 0.1475, -98, .9, 70], [0.2922, 0.2409, -80, .45], [0.3583, 0.1867, -95, .5], [0.4115, 0.1643, -62, .45], [0.1719, 0.5042, -172, .5]],
+		'classic-dampfserver.jpg': [[.3177, .3922, -173, .9], [.3229, .2894, -125, .6], [.5521, .2521, -35, .8], [.5417, .0747, -95, .5], [.7292, .8403, -95, .45, 300], [.5833, .7003, -100, .45, 140]]
+	};
+	function teilchen(zeit, datei, img, pos) {
+		if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+		var cv = $('teilchen'), g = cv.getContext('2d'), dpr = Math.min(2, window.devicePixelRatio || 1), W, H, quelle = null;
+		var py = parseFloat(String(pos || '').split(' ')[1]) / 100; if (!(py >= 0)) py = .35;
+		var rauchCv = null, rg = null, rauch = [], abfall = [], teilchenFall = [], naechstesTeil = 1;
+		// Kleinteil zeichnen (Mittelpunkt 0/0, Größe 1 ≈ 10 px): Mutter, Schraube, Zahnrad, Scheibe – dunkles Metall, warme Kante
+		function kleinteil(c, art) {
+			var form = function () {
+				c.beginPath();
+				if (art === 0) { for (var i = 0; i < 6; i++) { var w = i * Math.PI / 3; c.lineTo(Math.cos(w) * 5, Math.sin(w) * 5); } c.closePath(); c.moveTo(2, 0); c.arc(0, 0, 2, 0, Math.PI * 2, true); }
+				else if (art === 1) { c.rect(-1.2, -2.5, 2.4, 9); c.rect(-3.5, -4.6, 7, 2.4); }
+				else if (art === 2) { for (var k = 0; k < 16; k++) { var w2 = k * Math.PI / 8, r2 = k % 2 ? 4.2 : 5.6; c.lineTo(Math.cos(w2) * r2, Math.sin(w2) * r2); } c.closePath(); c.moveTo(1.5, 0); c.arc(0, 0, 1.5, 0, Math.PI * 2, true); }
+				else { c.arc(0, 0, 4.2, 0, Math.PI * 2); c.moveTo(1.9, 0); c.arc(0, 0, 1.9, 0, Math.PI * 2, true); }
+			};
+			form(); c.fillStyle = '#2b2118'; c.fill('evenodd');
+			// schwacher Lichtfleck oben (Sonne hinter den Wolken), keine Kontur
+			c.save(); form(); c.clip('evenodd');
+			var gl = c.createLinearGradient(-5, -5, 3, 3); gl.addColorStop(0, 'rgba(190,140,80,.45)'); gl.addColorStop(.5, 'rgba(190,140,80,0)');
+			c.fillStyle = gl; c.fillRect(-7, -7, 14, 14); c.restore();
+		}
+		var luft = [], funken = [], naechsterFunke = 1, dampf = [], duesen = [], roehren = [], blasen = [], glutquellen = [], glimmer = [], laeufe = [], tropfen = [], fackeln = [], zungen = [];
+		function lage() {
+			W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
+			var f = FUNKEN[datei];
+			if (f && img) {
+				var s = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+				quelle = [(W - img.naturalWidth * s) / 2 + f[0] * img.naturalWidth * s, (H - img.naturalHeight * s) * py + f[1] * img.naturalHeight * s, s];
+			}
+			duesen = [];
+			if (DAMPF[datei] && img) {
+				var s2 = Math.max(W / img.naturalWidth, H / img.naturalHeight), ox2 = (W - img.naturalWidth * s2) / 2, oy2 = (H - img.naturalHeight * s2) * py;
+				duesen = DAMPF[datei].map(function (d) { return { x: ox2 + d[0] * img.naturalWidth * s2, y: oy2 + d[1] * img.naturalHeight * s2, w: d[2] * Math.PI / 180, k: d[3], s: s2, uhr: 0, breite: (d[4] || 0) * img.naturalWidth / 1920 * s2, rauch: d[5] === 'rauch' }; });
+				// dunkler Rauch braucht eine eigene Ebene ohne Aufhellen (auf der Leuchtebene wäre er unsichtbar)
+				if ((duesen.some(function (d) { return d.rauch; }) || KLEINTEILE[datei]) && !rauchCv) {
+					rauchCv = document.createElement('canvas');
+					rauchCv.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none';
+					cv.parentNode.insertBefore(rauchCv, cv);
+					rg = rauchCv.getContext('2d');
+				}
+				if (rauchCv) { rauchCv.width = W * dpr; rauchCv.height = H * dpr; }
+			}
+			roehren = []; glutquellen = []; laeufe = []; abfall = []; fackeln = [];
+			if (img && FACKELN[datei]) {
+				var s7 = Math.max(W / img.naturalWidth, H / img.naturalHeight), ox7 = (W - img.naturalWidth * s7) / 2, oy7 = (H - img.naturalHeight * s7) * py, k7 = img.naturalWidth / 1920 * s7;
+				fackeln = FACKELN[datei].map(function (q) { return { x: ox7 + q[0] * k7, y: oy7 + q[1] * k7, b: q[2] * k7, h: q[3] * k7, uhr: 0, funke: Math.random() }; });
+			}
+			if (img && KLEINTEILE[datei]) {
+				var s6 = Math.max(W / img.naturalWidth, H / img.naturalHeight), ox6 = (W - img.naturalWidth * s6) / 2, oy6 = (H - img.naturalHeight * s6) * py, k6 = img.naturalWidth / 1920 * s6;
+				abfall = KLEINTEILE[datei].kanten.map(function (q) { return [ox6 + q[0] * k6, oy6 + q[1] * k6, ox6 + q[2] * k6, oy6 + q[3] * k6, k6]; });
+				abfall.verdeckt = (KLEINTEILE[datei].verdeckt || []).map(function (q) { return [ox6 + q[0] * k6, oy6 + q[1] * k6]; });
+				if (!rauchCv) {
+					rauchCv = document.createElement('canvas');
+					rauchCv.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none';
+					cv.parentNode.insertBefore(rauchCv, cv);
+					rg = rauchCv.getContext('2d');
+				}
+				rauchCv.width = W * dpr; rauchCv.height = H * dpr;
+			}
+			if (img) {
+				var s5 = Math.max(W / img.naturalWidth, H / img.naturalHeight), ox5 = (W - img.naturalWidth * s5) / 2, oy5 = (H - img.naturalHeight * s5) * py, k5 = img.naturalWidth / 1920 * s5;
+				(TROPFEN[datei] || []).forEach(function (weg) {
+					laeufe.push({ pkt: weg.map(function (q) { return [ox5 + q[0] * k5, oy5 + q[1] * k5]; }), k: k5, uhr: 1 + Math.random() * 5 });
+				});
+				// Quellen für aufsteigende Funken: Spitzen der Kerzenflammen (selten), Glut/Kamin/Esse (häufiger)
+				var s4 = Math.max(W / img.naturalWidth, H / img.naturalHeight), ox4 = (W - img.naturalWidth * s4) / 2, oy4 = (H - img.naturalHeight * s4) * py;
+				var k4 = img.naturalWidth / 1920;
+				(KERZEN[datei] || []).forEach(function (q) { glutquellen.push({ x: ox4 + q[0] * k4 * s4, y: oy4 + (q[1] - q[2]) * k4 * s4, w: q[3] * s4, rate: .35, uhr: Math.random() * 3 }); });
+				(TEILE[datei] || []).forEach(function (q) {
+					if (q.art === 'flamme') glutquellen.push({ x: ox4 + q.fuss[0] * img.naturalWidth * s4, y: oy4 + q.fuss[1] * img.naturalHeight * s4 - q.hoehe * k4 * s4, w: q.breite * s4, rate: .35, uhr: Math.random() * 3 });
+				});
+				(LICHTER[datei] || []).forEach(function (q) {
+					if (q[0] === 'glut' || q[0] === 'kamin') glutquellen.push({ x: ox4 + q[1] * k4 * s4, y: oy4 + (q[2] - q[3] * .8) * k4 * s4, w: q[4] * k4 * s4, rate: 1.4, uhr: Math.random() * 2 });
+				});
+				var s3 = Math.max(W / img.naturalWidth, H / img.naturalHeight), ox3 = (W - img.naturalWidth * s3) / 2, oy3 = (H - img.naturalHeight * s3) * py;
+				(LICHTER[datei] || []).forEach(function (q) {
+					if (q[0] !== 'fel' || q[3] < q[4] * 1.3) return;   // nur hohe, schmale grüne Lichter: Röhren
+					roehren.push({ x: ox3 + q[1] * s3, unten: oy3 + q[2] * s3, h: q[3] * s3, w: q[4] * s3, uhr: Math.random() });
+				});
+			}
+			var n = Math.round(W * H / (zeit === 'wotlk' ? 9000 : 26000));
+			while (luft.length < n) luft.push(neu(true));
+			luft.length = n;
+		}
+		function neu(irgendwo) {
+			var o = { x: Math.random() * W, y: irgendwo ? Math.random() * H : (zeit === 'tbc' ? H + 10 : -10), ph: Math.random() * 6.3 };
+			if (zeit === 'wotlk') { o.r = .6 + Math.random() * 1.8; o.v = 14 + o.r * 14; o.a = .25 + Math.random() * .45; }
+			else if (zeit === 'tbc') { o.r = .8 + Math.random() * 1.6; o.v = -(6 + Math.random() * 14); o.a = .3 + Math.random() * .5; }
+			else { o.r = .5 + Math.random() * 1.3; o.v = (Math.random() - .5) * 5; o.a = .12 + Math.random() * .3; }
+			return o;
+		}
+		var schweissen = /roboter/.test(datei), tuer = FUNKEN[datei] && FUNKEN[datei][2] === 'tuer', stossRest = 0;
+		function funkenflug() {
+			var n = 8 + Math.floor(Math.random() * 16), s = quelle[2];
+			if (tuer) {
+				// Funken aus dem Türspalt: nach links weg, fallen im Bogen
+				n = 2 + Math.floor(Math.random() * 4);
+				for (var j2 = 0; j2 < n; j2++) {
+					var w3 = Math.PI + (Math.random() - .45) * 1.6, v3 = (80 + Math.random() * 230) * s;
+					funken.push({ x: quelle[0] + (Math.random() - .5) * 6 * s, y: quelle[1] + (Math.random() - .5) * 30 * s, vx: Math.cos(w3) * v3, vy: Math.sin(w3) * v3 * .7, t: 0, max: .4 + Math.random() * .8 });
+				}
+				return;
+			}
+			if (schweissen) {
+				// Schweißfunken: weg von der Flamme (meist zur Seite und nach unten), schnell, dann fallen sie
+				n = 3 + Math.floor(Math.random() * 5);
+				for (var j = 0; j < n; j++) {
+					var w2 = Math.PI * (-.15 + Math.random() * 1.3) * (Math.random() < .5 ? 1 : -1) + (Math.random() < .5 ? 0 : Math.PI);
+					var v2 = (90 + Math.random() * 260) * s;
+					funken.push({ x: quelle[0], y: quelle[1], vx: Math.cos(w2) * v2, vy: Math.sin(w2) * v2 * .8 + 40 * s, t: 0,
+						max: .6 + Math.random() * 1.1, boden: quelle[1] + (110 + Math.random() * 120) * s, prall: 0 });
+				}
+				return;
+			}
+			for (var i = 0; i < n; i++) {
+				var w = -Math.PI / 2 + (Math.random() - .5) * 2.6, v = (60 + Math.random() * 220) * s;
+				funken.push({ x: quelle[0], y: quelle[1], vx: Math.cos(w) * v, vy: Math.sin(w) * v, t: 0, max: .35 + Math.random() * .6 });
+			}
+		}
+		lage();
+		window.addEventListener('resize', lage);
+		var alt = 0;
+		(function schritt(t) {
+			var z = t / 1000, dt = Math.min(.05, alt ? z - alt : 0);
+			alt = z;
+			g.setTransform(dpr, 0, 0, dpr, 0, 0);
+			g.clearRect(0, 0, W, H);
+			luft.forEach(function (o, i) {
+				if (zeit === 'wotlk') { o.y += o.v * dt; o.x += Math.sin(z * .8 + o.ph) * 12 * dt; }
+				else if (zeit === 'tbc') { o.y += o.v * dt; o.x += Math.sin(z * .6 + o.ph) * 8 * dt; }
+				else { o.x += o.v * dt + Math.sin(z * .3 + o.ph) * 4 * dt; o.y += Math.cos(z * .25 + o.ph) * 4 * dt; }
+				if (o.y > H + 12 || o.y < -12 || o.x < -12 || o.x > W + 12) luft[i] = neu(zeit === 'classic');
+				var a = o.a * (zeit === 'wotlk' ? 1 : .55 + .45 * Math.sin(z * 1.7 + o.ph * 3));
+				g.fillStyle = zeit === 'wotlk' ? 'rgba(235,245,255,' + a.toFixed(3) + ')' : (zeit === 'tbc' ? 'rgba(150,255,110,' + a.toFixed(3) + ')' : 'rgba(255,215,150,' + a.toFixed(3) + ')');
+				g.beginPath(); g.arc(o.x, o.y, o.r, 0, Math.PI * 2); g.fill();
+			});
+			// Dampf: weiche Schwaden, werden größer, steigen auf und lösen sich auf; der Strahl pulsiert leicht
+			duesen.forEach(function (d) {
+				d.uhr -= dt;
+				var puls = .65 + .35 * Math.sin(z * 1.9 + d.x);
+				while (d.uhr <= 0) {
+					d.uhr += .07 / Math.max(.2, d.k * puls);
+					var w = d.w + (Math.random() - .5) * .35, v = (70 + Math.random() * 70) * d.s * d.k;
+					var bx = d.breite ? (Math.random() - .5) * d.breite : 0;
+					if (d.rauch) {   // Rauch: seltener, langsamer, groß und dunkel, lebt länger
+						d.uhr += .22;
+						rauch.push({ x: d.x + bx, y: d.y, s: d.s, vx: Math.cos(w) * v * .35, vy: Math.sin(w) * v * .35, t: 0, max: 3.5 + Math.random() * 2.5,
+							r0: 14 * d.s, r1: (70 + Math.random() * 50) * d.s, a: .32 * d.k, ph: Math.random() * 6 });
+						continue;
+					}
+					if (d.breite) v *= .45;   // Bodendampf: langsam, breit, zart
+					dampf.push({ x: d.x + bx, y: d.y, s: d.s, vx: Math.cos(w) * v, vy: Math.sin(w) * v, t: 0, max: 1.4 + Math.random() * 1.2, r0: 3 * d.s, r1: (34 + Math.random() * 26) * d.s * (.6 + .4 * d.k), a: d.breite ? .07 : .16 + .1 * d.k, r0b: d.breite ? 1 : 0 });
+				}
+			});
+			if (rg) {
+				rg.setTransform(dpr, 0, 0, dpr, 0, 0); rg.clearRect(0, 0, W, H);
+				// Kleinteile fallen ab: Tiefe t (0 fern … 1 nah) bestimmt Größe, Unschärfe und Dunst
+				if (abfall.length) {
+					naechstesTeil -= dt;
+					if (naechstesTeil <= 0 && teilchenFall.length < 14) {
+						naechstesTeil = .5 + Math.random() * 1.5;
+						var kante = abfall[Math.floor(Math.random() * abfall.length)], u = Math.random(), tf = Math.random();
+						teilchenFall.push({ x: kante[0] + (kante[2] - kante[0]) * u, y: kante[1] + (kante[3] - kante[1]) * u, t: tf,
+							gr: (tf > .78 ? 1.7 + Math.random() * .9 : (tf > .3 ? .75 + Math.random() * .6 : .4 + Math.random() * .25)) * kante[4] * 2.1,
+							vx: (8 + Math.random() * 26) * kante[4], vy: (Math.random() * 20) * kante[4], dreh: Math.random() * 6.3, dv: (Math.random() - .5) * 9,
+							art: Math.floor(Math.random() * 4), g: (240 + tf * 260) * kante[4] });
+					}
+					rg.save();
+					if (abfall.verdeckt && abfall.verdeckt.length) {   // hinter Goblin und Seil: dort nicht zeichnen
+						rg.beginPath(); rg.rect(0, 0, W, H);
+						abfall.verdeckt.slice().reverse().forEach(function (q, i) { if (i) rg.lineTo(q[0], q[1]); else rg.moveTo(q[0], q[1]); });
+						rg.closePath(); rg.clip('evenodd');
+					}
+					teilchenFall = teilchenFall.filter(function (q) {
+						q.vy += q.g * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.dreh += q.dv * dt;
+						if (q.y > H + 40) return false;
+						rg.save();
+						var unscharf = q.t > .78 ? 1.6 + (q.t - .78) * 8 : (q.t < .3 ? 1 : 0);
+						if (unscharf) rg.filter = 'blur(' + unscharf.toFixed(1) + 'px)';
+						rg.globalAlpha = q.t < .3 ? .55 : (q.t > .78 ? .85 : 1);   // ferne Teile im Dunst blasser
+						rg.translate(q.x, q.y); rg.rotate(q.dreh); rg.scale(q.gr, q.gr);
+						kleinteil(rg, q.art);
+						rg.restore();
+						return true;
+					});
+					rg.restore();
+				}
+				rauch = rauch.filter(function (q) {
+					q.t += dt; if (q.t > q.max) return false;
+					var l = q.t / q.max;
+					q.vx = q.vx * (1 - .6 * dt) + Math.sin(z * .5 + q.ph) * 6 * q.s * dt; q.vy = q.vy * (1 - .6 * dt) - 10 * q.s * dt;
+					q.x += q.vx * dt; q.y += q.vy * dt;
+					var r = q.r0 + (q.r1 - q.r0) * Math.sqrt(l), a = q.a * (l < .2 ? l / .2 : 1 - (l - .2) / .8);
+					var grd = rg.createRadialGradient(q.x, q.y, 0, q.x, q.y, r);
+					grd.addColorStop(0, 'rgba(22,17,13,' + a.toFixed(3) + ')'); grd.addColorStop(.6, 'rgba(22,17,13,' + (a * .55).toFixed(3) + ')'); grd.addColorStop(1, 'rgba(22,17,13,0)');
+					rg.fillStyle = grd; rg.beginPath(); rg.arc(q.x, q.y, r, 0, Math.PI * 2); rg.fill();
+					return true;
+				});
+			}
+			dampf = dampf.filter(function (q) {
+				q.t += dt; if (q.t > q.max) return false;
+				var l = q.t / q.max;
+				q.vx *= 1 - 1.6 * dt; q.vy = q.vy * (1 - 1.6 * dt) - 22 * q.s * dt;   // bremst ab, steigt auf
+				q.x += q.vx * dt; q.y += q.vy * dt;
+				var r = (q.r0b ? q.r1 * .5 : q.r0) + (q.r1 - (q.r0b ? q.r1 * .5 : q.r0)) * Math.sqrt(l), a = q.a * (l < .15 ? l / .15 : 1 - (l - .15) / .85);
+				var grd = g.createRadialGradient(q.x, q.y, 0, q.x, q.y, r);
+				grd.addColorStop(0, 'rgba(238,232,220,' + a.toFixed(3) + ')'); grd.addColorStop(1, 'rgba(238,232,220,0)');
+				g.fillStyle = grd; g.beginPath(); g.arc(q.x, q.y, r, 0, Math.PI * 2); g.fill();
+				return true;
+			});
+			// Aufsteigende Funken mit Schärfentiefe: t = Tiefe (0 fern … 1 nah). Nah: groß, weich (unscharf wie Bokeh), langsam;
+			// Mitte: klein und scharf; fern: winzig und matt. Steigen auf, schwanken, glimmen aus. Wenige – kein Funkenregen.
+			glutquellen.forEach(function (q) {
+				q.uhr -= dt * q.rate;
+				if (q.uhr > 0 || glimmer.length > 60) return;
+				q.uhr = 1.2 + Math.random() * 2.8;
+				var tf = Math.random(), sf = q.w ? Math.max(.6, Math.min(1.6, q.w / 14)) : 1;
+				glimmer.push({ x: q.x + (Math.random() - .5) * (q.w || 6) * .6, y: q.y, t: tf, alter: 0,
+					max: 2.5 + Math.random() * 3.5, vy: -(14 + Math.random() * 22) * (.6 + tf * .6) * sf, vx: (Math.random() - .5) * 8,
+					r: (tf > .75 ? 1.4 + Math.random() * 1.8 : (tf > .3 ? .7 + Math.random() * .9 : .4 + Math.random() * .4)),
+					weich: tf > .75 ? .15 : (tf > .3 ? .65 : .45), ph: Math.random() * 6.3, warm: zeit !== 'wotlk' || Math.random() < .8 });
+			});
+			glimmer = glimmer.filter(function (q) {
+				q.alter += dt; if (q.alter > q.max) return false;
+				var l = q.alter / q.max;
+				q.vy *= 1 - .25 * dt; q.y += q.vy * dt; q.x += (q.vx + Math.sin(z * 1.6 + q.ph) * 9) * dt;
+				var a = (l < .1 ? l / .1 : 1 - Math.pow((l - .1) / .9, 1.6)) * (.55 + .45 * Math.sin(z * 9 + q.ph * 3)) * (q.t > .75 ? .32 : (q.t > .3 ? .95 : .45));
+				var r = q.r * (1 - l * .4), R = r / Math.max(.12, q.weich);
+				var grd = g.createRadialGradient(q.x, q.y, 0, q.x, q.y, R);
+				var c = q.warm ? '255,' + Math.round(200 - 70 * l) + ',' + Math.round(110 - 70 * l) : '255,220,170';
+				grd.addColorStop(0, 'rgba(' + c + ',' + a.toFixed(3) + ')');
+				grd.addColorStop(q.weich, 'rgba(' + c + ',' + (a * .85).toFixed(3) + ')');
+				grd.addColorStop(1, 'rgba(' + c + ',0)');
+				g.fillStyle = grd; g.beginPath(); g.arc(q.x, q.y, R, 0, Math.PI * 2); g.fill();
+				return true;
+			});
+			// Schweißtropfen: läuft langsam los, wird schneller, zieht eine feine nasse Spur, verschwindet im Bart
+			laeufe.forEach(function (lf) {
+				lf.uhr -= dt;
+				if (lf.uhr <= 0 && !lf.aktiv) { lf.aktiv = { u: 0, dauer: 2.6 + Math.random() * 1.8 }; }
+				if (!lf.aktiv) return;
+				var A = lf.aktiv; A.u += dt / A.dauer;
+				if (A.u >= 1) { lf.aktiv = null; lf.uhr = 4 + Math.random() * 7; return; }
+				var e = A.u * A.u * (1.4 - .4 * A.u), n2 = lf.pkt.length - 1, pos = e * n2, i3 = Math.min(n2 - 1, Math.floor(pos)), f3 = pos - i3;
+				var x = lf.pkt[i3][0] + (lf.pkt[i3 + 1][0] - lf.pkt[i3][0]) * f3, y = lf.pkt[i3][1] + (lf.pkt[i3 + 1][1] - lf.pkt[i3][1]) * f3;
+				var aus = A.u > .8 ? (1 - A.u) / .2 : 1, r = 2.1 * lf.k * (1 + .25 * Math.min(1, A.u * 3));
+				g.strokeStyle = 'rgba(255,240,220,' + (.12 * aus).toFixed(3) + ')'; g.lineWidth = r * .7; g.lineCap = 'round';
+				g.beginPath(); g.moveTo(lf.pkt[0][0], lf.pkt[0][1]);
+				for (var j3 = 1; j3 <= i3; j3++) g.lineTo(lf.pkt[j3][0], lf.pkt[j3][1]);
+				g.lineTo(x, y); g.stroke();
+				g.fillStyle = 'rgba(255,245,230,' + (.28 * aus).toFixed(3) + ')';
+				g.beginPath(); g.ellipse(x, y, r * .8, r * 1.15, 0, 0, Math.PI * 2); g.fill();
+				g.fillStyle = 'rgba(255,255,255,' + (.75 * aus).toFixed(3) + ')';
+				g.beginPath(); g.arc(x - r * .25, y - r * .35, r * .32, 0, Math.PI * 2); g.fill();
+			});
+			// Fackelfeuer: viele kleine Flammenzungen steigen vom Fackelkopf auf (gelb → orange → rot), zucken im Luftzug,
+			// verlöschen; dazu ab und zu ein Funke. Wind = gemeinsames, langsames Hin und Her aller Zungen einer Fackel.
+			fackeln.forEach(function (fk) {
+				var wind = Math.sin(z * 1.3 + fk.x) * .6 + Math.sin(z * 3.1 + fk.y) * .3;
+				fk.uhr -= dt;
+				while (fk.uhr <= 0) {
+					fk.uhr += .012 * 40 / Math.max(10, fk.b);
+					var lebens = .32 + Math.random() * .38;
+					zungen.push({ x: fk.x + (Math.random() - .5) * fk.b * .7, y: fk.y + fk.h * .05, vx: 0, vy: -(fk.h / lebens) * (.7 + Math.random() * .5),
+						t: 0, max: lebens, r: fk.b * (.18 + Math.random() * .16), wind: wind, ph: Math.random() * 6.3, fk: fk });
+				}
+				fk.funke -= dt;
+				if (fk.funke <= 0) { fk.funke = .4 + Math.random() * 1.6; glimmer.push({ x: fk.x + (Math.random() - .5) * fk.b * .4, y: fk.y - fk.h * .4, t: .5, alter: 0, max: 2 + Math.random() * 2, vy: -(30 + Math.random() * 30), vx: (Math.random() - .5) * 16, r: .8 + Math.random() * .8, weich: .6, ph: Math.random() * 6.3, warm: true }); }
+				fk.wind = wind;
+			});
+			zungen = zungen.filter(function (q) {
+				q.t += dt; if (q.t > q.max) return false;
+				var l = q.t / q.max, w4 = q.fk.wind;
+				q.vy *= 1 - .4 * dt;
+				q.x += (w4 * 18 + Math.sin(z * 14 + q.ph) * 10) * dt * (.3 + l) * (q.fk.b / 40);
+				q.y += q.vy * dt;
+				var r = q.r * (1 - l * .75);
+				var c = l < .35 ? [255, 236, 170] : (l < .7 ? [255, 160, 60] : [220, 70, 25]);
+				var a = (l < .15 ? l / .15 : 1 - Math.pow((l - .15) / .85, .8)) * .55;
+				var grd = g.createRadialGradient(q.x, q.y, 0, q.x, q.y, r * 1.6);
+				grd.addColorStop(0, 'rgba(' + c.join(',') + ',' + a.toFixed(3) + ')');
+				grd.addColorStop(.45, 'rgba(' + c.join(',') + ',' + (a * .5).toFixed(3) + ')');
+				grd.addColorStop(1, 'rgba(' + c.join(',') + ',0)');
+				g.fillStyle = grd;
+				g.save(); g.translate(q.x, q.y); g.scale(.75, 1.25); g.beginPath(); g.arc(0, 0, r * 1.6, 0, Math.PI * 2); g.restore(); g.fill();
+				return true;
+			});
+			// Bläschen steigen in den Teufelsglas-Röhren auf
+			roehren.forEach(function (r2) {
+				r2.uhr -= dt;
+				if (r2.uhr <= 0) { r2.uhr = .25 + Math.random() * .6; blasen.push({ x: r2.x + (Math.random() - .5) * r2.w * .6, y: r2.unten, oben: r2.unten - r2.h * 1.1, r: .6 + Math.random() * 1.4, v: 14 + Math.random() * 18, ph: Math.random() * 6 }); }
+			});
+			blasen = blasen.filter(function (q) {
+				q.y -= q.v * dt; q.x += Math.sin(z * 6 + q.ph) * 3 * dt;
+				if (q.y < q.oben) return false;
+				g.fillStyle = 'rgba(200,255,170,.55)'; g.beginPath(); g.arc(q.x, q.y, q.r, 0, Math.PI * 2); g.fill();
+				return true;
+			});
+			if (quelle) {
+				naechsterFunke -= dt;
+				if (naechsterFunke <= 0) {
+					funkenflug();
+					if (tuer) {   // unregelmäßig: Stöße aus mehreren schnellen Schüben, dazwischen Pausen von 0,3 bis 4 s
+						if (stossRest > 0) { stossRest--; naechsterFunke = .03 + Math.random() * .07; }
+						else { stossRest = Math.floor(Math.random() * 9); naechsterFunke = .3 + Math.pow(Math.random(), 1.6) * 3.7; }
+					} else naechsterFunke = schweissen ? .04 + Math.random() * .08 : .5 + Math.random() * 2.2;
+				}
+				g.lineCap = 'round';
+				funken = funken.filter(function (f) {
+					f.t += dt; if (f.t > f.max) return false;
+					var x0 = f.x, y0 = f.y;
+					f.vy += (schweissen ? 760 : 520) * quelle[2] * dt; f.x += f.vx * dt; f.y += f.vy * dt;
+					if (f.boden && f.y > f.boden && f.vy > 0 && f.prall < 2) { f.y = f.boden; f.vy *= -.32; f.vx *= .6; f.prall++; }   // springt am Boden ab
+					var l = 1 - f.t / f.max;
+					g.strokeStyle = zeit === 'tbc' ? 'rgba(190,255,120,' + l.toFixed(2) + ')' : 'rgba(255,' + Math.round(170 + 70 * l) + ',' + Math.round(60 + 80 * l) + ',' + l.toFixed(2) + ')';
+					g.lineWidth = 1.2 + l; g.beginPath(); g.moveTo(x0, y0); g.lineTo(f.x, f.y); g.stroke();
+					return true;
+				});
+			}
+			requestAnimationFrame(schritt);
+		})(0);
+	}
+	function bild(url, pos, quelle, text) {
+		var img = new Image();
+		img.onload = function () {
+			var b = $('bild');
+			b.style.backgroundImage = 'url("/_wartung/' + url + '")';
+			leuchten(url.replace(/^bild\//, ''), img, pos || 'center 35%');
+			teile(url.replace(/^bild\//, ''), img, pos || 'center 35%');
+			teilchen(document.body.className, url.replace(/^bild\//, ''), img, pos || 'center 35%');
+			b.style.backgroundPosition = pos || 'center 35%';
+			var q = $('quelle');
+			q.textContent = (text ? text + ' · ' : '') + 'Bild: ' + quelle;
+			q.hidden = false;
+		};
+		img.src = '/_wartung/' + url;
+	}
+
+	Promise.all([holen('stand.json'), holen('phase.json'), holen('bild/liste.json'), holen('kapitel.json')]).then(function (r) {
+		st = r[0];
+		var ph = r[1] && r[1].phase, liste = r[2] || {};
+		var art = st && st.art, ziel = st && st.ziel;
+		var e = art === 'erweiterung' && ziel ? era(ziel) : (ph ? era(ph) : 0), E = ERA[e];
+		document.body.className = E.slug;
+		$('kicker').textContent = 'Silberwacht · ' + E.name + ' · Höchststufe ' + cap(art === 'erweiterung' && ziel ? ziel : (ph || '60'));
+
+		// Bild: zufälliges KI-Motiv des Zeitalters, sonst das alte Zeitalter-Bild, sonst nur der Farbverlauf
+		var bilder = liste[E.slug] || [];
+		if (bilder.length) {
+			var f = bilder[Math.floor(Math.random() * bilder.length)];
+			if (gemerkt('neuladen') && bilder.indexOf(gemerkt('motiv')) >= 0) f = gemerkt('motiv');   // automatisch neu geladen → Motiv bleibt
+			merken('neuladen', null);
+			var wunsch = (location.search.match(/[?&]motiv=([a-z]+-[a-z]+)/) || [])[1];   // zum Ansehen: ?motiv=classic-leck
+			if (wunsch && bilder.indexOf(wunsch + '.jpg') >= 0) f = wunsch + '.jpg';
+			merken('motiv', f);
+			var m = f.replace(/^[a-z]+-|\.jpg$/g, '');
+			bild('bild/' + f, 'center 35%', 'KI-generiert', MOTIV[m]);
+		} else if (E.bild) bild(E.bild, E.pos, 'Blizzard Entertainment');
+
+		var t = null;
+		if (art === 'erweiterung' && ziel) {
+			t = TEXTE[ziel] || TEXTE[E.slug];
+			$('lage').textContent = 'Die Welt wird gerade umgestellt …';
+		} else if (TEXTE[art]) {
+			t = TEXTE[art];
+			$('lage').textContent = st.lage || { sicherung: 'Sicherung läuft …', ruecksprung: 'Rücksprung läuft …', wartung: 'Die Goblins schrauben noch …' }[art] || $('lage').textContent;
+		}
+		if (t) {
+			$('titel').textContent = t[0];
+			document.title = 'Silberwacht – ' + t[0];
+			var z = $('zeilen');
+			z.textContent = '';
+			t[1].forEach(function (s) { var p = document.createElement('p'); p.textContent = s; z.appendChild(p); });
+		}
+		if (document.fonts && document.fonts.ready) document.fonts.ready.then(baender); else baender();
+		tipps(art === 'erweiterung' && ziel ? ziel : ph, r[3]);
+		infos();
+	}).then(function () { document.querySelector('main').classList.add('da'); });
+
+	// Wieder da? WordPress antwortet auf /wp-json/ mit JSON – die Wartungsseite nicht. Solange der Wartungsmodus an ist
+	// (modus.json), bleibt die Seite stehen (Admins kämen sonst durch und landeten in einer Neulade-Schleife). Danach:
+	// auf /_wartung/?von=… zurück zur ursprünglichen Seite, sonst dieselbe Adresse neu laden – mit demselben Motiv.
+	setInterval(function () {
+		// Stand nachladen: der Weltwächter schreibt „Zurück gegen“ und die Lage nach, solange die Welt weg ist
+		holen('stand.json').then(function (neu) {
+			if (neu && (!st || neu.art !== st.art)) { merken('neuladen', '1'); location.reload(); return; }   // z. B. Neustart → Absturz
+			if (neu) { st = neu; if (st.lage) $('lage').textContent = st.lage; }
+			if (st) infos();
+		});
+		holen('modus.json').then(function (modus) {
+			if (modus) return;
+			fetch('/wp-json/', { cache: 'no-store' }).then(function (r) {
+				if (!r.ok || (r.headers.get('content-type') || '').indexOf('json') < 0) return;
+				merken('neuladen', '1');
+				var von = new URLSearchParams(location.search).get('von');
+				if (/^\/_wartung\//.test(location.pathname)) location.href = von && von.charAt(0) === '/' && von.charAt(1) !== '/' ? von : '/';
+				else location.reload();
+			}).catch(function () {});
+		});
+	}, 15000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,111 @@
+SW 0047: Schatzmeister-Nachfolge – fällt ein Schatzmeister weg, ernennt der Server selbst einen Nachfolger
+
+Wunsch des Users (21.11.2026, Prolog-Schnitt): Der Server soll möglichst autonom und selbstheilend laufen. Bisher blieb
+eine Gilde ohne Schatzmeister, wenn sein Charakter gelöscht wurde oder die Gilde verließ – nur die Spielleitung konnte
+nachbesetzen. Jetzt prüft der Worldserver jede Minute (Playerbots.GuildTreasurer.SuccessionSeconds, Schalter
+Playerbots.GuildTreasurer.Succession) und setzt den Zufallsbot der Gilde mit der höchsten Stufe ein, der kein Wolf,
+kein Begleiter und nicht schon Schatzmeister ist (von_name „Nachfolge (automatisch)“). Heimat-Händler und Aufträge
+bleiben bei der Gilde; eine Ernennung durch die Spielleitung ersetzt den Eintrag wie bisher.
+
+diff --git a/src/Mgr/Guild/SwGuildAdmin.cpp b/src/Mgr/Guild/SwGuildAdmin.cpp
+index 973f63e..1f4245f 100644
+--- a/src/Mgr/Guild/SwGuildAdmin.cpp
++++ b/src/Mgr/Guild/SwGuildAdmin.cpp
+@@ -1162,9 +1162,97 @@ namespace
+     };
+ 
+     // ---------------------------------------------------------------- Stand neu aufbauen (World-Thread)
++    // ---------------------------------------------------------------- Nachfolge (21.11.2026, Patch 0047)
++    // Fällt ein Schatzmeister weg (Charakter gelöscht, z. B. beim Prolog-Schnitt, oder nicht mehr in der Gilde), ernennt der
++    // Server selbst einen Nachfolger: den Zufallsbot der Gilde mit der höchsten Stufe (dann der meisten Spielzeit), der kein
++    // Wolf der Beutebucht, kein Begleiter eines Spielers und nicht schon anderswo Schatzmeister ist. Heimat-Händler und
++    // offene Aufträge bleiben bei der Gilde. Findet sich niemand, bleibt der Eintrag stehen und es wird jede Minute neu gesucht.
++    uint32 g_nachfolgeNext = 0;
++
++    bool TreasurerValid(Guild* g, uint32 low)
++    {
++        return g && sCharacterCache->GetCharacterCacheByGuid(PlayerGuid(low)) && g->GetMember(PlayerGuid(low));
++    }
++
++    void Nachfolge()
++    {
++        uint32 const now = Now();
++        if (now < g_nachfolgeNext)
++            return;
++        g_nachfolgeNext = now + Opt<uint32>("SuccessionSeconds", 60);
++        if (!Opt<bool>("Succession", true))
++            return;
++        QueryResult r = CharacterDatabase.Query("SELECT guildid, guid, npc FROM sw_schatzmeister");
++        if (!r)
++            return;
++        struct Row { uint32 guildId, guid, npc; };
++        std::vector<Row> rows;
++        std::unordered_set<uint32> vergeben;
++        do
++        {
++            Field* f = r->Fetch();
++            rows.push_back({f[0].Get<uint32>(), f[1].Get<uint32>(), f[2].Get<uint32>()});
++            vergeben.insert(f[1].Get<uint32>());
++        } while (r->NextRow());
++
++        bool geaendert = false;
++        for (Row const& row : rows)
++        {
++            Guild* g = sGuildMgr->GetGuildById(row.guildId);
++            if (!g)
++            {
++                CharacterDatabase.DirectExecute("DELETE FROM sw_schatzmeister WHERE guildid = " + std::to_string(row.guildId));
++                LOG_INFO("playerbots", "[Schatzmeister] Gilde {} gibt es nicht mehr – Eintrag entfernt.", row.guildId);
++                geaendert = true;
++                continue;
++            }
++            if (TreasurerValid(g, row.guid))
++                continue;
++            QueryResult c = CharacterDatabase.Query(
++                "SELECT gm.guid FROM guild_member gm JOIN characters c ON c.guid = gm.guid WHERE gm.guildid = {} "
++                "AND c.deleteInfos_Account IS NULL ORDER BY c.level DESC, c.totaltime DESC LIMIT 200", row.guildId);
++            uint32 neu = 0;
++            if (c)
++                do
++                {
++                    uint32 const low = c->Fetch()[0].Get<uint32>();
++                    if (vergeben.count(low))
++                        continue;
++                    CharacterCacheEntry const* ce = sCharacterCache->GetCharacterCacheByGuid(PlayerGuid(low));
++                    if (!ce || !sPlayerbotAIConfig.IsInRandomAccountList(ce->AccountId) || sRandomPlayerbotMgr.IsAddClassAccount(ce->AccountId))
++                        continue;
++                    if (SwBotAuction::IsWolfCharacter(PlayerGuid(low)))
++                        continue;
++                    if (Player* p = ObjectAccessor::FindConnectedPlayer(PlayerGuid(low)))
++                        if (PlayerbotAI* ai = GET_PLAYERBOT_AI(p); ai && ai->HasGameClientMaster())
++                            continue;
++                    neu = low;
++                    break;
++                } while (c->NextRow());
++            if (!neu)
++                continue;   // niemand passt – in einer Minute wieder
++            CharacterDatabase.DirectExecute("DELETE FROM sw_schatzmeister WHERE guildid = " + std::to_string(row.guildId) +
++                                            " OR guid = " + std::to_string(neu));
++            CharacterDatabase.DirectExecute("INSERT INTO sw_schatzmeister (guildid, guid, npc, seit, von_name) VALUES (" +
++                                            std::to_string(row.guildId) + "," + std::to_string(neu) + "," + std::to_string(row.npc) +
++                                            "," + std::to_string(now) + ",'Nachfolge (automatisch)')");
++            if (Guild::Member* m = g->GetMember(PlayerGuid(neu)))
++                m->SetPublicNote("Schatzmeister");
++            vergeben.insert(neu);
++            geaendert = true;
++            CharacterCacheEntry const* alt = sCharacterCache->GetCharacterCacheByGuid(PlayerGuid(row.guid));
++            CharacterCacheEntry const* ne = sCharacterCache->GetCharacterCacheByGuid(PlayerGuid(neu));
++            LOG_INFO("playerbots", "[Schatzmeister] <{}>: {} folgt auf {} (Nachfolge, automatisch).", g->GetName(),
++                     ne ? ne->Name : std::to_string(neu), alt ? alt->Name : "#" + std::to_string(row.guid) + " (gelöscht)");
++        }
++        if (geaendert)
++            g_nachfolgeNext = 0;   // Refresh liest gleich den neuen Stand
++    }
++
+     void Refresh()
+     {
+         EnsureTables();
++        Nachfolge();
+         uint32 const now = Now();
+         auto next = std::make_shared<StateMap>();
+         if (QueryResult r = CharacterDatabase.Query("SELECT guildid, guid, npc FROM sw_schatzmeister"))

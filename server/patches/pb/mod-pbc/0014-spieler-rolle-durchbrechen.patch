@@ -1,0 +1,313 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Fri, 27 Nov 2026 10:25:02 +0100
+Subject: [PATCH] Spieler bricht die Rolle durch, wenn ein echter Spieler es
+ will (SW-84)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Silberwacht SW-76/84 (User 27.11.2026): Im Gruppenchat redet meist der Charakter, ab und zu bricht
+aber der Spieler dahinter durch – vor allem, wenn ein echter Spieler es fordert oder darauf eingeht.
+Das merkt er sich je echtem Spielkonto (nicht je Charakter) in sw_spieler.echt.
+
+- Muster im C++ (PBC_Spieler_Signal): fordert ('((', 'wer spielt dich', 'brb' …), rolle ('bleib in
+  der Rolle', 'kein OOC'), ki ('bist du ein Bot/eine KI?'), geht_ein (lacht, staunt, fragt nach).
+- sw_spieler.spieler_echt zählt (fordert +1, Rolle -2, eingegangen +1, überhört -0.5, -5…+5,
+  erster Kontakt: halbe Neigung von Gilde und Freunden) und gibt den Hinweis für diese Antwort zurück;
+  er steht am Ende des Spieler-Blocks. Von selbst selten (nur Gruppe).
+- Sieht die Antwort nach OOC aus, merkt sich das die Datenbank (async): die nächste Zeile des echten
+  Spielers zählt dann als eingegangen oder überhört.
+- KI-Frage: ehrliche Antwort, nie 'ich bin ein Mensch'.
+- .chars spieler zeigt Signal und Hinweis (ohne zu zählen). Schalter PBC.Spieler.Echt (Standard 1,
+  nur mit PBC.Spieler.Enable).
+---
+ conf/playerbots_characters.conf.dist |  10 +++
+ src/character/pbc_spieler.cpp        | 116 ++++++++++++++++++++++++++-
+ src/character/pbc_spieler.h          |  16 ++++
+ src/core/pbc_commands.cpp            |   5 +-
+ src/core/pbc_config.h                |   2 +
+ src/events/pbc_event_processor.cpp   |  14 ++++
+ 6 files changed, 160 insertions(+), 3 deletions(-)
+
+diff --git a/conf/playerbots_characters.conf.dist b/conf/playerbots_characters.conf.dist
+index 7b7a52a..129b134 100644
+--- a/conf/playerbots_characters.conf.dist
++++ b/conf/playerbots_characters.conf.dist
+@@ -245,6 +245,16 @@ PBC.Spieler.Treffer = 4
+ PBC.Spieler.Zeichen = 1400
+ PBC.Spieler.Log = 0
+ 
++#
++# PBC.Spieler.Echt (Silberwacht SW-84, nur mit PBC.Spieler.Enable)
++#     Der Spieler bricht die Rolle durch, vor allem in der Gruppe, wenn ein ECHTER Spieler es fordert ("((…))",
++#     "wer spielt dich?", "brb") oder darauf eingeht, und merkt es sich je echtem Spielkonto (sw_spieler.echt):
++#     fordert +1, "bleib in der Rolle" -2, geht auf eine OOC-Antwort ein +1, überhört sie -0.5. Von selbst selten
++#     (OOC-Spieler etwa jede 20. Gruppennachricht, Rollenspieler fast nie). Fragt er, ob er mit einer KI redet:
++#     ehrliche Antwort. Zählen und Hinweis: sw_spieler.spieler_echt (features/spieler.php).
++#     Default: 1
++PBC.Spieler.Echt = 1
++
+ # PBC.BotBonds
+ #     Description: Relationships between random bots from game data, without any LLM call.
+ #                  Every PBC.BotBonds.IntervalSeconds the online random bots are checked: same
+diff --git a/src/character/pbc_spieler.cpp b/src/character/pbc_spieler.cpp
+index bdd4c14..53c4539 100644
+--- a/src/character/pbc_spieler.cpp
++++ b/src/character/pbc_spieler.cpp
+@@ -5,6 +5,7 @@
+ #include "pbc_llm.h"
+ #include "pbc_log.h"
+ #include "pbc_wissen.h"
++#include "pbc_utils.h"
+ 
+ #include "Config.h"
+ #include "DatabaseEnv.h"
+@@ -12,6 +13,7 @@
+ #include <cctype>
+ #include <chrono>
+ #include <fmt/core.h>
++#include <random>
+ 
+ namespace
+ {
+@@ -20,6 +22,41 @@ namespace
+     uint32_t    g_Treffer  = 4;      // own memories that fit the message
+     uint32_t    g_Zeichen  = 1400;   // whole block, characters (~350 tokens at most, usually ~200)
+     bool        g_Log      = false;
++    bool        g_Echt     = true;   // SW-84: count real players' OOC wishes, hint in the block
++
++    // Lower-case ASCII; other bytes (UTF-8 umlauts) stay as they are.
++    std::string Klein(const std::string& t)
++    {
++        std::string s(t);
++        for (char& c : s)
++            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++        return s;
++    }
++
++    // " wort wort wort " – words separated by single spaces, punctuation gone (UTF-8 bytes count as letters).
++    std::string Woerter(const std::string& klein)
++    {
++        std::string w = " ";
++        for (char c : klein)
++        {
++            unsigned char u = static_cast<unsigned char>(c);
++            if (std::isalnum(u) || u >= 0x80 || c == '-')
++                w += c;
++            else if (w.back() != ' ')
++                w += ' ';
++        }
++        if (w.back() != ' ')
++            w += ' ';
++        return w;
++    }
++
++    bool Hat(const std::string& woerter, std::initializer_list<const char*> muster)
++    {
++        for (const char* m : muster)
++            if (woerter.find(std::string(" ") + m + " ") != std::string::npos)
++                return true;
++        return false;
++    }
+ 
+     std::string SichererName(const std::string& n)
+     {
+@@ -38,9 +75,10 @@ void PBC_Spieler_LoadConfig()
+     g_Treffer = sConfigMgr->GetOption<uint32_t>("PBC.Spieler.Treffer", 4);
+     g_Zeichen = sConfigMgr->GetOption<uint32_t>("PBC.Spieler.Zeichen", 1400);
+     g_Log     = sConfigMgr->GetOption<bool>("PBC.Spieler.Log", false);
++    g_Echt    = sConfigMgr->GetOption<bool>("PBC.Spieler.Echt", true);
+     if (g_Enable)
+-        PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Spieler (SW-79): Spieler-Block an ({}.spieler_block, {} Treffer, bis {} Zeichen)",
+-                g_Db, g_Treffer, g_Zeichen);
++        PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Spieler (SW-79): Spieler-Block an ({}.spieler_block, {} Treffer, bis {} Zeichen){}",
++                g_Db, g_Treffer, g_Zeichen, g_Echt ? ", Rolle durchbrechen (SW-84) an" : "");
+ }
+ 
+ bool PBC_Spieler_Enabled() { return g_Enable; }
+@@ -66,5 +104,79 @@ std::string PBC_Spieler_Block(const PBC_CharacterSnapshot& snap, std::string* su
+         PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Spieler: {} '{}' → {}", snap.charName, snap.wissenNachricht, zeile);
+     if (!block.empty() && block.back() != '\n')
+         block += '\n';
++    // SW-84: hint for this very reply (OOC asked for, stay in role, AI question, spontaneous) – last, closest to the event
++    if (!block.empty() && !snap.spielerHinweis.empty())
++        block += snap.spielerHinweis + '\n';
+     return block;
+ }
++
++std::string PBC_Spieler_Signal(const std::string& message)
++{
++    const std::string k = Klein(message);
++    const std::string w = Woerter(k);
++    std::string sig;
++    auto add = [&sig](const char* s) { sig += (sig.empty() ? "" : ",") + std::string(s); };
++    if (Hat(w, {"bleib in der rolle", "bleib mal in der rolle", "bleib bitte in der rolle", "in der rolle bleiben", "bleib im rp",
++                "bleib ic", "bleib in character", "stay in character", "kein ooc", "bitte kein ooc", "nur rp", "rp bitte", "bitte rp",
++                "ic bitte", "bitte ic", "back to rp", "zurück zum rp", "zurueck zum rp", "zurück zur rolle", "zurück in die rolle"}))
++        add("rolle");
++    if (Hat(w, {"bist du ein bot", "bist du n bot", "bist du ne ki", "bist du eine ki", "bist du ki", "bist du ein mensch",
++                "bist du real", "bist du ein echter", "bist du eine ai", "bist du chatgpt", "mensch oder bot",
++                "mensch oder ki", "ki oder mensch", "bot oder mensch", "echter spieler oder", "echter mensch", "are you a bot",
++                "are you human", "are you an ai", "redest du mit einer ki", "steckt da ein mensch", "spielt dich eine ki", "chatgpt"})
++        || (Hat(w, {"bist du", "bist du eigentlich", "bist du überhaupt", "bist du wirklich", "seid ihr", "are you"})
++            && Hat(w, {"bot", "bots", "ki", "kis", "ai", "mensch", "menschen", "npc", "programm", "human"})))
++        add("ki");
++    if (sig.find("rolle") == std::string::npos && (k.find("((") != std::string::npos
++        || Hat(w, {"ooc", "irl", "rl", "brb", "afk", "bin gleich wieder da", "wer spielt dich", "wer steckt hinter", "wer bist du eigentlich",
++                   "spielst du schon lange", "spielst du den schon", "wie lange spielst du", "seit wann spielst du", "spielst du viel",
++                   "was machst du sonst", "was machst du so", "was machst du beruflich", "beruflich", "was arbeitest du",
++                   "im echten leben", "real life", "reallife", "wie alt bist du", "woher kommst du", "wo kommst du her", "dein main",
++                   "deinen main", "hast du twinks", "deine twinks", "bist du oft online", "bist du oft on"})))
++        add("fordert");
++    // plays along with an OOC remark of the bot: laughs, is surprised, asks back (a plain question is not enough)
++    if (k.find(":d") != std::string::npos || k.find("^^") != std::string::npos
++        || Hat(w, {"lol", "xd", "haha", "hahaha", "hehe", "rofl", "lmao", "echt", "wirklich", "erzähl", "erzaehl", "witzig",
++                   "nice", "cool", "geil", "krass", "stimmt", "und du", "ach so", "oh nein", "mist", "same", "kenn ich"})
++        || sig.find("fordert") != std::string::npos)
++        add("geht_ein");
++    return sig;
++}
++
++bool PBC_Spieler_SiehtOocAus(const std::string& reply)
++{
++    const std::string k = Klein(reply);
++    if (k.find("((") != std::string::npos || k.find(":d") != std::string::npos || k.find("^^") != std::string::npos)
++        return true;
++    return Hat(Woerter(k), {"lol", "xd", "brb", "afk", "irl", "rl", "main", "twink", "twinks", "arbeit", "schicht", "nachtschicht",
++                            "kaffee", "katze", "feierabend", "zocken", "zocke", "daddeln", "tastatur", "pc", "server", "wipe",
++                            "real life", "ki-spieler", "silberwacht", "ooc"});
++}
++
++std::string PBC_Spieler_Echt(const PBC_CharacterSnapshot& snap, const std::string& signal, bool gruppe, bool zaehlen)
++{
++    if (!g_Enable || !g_Echt || !snap.spielerKonto || !snap.spielerPartner)
++        return std::string();
++    std::uniform_real_distribution<double> d(0.0, 1.0);
++    const double wurf = zaehlen ? d(PBC_GetRNG()) : 1.0;   // the GM preview never rolls a spontaneous break
++    std::string sig = signal;
++    CharacterDatabase.EscapeString(sig);
++    std::string hinweis;
++    if (QueryResult r = CharacterDatabase.Query(fmt::format("SELECT {}.spieler_echt({}, {}, {}, '{}', {}, {:.4f}, {})",
++            g_Db, snap.spielerKonto, snap.charGuidRaw, snap.spielerPartner, sig, gruppe ? 1 : 0, wurf, zaehlen ? 1 : 0)))
++        hinweis = r->Fetch()[0].Get<std::string>();
++    if (g_Log && (!hinweis.empty() || !signal.empty()))
++        PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Spieler: {} ← {} '{}' | Signal {} | {}", snap.charName, snap.spielerPartner,
++                snap.wissenNachricht, signal.empty() ? std::string("–") : signal, hinweis.empty() ? std::string("kein Hinweis") : hinweis);
++    return hinweis;
++}
++
++void PBC_Spieler_AntwortOoc(const PBC_CharacterSnapshot& snap, const std::string& reply)
++{
++    if (!g_Enable || !g_Echt || !snap.spielerKonto || !snap.spielerPartner || !PBC_Spieler_SiehtOocAus(reply))
++        return;
++    CharacterDatabase.Execute(fmt::format("DO {}.spieler_echt({}, {}, {}, 'antwort_ooc', 0, 1, 1)",
++        g_Db, snap.spielerKonto, snap.charGuidRaw, snap.spielerPartner));
++    if (g_Log)
++        PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Spieler: {} → {} antwortete OOC", snap.charName, snap.spielerPartner);
++}
+diff --git a/src/character/pbc_spieler.h b/src/character/pbc_spieler.h
+index 62d6194..279f89c 100644
+--- a/src/character/pbc_spieler.h
++++ b/src/character/pbc_spieler.h
+@@ -26,4 +26,20 @@ bool PBC_Spieler_Enabled();
+ // summary (optional): one line for the log / .chars spieler.
+ std::string PBC_Spieler_Block(const PBC_CharacterSnapshot& snap, std::string* summary = nullptr);
+ 
++// Silberwacht SW-84: the player breaks the role – above all in the group, when a REAL player asks for it or plays along.
++// Simple patterns here, the decision is the model's (hint in the block). The counter lives in sw_spieler.echt, per bot
++// player and real game account (not per character): sw_spieler.spieler_echt counts and returns the hint.
++//
++// Signal of a chat line: comma list of fordert (OOC request: "((", "wer spielt dich", "brb" …), rolle ("bleib in der
++// Rolle"), ki ("bist du ein Bot/eine KI?"), geht_ein (laughs, asks back – after an OOC reply of the bot). May be empty.
++std::string PBC_Spieler_Signal(const std::string& message);
++// Does a reply of the bot look out of character (OOC)?
++bool PBC_Spieler_SiehtOocAus(const std::string& reply);
++// Event thread (blocking query): count the line (zaehlen) and return the hint for this reply; empty if nothing to say,
++// the switch is off or the partner is no real player. gruppe: party/raid chat (spontaneous OOC only there).
++std::string PBC_Spieler_Echt(const PBC_CharacterSnapshot& snap, const std::string& signal, bool gruppe, bool zaehlen);
++// Event thread, after the reply: if it looked OOC, remember the time (async) – the next line of the real player then
++// counts as playing along (+1) or ignoring it (-0.5).
++void PBC_Spieler_AntwortOoc(const PBC_CharacterSnapshot& snap, const std::string& reply);
++
+ #endif // MOD_PBC_SPIELER_H
+diff --git a/src/core/pbc_commands.cpp b/src/core/pbc_commands.cpp
+index dff7490..972f827 100644
+--- a/src/core/pbc_commands.cpp
++++ b/src/core/pbc_commands.cpp
+@@ -623,9 +623,12 @@ static bool HandleCharsSpieler(ChatHandler* handler, std::string_view charNameAr
+         snap.spielerKonto = target->GetSession()->GetAccountId();
+     snap.spielerPartner = partner;
+     snap.wissenNachricht = t;
++    // SW-84: what the line signals and the hint the reply would get (preview: nothing is counted, no spontaneous break)
++    const std::string signal = PBC_Spieler_Signal(t);
++    snap.spielerHinweis = PBC_Spieler_Echt(snap, signal, true, false);
+     std::string zeile;
+     std::string block = PBC_Spieler_Block(snap, &zeile);
+-    handler->PSendSysMessage("[Spieler] {}: {}", target->GetName(), zeile);
++    handler->PSendSysMessage("[Spieler] {}: {} | Signal: {}", target->GetName(), zeile, signal.empty() ? std::string("–") : signal);
+     size_t start = 0;
+     while (start < block.size())
+     {
+diff --git a/src/core/pbc_config.h b/src/core/pbc_config.h
+index e009e5e..e6ec1f6 100644
+--- a/src/core/pbc_config.h
++++ b/src/core/pbc_config.h
+@@ -182,6 +182,8 @@ struct PBC_CharacterSnapshot
+     // event (event thread) – for the player block from sw_spieler.
+     uint32_t      spielerKonto   = 0;
+     uint64_t      spielerPartner = 0;
++    // Silberwacht SW-84: hint for this reply from sw_spieler.spieler_echt (break or keep the role), event thread.
++    std::string   spielerHinweis;
+ };
+ 
+ // Event types
+diff --git a/src/events/pbc_event_processor.cpp b/src/events/pbc_event_processor.cpp
+index e505e40..b451d63 100644
+--- a/src/events/pbc_event_processor.cpp
++++ b/src/events/pbc_event_processor.cpp
+@@ -9,6 +9,7 @@
+ #include "pbc_event_dispatch.h"
+ #include "pbc_condense.h"
+ #include "pbc_log.h"
++#include "pbc_spieler.h"   // SW-84
+ 
+ #include "Player.h"
+ #include "Group.h"
+@@ -589,6 +590,12 @@ void ProcessNormal(PBC_EventItem& ev,
+ 
+     std::vector<PendingReply> replies;
+ 
++    // SW-84: does the chat line ask for the player behind the character (OOC), for the role, or whether he is an AI?
++    const bool spielerEcht = !isRegen && PBC_Spieler_Enabled() && ev.source.IsChat();
++    const std::string spielerSignal = spielerEcht ? PBC_Spieler_Signal(ev.source.message) : std::string();
++    const bool spielerGruppe = ev.chatType == CHAT_MSG_PARTY || ev.chatType == CHAT_MSG_PARTY_LEADER
++        || ev.chatType == CHAT_MSG_RAID || ev.chatType == CHAT_MSG_RAID_LEADER || ev.chatType == CHAT_MSG_RAID_WARNING;
++
+     for (PBC_CharacterSnapshot& snap : ev.respondingChars)
+     {
+         // Post deferred "thinks..." notification
+@@ -641,6 +648,9 @@ void ProcessNormal(PBC_EventItem& ev,
+         {
+             snap.wissenNachricht = ev.source.message;
+             snap.spielerPartner  = ev.source.senderGuid;   // SW-79: who the player talks to
++            // SW-84: count it for this bot player and that real player, hint for this reply
++            if (spielerEcht && snap.spielerKonto)
++                snap.spielerHinweis = PBC_Spieler_Echt(snap, spielerSignal, spielerGruppe, true);
+         }
+ 
+         // Build user prompt from snapshot
+@@ -681,6 +691,10 @@ void ProcessNormal(PBC_EventItem& ev,
+             }
+         }
+ 
++        // SW-84: an OOC-looking reply to a real player – his next line shows whether he plays along
++        if (spielerEcht && snap.spielerKonto)
++            PBC_Spieler_AntwortOoc(snap, res.text);
++
+         // Collect structured reply data (no pre-rendering)
+         PendingReply reply;
+         reply.authorGuid  = snap.charGuidRaw;
+-- 
+2.56.0
+

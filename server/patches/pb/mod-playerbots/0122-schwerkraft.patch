@@ -1,0 +1,512 @@
+SW 0122 Schwerkraft für Bots (SW-404)
+
+Auf 0121. Ursache des Schwebens: Bots haben keinen Client, der Schwerkraft rechnet. Findet der Wegfinder keinen Weg
+(Bots meiden NAV_GROUND_STEEP und Magma), läuft PointMovementGenerator eine gerade Linie zum Ziel – durch Hügel und über
+Senken. Hält der Bot unterwegs an, bleibt er in der Luft oder im Hang stehen (Nachtlauf 4./5.12.: 1900 Funde, meist
+5–8 m, fast alle im Gebirge). Neu: gerade Notlinien folgen alle 3 m dem Gelände (MoveSplinePath), alle 2 s prüft jeder
+stehende Bot, ob er hängt (fällt sichtbar, Gegenprobe Navigationsnetz) oder im Gelände steckt (kommt hoch). Jede
+Korrektur mit den letzten vier Bewegungen im Log („SW Schwerkraft: …“), stündlich Summe. Wächter: liegengebliebener
+Fall-Zustand entschuldigt kein Schweben mehr, Zustand nennt Bewegungsflags und Lauf-Slots.
+Schalter Playerbots.SwSchwerkraft.Enable / .Gelaende (beide 1).
+
+diff --git a/src/Ai/Base/Actions/MovementActions.cpp b/src/Ai/Base/Actions/MovementActions.cpp
+index af7ba0f..e865e4b 100644
+--- a/src/Ai/Base/Actions/MovementActions.cpp
++++ b/src/Ai/Base/Actions/MovementActions.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "SwBotAuction.h"
++#include "SwSchwerkraft.h"
+ #include "MovementActions.h"
+ #include "Corpse.h"
+ #include "Event.h"
+@@ -76,6 +77,7 @@ bool MovementAction::JumpTo(uint32 mapId, float x, float y, float z, MovementPri
+     MotionMaster& mm = *bot->GetMotionMaster();
+     mm.Clear();
+     mm.MoveJump(x, y, z, speed, speed, 1);
++    SwSchwerkraft::Merke(bot, botAI, "Sprung", x, y, z);
+     AI_VALUE(LastMovement&, "last movement").Set(mapId, x, y, z, bot->GetOrientation(), 1000, priority);
+     return true;
+ }
+@@ -1781,6 +1783,8 @@ void MovementAction::DoMovePoint(Unit* unit, float x, float y, float z, bool gen
+             /*coords*/ x, y, z,
+             /*generatePath*/ generatePath,
+             /*forceDestination*/ false);
++        if (unit == bot)
++            SwSchwerkraft::Merke(bot, botAI, "Rückwärts", x, y, z);
+         return;
+     }
+     else
+@@ -1796,6 +1800,13 @@ void MovementAction::DoMovePoint(Unit* unit, float x, float y, float z, bool gen
+             /*orientation*/ 0.f,
+             /*generatePath*/ generatePath,  // true => terrain path (2d mmap); false => straight spline (3d vmap)
+             /*forceDestination*/ false);
++        // SW 0122 (SW-404): findet der Wegfinder keinen Weg (Bots meiden steile Hänge), läuft der Bot eine gerade
++        // Linie durch Hügel und Luft – dann lieber dem Gelände entlang
++        if (unit == bot && generatePath &&
++            !SwSchwerkraft::GeradeAnsGelaende(bot, botAI, x, y, z, karawane ? FORCED_MOVEMENT_WALK : FORCED_MOVEMENT_NONE))
++            SwSchwerkraft::Merke(bot, botAI, "Punkt", x, y, z);
++        else if (unit == bot && !generatePath)
++            SwSchwerkraft::Merke(bot, botAI, "Punkt ohne Weg", x, y, z);
+     }
+ }
+ 
+diff --git a/src/Bot/SwBotWaechter.cpp b/src/Bot/SwBotWaechter.cpp
+index 158b446..98ae4c3 100644
+--- a/src/Bot/SwBotWaechter.cpp
++++ b/src/Bot/SwBotWaechter.cpp
+@@ -11,6 +11,8 @@
+ #include "SwSchiff.h"
+ #include "Log.h"
+ #include "Map.h"
++#include "MotionMaster.h"
++#include "MoveSpline.h"
+ #include "Player.h"
+ #include "PlayerbotAI.h"
+ #include "Playerbots.h"
+@@ -61,7 +63,9 @@ namespace
+ 
+     bool DarfSchweben(Player* bot, PlayerbotAI* botAI)
+     {
+-        return bot->IsFlying() || bot->IsInWater() || bot->GetTransport() || bot->IsInFlight() || bot->Unit::IsFalling() ||
++        // SW 0122: ein Fall ohne laufenden Spline ist ein liegengebliebener Zustand (Bots melden keine Landung)
++        bool const faellt = bot->Unit::IsFalling() && !bot->movespline->Finalized();
++        return bot->IsFlying() || bot->IsInWater() || bot->GetTransport() || bot->IsInFlight() || faellt ||
+                !bot->GetMap() || bot->GetMap()->Instanceable() || SwSchiff::Unterwegs(bot) ||
+                (botAI && botAI->rpgInfo.elevState != 0);
+     }
+@@ -72,14 +76,17 @@ namespace
+         static char const* zustaende[] = {"Kampf", "kein Kampf", "tot", "Reaktion"};
+         uint32 const ks = botAI ? uint32(botAI->GetState()) : 9u;
+         return Acore::StringFormat("Kampf {}, Teleport {}{}, Ziel {}, Angreifer {}, KI {} ({}), RPG {}, {:.1f} m über Boden, "
+-                                   "Karte {} ({:.1f} {:.1f} {:.1f})",
++                                   "Karte {} ({:.1f} {:.1f} {:.1f}), Flags 0x{:X}, Lauf {}/{}",
+                            Ja(bot->IsInCombat()), Ja(bot->IsBeingTeleported()),
+                            bot->IsBeingTeleportedFar() ? " (fern)" : bot->IsBeingTeleportedNear() ? " (nah)" : "",
+                            v ? v->GetName() + " " + std::to_string(uint32(v->GetHealthPct())) + " %" : std::string("keins"),
+                            uint32(bot->getAttackers().size()), ks < 4 ? zustaende[ks] : "?",
+                            botAI ? (botAI->AllowActivity() ? "aktiv" : "ruht") : "ohne KI",
+                            botAI ? uint32(botAI->rpgInfo.GetStatus()) : 0u, hoehe,
+-                           bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
++                           bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
++                           bot->GetUnitMovementFlags(),
++                           uint32(bot->GetMotionMaster()->GetMotionSlotType(MOTION_SLOT_ACTIVE)),
++                           uint32(bot->GetMotionMaster()->GetMotionSlotType(MOTION_SLOT_CONTROLLED)));
+     }
+ 
+     // Gegner, die unten warten, zurücksetzen (laufen heim, heilen sich) – sonst landet der Bot mitten im Rudel
+diff --git a/src/Bot/SwSchwerkraft.cpp b/src/Bot/SwSchwerkraft.cpp
+new file mode 100644
+index 0000000..f44fa88
+--- /dev/null
++++ b/src/Bot/SwSchwerkraft.cpp
+@@ -0,0 +1,274 @@
++/*
++ * SW 0122 Schwerkraft für Bots (SW-404) – Beschreibung im Kopf von SwSchwerkraft.h
++ */
++
++#include "SwSchwerkraft.h"
++#include "Common.h"
++#include "Config.h"
++#include "DetourNavMeshQuery.h"
++#include "GameTime.h"
++#include "SwSchiff.h"
++#include "Log.h"
++#include "Map.h"
++#include "MapCollisionData.h"
++#include "MoveSpline.h"
++#include "MoveSplineInit.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "ScriptMgr.h"
++#include "StringFormat.h"
++#include "Timer.h"
++#include <atomic>
++#include <cmath>
++
++namespace
++{
++    bool An(char const* key)
++    {
++        return sConfigMgr->GetOption<uint32>(std::string("Playerbots.SwSchwerkraft.") + key, 1) != 0;
++    }
++
++    // Zähler aus mehreren Map-Threads
++    std::atomic<uint32> g_gefallen{0}, g_gehoben{0}, g_gelaende{0}, g_hinweis{0};
++    uint32 g_naechsteSumme = 0;  // nur Welt-Thread
++
++    // Liegt in (x, y) ein begehbares Polygon des Navigationsnetzes nahe der Höhe z (± hoch)? Dieselben Daten, über die
++    // die Bots laufen – kennt auch Brücken, Stege und Plateaus, die die Höhenmessung übersieht.
++    bool AufNetz(Player* bot, float x, float y, float z, float hoch)
++    {
++        dtNavMeshQuery const* q = bot->GetMap()->GetMapCollisionData().GetMMapData().GetNavMeshQuery();
++        if (!q)
++            return false;
++        float const p[3] = {y, z, x};
++        float const ext[3] = {1.0f, hoch, 1.0f};
++        dtQueryFilter filter;
++        filter.setIncludeFlags(0xFFFF);
++        filter.setExcludeFlags(0);
++        dtPolyRef ref = 0;
++        float naechst[3] = {0.0f, 0.0f, 0.0f};
++        if (dtStatusFailed(q->findNearestPoly(p, ext, &filter, &ref, naechst)) || !ref)
++            return false;
++        // findNearestPoly nimmt jedes Polygon, dessen Hülle den Suchquader schneidet – am Hang auch eines, dessen Fläche
++        // 7 m tiefer liegt (Vinada, Der Kessel). Zählen darf nur die Netzhöhe genau unter (x, y).
++        float h = naechst[1];
++        if (dtStatusFailed(q->getPolyHeight(ref, p, &h)))
++            h = naechst[1];
++        return std::fabs(h - z) <= hoch;
++    }
++
++    std::string Spur(Player* bot, PlayerbotAI* botAI)
++    {
++        SwSchwerkraftSpur const& s = botAI->swSchwerkraft;
++        uint32 const jetzt = getMSTime();
++        std::string out;
++        for (uint8 i = 0; i < s.letzte.size(); ++i)
++        {
++            SwSchwerkraftSpur::Bewegung const& b = s.letzte[(s.pos + s.letzte.size() - 1 - i) % s.letzte.size()];
++            if (!b.ms)
++                break;
++            float const weit = std::sqrt((b.tx - b.fx) * (b.tx - b.fx) + (b.ty - b.fy) * (b.ty - b.fy));
++            out += Acore::StringFormat("{}[vor {:.1f} s {} {} Pkt, {:.0f} m, z {:.1f}→{:.1f}]", out.empty() ? "" : " ",
++                                       getMSTimeDiff(b.ms, jetzt) / 1000.0f, b.art, b.punkte, weit, b.fz, b.tz);
++        }
++        MotionMaster* mm = bot->GetMotionMaster();
++        return Acore::StringFormat("Flags 0x{:X}, Lauf {}/{}, Kampf {}, Ziel {}, Karte {} ({:.1f} {:.1f} {:.1f}) – {}",
++                                   bot->GetUnitMovementFlags(), uint32(mm->GetMotionSlotType(MOTION_SLOT_ACTIVE)),
++                                   uint32(mm->GetMotionSlotType(MOTION_SLOT_CONTROLLED)), bot->IsInCombat() ? "ja" : "nein",
++                                   bot->GetVictim() ? bot->GetVictim()->GetName() : std::string("keins"), bot->GetMapId(),
++                                   bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
++                                   out.empty() ? std::string("keine Bewegung gemerkt") : out);
++    }
++
++    // Darf hier in der Luft sein oder hat eigene Höhenführung
++    bool Ausgenommen(Player* bot, PlayerbotAI* botAI)
++    {
++        Map* map = bot->GetMap();
++        return !map || map->Instanceable() || !bot->IsAlive() || bot->IsBeingTeleported() || bot->IsInFlight() ||
++               bot->GetTransport() || bot->GetVehicle() || bot->IsFlying() || bot->IsHovering() || bot->CanFly() ||
++               bot->HasAuraType(SPELL_AURA_FLY) || bot->HasAuraType(SPELL_AURA_HOVER) || bot->IsInWater() ||
++               bot->isSwimming() || bot->HasUnitState(UNIT_STATE_LOST_CONTROL) || bot->IsCharmed() ||
++               botAI->rpgInfo.elevState != 0 || SwSchiff::Unterwegs(bot);
++    }
++
++    void Fallen(Player* bot, float boden)
++    {
++        float const x = bot->GetPositionX();
++        float const y = bot->GetPositionY();
++        bot->GetMotionMaster()->Clear();
++        Movement::MoveSplineInit init(bot);
++        init.MoveTo(x, y, boden + 0.05f, false);
++        init.SetFall();
++        init.Launch();
++        // wie CheckMountStateAction::CompleteDismount: ohne Client landet niemand, also keinen Fall-Zustand
++        // stehen lassen (sonst gilt Unit::IsFalling() für immer) und keinen Fallschaden aus der alten Höhe
++        bot->SetFallInformation(0, boden);
++        bot->RemoveUnitMovementFlag(MOVEMENTFLAG_FALLING | MOVEMENTFLAG_FALLING_FAR);
++    }
++}
++
++namespace SwSchwerkraft
++{
++    void Merke(Player* bot, PlayerbotAI* botAI, char const* art, float tx, float ty, float tz)
++    {
++        if (!bot || !botAI)
++            return;
++        SwSchwerkraftSpur& s = botAI->swSchwerkraft;
++        SwSchwerkraftSpur::Bewegung& b = s.letzte[s.pos];
++        s.pos = uint8((s.pos + 1) % s.letzte.size());
++        b.ms = std::max<uint32>(1, getMSTime());
++        b.art = art;
++        b.fx = bot->GetPositionX();
++        b.fy = bot->GetPositionY();
++        b.fz = bot->GetPositionZ();
++        b.tx = tx;
++        b.ty = ty;
++        b.tz = tz;
++        b.punkte = (bot->movespline->Initialized() && !bot->movespline->Finalized())
++                       ? uint16(bot->movespline->_Spline().last() - bot->movespline->_Spline().first() + 1)
++                       : 0;
++    }
++
++    bool GeradeAnsGelaende(Player* bot, PlayerbotAI* botAI, float x, float y, float z, ForcedMovement fm)
++    {
++        if (!bot || !botAI || !An("Enable") || !An("Gelaende") || Ausgenommen(bot, botAI))
++            return false;
++        Movement::MoveSpline const* ms = bot->movespline;
++        if (!ms->Initialized() || ms->Finalized() || ms->isFalling() || ms->_Spline().last() - ms->_Spline().first() != 1)
++            return false;
++        // nur der gerade eben gestartete Lauf zu genau diesem Ziel (bei Wurzel/Zauber startet MovePoint keinen)
++        G3D::Vector3 const ziel = ms->FinalDestination();
++        if (std::fabs(ziel.x - x) > 1.0f || std::fabs(ziel.y - y) > 1.0f)
++            return false;
++
++        G3D::Vector3 const start(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
++        float const weit = std::sqrt((ziel.x - start.x) * (ziel.x - start.x) + (ziel.y - start.y) * (ziel.y - start.y));
++        if (weit < 6.0f)
++            return false;
++
++        Map* map = bot->GetMap();
++        uint32 const schritte = std::min<uint32>(uint32(weit / 3.0f), 80);
++        Movement::PointsArray weg;
++        weg.reserve(schritte + 2);
++        weg.push_back(start);
++        float letzteZ = start.z;
++        float abweichung = 0.0f;
++        for (uint32 i = 1; i < schritte; ++i)
++        {
++            float const t = float(i) / float(schritte);
++            float const px = start.x + (ziel.x - start.x) * t;
++            float const py = start.y + (ziel.y - start.y) * t;
++            float const linie = start.z + (ziel.z - start.z) * t;
++            // von oberhalb der Linie und des letzten Bodenpunkts nach unten suchen: die Linie kann im Hang stecken
++            float const gz = bot->GetMapHeight(px, py, std::max(linie, letzteZ) + 4.0f, true, 40.0f);
++            if (gz <= INVALID_HEIGHT || std::fabs(gz - letzteZ) > 4.0f ||
++                map->IsInWater(bot->GetPhaseMask(), px, py, gz, bot->GetCollisionHeight()))
++                return false;  // Abbruchkante, Wasser oder unklarer Boden: die alte Linie bleibt
++            abweichung = std::max(abweichung, std::fabs(gz - linie));
++            weg.emplace_back(px, py, gz);
++            letzteZ = gz;
++        }
++        if (abweichung < 1.0f)
++            return false;
++        weg.push_back(ziel);
++
++        bot->GetMotionMaster()->MoveSplinePath(&weg, fm);
++        Merke(bot, botAI, "Gelände", ziel.x, ziel.y, ziel.z);
++        ++g_gelaende;
++        return true;
++    }
++
++    void Tick(Player* bot, PlayerbotAI* botAI)
++    {
++        if (!bot || !botAI)
++            return;
++        SwSchwerkraftSpur& s = botAI->swSchwerkraft;
++        uint32 const jetzt = getMSTime();
++        if (s.letztePruefung && getMSTimeDiff(s.letztePruefung, jetzt) < 2000)
++            return;
++        s.letztePruefung = std::max<uint32>(1, jetzt);
++        if (!An("Enable") || Ausgenommen(bot, botAI) || !bot->movespline->Finalized())
++            return;
++        // ein Steuer-Lauf (Furcht, Verwirrung) gehört dem Kampf – nur ein liegengebliebener Effekt-Lauf zählt als Stand
++        MovementGeneratorType const steuer = bot->GetMotionMaster()->GetMotionSlotType(MOTION_SLOT_CONTROLLED);
++        if (steuer != NULL_MOTION_TYPE && steuer != EFFECT_MOTION_TYPE)
++            return;
++
++        float const x = bot->GetPositionX();
++        float const y = bot->GetPositionY();
++        float const z = bot->GetPositionZ();
++        float const boden = bot->GetMapHeight(x, y, z + 0.5f, true, 80.0f);
++        float const hoehe = boden > INVALID_HEIGHT ? z - boden : 0.0f;
++
++        // steht auf etwas Begehbarem (auch dort, wo die Höhenmessung tiefer greift)
++        if (AufNetz(bot, x, y, z, 1.2f))
++            return;
++
++        if (boden > INVALID_HEIGHT && hoehe > 1.2f)
++        {
++            // fallen nur dorthin, wo unten wirklich begehbarer Boden ist
++            if (hoehe <= 60.0f && AufNetz(bot, x, y, boden, 2.0f))
++            {
++                // der letzte Sturz wurde abgebrochen (Kampf, KI-Reset, StopMoving): hart absetzen
++                if (s.gefallenMs && getMSTimeDiff(s.gefallenMs, jetzt) < 6000)
++                {
++                    LOG_INFO("playerbots", "SW Schwerkraft: {} hängt nach dem Sturz noch {:.1f} m hoch → abgesetzt – {}",
++                             bot->GetName(), hoehe, Spur(bot, botAI));
++                    s.gefallenMs = 0;
++                    bot->GetMotionMaster()->Clear();
++                    bot->NearTeleportTo(x, y, boden + 0.1f, bot->GetOrientation());
++                    ++g_gefallen;
++                    return;
++                }
++                s.gefallenMs = std::max<uint32>(1, jetzt);
++                LOG_INFO("playerbots", "SW Schwerkraft: {} hing {:.1f} m über dem Boden → fällt – {}", bot->GetName(),
++                         hoehe, Spur(bot, botAI));
++                Fallen(bot, boden);
++                ++g_gefallen;
++                return;
++            }
++            if (!s.hinweisMs || getMSTimeDiff(s.hinweisMs, jetzt) > HOUR * IN_MILLISECONDS)
++            {
++                s.hinweisMs = std::max<uint32>(1, jetzt);
++                ++g_hinweis;
++                LOG_INFO("playerbots", "SW Schwerkraft: {} {:.1f} m über gemessenem Boden, unten kein Netz (nur Hinweis) – {}",
++                         bot->GetName(), hoehe, Spur(bot, botAI));
++            }
++            return;
++        }
++
++        // steckt im Gelände: unter den Füßen gar kein Boden (sonst steht er auf etwas – Hausboden unter dem Gelände,
++        // Höhle), darüber bis 6 m höher begehbarer Geländeboden
++        if (boden > INVALID_HEIGHT)
++            return;
++        float const oben = bot->GetMapHeight(x, y, z + 6.0f, true, 6.5f);
++        float const gelaende = bot->GetMap()->GetGridHeight(x, y);
++        if (oben > z + 0.7f && gelaende > z + 0.7f && std::fabs(gelaende - oben) < 1.0f && AufNetz(bot, x, y, oben, 1.0f))
++        {
++            LOG_INFO("playerbots", "SW Schwerkraft: {} steckte {:.1f} m im Gelände → nach oben – {}", bot->GetName(),
++                     oben - z, Spur(bot, botAI));
++            bot->GetMotionMaster()->Clear();
++            bot->NearTeleportTo(x, y, oben + 0.1f, bot->GetOrientation());
++            ++g_gehoben;
++        }
++    }
++
++    class SwSchwerkraftWorldScript : public WorldScript
++    {
++    public:
++        SwSchwerkraftWorldScript() : WorldScript("SwSchwerkraftWorldScript", {WORLDHOOK_ON_UPDATE}) {}
++
++        void OnUpdate(uint32 /*diff*/) override
++        {
++            uint32 const now = uint32(GameTime::GetGameTime().count());
++            if (now < g_naechsteSumme)
++                return;
++            if (g_naechsteSumme && (g_gefallen || g_gehoben || g_gelaende || g_hinweis))
++                LOG_INFO("playerbots", "SW Schwerkraft (Stunde): {} gefallen, {} aus dem Gelände gehoben, {} Luftlinien "
++                                       "dem Gelände angepasst, {} Hinweise ohne Netz",
++                         g_gefallen.exchange(0), g_gehoben.exchange(0), g_gelaende.exchange(0), g_hinweis.exchange(0));
++            g_naechsteSumme = now + HOUR;
++        }
++    };
++
++    void AddScripts() { new SwSchwerkraftWorldScript(); }
++}
+diff --git a/src/Bot/SwSchwerkraft.h b/src/Bot/SwSchwerkraft.h
+new file mode 100644
+index 0000000..7840a48
+--- /dev/null
++++ b/src/Bot/SwSchwerkraft.h
+@@ -0,0 +1,57 @@
++/*
++ * SW 0122 Schwerkraft für Bots (SW-404)
++ *
++ * Bots haben keinen Spiel-Client, der Schwerkraft rechnet: ihre Position kommt allein aus Server-Splines. Findet der
++ * Wegfinder für einen Bot keinen Weg über das Navigationsnetz (Bots meiden steile Hänge und Magma, NAV_GROUND_STEEP), baut
++ * PointMovementGenerator eine gerade Linie vom Start zum Ziel – durch Hügel hindurch und über Senken hinweg. Hält der
++ * Bot unterwegs an (Wurzel, Betäubung, KI-Zurücksetzen, StopMoving), bleibt er auf der Linie stehen: in der Luft oder
++ * im Hang. Der Nachtlauf 4./5.12. fand 1900 solcher Fälle, fast alle 5–8 m hoch im Gebirge (Sengende Schlucht,
++ * Alterac, Teufelswald, Ödland). Ein Gegner, der den Bot nicht erreicht, setzt sich zurück, der Bot hängt fest.
++ *
++ * Dagegen:
++ *   GeradeAnsGelaende – nach jedem Punkt-Lauf: ist der Spline nur eine gerade Linie und weicht sie mehr als 1 m vom
++ *                       Gelände ab, läuft der Bot stattdessen alle 3 m einen Punkt auf dem Boden ab.
++ *   Tick              – alle 2 s je Bot (Map-Thread), nur im Stand: hängt er über dem Boden und steht nicht auf dem
++ *                       Navigationsnetz, fällt er sichtbar hinunter; steckt er im Gelände, kommt er nach oben.
++ *                       Brücken, Stege und Plateaus, die die Höhenmessung nicht kennt, erkennt das Navigationsnetz.
++ * Jede Korrektur steht mit den letzten Bewegungen im Log („SW Schwerkraft: …“), stündlich eine Summenzeile.
++ * Schalter: Playerbots.SwSchwerkraft.Enable (1), .Gelaende (1).
++ */
++
++#ifndef SW_SCHWERKRAFT_H
++#define SW_SCHWERKRAFT_H
++
++#include "Define.h"
++#include "MotionMaster.h"
++#include <array>
++
++class Player;
++class PlayerbotAI;
++
++struct SwSchwerkraftSpur
++{
++    struct Bewegung
++    {
++        uint32 ms = 0;             // getMSTime beim Befehl
++        char const* art = "";      // Punkt, Gelände, Sprung, Rückstoß …
++        float fx = 0, fy = 0, fz = 0;
++        float tx = 0, ty = 0, tz = 0;
++        uint16 punkte = 0;         // Punkte des gestarteten Splines
++    };
++    std::array<Bewegung, 4> letzte{};
++    uint8 pos = 0;
++    uint32 letztePruefung = 0;     // getMSTime der letzten Prüfung (alle 2 s)
++    uint32 gefallenMs = 0;         // letzter Sturz (getMSTime) – hängt er danach noch, wird hart abgesetzt
++    uint32 hinweisMs = 0;          // Schweben ohne Netz: höchstens stündlich ins Log
++};
++
++namespace SwSchwerkraft
++{
++    void Merke(Player* bot, PlayerbotAI* botAI, char const* art, float tx, float ty, float tz);
++    // nach MovePoint: gerade Notlinie dem Gelände anpassen; true, wenn der Lauf ersetzt wurde
++    bool GeradeAnsGelaende(Player* bot, PlayerbotAI* botAI, float x, float y, float z, ForcedMovement fm);
++    void Tick(Player* bot, PlayerbotAI* botAI);
++    void AddScripts();
++}
++
++#endif
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index 89ae8f9..8077893 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -29,6 +29,7 @@
+ #include "LootObjectStack.h"
+ #include "MapMgr.h"
+ #include "MotionMaster.h"
++#include "MoveSpline.h"
+ #include "MoveSplineInit.h"
+ #include "NewRpgStrategy.h"
+ #include "PlayerbotOperations.h"
+@@ -308,6 +309,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
+         return;
+     }
+ 
++    // SW 0122 (SW-404): ohne Client keine Schwerkraft – in der Luft Hängende fallen, im Gelände Steckende kommen hoch
++    SwSchwerkraft::Tick(bot, this);
++
+     // Wake up if combat state changed (unless casting).
+     bool isCasting = bot->IsNonMeleeSpellCast(true);
+     if (bot->IsInCombat())
+@@ -1539,6 +1543,8 @@ void PlayerbotAI::HandleBotOutgoingPacket(WorldPacket const& packet)
+             // Bots are client-controlled players, so opt past the guard that protects real clients.
+             bot->GetMotionMaster()->MoveKnockbackFrom(bot->GetPositionX() - vcos, bot->GetPositionY() - vsin,
+                                                       horizontalSpeed, verticalSpeed, true);
++            SwSchwerkraft::Merke(bot, this, "Rückstoß", bot->movespline->FinalDestination().x,
++                                  bot->movespline->FinalDestination().y, bot->movespline->FinalDestination().z);
+ 
+             // bot->AddUnitMovementFlag(MOVEMENTFLAG_FALLING);
+             // bot->AddUnitMovementFlag(MOVEMENTFLAG_FORWARD);
+diff --git a/src/Bot/PlayerbotAI.h b/src/Bot/PlayerbotAI.h
+index 4c0ff8f..c7e5837 100644
+--- a/src/Bot/PlayerbotAI.h
++++ b/src/Bot/PlayerbotAI.h
+@@ -13,6 +13,7 @@
+ #include "CreatureData.h"
+ #include "Event.h"
+ #include "ForceRebuff.h"
++#include "SwSchwerkraft.h"
+ #include "Item.h"
+ #include "NewRpgInfo.h"
+ #include "NewRpgStrategy.h"
+@@ -622,6 +623,7 @@ public:
+     static bool IsHealingSpell(uint32 spellFamilyName, flag96 spellFamilyFlags);
+     static SpellFamilyNames Class2SpellFamilyName(uint8 cls);
+     NewRpgInfo rpgInfo;
++    SwSchwerkraftSpur swSchwerkraft;  // SW 0122 (SW-404)
+     NewRpgStatistic rpgStatistic;
+     std::unordered_set<uint32> countedQuestCompletions;
+     void RecordQuestAccepted(uint32 questId);
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index 9719725..d00dd34 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -11,6 +11,7 @@
+ #include "SwKriminalitaet.h"
+ #include "SwStadtgespraech.h"
+ #include "SwBotWaechter.h"
++#include "SwSchwerkraft.h"
+ #include "BattleGroundTactics.h"
+ #include "BattlefieldScript.h"
+ #include "Channel.h"
+@@ -677,6 +678,7 @@ void AddPlayerbotsScripts()
+     SwStadtgespraech::AddScripts();     // SW 0105 (SW-397)
+     SwKriminalitaet::AddScripts();      // SW 0107 (SW-399)
+     SwBotWaechter::AddScripts();  // SW 0101 (SW-404)
++    SwSchwerkraft::AddScripts();  // SW 0122 (SW-404)
+     new PlayerbotsMiscScript();
+     new PlayerbotsServerScript();
+     new PlayerbotsSessionScript();

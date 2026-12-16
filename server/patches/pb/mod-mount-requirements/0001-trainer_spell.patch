@@ -1,0 +1,20 @@
+mod-mount-requirements (nur Variante pb): AzerothCore hat am 29.12.2025 die Trainer-Tabellen
+umgebaut (npc_trainer -> trainer / trainer_spell). Das Modul schreibt sonst in die
+gelöschte Tabelle npc_trainer und der worldserver bricht mit MySQL-Fehler 1146 ab.
+
+diff --git a/src/MountRequirements.cpp b/src/MountRequirements.cpp
+--- a/src/MountRequirements.cpp
++++ b/src/MountRequirements.cpp
+@@ -275,10 +275,10 @@ std::string MountRequirements::BuildSpellUpdateQuery(const uint32 id, const uint
+ std::string MountRequirements::BuildSpellUpdateQuery(const std::vector<uint32> ids, const uint32 buy, const uint32 level)
+ {
+     std::string entriesCSV = VectorToCSV(ids);
+-    std::string sql = "UPDATE npc_trainer SET "
++    std::string sql = "UPDATE trainer_spell SET "
+         "`MoneyCost` = "  + std::to_string(buy) + ", "
+         "`ReqLevel` = " + std::to_string(level) + " "
+-        "WHERE `SpellID` IN (" + entriesCSV + ")";
++        "WHERE `SpellId` IN (" + entriesCSV + ")";
+     return sql;
+ }
+ 

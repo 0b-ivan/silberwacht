@@ -1,0 +1,73 @@
+--- a/packages/client/components/app/menus/ContextMenu.tsx
++++ b/packages/client/components/app/menus/ContextMenu.tsx
+@@ -36,6 +36,7 @@
+ export function ContextMenu(props: ComponentProps<typeof Base>) {
+   return (
+     <Base
++      class="sw-menue"
+       // prevent context menu closing itself before click event
+       onpointerdown={(e) => e.stopImmediatePropagation()}
+       {...props}
+--- a/packages/client/components/ui/components/design/Avatar.tsx
++++ b/packages/client/components/ui/components/design/Avatar.tsx
+@@ -127,6 +127,7 @@
+ export function Avatar(props: Props) {
+   return (
+     <ParentBase
++      class="sw-avatar"
+       slot={props.slot}
+       style={{
+         width: props.size + "px",
+@@ -177,6 +178,19 @@
+             </Show>
+           </Shape>
+         </foreignObject>
++        {/* Silberwacht (SW-742): Zierring je Zeitalter über runden Profilbildern ab 28 px; welches Bild, entscheidet
++            das CMS (schankraum-bild/avatar-ring); ohne Ringgrafik blendet das Stylesheet ihn aus */}
++        <Show when={(props.shape ?? "circle") === "circle" && (props.size ?? 0) >= 28}>
++          <image
++            class="sw-avatar-ring"
++            href="/wp-json/sw/v1/schankraum-bild/avatar-ring"
++            x="0"
++            y="0"
++            width="32"
++            height="32"
++            style={{ "pointer-events": "none" }}
++          />
++        </Show>
+       </g>
+       {props.overlay}
+     </ParentBase>
+--- a/packages/client/components/ui/components/features/messaging/composition/MessageBox.tsx
++++ b/packages/client/components/ui/components/features/messaging/composition/MessageBox.tsx
+@@ -233,7 +233,7 @@
+ 
+   return (
+     <Parent>
+-      <Base hasActionsAppend={props.hasActionsAppend}>
++      <Base class="sw-eingabe" hasActionsAppend={props.hasActionsAppend}>
+         <Switch fallback={props.actionsStart}>
+           <Match when={props.timeoutActive || !props.sendingAllowed}>
+             <InlineIcon>
+--- a/packages/client/components/ui/components/features/messaging/elements/MessageDivider.tsx
++++ b/packages/client/components/ui/components/features/messaging/elements/MessageDivider.tsx
+@@ -75,7 +75,7 @@
+  */
+ export function MessageDivider(props: Props) {
+   return (
+-    <Base unread={props.unread}>
++    <Base class="sw-trenner" unread={props.unread}>
+       <Show when={props.unread}>
+         <Unread>
+           <Trans>NEW</Trans>
+--- a/packages/client/src/interface/navigation/channels/ServerSidebar.tsx
++++ b/packages/client/src/interface/navigation/channels/ServerSidebar.tsx
+@@ -412,6 +412,8 @@
+       <Show when={props.category.id !== "default"}>
+         <div use:floating={props.menuGenerator(props.category as never)}>
+           <CategoryBase
++            class="sw-kategorie"
++            data-sw-kategorie={props.category.title}
+             open={isOpen()}
+             onClick={() => {
+               state.layout.toggleSectionState(props.category.id, true);

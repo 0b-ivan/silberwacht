@@ -1,0 +1,57 @@
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -3120,6 +3120,22 @@ namespace SwBotAuction
+             return rolled;
+         // Goldwirtschaft: behalten, was verdient wurde – nur eine Untergrenze, damit Reparatur und Ausbildung gehen
+         uint32 const floor = bot->GetLevel() * Opt<uint32>("Gold.FloorPerLevelCopper", 2000);
+-        return std::max<uint32>(bot->GetMoney(), floor);
++        uint32 money = std::max<uint32>(bot->GetMoney(), floor);
++        // SW Startgeld: Obergrenze je Stufe (Gold.CapFactor × höchstes Startgeld der Stufe, 0 = aus) – wer auf eine
++        // niedrigere Stufe neu gewürfelt wird, nimmt kein Vermögen einer höheren Stufe mit
++        uint64 const lvl = bot->GetLevel();
++        uint64 const cap = lvl * lvl * Opt<uint32>("Gold.StartSilverMax", 6) * 100 * Opt<uint32>("Gold.CapFactor", 3);
++        if (cap && money > cap)
++            money = uint32(std::max<uint64>(cap, floor));
++        return money;
++    }
++
++    uint32 StartMoney(uint8 level)
++    {
++        if (!GoldEconomy())
++            return urand(level * 100000, level * 5 * 100000);
++        uint32 const lo = Opt<uint32>("Gold.StartSilverMin", 2);
++        uint32 const hi = std::max(lo, Opt<uint32>("Gold.StartSilverMax", 6));
++        return uint32(level) * level * urand(lo, hi) * 100 + urand(0, 99);
+     }
+ }
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -74,6 +74,9 @@ namespace SwBotAuction
+     // höchstens Refresh.KeepMaxStacks Stapel (kept zählt mit). true = behalten.
+     bool KeepOnRefresh(Player* bot, Item* item, uint32& kept);
+     uint32 RandomizedMoney(Player* bot, uint32 rolled);
++    // SW Startgeld: mit Goldwirtschaft Stufe² × Gold.StartSilverMin…Max Silber (Stufe 60 ≈ 72–216 g), sonst wie bisher
++    // Stufe × 10–50 g
++    uint32 StartMoney(uint8 level);
+ 
+     // Handelsgilden der Wölfe (Bank von Sturmwind, Zwergische Handelskammer, Gnomische Rechenmaschine, Basar von Orgrimmar,
+     // Goblin-Kartell): Playerbots verteilt keine fremden Bots hinein und lässt Mitglieder nicht austreten
+diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFactory.cpp
+--- a/src/Bot/Factory/PlayerbotFactory.cpp
++++ b/src/Bot/Factory/PlayerbotFactory.cpp
+@@ -1082,8 +1082,11 @@ void PlayerbotFactory::Randomize(bool incremental)
+     // SW Börse: Wölfe der Beutebucht horten Gold – beim Neu-Würfeln nie weniger als bisher.
+     // SW Marktleben (D): mit Goldwirtschaft behalten alle Random-Bots ihr Gold (Untergrenze je Stufe); nur wer noch
+     // gar nichts hat (neu angelegt), bekommt das ausgewürfelte Startgeld.
+-    uint32 const rolledMoney = urand(level * 100000, level * 5 * 100000);
+-    bot->SetMoney(bot->GetMoney() ? SwBotAuction::RandomizedMoney(bot, rolledMoney) : rolledMoney);
++    // SW Startgeld: neu ist, wer noch nie gespielt hat – nicht wer 0 Kupfer hat (sonst bekäme ein pleiter Bot
++    // oder Wolf das Startgeld geschenkt).
++    uint32 const rolledMoney = SwBotAuction::StartMoney(level);
++    bool const fresh = !bot->GetTotalPlayedTime() && !bot->GetMoney();
++    bot->SetMoney(fresh ? rolledMoney : SwBotAuction::RandomizedMoney(bot, rolledMoney));
+     bot->SetHealth(bot->GetMaxHealth());
+     bot->SetPower(POWER_MANA, bot->GetMaxPower(POWER_MANA));
+     bot->SaveToDB(false, false);

@@ -1,0 +1,85 @@
+SW 0080: Verbände – nur den Überschuss als Teilstapel einstellen, beim Vorratskauf nur die Lücke kaufen (SW-103)
+
+Live 28.11.2026, 3,7 h nach 0076: Sanitäter stellten zwei Drittel weniger Verbände ein, aber ein 20er-Stapel
+ging nur ganz ins Haus. 252 Bots horteten darum 20–30 Stück und stellten nichts ein, die Herstellung verdoppelte sich
+(Bestand 13.674 → 16.699). Bots mit leerem Vorrat kauften gleich 20er-Stapel.
+- SellItems: Verbände, die der Bot anlegen kann, über Supplies.BandageStock hinaus einstellen, notfalls als Teilstapel
+  (der Core teilt den Stapel). Ein eingestellter Teilstapel zählt als Verkauf, auch wenn der Gegenstand bleibt.
+- Vorratskauf: Verbände nur bis Supplies.BandageStock; liegen nur größere Stapel im Haus, höchstens den kleinsten.
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -2544,9 +2544,17 @@
+             // SW 0076 (SW-103): Verbände, die der Bot selbst anlegen kann, nur einstellen, wenn danach noch
+             // Supplies.BandageStock übrig bleiben. Live 28.11.: Sanitäter stellten ihre Verbände ein und kauften sich
+             // dann fremde als Vorrat (808 Sanitäter, 70 % aller gekauften Verbände).
+-            if (SuppliesOn() && IsBandage(proto) && bot->CanUseItem(proto) == EQUIP_ERR_OK &&
+-                UsableBandages(bot) < Opt<uint32>("Supplies.BandageStock", 10) + item->GetCount())
+-                continue;
++            // SW 0080: nur den Überschuss einstellen, notfalls als Teilstapel. Mit 0076 ging ein 20er-Stapel nur ganz
++            // ins Haus – Sanitäter horteten 20–30 Stück und stellten nichts ein, die Herstellung verdoppelte sich.
++            uint32 sellCount = item->GetCount();
++            if (SuppliesOn() && IsBandage(proto) && bot->CanUseItem(proto) == EQUIP_ERR_OK)
++            {
++                uint32 const have = UsableBandages(bot);
++                uint32 const keep = Opt<uint32>("Supplies.BandageStock", 10);
++                if (have <= keep)
++                    continue;
++                sellCount = std::min(sellCount, have - keep);
++            }
+             uint64 const paid = si.unitPaid;
+             // Ware ohne Händlerpreis (z. B. Essenzen) nur, wenn sie zum Spekulieren gekauft wurde
+             // SW 0050: Ware über der Phase nie ins Auktionshaus, auch keine Spekulationsware
+@@ -2565,7 +2573,7 @@
+                     continue;
+             }
+ 
+-            uint32 const count = item->GetCount();
++            uint32 const count = sellCount;  // SW 0080: bei Verbänden ggf. nur ein Teil des Stapels
+             uint64 const vendor = uint64(proto->SellPrice) * count;
+             MarketInfo const mi = Lookup(market, proto);
+             double const demand = DemandFactor(proto->ItemId);
+@@ -2697,11 +2705,13 @@
+             uint32 const etime = durations[urand(0, 2)];
+ 
+             ObjectGuid const guid = item->GetGUID();
++            uint32 const stackBefore = item->GetCount();  // SW 0080: nach einem Teilstapel bleibt der Gegenstand da
+             WorldPacket packet(CMSG_AUCTION_SELL_ITEM, 8 + 4 + 8 + 4 + 4 + 4 + 4);
+             packet << auctioneer->GetGUID() << uint32(1) << guid << count << bid << finalBuyout << etime;
+             bot->GetSession()->HandleAuctionSellItem(packet);
+ 
+-            if (!bot->GetItemByGuid(guid))
++            Item const* left = bot->GetItemByGuid(guid);
++            if (!left || left->GetCount() < stackBefore)
+             {
+                 ++r.sold;
+                 r.soldValue += finalBuyout;
+@@ -3199,10 +3209,27 @@
+         uint32 got = 0;
+         uint64 paidAll = 0;
+         uint32 auctionsBought = 0;
++        // SW 0080 (SW-103): Verbände nur bis Supplies.BandageStock kaufen. Live 28.11. kauften Bots mit leerem Vorrat
++        // gleich 20er-Stapel. Liegen nur größere Stapel im Haus, höchstens einen, den kleinsten.
++        bool const bandageGap = want == Ware::Bandage && SuppliesOn();
++        uint32 gap = maxStack;
++        uint32 smallest = 0;
++        if (bandageGap)
++        {
++            uint32 const have = UsableBandages(bot);
++            uint32 const keep = Opt<uint32>("Supplies.BandageStock", 10);
++            gap = keep > have ? keep - have : 0;
++            smallest = UINT32_MAX;
++            for (Pick const& pk : picks)
++                if (pk.entry == entry)
++                    smallest = std::min(smallest, pk.count);
++        }
+         for (Pick const& pk : picks)
+         {
+             if (pk.entry != entry || got >= maxStack || pk.buyout > budget || auctionsBought >= 3)
+                 continue;
++            if (bandageGap && (!gap || (smallest > gap ? (got || pk.count != smallest) : got + pk.count > gap)))
++                continue;
+             AuctionEntry* a = house->GetAuction(pk.id);
+             if (!a || a->buyout != pk.buyout || sCharacterCache->GetCharacterAccountIdByGuid(a->owner) == account)
+                 continue;

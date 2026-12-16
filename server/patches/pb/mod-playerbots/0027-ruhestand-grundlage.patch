@@ -1,0 +1,823 @@
+diff --git a/src/Bot/SwRetire.cpp b/src/Bot/SwRetire.cpp
+new file mode 100644
+index 0000000..6c3bc99
+--- /dev/null
++++ b/src/Bot/SwRetire.cpp
+@@ -0,0 +1,605 @@
++/*
++ * SW Ruhestand statt Verjüngung (Patches 0027–0030) – siehe SwRetire.h
++ */
++
++#include "SwRetire.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cctype>
++#include <cmath>
++#include <ctime>
++#include <mutex>
++#include <numeric>
++#include <random>
++#include <shared_mutex>
++#include <sstream>
++#include <unordered_map>
++#include <unordered_set>
++
++#include "CharacterCache.h"
++#include "Chat.h"
++#include "CommandScript.h"
++#include "Config.h"
++#include "DatabaseEnv.h"
++#include "SwBotAuction.h"
++#include "SwBotBuddy.h"
++#include "SwGuildAdmin.h"
++#include "Log.h"
++#include "ObjectAccessor.h"
++#include "ObjectMgr.h"
++#include "Player.h"
++#include "PlayerScript.h"
++#include "PlayerbotAI.h"
++#include "PlayerbotAIConfig.h"
++#include "PlayerbotsDatabase.h"
++#include "Random.h"
++#include "ScriptMgr.h"
++#include "World.h"
++#include "WorldScript.h"
++
++using namespace Acore::ChatCommands;
++
++namespace
++{
++    struct RetireConfig
++    {
++        bool enable = false;
++        uint32 freshMaxPlayed = 1800;   // s Spielzeit, bis zu der ein Charakter als unbeschrieben gilt
++        uint32 tolerance = 3;           // Prozentpunkte über/unter dem Soll im Höchststufen-Bereich
++        uint32 maxPerDay = 30;          // höchstens so viele Ruhestände (und Rückkehrer) pro Tag
++        bool returnOnDeficit = true;    // Fehlbestand im Höchststufen-Bereich → Ruheständler kehren zurück
++        bool unretireBelowCap = true;   // beim Start: Ruheständler unter der Höchststufe kehren zurück
++    };
++
++    struct PoolChar
++    {
++        uint32 account = 0;
++        std::string name;
++        uint32 played = 0;     // totaltime (Stand Start bzw. letztes Ausloggen)
++        uint32 zone = 0;
++        float x = 0.0f;
++        float y = 0.0f;
++        uint16 map = 0;
++        uint8 race = 0;
++        uint8 cls = 0;
++        uint8 level = 0;
++        TeamId team = TEAM_NEUTRAL;
++        bool history = false;  // Einträge bei mod-pbc / ollama-chat
++    };
++
++    struct Ruhe
++    {
++        uint32 seit = 0;
++        uint8 level = 0;
++    };
++
++    RetireConfig cfg;
++    std::atomic<bool> geladen{false};
++
++    std::shared_mutex retireLock;
++    std::unordered_map<uint32, PoolChar> pool;  // alle Charaktere der Typ-1-Konten
++    std::unordered_map<uint32, Ruhe> ruhe;      // aktive Ruheständler
++
++    // Tageszähler (unter retireLock)
++    uint32 tag = 0;
++    uint32 heuteRuhestand = 0;
++    uint32 heuteRueckkehr = 0;
++    uint32 heuteNeulinge = 0;
++    std::atomic<uint32> zRueckwurf{0};
++    std::atomic<uint32> zGesperrt{0};
++
++    char const* PREFIX = "|cffc0a060Ruhestand:|r ";
++
++    void LoadConfig()
++    {
++        cfg.enable = sConfigMgr->GetOption<bool>("Playerbots.Sw.Retire.Enable", false);
++        cfg.freshMaxPlayed = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Retire.FreshMaxPlayed", 1800);
++        cfg.tolerance = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Retire.Tolerance", 3);
++        cfg.maxPerDay = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Retire.MaxPerDay", 30);
++        cfg.returnOnDeficit = sConfigMgr->GetOption<bool>("Playerbots.Sw.Retire.ReturnOnDeficit", true);
++        cfg.unretireBelowCap = sConfigMgr->GetOption<bool>("Playerbots.Sw.Retire.UnretireBelowCap", true);
++    }
++
++    ObjectGuid G(uint32 low) { return ObjectGuid::Create<HighGuid::Player>(low); }
++
++    uint32 Now() { return uint32(time(nullptr)); }
++
++    uint32 Heute()
++    {
++        time_t t = time(nullptr);
++        std::tm l{};
++        localtime_r(&t, &l);
++        return uint32((l.tm_year + 1900) * 10000 + (l.tm_mon + 1) * 100 + l.tm_mday);
++    }
++
++    uint32 Mitternacht()
++    {
++        time_t t = time(nullptr);
++        std::tm l{};
++        localtime_r(&t, &l);
++        l.tm_hour = 0;
++        l.tm_min = 0;
++        l.tm_sec = 0;
++        return uint32(mktime(&l));
++    }
++
++    // Aufrufer hält retireLock exklusiv
++    void TagPruefenLocked()
++    {
++        uint32 h = Heute();
++        if (h == tag)
++            return;
++        tag = h;
++        heuteRuhestand = heuteRueckkehr = heuteNeulinge = 0;
++    }
++
++    TeamId TeamOf(uint8 race) { return IsAlliance(race) ? TEAM_ALLIANCE : TEAM_HORDE; }
++
++    char const* TeamName(TeamId team) { return team == TEAM_ALLIANCE ? "Allianz" : "Horde"; }
++
++    uint8 Cap()
++    {
++        return uint8(std::min<uint32>(sPlayerbotAIConfig.RandomBotMaxLevel, sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL)));
++    }
++
++    std::string Esc(std::string s)
++    {
++        CharacterDatabase.EscapeString(s);
++        return s;
++    }
++
++    // Eine Zeile für die Website (acore_characters.sw_livemap_feed, Muster lua_scripts/LivemapFeed.lua).
++    // type: ruhestand | rueckkehr | neuling; value: Spielstunden (ruhestand) bzw. Stufe; text in target_name.
++    void Feed(char const* type, uint32 guid, PoolChar const& pc, int32 value, std::string const& text)
++    {
++        std::string name = pc.name;
++        uint8 cls = pc.cls, level = pc.level;
++        uint32 map = pc.map, zone = pc.zone;
++        float x = pc.x, y = pc.y;
++        if (Player* p = ObjectAccessor::FindConnectedPlayer(G(guid)); p && p->IsInWorld())
++        {
++            name = p->GetName();
++            cls = p->getClass();
++            level = p->GetLevel();
++            map = p->GetMapId();
++            zone = p->GetZoneId();
++            x = p->GetPositionX();
++            y = p->GetPositionY();
++        }
++        CharacterDatabase.Execute(
++            "INSERT INTO sw_livemap_feed (ts,type,guid,name,is_bot,class,level,map,zone,x,y,target_name,value) "
++            "VALUES ({},'{}',{},'{}',1,{},{},{},{},{:.1f},{:.1f},'{}',{})",
++            Now(), type, guid, Esc(name.substr(0, 12)), uint32(cls), uint32(level), map, zone, x, y,
++            Esc(text.substr(0, 80)), value);
++    }
++
++
++    // Ruhestand antreten. false = nicht im Pool / schon im Ruhestand.
++    bool InRuhestand(uint32 guid, std::string const& grund)
++    {
++        PoolChar pc;
++        {
++            std::unique_lock<std::shared_mutex> guard(retireLock);
++            TagPruefenLocked();
++            auto itr = pool.find(guid);
++            if (itr == pool.end() || ruhe.count(guid))
++                return false;
++            pc = itr->second;
++            if (Player* p = ObjectAccessor::FindConnectedPlayer(G(guid)))
++            {
++                pc.level = itr->second.level = p->GetLevel();
++                pc.played = itr->second.played = p->GetTotalPlayedTime();
++            }
++            ruhe[guid] = {Now(), pc.level};
++            ++heuteRuhestand;
++        }
++        CharacterDatabase.Execute(
++            "REPLACE INTO sw_bot_ruhestand (guid,name,race,class,level,team,played,seit,aktiv,zurueck,grund) "
++            "VALUES ({},'{}',{},{},{},{},{},{},1,0,'{}')",
++            guid, Esc(pc.name), uint32(pc.race), uint32(pc.cls), uint32(pc.level), uint32(pc.team), pc.played, Now(),
++            Esc(grund.substr(0, 64)));
++        LOG_INFO("playerbots", "Ruhestand: {} (#{}, Stufe {}, {}, {} h gespielt) geht in den Ruhestand – {}.", pc.name,
++                 guid, pc.level, TeamName(pc.team), pc.played / HOUR, grund);
++        Feed("ruhestand", guid, pc, int32(pc.played / HOUR), grund);
++        return true;
++    }
++
++    bool Rueckkehr(uint32 guid, std::string const& grund)
++    {
++        PoolChar pc;
++        {
++            std::unique_lock<std::shared_mutex> guard(retireLock);
++            TagPruefenLocked();
++            auto itr = ruhe.find(guid);
++            if (itr == ruhe.end())
++                return false;
++            ruhe.erase(itr);
++            ++heuteRueckkehr;
++            auto p = pool.find(guid);
++            if (p != pool.end())
++                pc = p->second;
++        }
++        CharacterDatabase.Execute("UPDATE sw_bot_ruhestand SET aktiv = 0, zurueck = {} WHERE guid = {}", Now(), guid);
++        LOG_INFO("playerbots", "Ruhestand: {} (#{}, Stufe {}) kehrt aus dem Ruhestand zurück – {}.", pc.name, guid,
++                 pc.level, grund);
++        Feed("rueckkehr", guid, pc, pc.level, grund);
++        return true;
++    }
++
++    void CreateTables()
++    {
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS `sw_bot_ruhestand` ("
++            "`guid` INT UNSIGNED NOT NULL, `name` VARCHAR(12) NOT NULL, `race` TINYINT UNSIGNED NOT NULL, "
++            "`class` TINYINT UNSIGNED NOT NULL, `level` TINYINT UNSIGNED NOT NULL COMMENT 'Stufe beim Ruhestand', "
++            "`team` TINYINT UNSIGNED NOT NULL COMMENT '0 Allianz, 1 Horde', "
++            "`played` INT UNSIGNED NOT NULL COMMENT 'Spielzeit in s beim Ruhestand', "
++            "`seit` INT UNSIGNED NOT NULL COMMENT 'Unix-Zeit Ruhestand', "
++            "`aktiv` TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '1 im Ruhestand, 0 zurückgekehrt', "
++            "`zurueck` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Unix-Zeit Rückkehr', "
++            "`grund` VARCHAR(64) NOT NULL DEFAULT '', "
++            "PRIMARY KEY (`guid`), KEY `idx_aktiv` (`aktiv`, `seit`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 "
++            "COMMENT='SW Ruhestand: Bots auf der Höchststufe, die nicht mehr neu gewürfelt werden'");
++        // legt sonst lua_scripts/LivemapFeed.lua an – hier dasselbe Schema, falls Lua (noch) nicht lief
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_livemap_feed (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, "
++            "ts INT UNSIGNED NOT NULL, type VARCHAR(16) NOT NULL, guid INT UNSIGNED NOT NULL, name VARCHAR(12) NOT NULL, "
++            "is_bot TINYINT UNSIGNED NOT NULL, class TINYINT UNSIGNED NOT NULL, level TINYINT UNSIGNED NOT NULL, "
++            "map SMALLINT UNSIGNED NOT NULL, zone INT UNSIGNED NOT NULL, x FLOAT NOT NULL, y FLOAT NOT NULL, "
++            "target_entry INT UNSIGNED NOT NULL DEFAULT 0, target_guid INT UNSIGNED NOT NULL DEFAULT 0, "
++            "target_name VARCHAR(80) NOT NULL DEFAULT '', target_bot TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++            "value INT NOT NULL DEFAULT 0, KEY ts (ts)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
++    }
++
++    // Pool, Geschichte und Ruheständler laden (Welt-Thread, beim Start bzw. beim ersten Einschalten)
++    void Load()
++    {
++        std::vector<uint32> accounts;
++        if (QueryResult r = PlayerbotsDatabase.Query("SELECT account_id FROM playerbots_account_type WHERE account_type = 1"))
++            do
++                accounts.push_back(r->Fetch()[0].Get<uint32>());
++            while (r->NextRow());
++
++        std::unordered_map<uint32, PoolChar> neu;
++        if (!accounts.empty())
++        {
++            std::ostringstream ids;
++            for (size_t i = 0; i < accounts.size(); ++i)
++                ids << (i ? "," : "") << accounts[i];
++            if (QueryResult r = CharacterDatabase.Query(
++                    "SELECT guid, account, name, race, class, level, totaltime, map, zone, position_x, position_y "
++                    "FROM characters WHERE account IN ({})", ids.str()))
++                do
++                {
++                    Field* f = r->Fetch();
++                    PoolChar pc;
++                    pc.account = f[1].Get<uint32>();
++                    pc.name = f[2].Get<std::string>();
++                    pc.race = f[3].Get<uint8>();
++                    pc.cls = f[4].Get<uint8>();
++                    pc.level = f[5].Get<uint8>();
++                    pc.played = f[6].Get<uint32>();
++                    pc.map = f[7].Get<uint16>();
++                    pc.zone = f[8].Get<uint32>();
++                    pc.x = f[9].Get<float>();
++                    pc.y = f[10].Get<float>();
++                    pc.team = TeamOf(pc.race);
++                    neu[f[0].Get<uint32>()] = std::move(pc);
++                } while (r->NextRow());
++        }
++
++        // Geschichte: Tagebuch, Erinnerungen, Beziehungen, Gespräche (nur vorhandene Tabellen der Module)
++        uint32 mitGeschichte = 0;
++        if (QueryResult t = CharacterDatabase.Query(
++                "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN "
++                "('mod_pbc_chronicle','mod_pbc_memories','mod_pbc_relationships','mod_ollama_chat_memories',"
++                "'mod_ollama_chat_relationships','mod_ollama_chat_history')"))
++        {
++            std::vector<std::string> tables;
++            do
++                tables.push_back(t->Fetch()[0].Get<std::string>());
++            while (t->NextRow());
++            for (std::string const& table : tables)
++                if (QueryResult r = CharacterDatabase.Query("SELECT DISTINCT bot_guid FROM `{}`", table))
++                    do
++                    {
++                        auto itr = neu.find(uint32(r->Fetch()[0].Get<uint64>()));
++                        if (itr != neu.end() && !itr->second.history)
++                        {
++                            itr->second.history = true;
++                            ++mitGeschichte;
++                        }
++                    } while (r->NextRow());
++        }
++
++        std::unordered_map<uint32, Ruhe> neuRuhe;
++        if (QueryResult r = CharacterDatabase.Query("SELECT guid, seit, level FROM sw_bot_ruhestand WHERE aktiv = 1"))
++            do
++            {
++                Field* f = r->Fetch();
++                neuRuhe[f[0].Get<uint32>()] = {f[1].Get<uint32>(), f[2].Get<uint8>()};
++            } while (r->NextRow());
++
++        uint32 const mitternacht = Mitternacht();
++        uint32 hr = 0, hk = 0, hn = 0;
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT CAST(COALESCE(SUM(seit >= {0}), 0) AS UNSIGNED), "
++                "CAST(COALESCE(SUM(aktiv = 0 AND zurueck >= {0}), 0) AS UNSIGNED) FROM sw_bot_ruhestand", mitternacht))
++        {
++            hr = uint32(r->Fetch()[0].Get<uint64>());
++            hk = uint32(r->Fetch()[1].Get<uint64>());
++        }
++
++        size_t poolSize, ruheSize;
++        {
++            std::unique_lock<std::shared_mutex> guard(retireLock);
++            pool = std::move(neu);
++            ruhe = std::move(neuRuhe);
++            tag = Heute();
++            heuteRuhestand = hr;
++            heuteRueckkehr = hk;
++            heuteNeulinge = hn;
++            poolSize = pool.size();
++            ruheSize = ruhe.size();
++        }
++        geladen = true;
++        LOG_INFO("playerbots", "Ruhestand: {} Typ-1-Konten, {} Charaktere im Pool ({} mit Geschichte bei pbc/ollama), {} im Ruhestand.",
++                 accounts.size(), poolSize, mitGeschichte, ruheSize);
++
++        // Höchststufe angehoben (Erweiterungswechsel): Veteranen ziehen wieder los
++        if (cfg.unretireBelowCap)
++        {
++            uint8 const cap = Cap();
++            std::vector<uint32> zurueck;
++            {
++                std::shared_lock<std::shared_mutex> guard(retireLock);
++                for (auto const& [guid, r] : ruhe)
++                {
++                    auto p = pool.find(guid);
++                    if (p != pool.end() && p->second.level < cap)
++                        zurueck.push_back(guid);
++                }
++            }
++            for (uint32 guid : zurueck)
++                Rueckkehr(guid, "neue Höchststufe " + std::to_string(cap));
++            if (!zurueck.empty())
++                LOG_INFO("playerbots", "Ruhestand: {} Veteranen kehren zurück (Höchststufe jetzt {}).", zurueck.size(), cap);
++        }
++    }
++
++    std::string FindName(std::string name, uint32& guid)
++    {
++        guid = 0;
++        if (!normalizePlayerName(name))
++            return name;
++        if (ObjectGuid g = sCharacterCache->GetCharacterGuidByName(name))
++            guid = g.GetCounter();
++        return name;
++    }
++
++    bool HandleRuhestandCommand(ChatHandler* handler, char const* args)
++    {
++        std::string a = args ? args : "";
++        std::istringstream in(a);
++        std::string sub, name;
++        in >> sub >> name;
++        std::transform(sub.begin(), sub.end(), sub.begin(), [](unsigned char c) { return std::tolower(c); });
++
++        if (!cfg.enable)
++        {
++            handler->SendSysMessage(std::string(PREFIX) + "ausgeschaltet (Playerbots.Sw.Retire.Enable = 0).");
++            return true;
++        }
++        if (!geladen)
++        {
++            handler->SendSysMessage(std::string(PREFIX) + "Pool noch nicht geladen.");
++            return true;
++        }
++
++        if (sub == "setzen" || sub == "zurueck" || sub == "zurück")
++        {
++            uint32 guid = 0;
++            name = FindName(name, guid);
++            if (!guid)
++            {
++                handler->PSendSysMessage("{}Benutzung: .ruhestand setzen|zurueck <Bot> – '{}' nicht gefunden.", PREFIX, name);
++                return true;
++            }
++            bool ok = sub == "setzen" ? InRuhestand(guid, "von einem Spielleiter") : Rueckkehr(guid, "von einem Spielleiter");
++            handler->PSendSysMessage("{}{}: {}", PREFIX, name,
++                                     ok ? (sub == "setzen" ? "jetzt im Ruhestand." : "zurück im Dienst.")
++                                        : (sub == "setzen" ? "nicht im Pool oder schon im Ruhestand."
++                                                           : "nicht im Ruhestand."));
++            return true;
++        }
++
++        if (sub == "liste")
++        {
++            std::vector<std::pair<uint32, uint32>> l;  // seit, guid
++            {
++                std::shared_lock<std::shared_mutex> guard(retireLock);
++                for (auto const& [guid, r] : ruhe)
++                    l.emplace_back(r.seit, guid);
++            }
++            std::sort(l.rbegin(), l.rend());
++            handler->PSendSysMessage("{}{} im Ruhestand (neueste zuerst):", PREFIX, l.size());
++            std::shared_lock<std::shared_mutex> guard(retireLock);
++            for (size_t i = 0; i < l.size() && i < 25; ++i)
++            {
++                auto p = pool.find(l[i].second);
++                if (p == pool.end())
++                    continue;
++                time_t t = l[i].first;
++                std::tm lt{};
++                localtime_r(&t, &lt);
++                char buf[32];
++                strftime(buf, sizeof(buf), "%d.%m. %H:%M", &lt);
++                handler->PSendSysMessage("  {} – Stufe {}, {}, {} h gespielt, seit {}{}", p->second.name,
++                                         uint32(p->second.level), TeamName(p->second.team), p->second.played / HOUR, buf,
++                                         ObjectAccessor::FindConnectedPlayer(G(l[i].second)) ? ", online" : "");
++            }
++            return true;
++        }
++
++        // Status
++        std::shared_lock<std::shared_mutex> guard(retireLock);
++        uint32 online = 0;
++        for (auto const& [guid, r] : ruhe)
++            if (ObjectAccessor::FindConnectedPlayer(G(guid)))
++                ++online;
++        handler->PSendSysMessage("{}{} im Ruhestand ({} online), heute {} Ruhestände / {} Rückkehrer (je höchstens {}).",
++                                 PREFIX, ruhe.size(), online, heuteRuhestand, heuteRueckkehr, cfg.maxPerDay);
++        handler->PSendSysMessage("  Pool {} Charaktere, Rückwürfe seit Start: {} erlaubt, {} gesperrt (Bots mit Geschichte).",
++                                 pool.size(), zRueckwurf.load(), zGesperrt.load());
++        handler->SendSysMessage("  Befehle: .ruhestand liste | neulinge | setzen <Bot> | zurueck <Bot>");
++        return true;
++    }
++
++    class SwRetireCommandScript : public CommandScript
++    {
++    public:
++        SwRetireCommandScript() : CommandScript("SwRetireCommandScript") {}
++
++        ChatCommandTable GetCommands() const override
++        {
++            static ChatCommandTable commandTable = {
++                {"ruhestand", HandleRuhestandCommand, SEC_GAMEMASTER, Console::Yes},
++            };
++            return commandTable;
++        }
++    };
++
++    class SwRetireWorldScript : public WorldScript
++    {
++    public:
++        SwRetireWorldScript()
++            : WorldScript("SwRetireWorldScript", {WORLDHOOK_ON_STARTUP, WORLDHOOK_ON_AFTER_CONFIG_LOAD})
++        {
++        }
++
++        void OnStartup() override
++        {
++            LoadConfig();
++            CreateTables();
++            if (cfg.enable)
++                Load();
++            else
++                LOG_INFO("playerbots", "Ruhestand: aus (Playerbots.Sw.Retire.Enable = 0) – Original-Verhalten.");
++        }
++
++        void OnAfterConfigLoad(bool reload) override
++        {
++            if (!reload)
++                return;
++            LoadConfig();
++            if (cfg.enable && !geladen)
++                Load();
++            LOG_INFO("playerbots", "Ruhestand: Einstellungen neu geladen (Enable {}).", cfg.enable);
++        }
++    };
++
++    class SwRetirePlayerScript : public PlayerScript
++    {
++    public:
++        SwRetirePlayerScript()
++            : PlayerScript("SwRetirePlayerScript", {PLAYERHOOK_ON_LEVEL_CHANGED, PLAYERHOOK_ON_LOGOUT, PLAYERHOOK_ON_DELETE})
++        {
++        }
++
++        // Kann aus Map-Threads kommen (Stufenaufstieg im Kampf) → nur unter Sperre in den Pool schreiben
++        void OnPlayerLevelChanged(Player* player, uint8 /*oldLevel*/) override
++        {
++            if (!geladen)
++                return;
++            std::unique_lock<std::shared_mutex> guard(retireLock);
++            auto itr = pool.find(player->GetGUID().GetCounter());
++            if (itr != pool.end())
++                itr->second.level = player->GetLevel();
++        }
++
++        void OnPlayerLogout(Player* player) override
++        {
++            if (!geladen)
++                return;
++            std::unique_lock<std::shared_mutex> guard(retireLock);
++            auto itr = pool.find(player->GetGUID().GetCounter());
++            if (itr == pool.end())
++                return;
++            PoolChar& pc = itr->second;
++            pc.level = player->GetLevel();
++            pc.played = player->GetTotalPlayedTime();
++            pc.map = player->GetMapId();
++            pc.zone = player->GetZoneId();
++            pc.x = player->GetPositionX();
++            pc.y = player->GetPositionY();
++        }
++
++        void OnPlayerDelete(ObjectGuid guid, uint32 /*accountId*/) override
++        {
++            uint32 low = guid.GetCounter();
++            {
++                std::unique_lock<std::shared_mutex> guard(retireLock);
++                pool.erase(low);
++                ruhe.erase(low);
++            }
++            CharacterDatabase.Execute("DELETE FROM sw_bot_ruhestand WHERE guid = {}", low);
++        }
++    };
++}
++
++namespace SwRetire
++{
++    bool Enabled() { return cfg.enable && geladen; }
++
++    bool IsRetired(uint32 guid)
++    {
++        if (!Enabled())
++            return false;
++        std::shared_lock<std::shared_mutex> guard(retireLock);
++        return ruhe.count(guid) != 0;
++    }
++
++    bool DarfNeuWuerfeln(Player* bot)
++    {
++        if (!Enabled() || !bot)
++            return true;
++        uint32 const guid = bot->GetGUID().GetCounter();
++        bool history = false;
++        {
++            std::shared_lock<std::shared_mutex> guard(retireLock);
++            if (ruhe.count(guid))
++                return false;
++            auto p = pool.find(guid);
++            if (p != pool.end())
++                history = p->second.history;
++        }
++        return !history && bot->GetTotalPlayedTime() <= cfg.freshMaxPlayed;
++    }
++
++    void LogRueckwurf(Player* bot, uint8 von, uint8 nach, char const* quelle)
++    {
++        if (!Enabled() || !bot)
++            return;
++        ++zRueckwurf;
++        LOG_INFO("playerbots", "Ruhestand: Rückwurf {} (#{}) Stufe {} → {} [{}], Spielzeit {} min.", bot->GetName(),
++                 bot->GetGUID().GetCounter(), uint32(von), uint32(nach), quelle, bot->GetTotalPlayedTime() / MINUTE);
++    }
++
++    void LogGesperrt(Player* bot, char const* quelle)
++    {
++        if (!Enabled() || !bot)
++            return;
++        ++zGesperrt;
++        LOG_INFO("playerbots", "Ruhestand: Rückwurf gesperrt für {} (#{}, Stufe {}, {} h gespielt{}) [{}].", bot->GetName(),
++                 bot->GetGUID().GetCounter(), uint32(bot->GetLevel()), bot->GetTotalPlayedTime() / HOUR,
++                 IsRetired(bot->GetGUID().GetCounter()) ? ", im Ruhestand" : "", quelle);
++    }
++}
++
++void AddSC_sw_retire()
++{
++    new SwRetireCommandScript();
++    new SwRetireWorldScript();
++    new SwRetirePlayerScript();
++}
+diff --git a/src/Bot/SwRetire.h b/src/Bot/SwRetire.h
+new file mode 100644
+index 0000000..26cf6fc
+--- /dev/null
++++ b/src/Bot/SwRetire.h
+@@ -0,0 +1,52 @@
++/*
++ * SW Ruhestand statt Verjüngung (Patches 0027–0030)
++ *
++ * Bots mit Geschichte werden nie mehr neu gewürfelt (keine Stufe senken/heben per Randomize). Wer auf der Höchststufe
++ * überzählig ist, geht in den Ruhestand: er behält alles, loggt seltener ein, hält sich eher in Stadt und Gasthaus auf
++ * und zählt nicht mehr zur Stufenverteilung. Fehlende Stufen füllen echte Neulinge – frische Charaktere ohne Geschichte.
++ *
++ *  0027 Grundlage: Tabelle sw_bot_ruhestand, IsRetired/DarfNeuWuerfeln, Sperre an allen Rückwurf-Wegen,
++ *       Info-Log je Rückwurf/Ruhestand/Neuling, Feed-Zeilen (sw_livemap_feed), GM-Befehl .ruhestand
++ *  0028 Stufenverteilung über den ganzen Pool (alle Typ-1-Bots ohne Ruheständler) statt Online-Stichprobe,
++ *       Ruhestand bei Überschuss im Höchststufen-Bereich, Fehlbestand als Neulings-Bedarf
++ *  0029 Neulinge: Tabelle sw_bot_neuling, Vorrat unbeschriebener Charaktere, Stufe aus dem Bedarf, Startgeld
++ *  0030 Alltag der Ruheständler: Login-Chance, kürzere Sitzungen, längere Pausen, Höchstanteil online, Stadt/Gasthaus
++ *
++ * Schalter: Playerbots.Sw.Retire.* und Playerbots.Sw.Neuling.* (playerbots.conf). Enable = 0 → Original-Verhalten.
++ * Thread-Sicherheit: alle Abfragen dürfen aus Map-Threads kommen (shared_mutex); Änderungen laufen im Welt-Thread.
++ */
++
++#ifndef _SW_RETIRE_H
++#define _SW_RETIRE_H
++
++#include "Define.h"
++#include "SharedDefines.h"
++#include <functional>
++#include <string>
++#include <vector>
++
++class Player;
++struct LevelBracketConfig;
++
++namespace SwRetire
++{
++    // Playerbots.Sw.Retire.Enable (0 = Original-Verhalten, alle Funktionen hier sind dann wirkungslos)
++    bool Enabled();
++
++    // Steht dieser Charakter (Low-GUID) im Ruhestand?
++    bool IsRetired(uint32 guid);
++
++    // Darf dieser Bot auf eine andere Stufe neu gewürfelt werden? Retire aus → immer. Sonst nur unbeschriebene Bots:
++    // Spielzeit ≤ FreshMaxPlayed und keine Einträge bei mod-pbc/ollama-chat, oder ein Neuling vor der ersten Platzierung.
++    // Ruheständler und platzierte Neulinge nie.
++    bool DarfNeuWuerfeln(Player* bot);
++
++    // Info-Log je Rückwurf (nur mit Retire an). quelle = Weg (AdjustBotToRange, ResetBot, RandomizeFirst …)
++    void LogRueckwurf(Player* bot, uint8 von, uint8 nach, char const* quelle);
++    // Info-Log, wenn ein Rückwurf gesperrt wurde
++    void LogGesperrt(Player* bot, char const* quelle);
++}
++
++void AddSC_sw_retire();
++
++#endif
+diff --git a/src/Bot/RandomBotLevelMgr.cpp b/src/Bot/RandomBotLevelMgr.cpp
+index 92b0518..d63ff8c 100644
+--- a/src/Bot/RandomBotLevelMgr.cpp
++++ b/src/Bot/RandomBotLevelMgr.cpp
+@@ -11,6 +11,7 @@
+ #include "RandomBotLevelMgr.h"
+ #include "SwBotBuddy.h"
+ #include "SwPortal.h"
++#include "SwRetire.h"
+ #include "ArenaTeamMgr.h"
+ #include "DatabaseEnv.h"
+ #include "LFGMgr.h"
+@@ -332,6 +333,13 @@ void RandomBotLevelMgr::AdjustBotToRange(Player* bot, int targetRangeIndex, Team
+     if (static_cast<size_t>(targetRangeIndex) >= factionRanges.size())
+         return;
+ 
++    // SW 0027: Ruhestand statt Verjüngung – Bots mit Geschichte werden nie auf eine andere Stufe neu gewürfelt
++    if (!SwRetire::DarfNeuWuerfeln(bot))
++    {
++        SwRetire::LogGesperrt(bot, "Stufenverteilung");
++        return;
++    }
++
+     if (bot->IsMounted())
+         bot->Dismount();
+ 
+@@ -373,6 +381,7 @@ void RandomBotLevelMgr::AdjustBotToRange(Player* bot, int targetRangeIndex, Team
+ 
+     PlayerbotFactory newFactory(bot, newLevel);
+     newFactory.Randomize(false);
++    SwRetire::LogRueckwurf(bot, botOriginalLevel, newLevel, "Stufenverteilung");
+ 
+     // Force reset talents if equipment and spec persistence is enabled and the bot rolled to max
+     // level. This works around an issue with how randomization interacts with equipment/spec
+@@ -876,6 +885,13 @@ uint8 RandomBotLevelMgr::ComputeResetChance(uint8 level) const
+ // whichever is higher) via a full PlayerbotFactory randomize.
+ void RandomBotLevelMgr::ResetBot(Player* player, uint8 currentLevel)
+ {
++    // SW 0027: Ruhestand statt Verjüngung
++    if (!SwRetire::DarfNeuWuerfeln(player))
++    {
++        SwRetire::LogGesperrt(player, "ResetBotLevel");
++        return;
++    }
++
+     uint8 levelToResetTo = sPlayerbotAIConfig.ResetBotLevelResetTo;
+ 
+     uint8 dkMinLevel = static_cast<uint8>(sWorld->getIntConfig(CONFIG_START_HEROIC_PLAYER_LEVEL));
+@@ -888,6 +904,7 @@ void RandomBotLevelMgr::ResetBot(Player* player, uint8 currentLevel)
+ 
+     PlayerbotFactory newFactory(player, levelToResetTo);
+     newFactory.Randomize(false);
++    SwRetire::LogRueckwurf(player, currentLevel, levelToResetTo, "ResetBotLevel");
+ 
+     PlayerbotAI* botAI = GET_PLAYERBOT_AI(player);
+     LOG_DEBUG("playerbots", "[RandomBotLevelMgr] ResetBot: Bot '{}' - {} at level {} was reset to level {}.",
+@@ -902,6 +919,13 @@ void RandomBotLevelMgr::ResetBot(Player* player, uint8 currentLevel)
+ // level, whichever is higher) via a full PlayerbotFactory randomize.
+ void RandomBotLevelMgr::SkipBotLevel(Player* player, uint8 currentLevel)
+ {
++    // SW 0027: Ruhestand statt Verjüngung
++    if (!SwRetire::DarfNeuWuerfeln(player))
++    {
++        SwRetire::LogGesperrt(player, "SkipBotLevel");
++        return;
++    }
++
+     uint8 levelToSkipTo = sPlayerbotAIConfig.ResetBotLevelSkipTo;
+ 
+     uint8 dkMinLevel = static_cast<uint8>(sWorld->getIntConfig(CONFIG_START_HEROIC_PLAYER_LEVEL));
+@@ -914,6 +938,7 @@ void RandomBotLevelMgr::SkipBotLevel(Player* player, uint8 currentLevel)
+ 
+     PlayerbotFactory newFactory(player, levelToSkipTo);
+     newFactory.Randomize(false);
++    SwRetire::LogRueckwurf(player, currentLevel, levelToSkipTo, "SkipBotLevel");
+ 
+     PlayerbotAI* botAI = GET_PLAYERBOT_AI(player);
+     LOG_DEBUG("playerbots", "[RandomBotLevelMgr] SkipBotLevel: Bot '{}' - {} at level {} was skipped to level {}.",
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 5e6e900..cc2eaef 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -9,6 +9,7 @@
+ namespace SwPortal { bool WantsOnline(uint32 guid); }
+ #include "SwBotBuddy.h"
+ #include "SwGuildAdmin.h"
++#include "SwRetire.h"
+ #include "PlayerbotsDatabase.h"
+ #include "AiFactory.h"
+ #include "Battleground.h"
+@@ -2423,9 +2424,19 @@ void RandomPlayerbotMgr::Randomize(Player* bot)
+     if (bot->InBattleground())
+         return;
+ 
++    // SW 0027: Ruhestand statt Verjüngung – ein Bot mit Geschichte wird nie auf eine Zufallsstufe gesetzt (Stufe < 3,
++    // DowngradeMaxLevelBot); er bekommt wie alle anderen nur die Auffrischung auf seiner Stufe.
++    bool const swSperre = !SwRetire::DarfNeuWuerfeln(bot);
+     if (bot->GetLevel() < 3 || (bot->GetLevel() < 56 && bot->getClass() == CLASS_DEATH_KNIGHT))
+     {
+-        RandomizeFirst(bot);
++        if (swSperre)
++        {
++            SwRetire::LogGesperrt(bot, "Randomize, Stufe < 3");
++            PlayerbotFactory factory(bot, bot->GetLevel());
++            factory.Randomize(true);
++        }
++        else
++            RandomizeFirst(bot);
+     }
+     else if (bot->GetLevel() < sPlayerbotAIConfig.RandomBotMaxLevel || !sPlayerbotAIConfig.DowngradeMaxLevelBot)
+     {
+@@ -2434,6 +2445,12 @@ void RandomPlayerbotMgr::Randomize(Player* bot)
+         factory.Randomize(true);
+         // IncreaseLevel(bot);
+     }
++    else if (swSperre)
++    {
++        SwRetire::LogGesperrt(bot, "DowngradeMaxLevelBot");
++        PlayerbotFactory factory(bot, bot->GetLevel());
++        factory.Randomize(true);
++    }
+     else
+     {
+         RandomizeFirst(bot);
+@@ -2525,9 +2542,11 @@ void RandomPlayerbotMgr::RandomizeFirst(Player* bot)
+                                                       : sPlayerbotAIConfig.RandomBotStartingLevel;
+     }
+ 
++    uint8 const swVon = bot->GetLevel();
+     SetValue(bot, "level", level);
+     PlayerbotFactory factory(bot, level);
+     factory.Randomize(false);
++    SwRetire::LogRueckwurf(bot, swVon, uint8(level), "RandomizeFirst");
+ 
+     uint32 randomTime =
+         urand(sPlayerbotAIConfig.MinRandomBotRandomizeTime, sPlayerbotAIConfig.MaxRandomBotRandomizeTime);
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index 85ea92a..b04446e 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -666,6 +666,7 @@ void AddSC_RubySanctumBotScripts();
+ void AddSC_randombot_level_mgr();
+ void AddSC_sw_bot_buddy();
+ void AddSC_sw_guild_admin();
++void AddSC_sw_retire();
+ 
+ void AddPlayerbotsScripts()
+ {
+@@ -692,4 +693,5 @@ void AddPlayerbotsScripts()
+     AddSC_randombot_level_mgr();
+     AddSC_sw_bot_buddy();
+     AddSC_sw_guild_admin();
++    AddSC_sw_retire();
+ }

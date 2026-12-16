@@ -1,0 +1,307 @@
+Silberwacht SW-692: Halt-Diagnose – warum laufende Bots kurz stehen bleiben (nur Messung, danach entfernen)
+
+Auf 0164. Die Live-Karte (SW-688) zeigt: von 323 laufenden Bots blieben in 60 s 416-mal welche ohne sichtbaren Grund
+stehen (Median 4 s, 127-mal genau 1 s), Navi-Reisende 2,5-mal so oft. Keine Drosselung (474 von 484 aktiv).
+Neu SwHaltDiagnose.*: je Halt eines Bots zwischen zwei Läufen (Spline fertig → nächster Spline) eine Zeile nach
+<LogsDir>/halt-diagnose.csv mit Dauer, Zuständen während des Halts, Navi/RPG/Bewegungserzeuger/KI-Wartezeit/Wartezeit
+der letzten Bewegung beim Anhalten, den letzten Aktionen davor und den Aktionen während des Halts (ms ab Halt).
+Halts über 60 s einmal als „lang“. Schalter „halt-diagnose“ (SwSchalter aus/beta/an), nach dem Neubau aus.
+Haken: Engine::DoNextAction (ausgeführte Aktion), PlayerbotAI::UpdateAI (jeder Aufruf).
+
+diff --git a/src/Bot/Engine/Engine.cpp b/src/Bot/Engine/Engine.cpp
+index 368994d..6e18fc4 100644
+--- a/src/Bot/Engine/Engine.cpp
++++ b/src/Bot/Engine/Engine.cpp
+@@ -7,6 +7,7 @@
+ #include "Engine.h"
+ #include "Action.h"
+ #include "Event.h"
++#include "SwHaltDiagnose.h"
+ #include "PerfMonitor.h"
+ #include "Playerbots.h"
+ #include "Queue.h"
+@@ -226,6 +227,7 @@ bool Engine::DoNextAction(Unit* /*unit*/, uint32 /*depth*/, bool minimal)
+                 if (actionExecuted)
+                 {
+                     LogAction("A:%s - OK", action->getName().c_str());
++                    SwHaltDiagnose::Aktion(botAI, action->getName());   // SW 0165 (SW-692)
+                     MultiplyAndPush(actionNode->getContinuers(), relevance, false, event, "cont");
+                     lastRelevance = relevance;
+                     delete actionNode;  // Safe memory management
+diff --git a/src/Bot/SwHaltDiagnose.cpp b/src/Bot/SwHaltDiagnose.cpp
+new file mode 100644
+index 0000000..e24320e
+--- /dev/null
++++ b/src/Bot/SwHaltDiagnose.cpp
+@@ -0,0 +1,216 @@
++/*
++ * SW 0165 Halt-Diagnose (SW-692) – siehe SwHaltDiagnose.h
++ */
++#include "SwHaltDiagnose.h"
++
++#include "AiObjectContext.h"
++#include "Config.h"
++#include "SwSchiff.h"
++#include "LastMovementValue.h"
++#include "Map.h"
++#include "MotionMaster.h"
++#include "MoveSpline.h"
++#include "NewRpgInfo.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "SwSchalter.h"
++#include "Timer.h"
++#include <array>
++#include <cstdio>
++#include <ctime>
++#include <mutex>
++#include <unordered_map>
++
++namespace
++{
++    struct Eintrag
++    {
++        std::string name;
++        uint32 ms = 0;
++    };
++
++    struct Zustand
++    {
++        std::array<Eintrag, 6> letzte{};   // Ring der zuletzt ausgeführten Aktionen
++        uint8 pos = 0;
++        uint32 stillSeit = 0;              // getMSTime, seit der Bot steht (0 = läuft)
++        bool warGelaufen = false;          // nur Halts zwischen zwei Läufen zählen
++        uint8 flags = 0;                   // während des Halts gesehen (s. Flag*)
++        std::string kontext;               // beim Anhalten festgehalten
++        std::string davor;                 // letzte Aktionen vor dem Halt
++        std::string waehrend;              // Aktionen während des Halts
++        uint8 waehrendN = 0;
++        uint32 schalterMs = 0;
++        bool an = false;
++    };
++
++    enum : uint8
++    {
++        F_KAMPF = 1, F_TOT = 2, F_ZAUBER = 4, F_SITZT = 8, F_TRANSPORT = 16, F_INSTANZ = 32, F_BEUTE = 64,
++    };
++
++    std::mutex g_mx;
++    std::unordered_map<uint32, Zustand> g_bots;
++    FILE* g_datei = nullptr;
++    bool g_dateiVersucht = false;
++
++    // g_mx gehalten
++    void Schreiben(std::string const& zeile)
++    {
++        if (!g_datei && !g_dateiVersucht)
++        {
++            g_dateiVersucht = true;
++            std::string dir = sConfigMgr->GetOption<std::string>("LogsDir", "");
++            if (!dir.empty() && dir.back() != '/')
++                dir += '/';
++            std::string const pfad = dir + "halt-diagnose.csv";
++            bool const neu = !std::fopen(pfad.c_str(), "r");
++            g_datei = std::fopen(pfad.c_str(), "a");
++            if (g_datei && neu)
++                std::fputs("zeit;name;guid;map;zone;x;y;dauer_ms;flags;navi;rpg;bewegung;ki_wartet_ms;letzte_bewegung_wartet_ms;"
++                           "davor;waehrend\n", g_datei);
++        }
++        if (!g_datei)
++            return;
++        std::fputs(zeile.c_str(), g_datei);
++        std::fflush(g_datei);
++    }
++
++    std::string FlagText(uint8 f)
++    {
++        std::string s;
++        auto add = [&s](char const* t) { if (!s.empty()) s += '+'; s += t; };
++        if (f & F_KAMPF) add("kampf");
++        if (f & F_TOT) add("tot");
++        if (f & F_ZAUBER) add("zaubert");
++        if (f & F_SITZT) add("sitzt");
++        if (f & F_TRANSPORT) add("transport");
++        if (f & F_INSTANZ) add("instanz");
++        if (f & F_BEUTE) add("beute");
++        return s.empty() ? "-" : s;
++    }
++
++    uint8 FlagsJetzt(Player* bot)
++    {
++        uint8 f = 0;
++        if (bot->IsInCombat()) f |= F_KAMPF;
++        if (!bot->IsAlive()) f |= F_TOT;
++        if (bot->IsNonMeleeSpellCast(false)) f |= F_ZAUBER;
++        if (bot->getStandState() != UNIT_STAND_STATE_STAND) f |= F_SITZT;
++        if (bot->GetTransport() || bot->IsInFlight() || bot->GetVehicle()) f |= F_TRANSPORT;
++        if (bot->GetMap() && bot->GetMap()->Instanceable()) f |= F_INSTANZ;
++        if (!bot->GetLootGUID().IsEmpty()) f |= F_BEUTE;
++        return f;
++    }
++}
++
++namespace SwHaltDiagnose
++{
++    void Aktion(PlayerbotAI* botAI, std::string const& name)
++    {
++        Player* bot = botAI ? botAI->GetBot() : nullptr;
++        if (!bot)
++            return;
++        std::lock_guard<std::mutex> l(g_mx);
++        auto it = g_bots.find(bot->GetGUID().GetCounter());
++        if (it == g_bots.end() || !it->second.an)
++            return;
++        Zustand& z = it->second;
++        uint32 const jetzt = getMSTime();
++        z.letzte[z.pos] = {name, jetzt};
++        z.pos = uint8((z.pos + 1) % z.letzte.size());
++        if (z.stillSeit && z.warGelaufen && z.waehrendN < 10)
++        {
++            if (!z.waehrend.empty())
++                z.waehrend += ' ';
++            z.waehrend += name + '@' + std::to_string(getMSTimeDiff(z.stillSeit, jetzt));
++            ++z.waehrendN;
++        }
++    }
++
++    void Takt(Player* bot, PlayerbotAI* botAI, uint32 naechsteKi)
++    {
++        if (!bot || !botAI)
++            return;
++        uint32 const guid = bot->GetGUID().GetCounter();
++        uint32 const jetzt = getMSTime();
++        bool const laeuft = !bot->movespline->Finalized();
++        std::lock_guard<std::mutex> l(g_mx);
++        Zustand& z = g_bots[guid];
++        if (!z.schalterMs || getMSTimeDiff(z.schalterMs, jetzt) > 10000)
++        {
++            z.schalterMs = jetzt;
++            z.an = SwSchalter::Gilt("halt-diagnose", bot);
++            if (!z.an)
++            {
++                z.stillSeit = 0;
++                z.warGelaufen = false;
++            }
++        }
++        if (!z.an)
++            return;
++        if (laeuft)
++        {
++            if (z.stillSeit && z.warGelaufen)
++            {
++                uint32 const dauer = getMSTimeDiff(z.stillSeit, jetzt);
++                if (dauer >= 300)
++                {
++                    char kopf[160];
++                    time_t const t = time(nullptr);
++                    struct tm tmv;
++                    localtime_r(&t, &tmv);
++                    std::snprintf(kopf, sizeof(kopf), "%02d:%02d:%02d;%s;%u;%u;%u;%.0f;%.0f;%u;", tmv.tm_hour, tmv.tm_min,
++                                  tmv.tm_sec, bot->GetName().c_str(), guid, bot->GetMapId(), bot->GetZoneId(),
++                                  bot->GetPositionX(), bot->GetPositionY(), dauer);
++                    Schreiben(std::string(kopf) + FlagText(z.flags) + ';' + z.kontext + ';' + z.davor + ';' +
++                              (z.waehrend.empty() ? "-" : z.waehrend) + '\n');
++                }
++            }
++            z.stillSeit = 0;
++            z.warGelaufen = true;
++            return;
++        }
++        if (!z.warGelaufen)
++            return;
++        if (!z.stillSeit)
++        {
++            z.stillSeit = jetzt ? jetzt : 1;
++            z.flags = 0;
++            z.waehrend.clear();
++            z.waehrendN = 0;
++            // Kontext beim Anhalten
++            LastMovement& lm = botAI->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
++            int32 const wartet = int32(lm.msTime + uint32(lm.lastdelayTime)) - int32(jetzt);
++            z.kontext = std::string(SwSchiff::Unterwegs(bot) ? "navi" : "-") + ';' + std::to_string(int(botAI->rpgInfo.GetStatus())) +
++                        ';' + std::to_string(int(bot->GetMotionMaster()->GetCurrentMovementGeneratorType())) + ';' +
++                        std::to_string(naechsteKi) + ';' + std::to_string(wartet);
++            z.davor.clear();
++            for (size_t i = 0; i < z.letzte.size(); ++i)
++            {
++                Eintrag const& e = z.letzte[(z.pos + i) % z.letzte.size()];
++                if (e.name.empty())
++                    continue;
++                if (!z.davor.empty())
++                    z.davor += ' ';
++                z.davor += e.name + '@' + std::to_string(int32(e.ms) - int32(jetzt));
++            }
++            if (z.davor.empty())
++                z.davor = "-";
++        }
++        z.flags |= FlagsJetzt(bot);
++        // Langer Stand (Stadt, Rast, Händler): einmal als „lang“ melden und bis zum nächsten Lauf ruhen
++        uint32 const dauer = getMSTimeDiff(z.stillSeit, jetzt);
++        if (dauer > 60000)
++        {
++            z.flags |= 128;
++            char kopf[160];
++            std::snprintf(kopf, sizeof(kopf), "lang;%s;%u;%u;%u;%.0f;%.0f;%u;", bot->GetName().c_str(), guid, bot->GetMapId(),
++                          bot->GetZoneId(), bot->GetPositionX(), bot->GetPositionY(), dauer);
++            Schreiben(std::string(kopf) + FlagText(z.flags) + ';' + z.kontext + ';' + z.davor + ';' +
++                      (z.waehrend.empty() ? "-" : z.waehrend) + '\n');
++            z.stillSeit = 0;
++            z.warGelaufen = false;
++        }
++    }
++}
+diff --git a/src/Bot/SwHaltDiagnose.h b/src/Bot/SwHaltDiagnose.h
+new file mode 100644
+index 0000000..beac60c
+--- /dev/null
++++ b/src/Bot/SwHaltDiagnose.h
+@@ -0,0 +1,28 @@
++/*
++ * SW 0165 Halt-Diagnose (SW-692): Warum bleiben laufende Bots kurz stehen?
++ *
++ * Die Live-Karte (SW-688) zeigt jede Sekunde, wo die Bots sind: von 323 laufenden blieben in 60 s 416-mal welche ohne
++ * sichtbaren Grund stehen (kein Kampf, nicht tot, nicht am Heilen), 127-mal genau eine Sekunde mitten im Lauf. Diese
++ * Diagnose schreibt für jeden Halt eines Zufallsbots zwischen zwei Läufen eine Zeile nach <LogsDir>/halt-diagnose.csv:
++ * Dauer, was währenddessen galt (Kampf, Zaubern, Sitzen, Transport …), Bewegungserzeuger und KI-Wartezeit beim Anhalten,
++ * Navi-Reise, RPG-Zustand, die letzten Aktionen davor und die Aktionen während des Halts (mit ms ab Halt).
++ * Schalter „halt-diagnose“ (SwSchalter: aus/beta/an), nach dem Neubau aus. Nur zur Messung – danach wieder entfernen.
++ */
++#ifndef SW_HALT_DIAGNOSE_H
++#define SW_HALT_DIAGNOSE_H
++
++#include "Define.h"
++#include <string>
++
++class Player;
++class PlayerbotAI;
++
++namespace SwHaltDiagnose
++{
++    // Engine: eine Aktion wurde ausgeführt
++    void Aktion(PlayerbotAI* botAI, std::string const& name);
++    // PlayerbotAI::UpdateAI: jeder Aufruf (Map-Thread); naechsteKi = verbleibende KI-Wartezeit in ms
++    void Takt(Player* bot, PlayerbotAI* botAI, uint32 naechsteKi);
++}
++
++#endif
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index 39e2762..1b442d8 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -39,6 +39,7 @@
+ #include "PerfMonitor.h"
+ #include "Player.h"
+ #include "PlayerbotAIConfig.h"
++#include "SwHaltDiagnose.h"
+ #include "PlayerbotGuildMgr.h"
+ #include "PlayerbotMgr.h"
+ #include "PlayerbotTextMgr.h"
+@@ -271,6 +272,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
+         bot->GetSession()->IsLoggingOut() || bot->IsDuringRemoveFromWorld())
+         return;
+ 
++    SwHaltDiagnose::Takt(bot, this, nextAICheckDelay);   // SW 0165 (SW-692): Halts zwischen zwei Läufen messen
++
+     // Bots send no movement opcodes, so m_lastFallZ stays frozen and Player::IsFalling() (a Z test
+     // against it) blocks LFG teleports. Unit::IsFalling() is the flag test, so real falls keep theirs.
+     if (!bot->Unit::IsFalling())

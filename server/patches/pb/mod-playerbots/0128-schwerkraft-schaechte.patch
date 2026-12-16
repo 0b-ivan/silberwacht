@@ -1,0 +1,82 @@
+SW 0128 Schwerkraft: keine Etappe in Schächte, andere Ebene = anhalten (SW-404)
+
+Auf 0127. Rückmeldung des Users 5.12. 21:10: am Unterstadt-Aufzug viele Fehler. Aufzug-Log 21:12–21:17: Fahrten
+selbst ok (19 Einstiege, 21 Ankünfte, kein Hängenbleiben). Fehler oben vor dem Schacht: Bots wollen von z 55 direkt
+in die Unterstadt (z −43 bis −62), der Wegfinder hat keinen Weg → Luftlinie schräg durch den Fels; 0127 machte daraus
+Etappen in den Schacht (Suchtiefe 120 m) und die Gelände-Linie folgte Kanten 19 m hinunter (Groga, Larkek, Tzosto).
+Neu: Etappenpunkt höchstens 0,5·d + 5 m über/unter dem Start; Gelände-Linie keine Kante > 6 m hinunter (bis davor);
+liegt das Ziel ohne Weg auf einer anderen Ebene (|dz| > 0,5·Strecke, oder Wand/Schacht direkt vor ihm bei |dz| > 6 m),
+bleibt der Bot stehen („Halt“, Stundenzeile zählt) statt durch Fels und Luft zu laufen.
+
+diff --git a/src/Bot/SwSchwerkraft.cpp b/src/Bot/SwSchwerkraft.cpp
+index a31a59e..edb20ea 100644
+--- a/src/Bot/SwSchwerkraft.cpp
++++ b/src/Bot/SwSchwerkraft.cpp
+@@ -31,7 +31,7 @@ namespace
+     // Zähler aus mehreren Map-Threads
+     std::atomic<uint32> g_gefallen{0}, g_gehoben{0}, g_gelaende{0}, g_hinweis{0}, g_etappe{0};
+     // SW 0125: warum eine gerade Linie blieb (zur Kontrolle im Stundenlog)
+-    std::atomic<uint32> g_bleibtAus{0}, g_bleibtBoden{0};
++    std::atomic<uint32> g_bleibtAus{0}, g_bleibtBoden{0}, g_halt{0};
+     uint32 g_naechsteSumme = 0;  // nur Welt-Thread
+ 
+     // Liegt in (x, y) ein begehbares Polygon des Navigationsnetzes nahe der Höhe z (± hoch)? Dieselben Daten, über die
+@@ -203,9 +203,21 @@ namespace SwSchwerkraft
+                     ez = wasser;
+                 else
+                     ez = boden;
++                // SW 0128: kein Sprung in Schächte und Gruben (Unterstadt-Aufzug: Etappe 55 → −43)
++                if (ez > INVALID_HEIGHT && std::fabs(ez - start.z) > 0.5f * d + 5.0f)
++                    ez = INVALID_HEIGHT;
+                 if (ez > INVALID_HEIGHT)
+                     break;
+             }
++            if (ez <= INVALID_HEIGHT && std::fabs(ziel.z - start.z) > 0.5f * weit)
++            {
++                // SW 0128: Ziel auf einer anderen Ebene ohne Weg (von oben in die Unterstadt, 100 m tiefer): die Linie
++                // ginge schräg durch Fels und Luft. Stehen bleiben – die KI wählt neu (Navi über den Aufzug).
++                bot->StopMoving();
++                Merke(bot, botAI, "Halt", ziel.x, ziel.y, ziel.z);
++                ++g_halt;
++                return true;
++            }
+             if (ez <= INVALID_HEIGHT)
+             {
+                 ++g_bleibtBoden;
+@@ -241,10 +253,22 @@ namespace SwSchwerkraft
+             }
+             // eine Wand/ein Dach höher als 4 m: nicht hindurch und nicht hinauf – bis davor laufen. Eine Kante hinunter
+             // darf er (springt hinab), statt waagerecht durch die Luft zu gehen.
+-            if (gz - letzteZ > 4.0f)
++            // SW 0128: ebenso keine Kante über 6 m hinunter (Aufzugschacht, Klippe) – bis davor
++            if (gz - letzteZ > 4.0f || letzteZ - gz > 6.0f)
+             {
+                 if (weg.size() < 2)
++                {
++                    // gleich vor ihm: Wand, Schacht oder Klippe. Liegt das Ziel auf einer anderen Ebene, stehen bleiben.
++                    if (std::fabs(ziel.z - start.z) > 6.0f)
++                    {
++                        bot->StopMoving();
++                        Merke(bot, botAI, "Halt", ziel.x, ziel.y, ziel.z);
++                        ++g_halt;
++                        return true;
++                    }
++                    g = "Punkt Wand";
+                     return false;
++                }
+                 ziel = weg.back();
+                 weg.pop_back();
+                 abweichung = 99.0f;
+@@ -355,9 +379,10 @@ namespace SwSchwerkraft
+             if (g_naechsteSumme && (g_gefallen || g_gehoben || g_gelaende || g_hinweis))
+                 LOG_INFO("playerbots", "SW Schwerkraft (Stunde): {} gefallen, {} aus dem Gelände gehoben, {} Luftlinien "
+                                        "dem Gelände angepasst, {} weite Ziele in Etappen, {} Hinweise ohne Netz; Linie blieb: {} "
+-                                       "ausgenommen, {} Boden unklar/Wasser",
++                                       "ausgenommen, {} Boden unklar/Wasser; {} angehalten (andere Ebene)",
+                          g_gefallen.exchange(0), g_gehoben.exchange(0), g_gelaende.exchange(0), g_etappe.exchange(0),
+-                         g_hinweis.exchange(0), g_bleibtAus.exchange(0), g_bleibtBoden.exchange(0));
++                         g_hinweis.exchange(0), g_bleibtAus.exchange(0), g_bleibtBoden.exchange(0),
++                         g_halt.exchange(0));
+             g_naechsteSumme = now + HOUR;
+         }
+     };

@@ -1,0 +1,311 @@
+Silberwacht SW-640: Börse – Sperrklinke lösen, Einkaufsliste nach Wert, Ereignisse auf Menge und Hersteller, Eigenvorrat keine Position (Schalter boerse-klinke, boerse-einkauf, boerse-lage, boerse-horten; bei „aus“ der alte Weg)
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index c4b00fa..9731f91 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "SwVerbindlichkeitHaken.h"
++#include "SwSchalter.h"
+ #include "SwBotAuction.h"
+ #include "SwGasthaus.h"
+ #include "SwKriminalitaet.h"
+@@ -154,6 +155,19 @@ namespace
+ 
+     bool Verbose() { return Opt<bool>("Log", false); }
+ 
++    // Silberwacht SW-640: Korrekturen der Börse hinter Schaltern (docs/schalter.md). Bei „aus“ läuft genau der alte Weg.
++    //  boerse-klinke  – Preise auch nach oben beweglich: ausgeglichener Markt hält den Preis, statt immer zu unterbieten (SW-425)
++    //  boerse-einkauf – Einkaufsliste nach Preis/Wert statt Gegenstandsstufe, Deckel, Kurs geklemmt (Leder-Blase 5.12.)
++    //  boerse-lage    – Ereignisse wirken auf die Menge (Kriegsvorrat) und auf Hersteller (kein Unterbieten bei gefragter Ware)
++    //  boerse-horten  – behaltener Eigenvorrat ist keine Position mehr, Händlerware nie über dem Händlerpreis
++    constexpr char const* SW_KLINKE = "boerse-klinke";
++    constexpr char const* SW_EINKAUF = "boerse-einkauf";
++    constexpr char const* SW_LAGE = "boerse-lage";
++    constexpr char const* SW_HORTEN = "boerse-horten";
++    bool SwGilt(char const* name, Player const* bot) { return bot && SwSchalter::Gilt(name, bot); }
++    // Stellen ohne Bot (Kurs je Haus): ab „beta“ für alle Abschlüsse
++    bool SwAktiv(char const* name) { return !SwSchalter::Notbremse() && SwSchalter::StufeVon(name) != SwSchalter::Stufe::Aus; }
++
+     ItemUsage UsageOf(PlayerbotAI* botAI, uint32 entry, int32 randomPropertyId)
+     {
+         std::string q = std::to_string(entry);
+@@ -376,6 +390,10 @@ namespace
+                 double const next = alpha * double(unit) + (1.0 - alpha) * cur.unit;
+                 cur.unit = std::clamp(next, cur.unit * (1.0 - step), cur.unit * (1.0 + step));
+             }
++            // SW-640 (boerse-einkauf): Der Kurs bleibt unter Market.AnchorMaxPercent des Grundwerts wie der Marktwert.
++            // Live 9.12.: Mittleres Leder Kurs 1521 bei Anker-Höchstwert 1000 – der Kurs zog Gedächtnis und Käufer mit.
++            if (SwAktiv(SW_EINKAUF))
++                cur.unit = std::min(cur.unit, double(base) * std::max(100u, Opt<uint32>("Market.AnchorMaxPercent", 250)) / 100.0);
+             ++cur.n;
+             cur.t = now;
+             k = cur;
+@@ -2083,15 +2101,17 @@ namespace
+         uint8 fails = 0;
+         uint32 until = 0;     // Gedächtnis gültig bis
+         uint32 giveUp = 0;    // Ladenhüter bis
++        bool klinke = false;  // SW-640: Verkäufer unter boerse-klinke
+     };
+     std::mutex g_askLock;
+     std::unordered_map<ObjectGuid::LowType, std::unordered_map<uint32, AskInfo>> g_ask;
+ 
+-    void RememberAsk(ObjectGuid::LowType bot, uint32 entry, uint64 unit)
++    void RememberAsk(ObjectGuid::LowType bot, uint32 entry, uint64 unit, bool klinke = false)
+     {
+         std::lock_guard<std::mutex> lock(g_askLock);
+         AskInfo& a = g_ask[bot][entry];
+         a.unit = unit;
++        a.klinke = klinke;
+         a.until = Now() + 3 * DAY;
+     }
+ 
+@@ -2110,7 +2130,12 @@ namespace
+         if (sold)
+         {
+             a.fails = 0;
+-            a.unit = a.unit * (100 + Opt<uint32>("SoldRaisePercent", 5)) / 100;
++            // SW-640 (boerse-klinke): aufrunden, mindestens 1 Kupfer – vorher blieb unter 20 Kupfer nichts übrig
++            // (13 × 105 / 100 = 13), das Unterbieten kostete dagegen immer mindestens 1 Kupfer.
++            if (a.klinke)
++                a.unit = std::max<uint64>(a.unit + 1, (a.unit * (100 + Opt<uint32>("SoldRaisePercent", 5)) + 99) / 100);
++            else
++                a.unit = a.unit * (100 + Opt<uint32>("SoldRaisePercent", 5)) / 100;
+             return "verkauft – nächstes Mal teurer";
+         }
+         ++a.fails;
+@@ -2604,6 +2629,13 @@ namespace
+         uint32 const maxSellNow = maxSell + uint32(std::lround(double(maxSell) * panicMe));
+         uint32 const floorDrop = uint32(40.0 * panicMe);
+         uint32 const floorPctNow = std::max<uint32>(std::min<uint32>(floorPct, 105), floorPct > floorDrop ? floorPct - floorDrop : 0);
++        bool const klinke = SwGilt(SW_KLINKE, bot);
++        bool const lage = SwGilt(SW_LAGE, bot);
++        bool const horten = SwGilt(SW_HORTEN, bot);
++        // SW-640 (boerse-klinke): unterboten wird erst bei echtem Überangebot. Live 9.12. lagen Erz, Stein, Fleisch bei
++        // Nachfrage 0,9–1,1 (so viel verkauft wie abgelaufen) – vorher unterbot jeder Verkäufer unter 1,1, der Preis
++        // kannte nur eine Richtung und blieb am eingebauten Boden (35 % des Grundwerts) liegen.
++        double const undercutBelow = klinke ? Opt<uint32>("Market.UndercutDemandPercent", 95) / 100.0 : 1.1;
+ 
+         std::vector<Item*> items = BagItems(bot);
+         std::shuffle(items.begin(), items.end(), RandomEngine::Instance());
+@@ -2631,7 +2663,13 @@ namespace
+                 uint32 const have = UsableBandages(bot);
+                 uint32 const keep = Opt<uint32>("Supplies.BandageStock", 10);
+                 if (have <= keep)
++                {
++                    // SW-640 (boerse-horten): selbst hergestellte Verbände, die der Bot als Vorrat behält, sind keine
++                    // Position (Live 9.12.: 811 Sanitäter-Positionen, 4,5 Gold, Nachtspuk „Bots horten“ SW-380)
++                    if (horten && spec && IsCraftStrategy(si.strategy))
++                        ForgetSpec(me, proto->ItemId);
+                     continue;
++                }
+                 sellCount = std::min(sellCount, have - keep);
+             }
+             uint64 const paid = si.unitPaid;
+@@ -2676,8 +2714,10 @@ namespace
+             {
+                 if (mi.offers > 30)
+                     unit = unit * 95 / 100;
+-                if (demand < 1.1 && mi.cheapest * 100 >= mi.anchor * 75)
++                if (demand < undercutBelow && mi.cheapest * 100 >= mi.anchor * 75)
+                     unit = std::min(unit, mi.cheapest * urand(95, 99) / 100);
++                else if (klinke && demand < 1.1 && mi.cheapest * 100 >= mi.anchor * 75)
++                    unit = std::min(unit, mi.cheapest);  // ausgeglichen: zum Preis des billigsten, nicht darunter
+             }
+             // Gedächtnis: nach dem letzten Ergebnis angepasster Preis (abgelaufen → billiger, verkauft → teurer).
+             // Liegt die Konkurrenz darunter, knapp unterbieten – aber nie unter die Untergrenze.
+@@ -2717,7 +2757,7 @@ namespace
+             {
+                 unit = std::min<uint64>(remembered, mi.anchor * 140 / 100);
+                 if (mi.offers && mi.cheapest < unit && mi.cheapest * 100 >= mi.anchor * 75)
+-                    unit = mi.cheapest * urand(95, 99) / 100;
++                    unit = (klinke && demand >= undercutBelow) ? mi.cheapest : mi.cheapest * urand(95, 99) / 100;
+             }
+             // Alleinanbieter: nicht teurer als das eigene billigste Angebot
+             if (!mi.offers && mi.own && mi.ownCheapest)
+@@ -2758,12 +2798,14 @@ namespace
+                 Trend const t = TrendOf(house, proto->ItemId);
+                 if (t.n >= 6 && t.mean24 > 0.0)
+                 {
+-                    if (mi.offers && t.mean6 < t.mean24 * 0.95 && ask < 1.05)
++                    if (mi.offers && t.mean6 < t.mean24 * 0.95 && ask < 1.05 && (!klinke || demand < 1.0))
+                         unit = std::min(unit, mi.cheapest * urand(90, 96) / 100);
+                     // SW Börse H3: nach oben nur, wenn auch echte Abschlüsse den Anstieg tragen (Kurs mindestens
+                     // auf dem Tagesmittel), und nie über das billigste Angebot – sonst treiben sich Verkäufer
+                     // gegenseitig ohne einen einzigen Käufer hoch.
+-                    else if (t.mean6 > t.mean24 * 1.05 && mi.kurs && double(mi.kurs) >= t.mean24)
++                    // SW-640 (boerse-klinke): Der Kurs entsteht aus den billigsten Angeboten, Mittel24 ist der Median der
++                    // Angebote – „Kurs ≥ Mittel24“ traf praktisch nie zu. Getragen ist ein Anstieg, wenn mehr verkauft wird als abläuft.
++                    else if (t.mean6 > t.mean24 * 1.05 && (klinke ? demand >= 1.0 : (mi.kurs && double(mi.kurs) >= t.mean24)))
+                     {
+                         uint64 herd = uint64(t.mean6 * double(urand(100, 106)) / 100.0);
+                         if (mi.offers)
+@@ -2773,7 +2815,9 @@ namespace
+                 }
+             }
+             // SW 0057: Handwerker unterbieten das billigste Angebot, auch wenn es weit unter dem Marktwert liegt
+-            if (craft && mi.offers)
++            // SW-640 (boerse-lage): nicht bei gefragter Ware – Verbände und Tränke kommen fast nur von Herstellern; sie unterboten
++            // auch während der Belagerung (Live 6.–9.12.: Kriegsgüter −14 bis −22 % bei Horde und Allianz).
++            if (craft && mi.offers && !(lage && ask >= 1.05))
+                 unit = std::min(unit, mi.cheapest * urand(95, 99) / 100);
+             // Panik: losschlagen, was geht – unter dem billigsten Angebot
+             // SW SW-419: nicht die gefragten Kriegsgüter (Verbände, Tränke) – Belagerung Sturmwind 30.11.: Verbände fielen 4 % stärker
+@@ -2784,6 +2828,19 @@ namespace
+                 unit = std::min(unit, uint64(double(ref) * (1.0 - 0.15 * panicMe) * double(urand(95, 100)) / 100.0));
+             }
+             unit = std::max(unit, floorUnit);
++            // SW-640 (boerse-horten): Händlerware nie über dem Händlerpreis – sie kauft dort niemand (Käufer vergleichen je
++            // Stück), das Angebot läuft ab und kostet nur Einstellgebühr. Lohnt es darunter nicht, bleibt sie in der Tasche.
++            if (horten)
++                if (uint32 const vu = VendorUnitPrice(proto->ItemId))
++                {
++                    uint64 const cap = std::max<uint64>(1, uint64(vu) * Opt<uint32>("VendorGoodsMaxPercent", 97) / 100);
++                    if (floorUnit > cap)
++                    {
++                        ++r.vendorOnly;
++                        continue;
++                    }
++                    unit = std::min(unit, cap);
++                }
+             uint64 buyout = unit * count;
+             buyout = std::max(buyout, vendor * floorPctNow / 100);
+             // Sofortkauf nie unter den Boden runden; das Startgebot nie unter den Händlerpreis (sonst lohnt
+@@ -2806,7 +2863,11 @@ namespace
+             {
+                 ++r.sold;
+                 r.soldValue += finalBuyout;
+-                RememberAsk(me, proto->ItemId, finalBuyout / std::max<uint32>(1, count));
++                // SW-640 (boerse-klinke): ohne den Lage-Aufschlag merken – er wird beim nächsten Mal neu draufgerechnet
++                uint64 rememberUnit = finalBuyout / std::max<uint32>(1, count);
++                if (klinke && duelFam.empty() && ask > 1.0)
++                    rememberUnit = std::max<uint64>(1, uint64(double(rememberUnit) / ask));
++                RememberAsk(me, proto->ItemId, rememberUnit, klinke);
+                 if (!duelFam.empty())
+                 {
+                     LogTrade(bot, r.house, proto->ItemId, count, finalBuyout, 0, "duell", "unterbietet", duelOpp);
+@@ -3217,6 +3278,18 @@ namespace
+         uint32 const account = bot->GetSession()->GetAccountId();
+         uint32 const needPct = Opt<uint32>("Need.MarketPercent", 115);
+         double const act = Activity();
++        bool const einkauf = SwGilt(SW_EINKAUF, bot);
++        // SW-640 (boerse-lage): Kriegsvorrat – im Krieg wollen Bots mehr Verbände und Tränke im Gepäck. Vorher wog die Lage nur
++        // die Warenwahl; danach verwarf der Vorratsfilter (Supplies) jedes Angebot, solange der eigene Vorrat nicht knapp war.
++        double const warNeed = SwGilt(SW_LAGE, bot) ? mood.war : 0.0;
++        double const warExtra = warNeed * Opt<uint32>("Events.WarStockPercent", 50) / 100.0;
++        uint32 const bandageKeep = Opt<uint32>("Supplies.BandageStock", 10);
++        uint32 const bandageWarKeep = bandageKeep + uint32(std::lround(double(bandageKeep) * warExtra));
++        uint32 const potionWarKeep = uint32(std::lround(double(Opt<uint32>("Supplies.PotionStock", 6)) * (1.0 + warExtra)));
++        auto potionHave = [&](uint8 kind)
++        {
++            return SupplyCount(bot, [&](ItemTemplate const* q) { return PotionKind(q) == kind && q->RequiredLevel <= lvl; });
++        };
+ 
+         // passende Angebote: Verbrauchsgüter, die der Bot benutzen kann und die zu seiner Stufe passen (bis 20 darunter);
+         // Handelsware nach Gegenstandsstufe. Je Ware das günstigste Angebot, die beste Stufe gewinnt.
+@@ -3228,6 +3301,9 @@ namespace
+             uint32 buyout;
+             uint64 unit;
+             uint32 rank;
++            double value = 0.0;    // SW-640: Stückpreis / Grundwert
++            uint32 itemLevel = 0;  // SW-640: Gegenstandsstufe (Band unter Rohstoffen)
++            bool raw = false;      // SW-640: Rohstoff (kein Verbrauchsgut) unter boerse-einkauf
+         };
+         std::vector<Pick> picks;
+         for (auto const& [id, a] : house->GetAuctions())
+@@ -3237,6 +3313,10 @@ namespace
+             ItemTemplate const* p = sObjectMgr->GetItemTemplate(a->item_template);
+             if (!p || WareOf(p) != want || a->buyout > budget)
+                 continue;
++            // SW-640 (boerse-einkauf): keine Ware über der Phase – nach einem Zeitalter-Rückwechsel (Nachttest endet mit Classic)
++            // oder vom Handelskontor können Reste späterer Zeitalter im Haus liegen; BuyItems prüfte das schon, die Einkaufsliste nicht
++            if (SwGilt(SW_EINKAUF, bot) && AbovePhase(p))
++                continue;
+             uint8 const foodCat = want == Ware::Food ? FoodCategory(p) : 0;
+             if (want == Ware::Food && (!foodCat || (foodCat == 59 && !WantsDrink(bot)) || !FoodLow(bot, foodCat)))
+                 continue;
+@@ -3244,10 +3324,11 @@ namespace
+             if (want == Ware::Potion && SuppliesOn())
+             {
+                 uint8 const kind = PotionKind(p);
+-                if (!kind || (kind == 2 && !WantsDrink(bot)) || !PotionLow(bot, kind))
++                if (!kind || (kind == 2 && !WantsDrink(bot)) ||
++                    (!PotionLow(bot, kind) && !(warNeed > 0.0 && potionHave(kind) < potionWarKeep)))
+                     continue;
+             }
+-            if (want == Ware::Bandage && SuppliesOn() && !BandageLow(bot))
++            if (want == Ware::Bandage && SuppliesOn() && !BandageLow(bot) && !(warNeed > 0.0 && UsableBandages(bot) < bandageWarKeep))
+                 continue;
+             AmmoWare const* ammoRef = nullptr;
+             if (want == Ware::Ammo)
+@@ -3268,6 +3349,10 @@ namespace
+                 continue;
+             MarketInfo const mi = Lookup(market, p);
+             uint64 const unit = a->buyout / a->itemCount;
++            // SW-640 (boerse-einkauf): Rohstoffe nie über Need.MaxBasePercent des Grundwerts (Mittleres Leder 9.12.: 1.350–2.200
++            // Kupfer bei Grundwert 400)
++            if (einkauf && !consumable && mi.base && unit * 100 > mi.base * Opt<uint32>("Need.MaxBasePercent", 250))
++                continue;
+             double const dem = DemandFactor(p->ItemId);
+             double boost = WantFactor(mood, want, lvl, raid) * (0.94 + 0.06 * act) * Thrift(bot);
+             if (mi.offers <= 3 && dem > 1.1)
+@@ -3290,12 +3375,33 @@ namespace
+             else if (uint32 vu = VendorUnitPrice(p->ItemId))  // SW 0033 (Ö3): je Stück vergleichen
+                 if (unit >= vu)
+                     continue;  // beim Händler billiger
+-            picks.push_back({a->Id, p->ItemId, a->itemCount, a->buyout, unit, rank});
++            // SW-640 (boerse-einkauf): Rohstoffe nach Preis je Grundwert statt nach Gegenstandsstufe – vorher ging die ganze
++            // Jahrmarkt-Nachfrage nach Leder auf das höchste Leder der Phase (Mittleres Leder), Leichtes Leder blieb liegen
++            picks.push_back({a->Id, p->ItemId, a->itemCount, a->buyout, unit, (einkauf && !consumable) ? 0u : rank,
++                             mi.base ? double(unit) / double(mi.base) : double(unit), p->ItemLevel, einkauf && !consumable});
+         }
+         if (picks.empty())
+             return;
+-        std::sort(picks.begin(), picks.end(), [](Pick const& x, Pick const& y)
+-                  { return x.rank != y.rank ? x.rank > y.rank : x.unit < y.unit; });
++        // SW-640 (boerse-einkauf): Preis je Grundwert entscheidet nur unter Rohstoffen nahe der besten Stufe (Need.RankBand,
++        // Gegenstandsstufen). Sonst kaufte ein Stufe-60- oder TBC-Bot das billigste alte Leder statt Ware seiner Zeit;
++        // im Prolog liegen Leichtes (10) und Mittleres Leder (20) beide im Band.
++        if (einkauf)
++        {
++            uint32 best = 0;
++            for (Pick const& pk : picks)
++                if (pk.raw)
++                    best = std::max(best, pk.itemLevel);
++            uint32 const band = Opt<uint32>("Need.RankBand", 15);
++            picks.erase(std::remove_if(picks.begin(), picks.end(), [&](Pick const& pk)
++                                       { return pk.raw && pk.itemLevel + band < best; }),
++                        picks.end());
++        }
++        std::sort(picks.begin(), picks.end(), [einkauf](Pick const& x, Pick const& y)
++                  {
++                      if (x.rank != y.rank)
++                          return x.rank > y.rank;
++                      return einkauf ? x.value < y.value : x.unit < y.unit;
++                  });
+         uint32 const entry = picks.front().entry;
+         uint32 const maxStack = std::max<uint32>(1, Opt<uint32>("Need.MaxStack", 10));
+         uint32 got = 0;
+@@ -3309,7 +3415,7 @@ namespace
+         if (bandageGap)
+         {
+             uint32 const have = UsableBandages(bot);
+-            uint32 const keep = Opt<uint32>("Supplies.BandageStock", 10);
++            uint32 const keep = warNeed > 0.0 ? bandageWarKeep : bandageKeep;
+             gap = keep > have ? keep - have : 0;
+             smallest = UINT32_MAX;
+             for (Pick const& pk : picks)
+@@ -4061,7 +4167,10 @@ namespace
+     {
+         if (!Opt<bool>("Craft.Enable", true) || IsTraderBot(bot))
+             return;
+-        if (!roll_chance_f(float(std::min(95.0, Opt<uint32>("Craft.Chance", 40) * Activity()))))
++        // SW-640 (boerse-lage): in der Panik stellt auch der Handwerker weniger her und kauft weniger Zutaten
++        // (Live 5.–9.12.: der übrige Markt kaufte während der Panik so viel wie an den Vortagen)
++        double const craftPanic = SwGilt(SW_LAGE, bot) ? PanicOf(bot, MoodOf(r.house), false) : 0.0;
++        if (!roll_chance_f(float(std::min(95.0, Opt<uint32>("Craft.Chance", 40) * Activity() * (1.0 - 0.5 * craftPanic)))))
+             return;
+         std::vector<Recipe> recipes = RecipesOf(bot);
+         if (recipes.empty())

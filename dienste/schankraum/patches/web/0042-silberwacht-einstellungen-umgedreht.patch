@@ -1,0 +1,75 @@
+diff -ru a/packages/client/components/app/interface/settings/UserSettings.tsx b/packages/client/components/app/interface/settings/UserSettings.tsx
+--- a/packages/client/components/app/interface/settings/UserSettings.tsx
++++ b/packages/client/components/app/interface/settings/UserSettings.tsx
+@@ -202,8 +202,7 @@
+       entries: [
+         {
+           title: <Trans>User Settings</Trans>,
+-          // SW-819, User 13.12.: Konto, Profil, Sitzungen im Web-Chat nicht nötig (Konto = Website-Konto)
+-          hidden: true,
++          // SW-825, User 13.12.: Profil und Sitzungen bleiben im Chat (SW-819 hatte es falsch herum)
+           entries: [
+             {
+               id: "account",
+@@ -225,6 +224,8 @@
+         },
+         {
+           title: "Schankraum",
++          // SW-825: „Meine Bots“ ist Sache der Verwaltung (Schankraum-Halle → Bots)
++          hidden: true,
+           entries: [
+             {
+               id: "bots",
+@@ -257,7 +258,6 @@
+             // },
+             {
+               id: "voice",
+-              hidden: true, // SW-819: Sprache & Video stellt man im Anruf selbst ein
+               icon: <MdMic {...iconSize(20)} />,
+               title: limits().video ? (
+                 <Trans>Voice & Video</Trans>
+@@ -267,6 +267,7 @@
+             },
+             {
+               id: "appearance",
++              hidden: true, // SW-825: Silberwacht stellt das Aussehen je Zeitalter selbst ein
+               icon: <MdPalette {...iconSize(20)} />,
+               title: <Trans>Appearance</Trans>,
+             },
+@@ -283,7 +284,6 @@
+             // },
+             {
+               id: "notifications",
+-              hidden: true, // SW-819
+               icon: <MdNotifications {...iconSize(20)} />,
+               title: <Trans>Notifications</Trans>,
+             },
+@@ -294,6 +294,7 @@
+             // },
+             {
+               id: "language",
++              hidden: true, // SW-825: Silberwacht spricht Deutsch
+               icon: <MdLanguage {...iconSize(20)} />,
+               title: <Trans>Language</Trans>,
+             },
+@@ -316,6 +317,8 @@
+           ],
+         },
+         {
++          // SW-825: Erweitert (Verwaltungs-Verknüpfungen) und Abmelden (läuft über die Website) nicht im Chat
++          hidden: true,
+           entries: [
+             // Silberwacht (SW-742): „Neuigkeiten“ (Stoat-Änderungen) und „Spenden“ (für Stoat) ausgeblendet
+             // Silberwacht (SW-706, User 12.12.): „Quellcode“ (Link zu github.com/stoatchat) raus
+diff -ru a/packages/client/src/interface/Sidebar.tsx b/packages/client/src/interface/Sidebar.tsx
+--- a/packages/client/src/interface/Sidebar.tsx
++++ b/packages/client/src/interface/Sidebar.tsx
+@@ -196,7 +196,7 @@
+                   openModal({
+                     type: "settings",
+                     config: "user",
+-                    context: { page: "appearance" },
++                    context: { page: "voice" },
+                   })
+                 }
+               >

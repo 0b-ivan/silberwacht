@@ -1,0 +1,124 @@
+SW 0109 Kriminalität: Diagnose-Zähler für Versuche und Fehlschläge (SW-411)
+
+Auf 0108. Nachttest 5.12. (SW-409): 8 h ohne einen Diebstahl, aber nur Erfolge wurden gezählt. Neu in sw_lg_tag
+(über SwLebensglut::Zaehle), Verhalten unverändert:
+- krimi_pruefung (Würfelwurf mit Chance > 0), krimi_versuch (Wurf bestanden), krimi_kein_opfer, krimi_coup,
+  krimi_coup_zoll
+- Gründe bei leerer Opfersuche, je Suche einmal: krimi_keiner_nah (niemand im Umkreis), krimi_aus_fraktion
+  (andere Fraktion/Kampf/Flug/tot/beschäftigt), krimi_aus_unfrei, krimi_aus_lage (Opfer ärmer als knapp),
+  krimi_aus_geld (zu wenig Gold)
+- krimi_dieb_unfrei: Bot in Not (ab pleite), der bei der Prüfung nicht frei ist (höchstens einmal je PruefMinuten)
+
+diff --git a/src/Ai/World/Rpg/SwKriminalitaet.cpp b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+index 5a43927..a23aa46 100644
+--- a/src/Ai/World/Rpg/SwKriminalitaet.cpp
++++ b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+@@ -125,6 +125,7 @@ namespace
+     std::unordered_map<uint32, uint32> g_echtHeute;  // echter Spieler → Tag des letzten Diebstahls
+     std::unordered_map<uint32, uint32> g_pruefAb;    // Bot → nächste Prüfung
+     std::unordered_map<uint32, uint32> g_wacheAb;    // gesuchter Bot → nächste Wachen-Prüfung
++    std::unordered_map<uint32, uint32> g_unfreiAb;   // Bot → nächste Zählung „in Not, aber nicht frei“ (SW-411)
+     bool g_geladen = false;
+ 
+     void AkteSchreiben(uint32 guid, Akte const& a)
+@@ -528,11 +529,19 @@ namespace
+         std::vector<Player*> bots, echte;
+         uint32 const heute = Heute();
+         uint64 const bedarf = SwLebensglut::TagesbedarfVon(d);
++        // SW-411: warum niemand passt (je Suche höchstens einmal je Grund)
++        bool keinerNah = true, ausFraktion = false, ausLage = false, ausFrei = false, ausGeld = false;
+         for (Player* p : nah)
+         {
+-            if (p == d || p->GetTeamId() != d->GetTeamId() || !p->IsAlive() || p->IsInCombat() || p->IsInFlight() ||
++            if (p == d)
++                continue;
++            keinerNah = false;
++            if (p->GetTeamId() != d->GetTeamId() || !p->IsAlive() || p->IsInCombat() || p->IsInFlight() ||
+                 Beschaeftigt(p->GetGUID()))
++            {
++                ausFraktion = true;
+                 continue;
++            }
+             if (IsRealPlayer(p))
+             {
+                 if (art == 0 && U("Krimi.Echt", 1) && !p->IsGameMaster() && InOrt(p) && p->GetMoney() >= 200)
+@@ -544,12 +553,35 @@ namespace
+                 }
+                 continue;
+             }
+-            if (!SwLebensglut::Betrifft(p) || !Frei(p) || SwLebensglut::LageVon(p) > SwLebensglut::LAGE_KNAPP)
++            if (!SwLebensglut::Betrifft(p) || !Frei(p))
++            {
++                ausFrei = true;
+                 continue;
++            }
++            if (SwLebensglut::LageVon(p) > SwLebensglut::LAGE_KNAPP)
++            {
++                ausLage = true;
++                continue;
++            }
+             if (art == 0 && p->GetMoney() >= bedarf)
+                 bots.push_back(p);
+             else if (art == 1 && p->GetLevel() <= d->GetLevel() + 1 && p->GetMoney() >= 100)
+                 bots.push_back(p);
++            else
++                ausGeld = true;
++        }
++        if (bots.empty() && echte.empty())
++        {
++            if (keinerNah)
++                SwLebensglut::Zaehle("krimi_keiner_nah", 1, 0);
++            if (ausFraktion)
++                SwLebensglut::Zaehle("krimi_aus_fraktion", 1, 0);
++            if (ausFrei)
++                SwLebensglut::Zaehle("krimi_aus_unfrei", 1, 0);
++            if (ausLage)
++                SwLebensglut::Zaehle("krimi_aus_lage", 1, 0);
++            if (ausGeld)
++                SwLebensglut::Zaehle("krimi_aus_geld", 1, 0);
+         }
+         if (!echte.empty() && (bots.empty() || urand(0, 99) < 30))
+             return echte[urand(0, uint32(echte.size()) - 1)];
+@@ -583,8 +615,20 @@ namespace
+         uint32 const pruefen = std::max<uint32>(2, U("Krimi.PruefMinuten", 10)) * MINUTE;
+         for (auto const& [g, bot] : sRandomPlayerbotMgr.GetAllBots())
+         {
+-            if (!bot || !SwLebensglut::Betrifft(bot) || !Frei(bot) || Beschaeftigt(bot->GetGUID()))
++            if (!bot || !SwLebensglut::Betrifft(bot))
+                 continue;
++            if (!Frei(bot) || Beschaeftigt(bot->GetGUID()))
++            {
++                // SW-411: Bots in Not, die bei der Prüfung nie frei sind (Kampf, Tagwerk, Reise …)
++                uint32& u = g_unfreiAb[bot->GetGUID().GetCounter()];
++                if (now >= u)
++                {
++                    u = now + pruefen;
++                    if (SwLebensglut::LageVon(bot) >= SwLebensglut::LAGE_PLEITE)
++                        SwLebensglut::Zaehle("krimi_dieb_unfrei", 1, 0);
++                }
++                continue;
++            }
+             uint32 const guid = bot->GetGUID().GetCounter();
+             bool gesucht = false;
+             {
+@@ -630,13 +674,20 @@ namespace
+             else if (lage >= SwLebensglut::LAGE_PLEITE)
+                 basis = 15;
+             uint32 const chance = basis * U("Krimi.DiebstahlProzent", 100) / 100 * Neigung(bot) / 100;
++            if (chance)
++                SwLebensglut::Zaehle("krimi_pruefung", 1, 0);
+             if (!chance || urand(0, 999) >= chance)
+                 continue;
++            SwLebensglut::Zaehle("krimi_versuch", 1, 0);
+             bool const stadt = SwStadtgespraech::InHauptstadt(bot);
+             uint8 const art = (lage == SwLebensglut::LAGE_GESINDEL && !stadt && U("Krimi.Wegelagerei", 1)) ? 1 : 0;
+             Player* o = OpferSuchen(bot, art);
+             if (!o)
++            {
++                SwLebensglut::Zaehle("krimi_kein_opfer", 1, 0);
+                 continue;
++            }
++            SwLebensglut::Zaehle(art ? "krimi_coup_zoll" : "krimi_coup", 1, 0);
+             Coup c;
+             c.dieb = bot->GetGUID();
+             c.opfer = o->GetGUID();

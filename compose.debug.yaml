@@ -1,0 +1,6 @@
+# Nur bei Bedarf: Datenbank von diesem Rechner aus erreichbar (z. B. für einen SQL-Client).
+#   docker compose -f compose.yaml -f compose.debug.yaml up -d db
+services:
+  db:
+    ports:
+      - "127.0.0.1:${SW_DB_PORT_HOST:-3307}:3306"   # nur Loopback, nie ins LAN

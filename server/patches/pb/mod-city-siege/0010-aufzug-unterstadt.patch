@@ -1,0 +1,424 @@
+SW (15.11.2026): Belagerung der Unterstadt über die Aufzüge (Nutzer: "Kann das dann bei dem Siege mod helfen?" / "Beides fertig machen").
+
+Unterstadt und Donnerfels fehlten, weil es dort nur per Aufzug weitergeht. Ein Wegpunkt mit
+CitySiege.<Stadt>.Waypoint<N>.Elevator = <gameobject-Eintrag> wird jetzt vom vorigen Wegpunkt aus mit diesem Aufzug
+erreicht (Verteidiger: umgekehrt); beide Wegpunkte sind die Warteplätze vor den Aufzugstüren.
+NPCs: Warteplatz -> warten, bis die Plattform lange genug hält (fester Takt aus TransportAnimation) -> höchstens 12 je
+Fahrt laufen auf die Plattform -> Fahrgast des StaticTransport (friedlich, REACT_PASSIVE) -> aussteigen -> weiter.
+Aufzüge stehen nicht im Objekt-Raster, sondern in Map::GetAllTransports(). Klappt etwas nicht (Aufzug fehlt, 90 s
+gewartet, dreimal verpasst, 40 s gefahren), wird der NPC an den Warteplatz der Zielebene versetzt – die Belagerung
+hängt nie. Belagerungs-Bots wechseln an der Aufzugsstelle die Ebene per Teleport.
+Routen (docker/configs/modules/mod_city_siege.conf, aus den Server-mmaps, jede Etappe mit Detour geprüft):
+Unterstadt: Ruinen -> Westaufzug 20655 -> Königsviertel (26 Wegpunkte); Donnerfels (16.11.): Mulgore -> Aufzug West 2 (4171) -> Cairne (13). Fahrgäste je Fahrt nach Kabinengröße (4–12).
+
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index 9733bde..c202837 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -42,6 +42,10 @@
+ #include "WeatherMgr.h"
+ #include "MiscPackets.h"
+ #include "CitySiegeAPI.h"
++#include "DBCStores.h"
++#include "Timer.h"
++#include "Transport.h"
++#include "TransportMgr.h"
+ #include <vector>
+ #include <array>
+ #include <unordered_map>
+@@ -273,6 +277,7 @@ struct Waypoint
+     float x;
+     float y;
+     float z;
++    uint32 elevator = 0; // SW (Patch 0010): Wegpunkt wird vom vorigen aus per Aufzug (StaticTransport-Eintrag) erreicht
+ };
+ 
+ struct CityData
+@@ -336,6 +341,15 @@ struct SiegeEvent
+     uint32 warningStep = 0;                                  // letzte Ansage (Sekunden vor Beginn)
+     std::unordered_map<ObjectGuid, Waypoint> defenderPost;  // Posten je Verteidiger-Bot
+     std::unordered_map<ObjectGuid, uint32> creatureWaypointProgress; // Tracks which waypoint each creature is on (attackers and defenders)
++    // SW (Patch 0010): Aufzugsfahrten der Belagerungs-NPCs (Zustand je NPC)
++    struct ElevRide
++    {
++        uint8 state = 0;        // 1 zum Warteplatz, 2 warten, 3 einsteigen, 4 fahren, 5 aussteigen
++        uint32 since = 0;       // getMSTime() des Zustandswechsels
++        uint8 tries = 0;
++        ReactStates react = REACT_AGGRESSIVE;
++    };
++    std::unordered_map<ObjectGuid, ElevRide> elevRides;
+     
+     // Playerbot participants
+     std::vector<ObjectGuid> defenderBots; // Playerbots defending the city
+@@ -1035,6 +1049,7 @@ void LoadCitySiegeConfiguration()
+             wp.x = sConfigMgr->GetOption<float>(baseKey + ".X", 0.0f);
+             wp.y = sConfigMgr->GetOption<float>(baseKey + ".Y", 0.0f);
+             wp.z = sConfigMgr->GetOption<float>(baseKey + ".Z", 0.0f);
++            wp.elevator = sConfigMgr->GetOption<uint32>(baseKey + ".Elevator", 0);
+             
+             // Only add waypoint if coordinates are valid
+             if (wp.x != 0.0f || wp.y != 0.0f || wp.z != 0.0f)
+@@ -1743,6 +1758,297 @@ void RandomizePosition(float& x, float& y, float& z, Map* map, float radius = 5.
+     }
+ }
+ 
++// -----------------------------------------------------------------------------
++// SW (Patch 0010): Aufzüge (Unterstadt). Ein Wegpunkt mit ".Elevator = <Eintrag>" wird vom vorigen Wegpunkt aus mit
++// diesem Aufzug erreicht (Verteidiger: umgekehrt). Beide Wegpunkte sind die Warteplätze vor den Aufzugstüren.
++// Aufzüge liegen nicht im Objekt-Raster, sondern in Map::GetAllTransports(); sie fahren im festen Takt
++// (TransportAnimation), darum lässt sich vorhersagen, wie lange die Plattform noch auf einer Ebene hält.
++// NPCs steigen in Gruppen (je nach Kabinengröße 4–12 je Fahrt) ein, fahren als Fahrgäste friedlich mit und steigen aus.
++// Bots der Belagerung wechseln an dieser Stelle die Ebene per Teleport (sie kämpfen nur nebenbei mit).
++// -----------------------------------------------------------------------------
++
++static StaticTransport* SwElevFind(Map* map, uint32 entry, Waypoint const& near)
++{
++    for (Transport* t : map->GetAllTransports())
++        if (t && t->IsInWorld() && t->IsStaticTransport() && t->GetEntry() == entry &&
++            t->GetExactDist2d(near.x, near.y) < 60.0f)
++            return t->ToStaticTransport();
++    return nullptr;
++}
++
++static TransportAnimation const* SwElevAnim(StaticTransport* st)
++{
++    TransportAnimation const* anim = st->GetGOValue()->Transport.AnimationInfo;
++    if (!anim || anim->Path.size() < 2 || !anim->TotalTime || st->GetPauseTime())
++        return nullptr;
++    return anim;
++}
++
++static float SwElevOffsetZ(TransportAnimation const* anim, uint32 t)
++{
++    TransportAnimationEntry const* prev = nullptr;
++    for (auto const& [time, node] : anim->Path)
++    {
++        if (time >= t)
++        {
++            if (!prev || time == t)
++                return node->Z;
++            float const f = float(t - prev->TimeSeg) / float(time - prev->TimeSeg);
++            return prev->Z + f * (node->Z - prev->Z);
++        }
++        prev = node;
++    }
++    return prev ? prev->Z : 0.0f;
++}
++
++// Haltepunkt des Aufzugs, der levelHint am nächsten liegt (stationäre Höhe + kleinste/größte Verschiebung)
++static bool SwElevLevel(StaticTransport* st, float levelHint, float& levelZ)
++{
++    TransportAnimation const* anim = SwElevAnim(st);
++    if (!anim)
++        return false;
++    float lo = FLT_MAX, hi = -FLT_MAX;
++    for (auto const& [time, node] : anim->Path)
++    {
++        lo = std::min(lo, node->Z);
++        hi = std::max(hi, node->Z);
++    }
++    float const a = st->GetStationaryZ() + lo, b = st->GetStationaryZ() + hi;
++    levelZ = std::fabs(levelHint - a) < std::fabs(levelHint - b) ? a : b;
++    return hi - lo > 5.0f;
++}
++
++static uint32 SwElevRemainingAt(StaticTransport* st, float levelZ)
++{
++    TransportAnimation const* anim = SwElevAnim(st);
++    if (!anim)
++        return 0;
++    float const base = st->GetStationaryZ();
++    uint32 const period = anim->TotalTime;
++    uint32 const now = st->GetPathProgress() % period;
++    if (std::fabs(base + SwElevOffsetZ(anim, now) - levelZ) > 0.25f)
++        return 0;
++    for (uint32 dt = 100; dt < period; dt += 100)
++        if (std::fabs(base + SwElevOffsetZ(anim, (now + dt) % period) - levelZ) > 0.25f)
++            return dt - 100;
++    return period;
++}
++
++static float SwElevHalf(StaticTransport* st)
++{
++    if (GameObjectDisplayInfoEntry const* info = sGameObjectDisplayInfoStore.LookupEntry(st->GetDisplayId()))
++        return std::max(2.0f, std::min({ -info->minX, -info->minY, info->maxX, info->maxY }));
++    return 4.0f;
++}
++
++static void SwElevMove(Creature* c, float x, float y, float z, bool path)
++{
++    Movement::MoveSplineInit init(c);
++    init.MoveTo(x, y, z, path, true);
++    init.SetWalk(false);
++    init.Launch();
++}
++
++// fester Versatz je NPC (Plattform / Warteplatz), damit sie nicht ineinander stehen
++static void SwElevOffset(ObjectGuid const& guid, float radius, float& dx, float& dy)
++{
++    uint32 const h = uint32(guid.GetCounter()) * 2654435761u;
++    float const a = float(h % 360) * float(M_PI) / 180.0f;
++    float const r = 0.5f + float((h >> 9) % 100) / 100.0f * std::max(0.0f, radius - 0.5f);
++    dx = r * std::cos(a);
++    dy = r * std::sin(a);
++}
++
++// true = NPC ist mit dem Aufzug beschäftigt (normale Wegpunkt-Steuerung diesen Tick überspringen)
++static bool SwSiegeElevatorStep(SiegeEvent& event, CityData const& city, Creature* c)
++{
++    ObjectGuid const guid = c->GetGUID();
++    auto pit = event.creatureWaypointProgress.find(guid);
++    auto rit = event.elevRides.find(guid);
++    uint32 const n = city.waypoints.size();
++    uint32 p = pit != event.creatureWaypointProgress.end() ? pit->second : 0;
++    bool const defender = p >= 10000;
++    if (defender)
++        p -= 10000;
++
++    // Etappe mit Aufzug: Angreifer von Wegpunkt p-1 nach p, Verteidiger von p nach p-1 (Aufzug steht an p)
++    bool const leg = pit != event.creatureWaypointProgress.end() && p >= 1 && p < n && city.waypoints[p].elevator;
++    auto finish = [&](bool keepState)
++    {
++        if (rit == event.elevRides.end())
++            return;
++        if (Transport* t = c->GetTransport())
++            if (t->IsStaticTransport())
++                t->RemovePassenger(c, true);
++        if (!keepState)
++            c->SetReactState(rit->second.react);
++        event.elevRides.erase(rit);
++        rit = event.elevRides.end();
++    };
++    if (!leg)
++    {
++        if (rit != event.elevRides.end())
++            finish(rit->second.state != 4 && rit->second.state != 5);
++        return false;
++    }
++
++    Waypoint const& from = defender ? city.waypoints[p] : city.waypoints[p - 1];
++    Waypoint const& to = defender ? city.waypoints[p - 1] : city.waypoints[p];
++    if (rit == event.elevRides.end())
++    {
++        if (c->GetDistance(to.x, to.y, to.z) < 15.0f)
++            return false; // schon drüben: normale Steuerung zählt den Wegpunkt
++        if (c->IsInCombat())
++            return false;
++        SiegeEvent::ElevRide ride;
++        ride.state = 1;
++        ride.since = getMSTime();
++        ride.react = c->GetReactState();
++        rit = event.elevRides.emplace(guid, ride).first;
++        c->StopMoving(); // die normale Steuerung hat schon zum Wegpunkt der anderen Ebene losgeschickt
++    }
++    SiegeEvent::ElevRide& ride = rit->second;
++    uint32 const now = getMSTime();
++    uint32 const since = getMSTimeDiff(ride.since, now);
++    auto setState = [&](uint8 st)
++    {
++        ride.state = st;
++        ride.since = now;
++    };
++    auto teleportAcross = [&]()
++    {
++        float dx, dy;
++        SwElevOffset(guid, 2.0f, dx, dy);
++        finish(false);
++        c->NearTeleportTo(to.x + dx, to.y + dy, to.z, c->GetOrientation());
++        return true;
++    };
++
++    Map* map = c->GetMap();
++    StaticTransport* st = SwElevFind(map, defender ? city.waypoints[p].elevator : to.elevator, from);
++    float fromZ = 0.0f, toZ = 0.0f;
++    if (!st || !SwElevLevel(st, from.z, fromZ) || !SwElevLevel(st, to.z, toZ))
++        return teleportAcross(); // Aufzug fehlt (Grid nicht geladen?) – die Belagerung darf nicht hängen
++    float const half = SwElevHalf(st);
++    float const platZ = st->GetPositionZ();
++    bool const moving = !c->movespline->Finalized();
++    bool const onPlatform = c->GetExactDist2d(st->GetPositionX(), st->GetPositionY()) < half - 0.7f &&
++                            std::fabs(c->GetPositionZ() - platZ) < 2.5f;
++    float sdx, sdy, bdx, bdy;
++    SwElevOffset(guid, 2.5f, sdx, sdy);
++    SwElevOffset(guid, half * 0.6f, bdx, bdy);
++
++    switch (ride.state)
++    {
++        case 1: // zum Warteplatz
++            if (c->IsInCombat())
++                return false;
++            if (since > 60 * IN_MILLISECONDS)
++                return teleportAcross();
++            if (c->GetExactDist2d(from.x + sdx, from.y + sdy) > 3.0f)
++            {
++                if (!moving)
++                    SwElevMove(c, from.x + sdx, from.y + sdy, from.z, true);
++                return true;
++            }
++            setState(2);
++            [[fallthrough]];
++        case 2: // warten
++        {
++            if (c->IsInCombat())
++                return false;
++            // kleine Kabinen (Donnerfels: 5 je 30 s) brauchen für ein ganzes Heer mehrere Fahrten
++            if (getMSTimeDiff(ride.since, now) > 180 * IN_MILLISECONDS)
++                return teleportAcross();
++            uint32 const cap = std::clamp(uint32(half * half / 4.0f), 4u, 12u);
++            uint32 riders = 0;
++            for (auto const& [g, r] : event.elevRides)
++                if (r.state == 3 || r.state == 4)
++                    ++riders;
++            float const bx = st->GetPositionX() + bdx, by = st->GetPositionY() + bdy;
++            float const speed = std::max(1.0f, c->GetSpeed(MOVE_RUN));
++            uint32 const need = uint32(c->GetExactDist2d(bx, by) / speed * IN_MILLISECONDS) + 1000;
++            if (!moving && riders < cap && SwElevRemainingAt(st, fromZ) >= need)
++            {
++                SwElevMove(c, bx, by, fromZ + 0.1f, false);
++                setState(3);
++            }
++            else if (!moving)
++                c->SetFacingTo(c->GetAngle(st->GetPositionX(), st->GetPositionY()));
++            return true;
++        }
++        case 3: // einsteigen
++            if (moving && since < 8 * IN_MILLISECONDS)
++                return true;
++            if (onPlatform && std::fabs(platZ - fromZ) < 0.3f)
++            {
++                st->AddPassenger(c, true);
++                c->StopMoving(); // Halt relativ zum Aufzug: Spieler sehen den NPC mitfahren
++                c->SetReactState(REACT_PASSIVE);
++                setState(4);
++                return true;
++            }
++            if (++ride.tries >= 3)
++                return teleportAcross();
++            SwElevMove(c, from.x + sdx, from.y + sdy, from.z, false);
++            setState(1);
++            return true;
++        case 4: // fahren
++            if (c->GetTransport() != st)
++            {
++                if (!onPlatform)
++                    return teleportAcross();
++                st->AddPassenger(c, true);
++            }
++            if (since > 40 * IN_MILLISECONDS)
++                return teleportAcross();
++            if (std::fabs(platZ - toZ) < 0.3f && since > 1500)
++            {
++                st->RemovePassenger(c, true);
++                c->SetReactState(ride.react);
++                SwElevMove(c, to.x + sdx, to.y + sdy, to.z, false);
++                setState(5);
++            }
++            return true;
++        case 5: // aussteigen
++            if (moving && since < 6 * IN_MILLISECONDS)
++                return true;
++            if (c->GetExactDist2d(st->GetPositionX(), st->GetPositionY()) < half + 0.5f &&
++                std::fabs(c->GetPositionZ() - toZ) < 3.0f)
++                return teleportAcross(); // steht noch auf der Plattform
++            event.elevRides.erase(rit);
++            return false; // normale Steuerung: Wegpunkt erreicht, weiter
++        default:
++            finish(false);
++            return false;
++    }
++}
++
++// Bots: liegt das Ziel auf der anderen Seite eines Aufzugs, an den Warteplatz der Zielebene versetzen
++static bool SwSiegeBotCrossElevator(Player* bot, CityData const& city, Waypoint const& target)
++{
++    for (uint32 e = 1; e < city.waypoints.size(); ++e)
++    {
++        Waypoint const& low = city.waypoints[e];
++        if (!low.elevator)
++            continue;
++        Waypoint const& high = city.waypoints[e - 1];
++        if (bot->GetExactDist2d(low.x, low.y) > 600.0f)
++            continue;
++        auto side = [&](float z) { return std::fabs(z - low.z) < std::fabs(z - high.z); };
++        bool const botSide = side(bot->GetPositionZ());
++        bool const targetSide = side(target.z);
++        if (botSide == targetSide)
++            continue;
++        Waypoint const& dst = targetSide ? low : high;
++        float dx, dy;
++        SwElevOffset(bot->GetGUID(), 2.0f, dx, dy);
++        bot->TeleportTo(bot->GetMapId(), dst.x + dx, dst.y + dy, dst.z, bot->GetOrientation());
++        return true;
++    }
++    return false;
++}
++
+ /**
+  * @brief Validates and corrects ground position before movement to prevent floating/stuck units.
+  * @param x X coordinate
+@@ -3351,6 +3657,12 @@ void UpdateBotWaypointMovement(SiegeEvent& event)
+         return;
+ 
+     uint32 const count = city.waypoints.size();
++    // SW (Patch 0010): Ziel auf der anderen Seite eines Aufzugs -> Ebene per Teleport wechseln
++    auto move = [&city](Player* b, Waypoint const& w)
++    {
++        if (!SwSiegeBotCrossElevator(b, city, w))
++            SwSiegeMoveBot(b, w);
++    };
+ 
+     // Verteidiger: vom Anfuehrer rueckwaerts Richtung Startpunkt der Angreifer
+     for (const auto& botGuid : event.defenderBots)
+@@ -3368,7 +3680,7 @@ void UpdateBotWaypointMovement(SiegeEvent& event)
+         {
+             Waypoint const& post = postIt->second;
+             if (bot->GetDistance(post.x, post.y, post.z) > 6.0f)
+-                SwSiegeMoveBot(bot, post);
++                move(bot, post);
+             continue;
+         }
+ 
+@@ -3382,7 +3694,7 @@ void UpdateBotWaypointMovement(SiegeEvent& event)
+         wpIter->second = wp;
+ 
+         if (wp > 0)
+-            SwSiegeMoveBot(bot, city.waypoints[wp - 1]);
++            move(bot, city.waypoints[wp - 1]);
+     }
+ 
+     // Angreifer: vom Startpunkt vorwaerts bis zum Anfuehrer
+@@ -3405,9 +3717,9 @@ void UpdateBotWaypointMovement(SiegeEvent& event)
+         wpIter->second = wp;
+ 
+         if (wp < count)
+-            SwSiegeMoveBot(bot, city.waypoints[wp]);
++            move(bot, city.waypoints[wp]);
+         else
+-            SwSiegeMoveBot(bot, Waypoint{ city.leaderX, city.leaderY, city.leaderZ });
++            move(bot, Waypoint{ city.leaderX, city.leaderY, city.leaderZ });
+     }
+ 
+     SwSiegeChatter(event);
+@@ -4029,6 +4341,10 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+                         // IMPORTANT: ALWAYS set home position to current position to prevent evading/returning
+                         // This must be done continuously - even during combat - because combat reset can restore original home
+                         creature->SetHomePosition(creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ(), creature->GetOrientation());
++
++                        // SW (Patch 0010): Aufzugsfahrt – vor Kampf-/Bewegungsprüfung und Bodenkorrektur
++                        if (SwSiegeElevatorStep(event, city, creature))
++                            continue;
+                         
+                         // Skip movement updates if creature is currently in combat
+                         if (creature->IsInCombat())
+@@ -4273,6 +4589,10 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+                         
+                         // IMPORTANT: ALWAYS set home position to current position to prevent evading/returning
+                         creature->SetHomePosition(creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ(), creature->GetOrientation());
++
++                        // SW (Patch 0010): Aufzugsfahrt – vor Kampf-/Bewegungsprüfung und Bodenkorrektur
++                        if (SwSiegeElevatorStep(event, city, creature))
++                            continue;
+                         
+                         // Skip movement updates if creature is currently in combat
+                         if (creature->IsInCombat())

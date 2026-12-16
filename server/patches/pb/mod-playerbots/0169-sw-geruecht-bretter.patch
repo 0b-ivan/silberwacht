@@ -1,0 +1,39 @@
+Silberwacht SW-750: Gerüchte-Bretter am Gastwirt und in Hauptstädten statt am Ruhe-Flag (beide Fraktionen)
+
+Befund (12.12., Helfer-Bericht nachttest-20261211/helfer/geruechte-sw750.md): Ein Brett entstand nur, wo ein Bot
+PLAYER_FLAGS_RESTING trug. Das Flag bekommen Bots am Gastwirt kaum (sie lösen die Gasthaus-Bereiche nicht aus), es
+wird in InnLogout gesetzt und klebt danach (auch in Minen in Elwynn). Gemessen: 20 von 625 Allianz-, 5 von 545
+Horde-Bots mit Flag; 27 Bretter Allianz gegen 6 Horde, 89 % der Orts-Ereignisse Allianz (Kharanos 31 %, Sturmwind 31 %).
+Lösung: „rastet“ = nicht im Flug und (in einer Hauptstadt oder höchstens 40 m vom nächsten Gastwirt). Gleiche Regel
+für beide Fraktionen, keine klebenden Bretter mehr in der Wildnis. Brettschlüssel bleibt die Area-ID.
+Auf 0168.
+
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenGeruecht.cpp b/src/Ai/World/Rpg/SwSeelenfadenGeruecht.cpp
+index 5495ceed..90a3a7f7 100644
+--- a/src/Ai/World/Rpg/SwSeelenfadenGeruecht.cpp
++++ b/src/Ai/World/Rpg/SwSeelenfadenGeruecht.cpp
+@@ -42,6 +42,7 @@
+ #include "Group.h"
+ #include "GroupMgr.h"
+ #include "SwBotAuction.h"
++#include "SwStadtgespraech.h"
+ #include "Item.h"
+ #include "Log.h"
+ #include "Map.h"
+@@ -546,7 +547,15 @@ namespace SwSeelenfaden
+                 l.gilde = bot->GetGuildId();
+                 l.team = bot->GetTeamId() == TEAM_HORDE ? 1 : 0;
+                 l.stufe = bot->GetLevel();
+-                l.rastet = bot->HasPlayerFlag(PLAYER_FLAGS_RESTING) && !bot->IsInFlight();
++                // SW-750: nicht mehr am Ruhe-Flag – Bots bekommen es am Gastwirt kaum (die Gasthaus-Bereiche lösen sie nicht
++                // aus), es klebt nach InnLogout und in Hauptstädten am Bot; Bretter entstanden so fast nur bei der Allianz
++                // (Kharanos, Sturmwind, auch Minen in Elwynn). Jetzt: am Gastwirt (40 m) oder in einer Hauptstadt.
++                {
++                    uint32 im = 0;
++                    float ix = 0.0f, iy = 0.0f, iz = 0.0f;
++                    l.rastet = !bot->IsInFlight() && (SwStadtgespraech::InHauptstadt(bot) ||
++                                                      SwBotAuction::NaechsterGastwirt(bot, 40.0f, im, ix, iy, iz));
++                }
+                 l.gruppe = bot->GetGroup() != nullptr;
+                 l.frei = !bot->IsInCombat() && !l.gruppe;
+                 lagen.push_back(l);

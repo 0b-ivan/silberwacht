@@ -1,0 +1,13 @@
+diff --git a/mod-pbc.cmake b/mod-pbc.cmake
+index bca3341..bd23cbe 100644
+--- a/mod-pbc.cmake
++++ b/mod-pbc.cmake
+@@ -75,4 +75,8 @@ if(TARGET modules)
+     else()
+         target_link_libraries(modules PRIVATE pthread)
+     endif()
++    # macOS: cpp-httplib >= 0.2x liest die Root-Zertifikate aus dem Schlüsselbund
++    if(APPLE)
++        target_link_libraries(modules PRIVATE "-framework CoreFoundation" "-framework Security")
++    endif()
+ endif()

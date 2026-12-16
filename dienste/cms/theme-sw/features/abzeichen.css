@@ -1,0 +1,66 @@
+/* Abzeichen (/abzeichen/, kleine Symbole in der Taverne und unter /meine-charaktere/) */
+.sw-abz, .sw-abz-meine, .sw-abz-mini { --abz-gold: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); --abz-card: var(--wp--preset--color--accent-5, var(--wp--preset--color--accent-5));
+  --abz-line: rgba(205, 191, 164, .22); --abz-soft: var(--wp--preset--color--accent-4, #CDBFA4);
+  --abz-b: #c07a3e; --abz-s: #c9d2db; --abz-g: var(--wp--preset--color--accent-1); --abz-ok: #6fd36f; }
+.sw-abz *, .sw-abz *::before, .sw-abz *::after, .sw-abz-meine * { box-sizing: border-box; }
+.sw-abz h2, .sw-abz h3, .sw-abz h4, .sw-abz-meine h2 { font-family: var(--wp--preset--font-family--vollkorn, serif); }
+
+/* Medaille: rundes WoW-Symbol mit Metallring */
+.sw-abz-medal { position: relative; flex: 0 0 auto; display: inline-block; width: 60px; height: 60px; padding: 2px; border-radius: 50%;
+  background: #3a2f22; box-shadow: 0 0 0 1px #000, 0 3px 8px rgba(0, 0, 0, .6); }
+.sw-abz-medal img { display: block; width: 56px; height: 56px; border-radius: 50%; }
+.sw-abz-medal.abz-s1 { background: linear-gradient(145deg, #e3a56b, var(--abz-b) 45%, #6e3f1b); }
+.sw-abz-medal.abz-s2 { background: linear-gradient(145deg, #ffffff, var(--abz-s) 45%, #6f7a85); }
+.sw-abz-medal.abz-s3 { background: linear-gradient(145deg, #fff0b8, var(--abz-g) 45%, #8a5f14); box-shadow: 0 0 0 1px #000, 0 0 12px rgba(var(--sw-akzent-rgb), .45); }
+.sw-abz-medal.is-small { width: 40px; height: 40px; }
+.sw-abz-medal.is-small img { width: 36px; height: 36px; }
+
+.sw-abz-group { margin: 1.8rem 0 .4rem; color: var(--abz-gold); }
+.sw-abz-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 1rem; margin: .8rem 0 1.4rem; }
+.sw-abz-grid.is-cities { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.sw-abz-card { display: flex; gap: .85rem; align-items: flex-start; padding: .9rem 1rem; background: var(--abz-card); border: 1px solid var(--abz-line); border-radius: 8px; }
+.sw-abz-card.is-mine { border-color: rgba(var(--sw-akzent-rgb), .55); }
+.sw-abz-card.is-locked .sw-abz-medal img { filter: grayscale(1) brightness(.7); }
+.sw-abz-body { flex: 1; min-width: 0; }
+.sw-abz-body h4 { margin: 0 0 .25rem; font-size: 1.05rem; line-height: 1.2; color: var(--abz-gold); overflow-wrap: anywhere; }
+.sw-abz-rule { margin: 0 0 .45rem; font-size: .88rem; }
+.sw-abz-tiers { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0; padding: 0; list-style: none; font-size: .74rem; }
+.sw-abz-tiers li { margin: 0; padding: 0 .45rem; border: 1px solid; border-radius: 999px; line-height: 1.5; }
+.sw-abz-tiers .t1 { color: var(--abz-b); }
+.sw-abz-tiers .t2 { color: var(--abz-s); }
+.sw-abz-tiers .t3 { color: var(--abz-g); }
+.sw-abz-have { margin: .45rem 0 0; font-size: .85rem; font-weight: 600; color: var(--abz-ok); }
+.sw-abz-have .sw-muted { font-weight: 400; }
+.sw-abz-count { margin: .35rem 0 0; font-size: .8rem; }
+
+/* Deine Abzeichen */
+.sw-abz-row { display: flex; flex-wrap: wrap; gap: .8rem 1.2rem; margin: .8rem 0 1.2rem; padding: 0; list-style: none; }
+.sw-abz-row li { display: flex; align-items: center; gap: .55rem; margin: 0; max-width: 100%; }
+.sw-abz-row li > span:last-child { display: flex; flex-direction: column; min-width: 0; font-size: .9rem; line-height: 1.25; }
+.sw-abz-row strong { color: var(--abz-gold); font-family: var(--wp--preset--font-family--vollkorn, serif); }
+.sw-abz-row em { font-style: normal; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--abz-soft); }
+.sw-abz-row small { font-size: .75rem; }
+.sw-abz-next { margin: .6rem 0 1.4rem; padding: 0; list-style: none; }
+.sw-abz-next li { display: flex; align-items: center; gap: .7rem; padding: .45rem 0; border-bottom: 1px solid var(--abz-line); }
+.sw-abz-next img { flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%; border: 1px solid #5c4a2e; }
+.sw-abz-next li > div { flex: 1; min-width: 0; font-size: .9rem; }
+.sw-abz-bar { height: 6px; margin: .3rem 0 .15rem; overflow: hidden; background: rgba(0, 0, 0, .45); border-radius: 3px; }
+.sw-abz-bar span { display: block; height: 100%; background: linear-gradient(90deg, #a87a2a, var(--abz-gold)); }
+.sw-abz-foot { margin-top: 1.6rem; font-size: .85rem; }
+
+/* Klein neben dem Namen (Taverne) */
+.sw-abz-mini { display: inline-flex; align-items: center; gap: 3px; margin-left: .35rem; vertical-align: middle; text-decoration: none; line-height: 1; }
+.sw-abz-mini img { width: 18px; height: 18px; border-radius: 50%; border: 2px solid #3a2f22; box-shadow: 0 0 0 1px #000; }
+.sw-abz-mini img.abz-s1 { border-color: var(--abz-b); }
+.sw-abz-mini img.abz-s2 { border-color: var(--abz-s); }
+.sw-abz-mini img.abz-s3 { border-color: var(--abz-g); }
+.sw-abz-mini .abz-more { font-size: .72rem; color: var(--abz-soft); }
+
+/* /meine-charaktere/ */
+.sw-abz-meine { margin-top: 2rem; }
+
+@media (max-width: 480px) {
+  .sw-abz-grid, .sw-abz-grid.is-cities { grid-template-columns: 1fr; }
+  .sw-abz-card { padding: .8rem; gap: .7rem; }
+  .sw-abz-row li { flex: 1 1 100%; }
+}

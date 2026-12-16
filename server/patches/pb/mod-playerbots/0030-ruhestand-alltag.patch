@@ -1,0 +1,229 @@
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 59a79d3..65436e0 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -37,6 +37,7 @@
+ #include "Config.h"
+ #include "SwBotAuction.h"
+ #include "SwGuildAdmin.h"
++#include "SwRetire.h"
+ #include "GameTime.h"
+ #include "MapMgr.h"
+ #include <algorithm>
+@@ -377,7 +378,9 @@ namespace
+             return false;
+         if (bot->GetLevel() < sConfigMgr->GetOption<uint32>("Playerbots.CityLife.MinLevel", 10))
+             return false;
+-        if (!roll_chance_i(sConfigMgr->GetOption<int32>("Playerbots.CityLife.Chance", 20)))
++        // SW 0030: Ruheständler zieht es öfter in die Stadt (Playerbots.Sw.Retire.CityChance)
++        if (!roll_chance_i(std::max<int32>(sConfigMgr->GetOption<int32>("Playerbots.CityLife.Chance", 20),
++                                           int32(SwRetire::StadtChance(bot)))))
+             return false;
+         if (!bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported() || bot->IsRooted() ||
+             bot->GetGroup() || bot->InBattleground() || bot->InArena() || bot->InBattlegroundQueue() ||
+@@ -486,6 +489,9 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+         case RPG_IDLE:
+             if (CityLifeTryStart(bot, botAI, info))
+                 return true;
++            // SW 0030: Ruheständler questen und grinden nicht mehr – Gasthaus/Lager, Händler, Rast, Reisen
++            if (SwRetire::StadtChance(bot))
++                return RandomChangeStatus({RPG_GO_CAMP, RPG_WANDER_NPC, RPG_REST, RPG_TRAVEL_FLIGHT});
+             return RandomChangeStatus({RPG_GO_CAMP, RPG_GO_GRIND, RPG_WANDER_RANDOM, RPG_WANDER_NPC, RPG_DO_QUEST,
+                                        RPG_TRAVEL_FLIGHT, RPG_REST, RPG_OUTDOOR_PVP, RPG_DO_GATHER});
+ 
+diff --git a/src/Bot/SwRetire.cpp b/src/Bot/SwRetire.cpp
+index 4679a60..f03b510 100644
+--- a/src/Bot/SwRetire.cpp
++++ b/src/Bot/SwRetire.cpp
+@@ -56,6 +56,11 @@ namespace
+         uint32 neulingStartZoneUpTo = 5;
+         uint32 neulingMaxPerDay = 60;
+         uint32 neulingPendingTimeout = 7200;
++        uint32 loginChance = 25;        // % – sonst lange Pause
++        uint32 sessionFactor = 50;      // % der normalen Sitzungsdauer
++        uint32 restFactor = 300;        // % der normalen Pause
++        uint32 maxOnlinePct = 15;       // höchstens so viel % der Ziel-Botzahl sind Ruheständler
++        uint32 cityChance = 70;         // % Stadt/Gasthaus statt Questgebiet
+     };
+ 
+     struct PoolChar
+@@ -138,6 +143,11 @@ namespace
+         cfg.neulingMaxPerDay = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.MaxPerDay", 60);
+         cfg.neulingPendingTimeout =
+             std::max<uint32>(600, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.PendingTimeout", 7200));
++        cfg.loginChance = std::min<uint32>(100, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Retire.LoginChance", 25));
++        cfg.sessionFactor = std::max<uint32>(1, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Retire.SessionFactor", 50));
++        cfg.restFactor = std::max<uint32>(1, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Retire.RestFactor", 300));
++        cfg.maxOnlinePct = std::min<uint32>(100, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Retire.MaxOnlinePct", 15));
++        cfg.cityChance = std::min<uint32>(100, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Retire.CityChance", 70));
+     }
+ 
+     ObjectGuid G(uint32 low) { return ObjectGuid::Create<HighGuid::Player>(low); }
+@@ -1097,6 +1107,42 @@ namespace SwRetire
+                  TeamName(bot->GetTeamId()), uint32(bot->GetLevel()), bot->GetZoneId());
+         Feed("neuling", guid, pc, bot->GetLevel(), "Neuling auf Stufe " + std::to_string(bot->GetLevel()));
+     }
++
++    bool RuhestaendlerDarfEinloggen(uint32 guid, uint32 onlineRetired, uint32 target, bool& ruhen)
++    {
++        ruhen = false;
++        if (!IsRetired(guid))
++            return true;
++        if (target && onlineRetired * 100 >= cfg.maxOnlinePct * target)
++            return false;  // genug Ruheständler im Spiel – später wieder versuchen
++        if (!roll_chance_i(int32(cfg.loginChance)))
++        {
++            ruhen = true;  // heute nicht: lange Pause
++            return false;
++        }
++        return true;
++    }
++
++    uint32 Sitzung(uint32 guid, uint32 seconds)
++    {
++        if (!IsRetired(guid))
++            return seconds;
++        return std::max<uint32>(600, uint32(uint64(seconds) * cfg.sessionFactor / 100));
++    }
++
++    uint32 Pause(uint32 guid, uint32 seconds)
++    {
++        if (!IsRetired(guid))
++            return seconds;
++        return uint32(std::min<uint64>(uint64(seconds) * cfg.restFactor / 100, 14 * DAY));
++    }
++
++    uint32 StadtChance(Player* bot)
++    {
++        if (!bot || !IsRetired(bot->GetGUID().GetCounter()))
++            return 0;
++        return cfg.cityChance;
++    }
+ }
+ 
+ void AddSC_sw_retire()
+diff --git a/src/Bot/SwRetire.h b/src/Bot/SwRetire.h
+index 199554a..188a748 100644
+--- a/src/Bot/SwRetire.h
++++ b/src/Bot/SwRetire.h
+@@ -86,6 +86,16 @@ namespace SwRetire
+     uint32 NeulingeWartend();
+     // Neuling noch nicht platziert oder erst seit kurzem (2 h) im Spiel – nicht für eine Ablösung ausloggen
+     bool NeulingGeschuetzt(uint32 guid);
++
++    // ---- 0030 Alltag der Ruheständler ----
++    // Darf ein Ruheständler jetzt einloggen? onlineRetired = Ruheständler in der laufenden Sitzungsliste, target = Ziel
++    // der Bot-Anzahl. ruhen = abgelehnt per Login-Chance → der Aufrufer schickt ihn in eine (lange) Pause.
++    bool RuhestaendlerDarfEinloggen(uint32 guid, uint32 onlineRetired, uint32 target, bool& ruhen);
++    // Sitzungsdauer / Pause eines Ruheständlers (SessionFactor / RestFactor in Prozent); andere Bots unverändert
++    uint32 Sitzung(uint32 guid, uint32 seconds);
++    uint32 Pause(uint32 guid, uint32 seconds);
++    // Prozent-Chance auf Stadt/Gasthaus statt Questgebiet (0 = kein Ruheständler → normale Regeln)
++    uint32 StadtChance(Player* bot);
+ }
+ 
+ void AddSC_sw_retire();
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 027c20b..d4ed970 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -364,8 +364,10 @@ void RandomPlayerbotMgr::ApplyDailyPopulation(uint32 target)
+         uint32 bot = candidates[i];
+         ObjectGuid guid = ObjectGuid::Create<HighGuid::Player>(bot);
+         SetEventValue(bot, "add", 0, 0);
++        // SW 0030: Ruheständler ruhen länger (Playerbots.Sw.Retire.RestFactor)
+         SetEventValue(bot, "logout", 1,
+-                      urand(sPlayerbotAIConfig.DailyPopulationRestMin, sPlayerbotAIConfig.DailyPopulationRestMax));
++                      SwRetire::Pause(bot, urand(sPlayerbotAIConfig.DailyPopulationRestMin,
++                                                  sPlayerbotAIConfig.DailyPopulationRestMax)));
+         currentBots.erase(bot);
+         if (GetPlayerBot(guid))
+             LogoutPlayerBot(guid);
+@@ -985,6 +987,14 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
+                 hordeChars.push_back(charInfo);
+         }
+ 
++        // SW 0030: Ruheständler in der laufenden Sitzungsliste (für Playerbots.Sw.Retire.MaxOnlinePct)
++        uint32 swRetiredOnline = 0;
++        uint32 const swTarget = GetEventValue(0, "bot_count");
++        if (SwRetire::Enabled())
++            for (uint32 bot : currentBots)
++                if (SwRetire::IsRetired(bot))
++                    ++swRetiredOnline;
++
+         // Lambda to handle bot login logic
+         auto tryLoginBot = [&](CharacterInfo const& charInfo) -> bool
+         {
+@@ -1001,6 +1011,21 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
+             if (SwRetire::IsVorrat(charInfo.guid))
+                 return false;
+ 
++            // SW 0030: Ruheständler loggen seltener ein (Login-Chance; höchstens MaxOnlinePct der Ziel-Botzahl)
++            bool swRuhen = false;
++            if (!SwRetire::RuhestaendlerDarfEinloggen(charInfo.guid, swRetiredOnline, swTarget, swRuhen))
++            {
++                if (swRuhen)
++                    SetEventValue(charInfo.guid, "logout", 1,
++                                  SwRetire::Pause(charInfo.guid,
++                                                   sPlayerbotAIConfig.DailyPopulationEnabled
++                                                       ? urand(sPlayerbotAIConfig.DailyPopulationRestMin,
++                                                               sPlayerbotAIConfig.DailyPopulationRestMax)
++                                                       : urand(sPlayerbotAIConfig.MinRandomBotInWorldTime,
++                                                               sPlayerbotAIConfig.MaxRandomBotInWorldTime)));
++                return false;
++            }
++
+             // SW: mit Tagesablauf spielt ein Bot eine "Sitzung" von SessionMin..SessionMax und geht dann
+             uint32 add_time = sPlayerbotAIConfig.DailyPopulationEnabled
+                                 ? urand(sPlayerbotAIConfig.DailyPopulationSessionMin,
+@@ -1009,6 +1034,10 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
+                                 ? urand(sPlayerbotAIConfig.MinRandomBotInWorldTime,
+                                         sPlayerbotAIConfig.MaxRandomBotInWorldTime)
+                                 : sPlayerbotAIConfig.PermanentlyInWorldTime;
++            // SW 0030: kürzere Sitzungen (SessionFactor)
++            add_time = SwRetire::Sitzung(charInfo.guid, add_time);
++            if (SwRetire::IsRetired(charInfo.guid))
++                ++swRetiredOnline;
+ 
+             SetEventValue(charInfo.guid, "add", 1, add_time);
+             SetEventValue(charInfo.guid, "logout", 0, 0);
+@@ -1863,9 +1892,11 @@ bool RandomPlayerbotMgr::ProcessBot(uint32 bot)
+                 LogoutPlayerBot(botGUID);
+ 
+             // SW: Sitzung vorbei – eine Weile Pause, bevor derselbe Bot wiederkommt
++            // SW 0030: Ruheständler ruhen länger (RestFactor)
+             if (sPlayerbotAIConfig.DailyPopulationEnabled)
+                 SetEventValue(bot, "logout", 1,
+-                              urand(sPlayerbotAIConfig.DailyPopulationRestMin, sPlayerbotAIConfig.DailyPopulationRestMax));
++                              SwRetire::Pause(bot, urand(sPlayerbotAIConfig.DailyPopulationRestMin,
++                                                          sPlayerbotAIConfig.DailyPopulationRestMax)));
+         }
+ 
+         return false;
+@@ -2324,6 +2355,26 @@ void RandomPlayerbotMgr::RandomTeleportForLevel(Player* bot)
+     if (SwPortal::Aufbruch(bot))
+         return;
+ 
++    // SW 0030: Ruheständler halten sich eher in Stadt und Gasthaus auf als in Questgebieten
++    if (uint32 swStadt = SwRetire::StadtChance(bot))
++    {
++        if (bot->GetLevel() >= 10 && urand(1, 100) <= swStadt)
++        {
++            std::vector<WorldLocation> cityLocs = sTravelMgr.GetCityLocations(bot);
++            if (!cityLocs.empty())
++            {
++                RandomTeleport(bot, cityLocs, /*hearth=*/true);
++                return;
++            }
++        }
++        std::vector<WorldLocation> innLocs = sTravelMgr.GetTeleportLocations(bot);
++        if (!innLocs.empty())
++        {
++            RandomTeleport(bot, innLocs, false);
++            return;
++        }
++    }
++
+     // One weighted roll across the three destination classes, so each config value is an exact
+     // share of the roll (they are peers, not nested gates):
+     //   quest giver   : ProbTeleToQuestGivers

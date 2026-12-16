@@ -1,0 +1,51 @@
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 48528c2..764b8ec 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -247,6 +247,11 @@ bool StartRpgDoQuestAction::Execute(Event event)
+ 
+ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+ {
++    // SW: Bots echter Spieler (Gefaehrten, Gruppen-Bots) wechseln den RPG-Status nie selbst,
++    // den setzt mod-ollama-director fuer Auftraege (Quests abarbeiten, reisen, treffen).
++    if (botAI->HasGameClientMaster())
++        return false;
++
+     NewRpgInfo& info = botAI->rpgInfo;
+     NewRpgStatus status = info.GetStatus();
+     switch (status)
+@@ -358,7 +363,8 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+ 
+ bool NewRpgGoGrindAction::Execute(Event /*event*/)
+ {
+-    if (SearchQuestGiverAndAcceptOrReward())
++    // SW: Bots echter Spieler laufen auf Reise-/Jagdwegen keine Questgeber an (Director-Auftraege)
++    if (!botAI->HasGameClientMaster() && SearchQuestGiverAndAcceptOrReward())
+         return true;
+     if (auto* data = std::get_if<NewRpgInfo::GoGrind>(&botAI->rpgInfo.data))
+     {
+@@ -375,7 +381,8 @@ bool NewRpgGoGrindAction::Execute(Event /*event*/)
+ 
+ bool NewRpgGoCampAction::Execute(Event /*event*/)
+ {
+-    if (SearchQuestGiverAndAcceptOrReward())
++    // SW: Bots echter Spieler laufen auf Reise-/Jagdwegen keine Questgeber an (Director-Auftraege)
++    if (!botAI->HasGameClientMaster() && SearchQuestGiverAndAcceptOrReward())
+         return true;
+ 
+     if (auto* data = std::get_if<NewRpgInfo::GoCamp>(&botAI->rpgInfo.data))
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index f7ea509..b557943 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -603,6 +603,10 @@ bool NewRpgBaseAction::IsQuestCapableDoing(Quest const* quest)
+ 
+ bool NewRpgBaseAction::OrganizeQuestLog()
+ {
++    // SW: Quests von Bots echter Spieler nie automatisch abbrechen oder das Questlog leeren
++    if (botAI->HasGameClientMaster())
++        return false;
++
+     int32 freeSlotNum = 0;
+ 
+     for (uint16 i = 0; i < MAX_QUEST_LOG_SIZE; ++i)

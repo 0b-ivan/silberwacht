@@ -1,0 +1,27 @@
+diff --git a/src/BeastShiny.cpp b/src/BeastShiny.cpp
+index 69eb68b..d7188ac 100644
+--- a/src/BeastShiny.cpp
++++ b/src/BeastShiny.cpp
+@@ -20,6 +20,7 @@
+ 
+ #include "Creature.h"
+ #include "DBCStores.h"
++#include "GameTime.h"
+ #include "Map.h"
+ #include "ObjectMgr.h"
+ #include "Pet.h"
+@@ -98,8 +99,13 @@ namespace BeastCollection::Shiny
+ 
+     void OnCreatureUpdate(Creature* creature)
+     {
++        // SW SW-446: lief für jede Kreatur in jedem Takt (~0,8 % Welt-CPU). Das Funkeln nach einem Evade darf
++        // bis zu 2 s fehlen: jede Kreatur prüft nur in einem von 8 Zeitfenstern à 250 ms (nach Spawn-ID verteilt).
++        ObjectGuid::LowType const spawnId = creature->GetSpawnId();
++        if (!spawnId || ((GameTime::GetGameTimeMS().count() / 250) & 7) != (spawnId & 7))
++            return;
+         Config const& cfg = GetConfig();
+-        if (!cfg.shinyAura || !cfg.shinyEnabled || !creature->IsAlive() || !creature->GetSpawnId())
++        if (!cfg.shinyAura || !cfg.shinyEnabled || !creature->IsAlive())
+             return;
+         CreatureTemplate const* cinfo = creature->GetCreatureTemplate();
+         if (!cinfo || !(cinfo->type_flags & CREATURE_TYPE_FLAG_TAMEABLE))

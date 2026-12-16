@@ -1,0 +1,11 @@
+## Interface: 30300
+## Title: Haustierkampf (SW)
+## Notes: Kampffenster und Haustierbuch für mod-sw-petbattle. /haustiere öffnet das Haustierbuch.
+## Author: German Unity Core
+## Version: 1.0.0
+## SavedVariables: SWPetBattleDB
+
+Core.lua
+Widgets.lua
+Battle.lua
+Journal.lua

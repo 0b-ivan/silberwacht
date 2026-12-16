@@ -1,0 +1,112 @@
+diff --git a/src/common/Configuration/Config.cpp b/src/common/Configuration/Config.cpp
+index 6eb3552..444e7ea 100644
+--- a/src/common/Configuration/Config.cpp
++++ b/src/common/Configuration/Config.cpp
+@@ -27,6 +27,7 @@
+ #include <fstream>
+ #include <locale>
+ #include <mutex>
++#include <shared_mutex>
+ #include <unordered_map>
+ #include <unordered_set>
+ 
+@@ -495,6 +496,29 @@ bool ConfigMgr::Reload()
+     return true;
+ }
+ 
++// Silberwacht SW-446: Umgebungsvariable je Schlüssel einmal nachsehen – auch das „nicht gesetzt“ merken. Vorher baute
++// jede GetOption-Abfrage den Namen AC_… neu und rief std::getenv (durchsucht die ganze Umgebung), weil nur Treffer im
++// Cache landeten; dazu schrieben Kartenthreads ungeschützt in _envVarCache. Die Umgebung ändert sich zur Laufzeit nicht.
++namespace
++{
++    std::shared_mutex _swEnvLock;
++    std::unordered_map<std::string, Optional<std::string>> _swEnvByName;
++
++    Optional<std::string> SwEnvFuer(std::string const& name)
++    {
++        {
++            std::shared_lock<std::shared_mutex> lock(_swEnvLock);
++            auto it = _swEnvByName.find(name);
++            if (it != _swEnvByName.end())
++                return it->second;
++        }
++        Optional<std::string> val = EnvVarForIniKey(name);
++        std::unique_lock<std::shared_mutex> lock(_swEnvLock);
++        _swEnvByName.emplace(name, val);
++        return val;
++    }
++}
++
+ // Check the _envVarCache if the env var is there
+ // if not, check the env for the value
+ Optional<std::string> GetEnvFromCache(std::string const& configName, std::string const& envVarName)
+@@ -548,14 +572,13 @@ T ConfigMgr::GetValueDefault(std::string const& name, T const& def, bool showLog
+ 
+     auto const& itr = _configOptions.find(name);
+     bool notFound = itr == _configOptions.end();
+-    auto envVarName = GetEnvVarName(name);
+-    Optional<std::string> envVar = GetEnvFromCache(name, envVarName);
++    Optional<std::string> envVar = SwEnvFuer(name);  // SW-446: Name AC_… nur noch für Meldungen bauen
+     if (envVar)
+     {
+         // If showLogs and this key/value pair wasn't found in the currently saved config
+         if (showLogs && (notFound || itr->second != envVar->c_str()))
+         {
+-            LOG_INFO("server.loading", "> Config: Found config value '{}' from environment variable '{}'.", name, envVarName );
++            LOG_INFO("server.loading", "> Config: Found config value '{}' from environment variable '{}'.", name, GetEnvVarName(name) );
+             AddKey(name, envVar->c_str(), "ENVIRONMENT", false, false);
+         }
+ 
+@@ -572,7 +595,7 @@ T ConfigMgr::GetValueDefault(std::string const& name, T const& def, bool showLog
+             {
+                 LogWithSeverity(severity, _filename,
+                     "> Config:\n\nFATAL ERROR: Missing property {} in config file {}, add \"{} = {}\" to this file or define '{}' as an environment variable\n\nYour server cannot start without this option!",
+-                    name, _filename, name, Acore::ToString(def), envVarName);
++                    name, _filename, name, Acore::ToString(def), GetEnvVarName(name));
+             }
+             else if (SwErstesMal(name))
+             {
+@@ -582,7 +605,7 @@ T ConfigMgr::GetValueDefault(std::string const& name, T const& def, bool showLog
+ 
+                 LogWithSeverity(severity, _filename,
+                     "> Config: Missing property {} in config file {}, add \"{} = {}\" to this file or define '{}' as an environment variable.",
+-                    name, configs, name, def, envVarName);
++                    name, configs, name, def, GetEnvVarName(name));
+             }
+         }
+         return def;
+@@ -613,14 +636,13 @@ std::string ConfigMgr::GetValueDefault<std::string>(std::string const& name, std
+ {
+     auto const& itr = _configOptions.find(name);
+     bool notFound = itr == _configOptions.end();
+-    auto envVarName = GetEnvVarName(name);
+-    Optional<std::string> envVar = GetEnvFromCache(name, envVarName);
++    Optional<std::string> envVar = SwEnvFuer(name);  // SW-446: Name AC_… nur noch für Meldungen bauen
+     if (envVar)
+     {
+         // If showLogs and this key/value pair wasn't found in the currently saved config
+         if (showLogs && (notFound || itr->second != envVar->c_str()))
+         {
+-            LOG_INFO("server.loading", "> Config: Found config value '{}' from environment variable '{}'.", name, envVarName);
++            LOG_INFO("server.loading", "> Config: Found config value '{}' from environment variable '{}'.", name, GetEnvVarName(name));
+             AddKey(name, *envVar, "ENVIRONMENT", false, false);
+         }
+ 
+@@ -637,7 +659,7 @@ std::string ConfigMgr::GetValueDefault<std::string>(std::string const& name, std
+             {
+                 LogWithSeverity(severity, _filename,
+                     "> Config:\n\nFATAL ERROR: Missing property {} in config file {}, add \"{} = {}\" to this file or define '{}' as an environment variable.\n\nYour server cannot start without this option!",
+-                    name, _filename, name, def, envVarName);
++                    name, _filename, name, def, GetEnvVarName(name));
+             }
+             else if (SwErstesMal(name))
+             {
+@@ -647,7 +669,7 @@ std::string ConfigMgr::GetValueDefault<std::string>(std::string const& name, std
+ 
+                 LogWithSeverity(severity, _filename,
+                     "> Config: Missing property {} in config file {}, add \"{} = {}\" to this file or define '{}' as an environment variable.",
+-                    name, configs, name, def, envVarName);
++                    name, configs, name, def, GetEnvVarName(name));
+             }
+         }
+ 

@@ -1,0 +1,597 @@
+SW 0059: Vorräte statt Geschenke – Tränke, Verbände und Munition kaufen; Herstellung nach Kosten und Absatz
+
+Playerbots schenkte Zufallsbots Heil-/Manatränke (InitPotions) und bis 6.000 Schuss Munition (InitAmmo), bei jedem
+Auffrischen neu. Live 25.11.2026: 76.000 Tränke, 4,4 Mio. Kugeln/Pfeile bei Bots, nichts davon gekauft; 491
+Alchemisten ohne eine Herstellung. Mit Playerbots.BotAuction.Supplies.Enable = 1:
+- keine geschenkten Tränke; Heil-/Manatränke im Auktionshaus, wenn unter Supplies.PotionStock/2 (ShopNeeds)
+- Verbände im Auktionshaus, wenn unter Supplies.BandageStock/2 (Bots legen sie außerhalb des Kampfs an)
+- Munition beim Händler (Packungspreis) bis Supplies.AmmoHunter/AmmoOther, im Auktionshaus bis
+  Supplies.AmmoAhMaxVendorPercent des Händlerpreises; Notration Supplies.AmmoEmergency bei null Schuss und null Gold
+- Gekaufte Vorräte überstehen das Auffrischen; Statistik in sw_bot_essen; Supplies.* auch in sw_bot_einstellung
+Unabhängig vom Schalter:
+- Craft.CostFloor (an): Hergestelltes ist mindestens Zutatenkosten × 130 % wert (höchstens 10 × Grundwert)
+- Craft.DemandCheck (an): Handwerker stellen nur her, was sich verkauft (ab Craft.DemandMinSamples Verkäufen/Abläufen
+  mindestens Craft.MinSellPercent % verkauft, sonst höchstens Craft.ProbeOffers Probestücke im Haus)
+- Munition ohne Händlerpreis gilt nicht mehr als Verzauberungsessenz (1 Kupfer statt 13,80 Silber je Gefertigter
+  schwerer Kugel)
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index a5190d8..5d1d73b 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -78,7 +78,8 @@ namespace
+ 
+     bool DbEinstellung(std::string const& key, std::string& out)
+     {
+-        if (key.rfind("Food.", 0) != 0 && key.rfind("Kredit.", 0) != 0 && key.rfind("Inn.", 0) != 0)
++        if (key.rfind("Food.", 0) != 0 && key.rfind("Kredit.", 0) != 0 && key.rfind("Inn.", 0) != 0 &&
++            key.rfind("Supplies.", 0) != 0)  // SW 0059: Vorräte ebenfalls in der Verwaltung
+             return false;
+         uint32 const jetzt = uint32(GameTime::GetGameTime().count());
+         {
+@@ -250,6 +251,10 @@ namespace
+             default: m = 4.0; break;
+         }
+         uint64 const ilvl = p->ItemLevel;
++        // SW 0059: Munition ohne Händlerpreis (Gefertigte Kugeln) ist Massenware, keine Verzauberungsessenz – vorher
++        // Stufe² × 6 Kupfer je Kugel, Ingenieure boten 104.672 Gefertigte schwere Kugeln für 13,80 Silber das Stück an
++        if (p->Class == ITEM_CLASS_PROJECTILE && !p->SellPrice)
++            return std::max<uint64>(1, ilvl / 10);
+         if (!p->SellPrice)  // z. B. Verzauberungsessenzen: kein Händlerpreis
+             return std::max<uint64>(500, ilvl * ilvl * 3 * (q + 1));
+         uint64 value = std::max<uint64>(1, uint64(double(p->SellPrice) * m));
+@@ -466,7 +471,7 @@ namespace
+         return market;
+     }
+ 
+-    MarketInfo Lookup(Market const* market, ItemTemplate const* p)
++    MarketInfo LookupRaw(Market const* market, ItemTemplate const* p)
+     {
+         if (market)
+         {
+@@ -478,6 +483,104 @@ namespace
+         i.base = i.anchor = BaseValue(p);
+         return i;
+     }
++
++    uint32 VendorUnitPrice(uint32 entry);            // unten (Händlerpreise)
++    char const* CraftProfession(uint32 skill);       // unten (Handwerkerkette)
++
++    // ---------------------------------------------------------------- SW 0059: Herstellkosten als Untergrenze
++    // Hergestelltes (Tränke, Verbände, Barren, Ballen …) ist mindestens so viel wert wie seine Zutaten – Händlerware zum
++    // Händlerpreis, alles andere zum Marktwert –, plus Craft.CostFloorPercent (130 %), höchstens Craft.CostFloorMaxFactor
++    // (10) × Grundwert. Vorher galt nur Händlerpreis × Faktor: ein Schwacher Heiltrank (Grundwert 25 c) kostete in
++    // Kräutern rund 180 c, kein Alchemist stellte ihn her (Live 25.11.2026: 491 Alchemisten, 0 Herstellungen).
++    struct CraftRecipeCost
++    {
++        uint32 perCraft;
++        std::vector<std::pair<uint32, uint32>> reagents;
++    };
++    std::once_flag g_craftIndexOnce;
++    std::unordered_map<uint32, std::vector<CraftRecipeCost>> g_craftIndex;  // Erzeugnis -> Rezepte
++
++    std::unordered_map<uint32, std::vector<CraftRecipeCost>> const& CraftIndex()
++    {
++        std::call_once(g_craftIndexOnce, []()
++        {
++            for (uint32 id = 1; id < sSpellMgr->GetSpellInfoStoreSize(); ++id)
++            {
++                SpellInfo const* si = sSpellMgr->GetSpellInfo(id);
++                if (!si)
++                    continue;
++                bool craft = false;
++                SkillLineAbilityMapBounds bounds = sSpellMgr->GetSkillLineAbilityMapBounds(id);
++                for (auto it = bounds.first; it != bounds.second && !craft; ++it)
++                    craft = CraftProfession(it->second->SkillLine) != nullptr;
++                if (!craft)
++                    continue;
++                for (uint8 e = 0; e < MAX_SPELL_EFFECTS; ++e)
++                {
++                    uint32 const product = si->Effects[e].ItemType;
++                    if (si->Effects[e].Effect != SPELL_EFFECT_CREATE_ITEM || !product)
++                        continue;
++                    CraftRecipeCost r{uint32(std::max(1, si->Effects[e].BasePoints + 1)), {}};
++                    for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
++                        if (si->Reagent[i] > 0 && si->ReagentCount[i] && uint32(si->Reagent[i]) != product)
++                            r.reagents.push_back({uint32(si->Reagent[i]), si->ReagentCount[i]});
++                    if (!r.reagents.empty())
++                        g_craftIndex[product].push_back(std::move(r));
++                    break;
++                }
++            }
++        });
++        return g_craftIndex;
++    }
++
++    // Zutatenkosten je Stück des günstigsten Rezepts (0 = nicht herstellbar oder Zutat unbekannt)
++    uint64 CraftCostUnit(Market const* market, ItemTemplate const* p)
++    {
++        auto const& idx = CraftIndex();
++        auto it = idx.find(p->ItemId);
++        if (it == idx.end())
++            return 0;
++        uint64 best = 0;
++        for (CraftRecipeCost const& r : it->second)
++        {
++            uint64 cost = 0;
++            bool ok = true;
++            for (auto const& [e, n] : r.reagents)
++            {
++                uint64 u = VendorUnitPrice(e);
++                if (!u)
++                {
++                    ItemTemplate const* rp = sObjectMgr->GetItemTemplate(e);
++                    if (!rp)
++                    {
++                        ok = false;
++                        break;
++                    }
++                    u = LookupRaw(market, rp).anchor;
++                }
++                cost += u * n;
++            }
++            if (!ok || !cost)
++                continue;
++            cost = std::max<uint64>(1, cost / r.perCraft);
++            if (!best || cost < best)
++                best = cost;
++        }
++        return best;
++    }
++
++    MarketInfo Lookup(Market const* market, ItemTemplate const* p)
++    {
++        MarketInfo i = LookupRaw(market, p);
++        if (Opt<bool>("Craft.CostFloor", true))
++            if (uint64 const c = CraftCostUnit(market, p))
++            {
++                uint64 floor = c * std::max(100u, Opt<uint32>("Craft.CostFloorPercent", 130)) / 100;
++                floor = std::min<uint64>(floor, std::max<uint64>(1, i.base) * std::max(1u, Opt<uint32>("Craft.CostFloorMaxFactor", 10)));
++                i.anchor = std::max(i.anchor, floor);
++            }
++        return i;
++    }
+     MarketInfo Lookup(Market const& market, ItemTemplate const* p) { return Lookup(&market, p); }
+ 
+     // Markt-Schnappschuss je Haus vom letzten Besuch – für Entscheidungen außerhalb des Auktionshauses
+@@ -560,6 +663,24 @@ namespace
+             std::to_string(entry) + "," + std::to_string(d.sold) + "," + std::to_string(d.expired) + "," + std::to_string(d.t) + ")");
+     }
+ 
++    // SW 0059: Verkaufte und abgelaufene Angebote einer Ware (Halbwertszeit 1 Tag) – für die Absatzprüfung der Handwerker
++    void DemandStats(uint32 entry, double& sold, double& expired)
++    {
++        DemandEnsureLoaded();
++        sold = expired = 0.0;
++        Demand d;
++        {
++            std::lock_guard<std::mutex> lock(g_demandLock);
++            auto itr = g_demand.find(entry);
++            if (itr == g_demand.end())
++                return;
++            d = itr->second;
++        }
++        Decay(d, Now());
++        sold = d.sold;
++        expired = d.expired;
++    }
++
+     // 0,6 (liegt nur herum) … 1,0 (keine Daten) … 1,6 (geht weg wie warme Semmeln); Spanne per Market.Demand*Percent
+     double DemandFactor(uint32 entry)
+     {
+@@ -721,6 +842,222 @@ namespace
+ 
+     bool WantsDrink(Player* bot) { return bot->getPowerType() == POWER_MANA; }
+ 
++    // ---------------------------------------------------------------- SW 0059: Vorräte statt Geschenke
++    // Playerbots schenkte Zufallsbots Heil- und Manatränke (InitPotions) und bis zu 6.000 Schuss Munition (InitAmmo) –
++    // bei jedem Auffrischen neu. Live hatten Bots am 25.11.2026 76.000 Tränke und 4,4 Mio. Kugeln/Pfeile, gekauft wurde
++    // davon nichts: Alchemisten und Ingenieure hatten keine Abnehmer. Mit Supplies.Enable kaufen Zufallsbots:
++    // - Heil-/Manatränke im Auktionshaus, sobald weniger als die Hälfte von Supplies.PotionStock da ist (ShopNeeds);
++    // - Munition beim Händler (Packungspreis) bis Supplies.AmmoHunter (Jäger) bzw. Supplies.AmmoOther Schuss, und im
++    //   Auktionshaus, wenn es dort höchstens Supplies.AmmoAhMaxVendorPercent % des Händlerpreises kostet.
++    // Wer keinen Schuss mehr hat und kein Gold, bekommt eine Notration (Supplies.AmmoEmergency Schuss), gezählt.
++    // Gekaufte Vorräte überstehen das Auffrischen. Statistik in sw_bot_essen (ah_trank, kauf_munition, ah_munition,
++    // notration_munition).
++    bool SuppliesOn() { return Opt<bool>("Supplies.Enable", false); }
++
++    template <class Pred>
++    uint32 BagCount(Player* bot, Pred pred)
++    {
++        uint32 n = 0;
++        auto add = [&](Item* it)
++        {
++            if (it && pred(it->GetTemplate()))
++                n += it->GetCount();
++        };
++        for (uint8 s = INVENTORY_SLOT_ITEM_START; s < INVENTORY_SLOT_ITEM_END; ++s)
++            add(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, s));
++        for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
++            if (Bag* bag = bot->GetBagByPos(b))
++                for (uint32 s = 0; s < bag->GetBagSize(); ++s)
++                    add(bag->GetItemByPos(uint8(s)));
++        return n;
++    }
++
++    uint8 PotionKind(ItemTemplate const* p)  // 1 = Heiltrank, 2 = Manatrank, 0 = sonst
++    {
++        if (!p || p->Class != ITEM_CLASS_CONSUMABLE || p->SubClass != ITEM_SUBCLASS_POTION)
++            return 0;
++        SpellInfo const* si = sSpellMgr->GetSpellInfo(p->Spells[0].SpellId);
++        if (!si)
++            return 0;
++        for (uint8 e = 0; e < MAX_SPELL_EFFECTS; ++e)
++        {
++            if (si->Effects[e].Effect == SPELL_EFFECT_HEAL)
++                return 1;
++            if (si->Effects[e].Effect == SPELL_EFFECT_ENERGIZE && si->Effects[e].MiscValue == POWER_MANA)
++                return 2;
++        }
++        return 0;
++    }
++
++    bool PotionLow(Player* bot, uint8 kind)
++    {
++        uint32 const lvl = bot->GetLevel();
++        uint32 const have = BagCount(bot, [&](ItemTemplate const* p) { return PotionKind(p) == kind && p->RequiredLevel <= lvl; });
++        return have < std::max<uint32>(1, Opt<uint32>("Supplies.PotionStock", 6) / 2);
++    }
++
++    bool NeedsPotions(Player* bot) { return SuppliesOn() && (PotionLow(bot, 1) || (WantsDrink(bot) && PotionLow(bot, 2))); }
++
++    // Verbände: Bots legen sie außerhalb des Kampfs an (ImbueAction), bisher kauften sie sie nur „zum Verbrauch nach Stunden“
++    bool IsBandage(ItemTemplate const* p) { return p && p->Class == ITEM_CLASS_CONSUMABLE && p->SubClass == ITEM_SUBCLASS_BANDAGE; }
++
++    bool BandageLow(Player* bot)
++    {
++        uint32 const have = BagCount(bot, [&](ItemTemplate const* p) { return IsBandage(p) && bot->CanUseItem(p) == EQUIP_ERR_OK; });
++        return have < std::max<uint32>(1, Opt<uint32>("Supplies.BandageStock", 10) / 2);
++    }
++
++    uint32 AmmoSubclassFor(Player* bot)
++    {
++        uint8 const cls = bot->getClass();
++        if (cls != CLASS_HUNTER && cls != CLASS_ROGUE && cls != CLASS_WARRIOR)
++            return 0;
++        Item const* r = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED);
++        ItemTemplate const* p = r ? r->GetTemplate() : nullptr;
++        if (!p || p->Class != ITEM_CLASS_WEAPON)
++            return 0;
++        switch (p->SubClass)
++        {
++            case ITEM_SUBCLASS_WEAPON_GUN: return ITEM_SUBCLASS_BULLET;
++            case ITEM_SUBCLASS_WEAPON_BOW:
++            case ITEM_SUBCLASS_WEAPON_CROSSBOW: return ITEM_SUBCLASS_ARROW;
++            default: return 0;
++        }
++    }
++
++    uint32 AmmoTarget(Player* bot)
++    {
++        return bot->getClass() == CLASS_HUNTER ? Opt<uint32>("Supplies.AmmoHunter", 1000) : Opt<uint32>("Supplies.AmmoOther", 200);
++    }
++
++    uint32 AmmoStock(Player* bot, uint32 sub)
++    {
++        uint32 const lvl = bot->GetLevel();
++        return BagCount(bot, [&](ItemTemplate const* p)
++                        { return p && p->Class == ITEM_CLASS_PROJECTILE && p->SubClass == sub && p->RequiredLevel <= lvl; });
++    }
++
++    bool AmmoLow(Player* bot)
++    {
++        uint32 const sub = AmmoSubclassFor(bot);
++        return sub && AmmoStock(bot, sub) < AmmoTarget(bot) / 2;
++    }
++
++    struct AmmoWare
++    {
++        uint32 entry;
++        uint32 sub;
++        uint32 reqLevel;
++        uint32 pack;       // Schuss je Händlerpackung
++        uint32 packPrice;  // Kupfer je Packung
++    };
++    std::once_flag g_ammoOnce;
++    std::vector<AmmoWare> g_ammoWares;
++
++    std::vector<AmmoWare> const& AmmoWares()
++    {
++        std::call_once(g_ammoOnce, []()
++        {
++            for (auto const& kv : *sObjectMgr->GetItemTemplateStore())
++            {
++                ItemTemplate const* p = sObjectMgr->GetItemTemplate(kv.first);
++                if (!p || p->Class != ITEM_CLASS_PROJECTILE || (p->SubClass != ITEM_SUBCLASS_ARROW && p->SubClass != ITEM_SUBCLASS_BULLET) ||
++                    p->Bonding != NO_BIND || p->Area || p->Map || p->RequiredSkill || AbovePhase(p))
++                    continue;
++                if (uint32 const vb = VendorBuyPrice(kv.first))
++                    g_ammoWares.push_back({kv.first, p->SubClass, p->RequiredLevel, std::max<uint32>(1, p->BuyCount), vb});
++            }
++        });
++        return g_ammoWares;
++    }
++
++    AmmoWare const* BestVendorAmmo(Player* bot, uint32 sub)
++    {
++        uint32 const lvl = bot->GetLevel();
++        AmmoWare const* best = nullptr;
++        for (AmmoWare const& w : AmmoWares())
++            if (w.sub == sub && w.reqLevel <= lvl &&
++                (!best || w.reqLevel > best->reqLevel ||
++                 (w.reqLevel == best->reqLevel && uint64(w.packPrice) * best->pack < uint64(best->packPrice) * w.pack)))
++                best = &w;
++        return best;
++    }
++
++    // Munition anlegen: die beste passende aus der Tasche, wenn die angelegte fehlt oder schlechter ist
++    void EnsureAmmo(Player* bot, uint32 sub)
++    {
++        uint32 const lvl = bot->GetLevel();
++        uint32 const cur = bot->GetUInt32Value(PLAYER_AMMO_ID);
++        ItemTemplate const* curP = cur && bot->HasItemCount(cur, 1) ? sObjectMgr->GetItemTemplate(cur) : nullptr;
++        ItemTemplate const* best = curP && curP->SubClass == sub ? curP : nullptr;
++        BagCount(bot, [&](ItemTemplate const* p)
++        {
++            if (p && p->Class == ITEM_CLASS_PROJECTILE && p->SubClass == sub && p->RequiredLevel <= lvl &&
++                (!best || p->ItemLevel > best->ItemLevel))
++                best = p;
++            return false;
++        });
++        if (best && best->ItemId != cur)
++            bot->SetAmmo(best->ItemId);
++    }
++
++    void FoodStat(char const* art, uint32 anzahl, uint64 kupfer);  // unten
++
++    // Munition beim Händler auffüllen (ganze Packungen zum Händlerpreis), sobald weniger als die Hälfte da ist
++    uint32 RestockAmmoNow(Player* bot, char const* anlass)
++    {
++        uint32 const sub = AmmoSubclassFor(bot);
++        if (!sub)
++            return 0;
++        uint32 const target = std::max<uint32>(20, AmmoTarget(bot));
++        uint32 const have = AmmoStock(bot, sub);
++        AmmoWare const* w = BestVendorAmmo(bot, sub);
++        uint32 bought = 0;
++        if (have < target / 2 && w)
++        {
++            uint64 const budget = uint64(bot->GetMoney()) * Opt<uint32>("Supplies.AmmoSpendPercent", 20) / 100;
++            uint32 packs = (target - have + w->pack - 1) / w->pack;
++            packs = uint32(std::min<uint64>(packs, budget / std::max<uint32>(1, w->packPrice)));
++            uint32 n = packs * w->pack;
++            if (n)
++            {
++                ItemPosCountVec dest;
++                uint32 noSpace = 0;
++                if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, w->entry, n, &noSpace) != EQUIP_ERR_OK)
++                {
++                    n = noSpace < n ? n - noSpace : 0;
++                    dest.clear();
++                    if (n && bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, w->entry, n) != EQUIP_ERR_OK)
++                        n = 0;
++                }
++                if (n && bot->StoreNewItem(dest, w->entry, true))
++                {
++                    uint64 const cost = uint64(w->packPrice) * ((n + w->pack - 1) / w->pack);
++                    bot->ModifyMoney(-int32(std::min<uint64>(cost, bot->GetMoney())));
++                    bought = n;
++                    FoodStat("kauf_munition", n, cost);
++                    if (Verbose())
++                        if (ItemTemplate const* p = sObjectMgr->GetItemTemplate(w->entry))
++                            LOG_INFO("playerbots", "SW Vorrat: {} ({}) kauft {}x {} für {}c ({})", bot->GetName(), bot->GetLevel(), n,
++                                     p->Name1, cost, anlass);
++                }
++            }
++            else if (!have)
++            {
++                // pleite und kein Schuss mehr: Notration, damit kein Jäger ohne Munition dasteht
++                uint32 const ration = Opt<uint32>("Supplies.AmmoEmergency", 200);
++                ItemPosCountVec dest;
++                if (ration && bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, w->entry, ration) == EQUIP_ERR_OK &&
++                    bot->StoreNewItem(dest, w->entry, true))
++                    FoodStat("notration_munition", ration, 0);
++                else
++                    FoodStat("pleite_munition", 1, 0);
++            }
++        }
++        EnsureAmmo(bot, sub);
++        return bought;
++    }
++
+     // beste Händlerware der eigenen Stufe (höchste Stufe, bei Gleichstand die billigste)
+     FoodWare const* BestVendorFood(Player* bot, uint8 cat)
+     {
+@@ -1288,6 +1625,7 @@ namespace
+         Cloth,
+         Herb,
+         Meat,
++        Ammo,  // SW 0059
+     };
+ 
+     Ware WareOf(ItemTemplate const* p)
+@@ -1314,6 +1652,8 @@ namespace
+                 case ITEM_SUBCLASS_MEAT: return Ware::Meat;
+                 default: return Ware::Other;
+             }
++        if (p->Class == ITEM_CLASS_PROJECTILE)
++            return Ware::Ammo;  // SW 0059
+         return Ware::Other;
+     }
+ 
+@@ -1330,6 +1670,7 @@ namespace
+             case Ware::MetalStone: return "Erz und Stein";
+             case Ware::Leather: return "Leder";
+             case Ware::Meat: return "Kochzutat";
++            case Ware::Ammo: return "Munition";
+             default: return "Ware";
+         }
+     }
+@@ -2679,8 +3020,12 @@ namespace
+ 
+         // Einkaufsliste: Gewicht je Warenart nach Stufe und Lage
+         std::vector<std::pair<Ware, double>> list = {
+-            {Ware::Potion, 1.0 * (1.0 + 1.5 * mood.war + 0.8 * mood.risk) * (1.0 + 0.5 * raid)},
+-            {Ware::Bandage, 0.6 * (1.0 + 2.0 * mood.war + 1.0 * mood.risk)},
++            {Ware::Potion, 1.0 * (1.0 + 1.5 * mood.war + 0.8 * mood.risk) * (1.0 + 0.5 * raid) +
++                               (NeedsPotions(bot) ? double(Opt<uint32>("Supplies.PotionWeight", 300)) / 100.0 : 0.0)},
++            // SW 0059: Munition im Auktionshaus, wenn der Vorrat zur Neige geht (Händlerware kauft der Bot beim Händler)
++            {Ware::Ammo, SuppliesOn() && AmmoLow(bot) ? double(Opt<uint32>("Supplies.AmmoAhWeight", 150)) / 100.0 : 0.0},
++            {Ware::Bandage, 0.6 * (1.0 + 2.0 * mood.war + 1.0 * mood.risk) +
++                                (SuppliesOn() && BandageLow(bot) ? double(Opt<uint32>("Supplies.BandageWeight", 150)) / 100.0 : 0.0)},
+             {Ware::Elixir, lvl >= 20 ? 0.35 * (1.0 + 2.5 * raid) : 0.0},
+             {Ware::Flask, lvl >= 50 ? 0.12 * (1.0 + 3.0 * raid) : 0.0},
+             {Ware::Scroll, 0.2},
+@@ -2740,6 +3085,26 @@ namespace
+             uint8 const foodCat = want == Ware::Food ? FoodCategory(p) : 0;
+             if (want == Ware::Food && (!foodCat || (foodCat == 59 && !WantsDrink(bot)) || !FoodLow(bot, foodCat)))
+                 continue;
++            // SW 0059: mit Supplies nur Heil-/Manatränke, die wirklich fehlen; Munition passend zur Fernkampfwaffe
++            if (want == Ware::Potion && SuppliesOn())
++            {
++                uint8 const kind = PotionKind(p);
++                if (!kind || (kind == 2 && !WantsDrink(bot)) || !PotionLow(bot, kind))
++                    continue;
++            }
++            if (want == Ware::Bandage && SuppliesOn() && !BandageLow(bot))
++                continue;
++            AmmoWare const* ammoRef = nullptr;
++            if (want == Ware::Ammo)
++            {
++                uint32 const sub = AmmoSubclassFor(bot);
++                if (!sub || p->SubClass != sub || p->RequiredLevel > lvl || bot->CanUseItem(p) != EQUIP_ERR_OK)
++                    continue;
++                ammoRef = BestVendorAmmo(bot, sub);
++                if (ammoRef && uint64(a->buyout) * ammoRef->pack * 100 >
++                                   uint64(ammoRef->packPrice) * a->itemCount * Opt<uint32>("Supplies.AmmoAhMaxVendorPercent", 150))
++                    continue;
++            }
+             bool const consumable = p->Class == ITEM_CLASS_CONSUMABLE;
+             uint32 const rank = consumable ? p->RequiredLevel : p->ItemLevel;
+             if (consumable && (p->RequiredLevel > lvl || p->RequiredLevel + 20 < lvl || bot->CanUseItem(p) != EQUIP_ERR_OK))
+@@ -2763,6 +3128,10 @@ namespace
+                 if (refUnit && unit * 100 > refUnit * Opt<uint32>("Food.AhMaxVendorPercent", 150))
+                     continue;
+             }
++            else if (want == Ware::Ammo)
++            {
++                // SW 0059: Händlervergleich oben je Packung (Pfeile kosten beim Händler Bruchteile eines Kupfers)
++            }
+             else if (uint32 vu = VendorUnitPrice(p->ItemId))  // SW 0033 (Ö3): je Stück vergleichen
+                 if (unit >= vu)
+                     continue;  // beim Händler billiger
+@@ -2807,6 +3176,12 @@ namespace
+             FoodStat("ah_essen", got, paidAll);  // wird wirklich gegessen, nicht nach Stunden verbraucht
+             return;
+         }
++        // SW 0059: Tränke und Munition werden im Kampf wirklich verbraucht, nicht nach Stunden
++        if (want == Ware::Ammo || ((want == Ware::Potion || want == Ware::Bandage) && SuppliesOn()))
++        {
++            FoodStat(want == Ware::Ammo ? "ah_munition" : want == Ware::Bandage ? "ah_verband" : "ah_trank", got, paidAll);
++            return;
++        }
+         // verbraucht nach 2–10 Stunden, im Krieg doppelt so schnell
+         uint32 const hours = std::max<uint32>(1, uint32(double(urand(2, 10)) / (1.0 + mood.war)));
+         g_use[me.GetCounter()].push_back({entry, got, Now() + hours * HOUR});
+@@ -2982,6 +3357,23 @@ namespace
+             MarketInfo const mi = Lookup(market, pp);
+             if (mi.offers >= maxOffers)
+                 continue;  // schon genug im Angebot
++            // SW 0059 Absatzprüfung: nur herstellen, was sich verkauft. Mit genug Erfahrung (Craft.DemandMinSamples
++            // Verkäufe + Abläufe) muss mindestens Craft.MinSellPercent % verkauft worden sein; ohne Erfahrung nur, solange
++            // höchstens Craft.ProbeOffers Stück im Haus liegen (Probe). Vorher stellten Juweliere 363 Malachitringe her und
++            // verkauften keinen, Ingenieure boten 104.672 Kugeln an, die niemand kaufte (Live 22.–25.11.2026).
++            if (Opt<bool>("Craft.DemandCheck", true))
++            {
++                double sold = 0.0, expired = 0.0;
++                DemandStats(rc.product, sold, expired);
++                double const seen = sold + expired;
++                if (seen >= double(Opt<uint32>("Craft.DemandMinSamples", 3)))
++                {
++                    if (sold * 100.0 < seen * double(Opt<uint32>("Craft.MinSellPercent", 35)))
++                        continue;
++                }
++                else if (mi.offers + mi.own >= Opt<uint32>("Craft.ProbeOffers", 3))
++                    continue;
++            }
+             double const unitValue = double(mi.anchor) * DemandFactor(rc.product) * 0.93;
+             // so viele Herstellungen, dass ein Stapel nicht überläuft
+             uint32 const stack = std::max<uint32>(1, pp->GetMaxStackSize());
+@@ -3515,6 +3907,8 @@ namespace
+                     RepayLoan(bot);
+                     RestockFoodNow(bot, "stadt");
+                 }
++                if (SuppliesOn())
++                    RestockAmmoNow(bot, "stadt");  // SW 0059
+                 CraftForMarket(bot, auctioneer, house, market, r);
+             }
+             if (wolf)
+@@ -3703,6 +4097,14 @@ namespace SwBotAuction
+ 
+     bool FoodNeeds() { return Opt<bool>("Food.Enable", false); }
+ 
++    // SW 0059 Vorräte statt Geschenke
++    bool SuppliesNeeds() { return SuppliesOn(); }
++
++    uint32 RestockAmmo(Player* bot, char const* anlass)
++    {
++        return bot && SuppliesOn() && sRandomPlayerbotMgr.IsRandomBot(bot) ? RestockAmmoNow(bot, anlass) : 0;
++    }
++
+     uint32 RestockFood(Player* bot, char const* anlass)
+     {
+         if (!bot || !FoodNeeds() || !sRandomPlayerbotMgr.IsRandomBot(bot))
+@@ -3775,6 +4177,11 @@ namespace SwBotAuction
+         // SW 0033: gekauftes Essen und Trinken übersteht das Auffrischen (sonst bezahlt der Bot es doppelt)
+         if (bot && item && FoodNeeds() && FoodCategory(item->GetTemplate()) && sRandomPlayerbotMgr.IsRandomBot(bot))
+             return true;
++        // SW 0059: gekaufte Tränke und Munition ebenso
++        if (bot && item && SuppliesOn() && sRandomPlayerbotMgr.IsRandomBot(bot))
++            if (ItemTemplate const* p = item->GetTemplate())
++                if (PotionKind(p) || IsBandage(p) || p->Class == ITEM_CLASS_PROJECTILE)
++                    return true;
+         if (!bot || !item || !Opt<bool>("Refresh.KeepTradeGoods", true) || !sRandomPlayerbotMgr.IsRandomBot(bot))
+             return false;
+         if (kept >= Opt<uint32>("Refresh.KeepMaxStacks", 16))
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+index 1d79cf3..ef5c24b 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -41,6 +41,10 @@ namespace SwBotAuction
+     // SW 0033 Essen und Trinken (Playerbots.BotAuction.Food.*): Vorrat beim Händler kaufen statt geschenkt,
+     // Notration aus dem Nichts nur, wenn nichts in der Tasche ist (gezählt in sw_bot_essen)
+     bool FoodNeeds();
++    // SW 0059 Vorräte statt Geschenke (Playerbots.BotAuction.Supplies.*): Heil-/Manatränke und Munition kaufen
++    // Zufallsbots selbst (Auktionshaus, Munition auch beim Händler), statt sie von der Fabrik geschenkt zu bekommen
++    bool SuppliesNeeds();
++    uint32 RestockAmmo(Player* bot, char const* anlass);
+     uint32 RestockFood(Player* bot, char const* anlass);
+     bool EmergencyRation(Player* bot);
+     void CountEmergencyRation(Player* bot, bool drink);
+diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFactory.cpp
+index 57de759..fbaed87 100644
+--- a/src/Bot/Factory/PlayerbotFactory.cpp
++++ b/src/Bot/Factory/PlayerbotFactory.cpp
+@@ -4044,6 +4044,12 @@ static void DestroyObsoleteAmmo(Player* bot, ItemTemplate const* ammo)
+ 
+ void PlayerbotFactory::InitAmmo()
+ {
++    // SW 0059: Zufallsbots kaufen Munition beim Händler oder im Auktionshaus statt bis zu 6.000 Schuss geschenkt
++    if (SwBotAuction::SuppliesNeeds() && sRandomPlayerbotMgr.IsRandomBot(bot))
++    {
++        SwBotAuction::RestockAmmo(bot, "fabrik");
++        return;
++    }
+     uint8 const botClass = bot->getClass();
+     if (botClass != CLASS_HUNTER && botClass != CLASS_ROGUE && botClass != CLASS_WARRIOR)
+         return;
+@@ -4277,6 +4283,9 @@ void PlayerbotFactory::UnbindInstance()
+ 
+ void PlayerbotFactory::InitPotions()
+ {
++    // SW 0059: Heil- und Manatränke kaufen Zufallsbots im Auktionshaus (Alchemisten), keine geschenkten Stapel
++    if (SwBotAuction::SuppliesNeeds() && sRandomPlayerbotMgr.IsRandomBot(bot))
++        return;
+     uint32 effects[] = {SPELL_EFFECT_HEAL, SPELL_EFFECT_ENERGIZE};
+     for (uint8 i = 0; i < 2; ++i)
+     {

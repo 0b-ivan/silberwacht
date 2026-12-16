@@ -1,0 +1,311 @@
+pbc 0022 (SW-472): Bindungen aus Hilfe und Unrecht (Almosen, Gildenhilfe, Diebstahl, Wegezoll, falsche Beschuldigung)
+
+Auf 0021. Liest acore_characters.sw_lg_ereignis (mod-playerbots 0100). Ungetestet im Spiel – Syntaxprüfung 6.12. ohne Fehler.
+
+diff --git a/conf/playerbots_characters.conf.dist b/conf/playerbots_characters.conf.dist
+index 933dfcd..ef50fea 100644
+--- a/conf/playerbots_characters.conf.dist
++++ b/conf/playerbots_characters.conf.dist
+@@ -347,6 +347,16 @@ PBC.BotBonds.EncounterGapMinutes = 120
+ PBC.BotBonds.HalfLifeDays = 7
+ PBC.BotBonds.GraceHours = 24
+ 
++# PBC.BotBonds.Deeds
++#     Description: pbc 0022 (SW-472): deeds between random bots of the same faction from the
++#                  Lebensglut chronicle (acore_characters.sw_lg_ereignis, mod-playerbots 0100):
++#                  alms and guild help raise the bond (+8, reason "in der Not geholfen"); theft,
++#                  robbery (Wegezoll) and false accusations lower it (-10) and leave a fading
++#                  grudge (2 rival points; 3 make them rivals, 1.5 at least acquaintances). The
++#                  notes name who helped or wronged whom. Off without the chronicle table.
++#     Default:     1
++PBC.BotBonds.Deeds = 1
++
+ 
+ # --------------------------------------------
+ # CHARACTER SETTINGS
+diff --git a/data/sql/characters/updates/migration-20261206-bot-bonds-deeds.sql b/data/sql/characters/updates/migration-20261206-bot-bonds-deeds.sql
+new file mode 100644
+index 0000000..189fd79
+--- /dev/null
++++ b/data/sql/characters/updates/migration-20261206-bot-bonds-deeds.sql
+@@ -0,0 +1,8 @@
++-- pbc 0022 (SW-472): deeds between bots from the Lebensglut chronicle (help, theft, robbery, false accusation).
++-- PBC_BotBondsLoad adds these columns itself if this file never ran.
++ALTER TABLE `mod_pbc_bot_bonds`
++    ADD COLUMN `src_help` FLOAT NOT NULL DEFAULT 0 COMMENT 'Points from alms and guild help' AFTER `src_town`,
++    ADD COLUMN `help_ab`  SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'bot_a helped bot_b',
++    ADD COLUMN `help_ba`  SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'bot_b helped bot_a',
++    ADD COLUMN `wrong_ab` SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'bot_a wronged bot_b (theft, robbery, false accusation)',
++    ADD COLUMN `wrong_ba` SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'bot_b wronged bot_a';
+diff --git a/src/events/pbc_bot_bonds.cpp b/src/events/pbc_bot_bonds.cpp
+index c67fac2..dc8457b 100644
+--- a/src/events/pbc_bot_bonds.cpp
++++ b/src/events/pbc_bot_bonds.cpp
+@@ -58,7 +58,8 @@ namespace
+     } sCfg;
+ 
+     enum Kind : uint8 { KIND_NONE = 0, KIND_ACQ = 1, KIND_FRIEND = 2, KIND_RIVAL = 3 };
+-    enum Source : uint8 { SRC_GROUP, SRC_INSTANCE, SRC_BG, SRC_INN, SRC_CITY, SRC_NEAR, SRC_TOWN, SRC_COUNT };
++    // pbc 0022 (SW-472): SRC_HELP = alms and guild help from the Lebensglut chronicle
++    enum Source : uint8 { SRC_GROUP, SRC_INSTANCE, SRC_BG, SRC_INN, SRC_CITY, SRC_NEAR, SRC_TOWN, SRC_HELP, SRC_COUNT };
+ 
+     constexpr float  SCORE_CAP        = 250.0f;
+     constexpr float  RIVAL_CAP        = 40.0f;
+@@ -78,6 +79,8 @@ namespace
+         uint32      lastContact  = 0;
+         uint16      killsAB = 0;            // a killed b
+         uint16      killsBA = 0;            // b killed a
++        uint16      helpAB = 0, helpBA = 0;     // pbc 0022: a helped b / b helped a (alms, guild help)
++        uint16      wrongAB = 0, wrongBA = 0;   // pbc 0022: a wronged b / b wronged a (theft, robbery, false accusation)
+         std::string place;                  // where they last met (zone or sub-zone)
+         std::string inst;                   // last dungeon / battleground, already phrased ("in der Instanz „…“")
+         std::string guild;                  // guild name when they shared one at the last contact
+@@ -100,6 +103,11 @@ namespace
+     std::mutex        sKillLock;
+     std::vector<Kill> sKills;
+ 
++    // pbc 0022: deeds from the Lebensglut chronicle (acore_characters.sw_lg_ereignis, mod-playerbots 0100/0104)
++    bool   sDeeds = true;
++    bool   sDeedTable = false;
++    uint64 sDeedId = 0;
++
+     uint64 Key(uint32 a, uint32 b) { return (uint64(std::min(a, b)) << 32) | std::max(a, b); }
+     uint32 KeyA(uint64 k) { return uint32(k >> 32); }
+     uint32 KeyB(uint64 k) { return uint32(k & 0xFFFFFFFFu); }
+@@ -190,6 +198,7 @@ namespace
+             case SRC_CITY:     return du ? "ihr verbringt beide euren Ruhestand in der Stadt" : "Beide im Ruhestand in der Stadt";
+             case SRC_NEAR:     return du ? "ihr lauft euch immer wieder über den Weg" : "Laufen sich immer wieder über den Weg";
+             case SRC_TOWN:     return du ? "ihr trefft euch oft in der Stadt" : "Treffen sich oft in der Stadt";
++            case SRC_HELP:     return du ? "ihr habt einander in der Not geholfen" : "Haben einander in der Not geholfen";
+         }
+         return {};
+     }
+@@ -201,6 +210,8 @@ namespace
+         {
+             uint32 total = uint32(b.killsAB) + b.killsBA;
+             std::string where = !b.place.empty() ? "in " + b.place : b.inst;
++            if (!total)   // pbc 0022: same faction, from theft or robbery
++                return du ? "ihr seid aneinandergeraten" : "Aneinandergeraten";
+             if (du)
+             {
+                 r = "ihr seid euch im Kampf " + std::to_string(total) + "-mal begegnet";
+@@ -242,6 +253,24 @@ namespace
+         return r;
+     }
+ 
++    std::string Mal(uint32 n) { return n == 1 ? std::string("einmal") : std::to_string(n) + "-mal"; }
++
++    // pbc 0022: what the other did for or against the owner (and what the owner did for the other)
++    std::string Deeds(Bond const& b, uint32 owner, uint32 a, bool female)
++    {
++        uint32 const helpIn = owner == a ? b.helpBA : b.helpAB, helpOut = owner == a ? b.helpAB : b.helpBA;
++        uint32 const wrongIn = owner == a ? b.wrongBA : b.wrongAB;
++        std::string s;
++        if (wrongIn)
++            s += std::string(" ") + (female ? "Sie" : "Er") + " hat dir " + Mal(wrongIn)
++                + " übel mitgespielt (bestohlen, ausgeraubt oder zu Unrecht beschuldigt) – das vergisst du nicht.";
++        if (helpIn)
++            s += std::string(" ") + (female ? "Sie" : "Er") + " hat dir " + Mal(helpIn) + " geholfen, als du in Not warst.";
++        else if (helpOut)
++            s += std::string(" Du hast ") + (female ? "ihr" : "ihm") + " " + Mal(helpOut) + " in der Not geholfen.";
++        return s;
++    }
++
+     // Note of 'owner' about 'other' (Du = owner).
+     std::string NoteText(Bond const& b, uint8 kind, uint32 owner, uint32 other, uint32 a)
+     {
+@@ -253,17 +282,19 @@ namespace
+         switch (kind)
+         {
+             case KIND_ACQ:
+-                return name + " kennst du flüchtig: " + why + ".";
++                return name + " kennst du flüchtig: " + why + "." + Deeds(b, owner, a, female);
+             case KIND_FRIEND:
+                 return name + " ist " + (female ? "eine Freundin" : "ein Freund") + " von dir: " + why + ". Auf "
+-                    + (female ? "sie" : "ihn") + " ist Verlass.";
++                    + (female ? "sie" : "ihn") + " ist Verlass." + Deeds(b, owner, a, female);
+             case KIND_RIVAL:
+             {
+                 uint32 won  = owner == a ? b.killsAB : b.killsBA;
+                 uint32 lost = owner == a ? b.killsBA : b.killsAB;
+-                std::string fac = CharFaction(other);
+-                return name + (fac.empty() ? std::string() : " von der " + fac) + " siehst du als Rivalen: " + why + "; "
+-                    + std::to_string(won) + "-mal hast du gesiegt, " + std::to_string(lost) + "-mal " + (female ? "sie" : "er") + ".";
++                std::string fac = b.cross ? CharFaction(other) : std::string();
++                std::string out = name + (fac.empty() ? std::string() : " von der " + fac) + " siehst du als Rivalen: " + why;
++                if (won + lost)
++                    out += "; " + std::to_string(won) + "-mal hast du gesiegt, " + std::to_string(lost) + "-mal " + (female ? "sie" : "er");
++                return out + "." + Deeds(b, owner, a, female);
+             }
+         }
+         return {};
+@@ -274,9 +305,19 @@ namespace
+         if (b.kind == KIND_NONE)
+             return {};
+         std::string r = Reason(b, false);
+-        if (b.kind == KIND_RIVAL)
++        if (b.kind == KIND_RIVAL && b.killsAB + b.killsBA)
+             r += " (" + CharName(KeyA(key)) + " siegte " + std::to_string(b.killsAB) + "-mal, "
+                 + CharName(KeyB(key)) + " " + std::to_string(b.killsBA) + "-mal)";
++        // pbc 0022: who did what to whom
++        auto tat = [&](uint32 n, uint64 von, uint64 zu, char const* was)
++        {
++            if (n)
++                r += "; " + CharName(uint32(von)) + " " + was + " " + CharName(uint32(zu)) + " (" + std::to_string(n) + "×)";
++        };
++        tat(b.helpAB, KeyA(key), KeyB(key), "half");
++        tat(b.helpBA, KeyB(key), KeyA(key), "half");
++        tat(b.wrongAB, KeyA(key), KeyB(key), "spielte übel mit");
++        tat(b.wrongBA, KeyB(key), KeyA(key), "spielte übel mit");
+         return r;
+     }
+ 
+@@ -374,11 +415,11 @@ namespace
+             CharacterDatabase.EscapeString(tb);
+             CharacterDatabase.EscapeString(why);
+             rows.push_back(Acore::StringFormat(
+-                "({},{},{},{},{:.3f},{:.3f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{},{},{},'{}','{}','{}','{}','{}','{}',{})",
++                "({},{},{},{},{:.3f},{:.3f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{},{},{},'{}','{}','{}','{}','{}','{}',{},{},{},{},{})",
+                 KeyA(key), KeyB(key), b.kind, b.cross ? 1 : 0, b.score, b.rival,
+                 b.src[SRC_GROUP], b.src[SRC_INSTANCE], b.src[SRC_BG], b.src[SRC_INN], b.src[SRC_CITY], b.src[SRC_NEAR], b.src[SRC_TOWN],
+-                b.encounters, b.firstContact, b.lastContact, b.killsAB, b.killsBA,
+-                place, inst, guild, why, ta, tb, b.textAt));
++                b.src[SRC_HELP], b.encounters, b.firstContact, b.lastContact, b.killsAB, b.killsBA,
++                place, inst, guild, why, ta, tb, b.textAt, b.helpAB, b.helpBA, b.wrongAB, b.wrongBA));
+             b.persisted = true;
+         }
+ 
+@@ -392,8 +433,8 @@ namespace
+         for (size_t i = 0; i < rows.size(); i += 100)
+         {
+             std::string sql = "REPLACE INTO mod_pbc_bot_bonds (bot_a, bot_b, kind, cross_faction, score, rival, "
+-                "src_group, src_instance, src_bg, src_inn, src_city, src_near, src_town, encounters, first_contact, last_contact, "
+-                "kills_ab, kills_ba, place, inst, guild, grund, text_a, text_b, text_at) VALUES ";
++                "src_group, src_instance, src_bg, src_inn, src_city, src_near, src_town, src_help, encounters, first_contact, last_contact, "
++                "kills_ab, kills_ba, place, inst, guild, grund, text_a, text_b, text_at, help_ab, help_ba, wrong_ab, wrong_ba) VALUES ";
+             for (size_t j = i; j < rows.size() && j < i + 100; ++j)
+                 sql += (j > i ? "," : "") + rows[j];
+             run(sql);
+@@ -590,6 +631,14 @@ namespace
+             return KIND_NONE;
+         }
+         float s = Score(b, now);
++        // pbc 0022: grudge from theft/robbery (rival points fade like PvP rivalry); a single deed makes them known
++        float r = Rival(b, now);
++        if (r >= 3.0f && s < sCfg.friend_ * 0.6f)
++            return KIND_RIVAL;
++        if (b.kind == KIND_RIVAL && r >= 1.5f && s < sCfg.friend_ * 0.6f)
++            return KIND_RIVAL;
++        if (s < sCfg.acquaintance && r >= 1.5f)
++            return KIND_ACQ;
+         uint32 needEnc = b.guild.empty() ? sCfg.friendEncounters : std::max<uint32>(2, sCfg.friendEncounters - 1);
+         if (s >= sCfg.friend_ && b.encounters >= needEnc)
+             return KIND_FRIEND;
+@@ -668,10 +717,25 @@ void PBC_BotBondsLoad()
+         PBC_Log(PBC_LogLevel::PBC_ERROR, "BotBonds: table mod_pbc_bot_bonds is missing (data/sql/characters/updates), feature off.");
+         return;
+     }
++    // pbc 0022: columns for deeds (also in migration-20261206-bot-bonds-deeds.sql; added here if that never ran)
++    if (!CharacterDatabase.Query("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'mod_pbc_bot_bonds' AND column_name = 'wrong_ba'"))
++        CharacterDatabase.DirectExecute("ALTER TABLE mod_pbc_bot_bonds ADD COLUMN src_help FLOAT NOT NULL DEFAULT 0 AFTER src_town, "
++            "ADD COLUMN help_ab SMALLINT UNSIGNED NOT NULL DEFAULT 0, ADD COLUMN help_ba SMALLINT UNSIGNED NOT NULL DEFAULT 0, "
++            "ADD COLUMN wrong_ab SMALLINT UNSIGNED NOT NULL DEFAULT 0, ADD COLUMN wrong_ba SMALLINT UNSIGNED NOT NULL DEFAULT 0");
++    sDeeds = sConfigMgr->GetOption<bool>("PBC.BotBonds.Deeds", true);
++    sDeedTable = false;
++    sDeedId = 0;
++    if (sDeeds && CharacterDatabase.Query("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'sw_lg_ereignis'"))
++    {
++        sDeedTable = true;
++        if (QueryResult m = CharacterDatabase.Query("SELECT COALESCE(MAX(id), 0) FROM sw_lg_ereignis"))
++            sDeedId = (*m)[0].Get<uint64>();   // only deeds from now on (no double counting after a restart)
++    }
+ 
+     if (QueryResult r = CharacterDatabase.Query(
+             "SELECT bot_a, bot_b, kind, cross_faction, score, rival, src_group, src_instance, src_bg, src_inn, src_city, src_near, src_town, "
+-            "encounters, first_contact, last_contact, kills_ab, kills_ba, place, inst, guild, text_a, text_b, text_at FROM mod_pbc_bot_bonds"))
++            "src_help, encounters, first_contact, last_contact, kills_ab, kills_ba, place, inst, guild, text_a, text_b, text_at, "
++            "help_ab, help_ba, wrong_ab, wrong_ba FROM mod_pbc_bot_bonds"))
+     {
+         do
+         {
+@@ -696,6 +760,10 @@ void PBC_BotBondsLoad()
+             b.textA        = f[n + 8].Get<std::string>();
+             b.textB        = f[n + 9].Get<std::string>();
+             b.textAt       = f[n + 10].Get<uint32>();
++            b.helpAB       = f[n + 11].Get<uint16>();
++            b.helpBA       = f[n + 12].Get<uint16>();
++            b.wrongAB      = f[n + 13].Get<uint16>();
++            b.wrongBA      = f[n + 14].Get<uint16>();
+             b.persisted    = true;
+             sBonds[Key(a, c)] = std::move(b);
+         } while (r->NextRow());
+@@ -816,6 +884,57 @@ void PBC_BotBondsTick()
+         b.place = inst.empty() ? AreaName(k.zoneId) : std::string();
+     }
+ 
++    // 3b. pbc 0022 (SW-472): deeds between random bots of the same faction from the Lebensglut chronicle –
++    //     help raises the bond, theft/robbery/false accusation lowers it and leaves a grudge (fading rival points)
++    uint32 deeds = 0;
++    if (sDeeds && sDeedTable)
++        if (QueryResult r = CharacterDatabase.Query(Acore::StringFormat(
++                "SELECT id, art, guid, partner FROM sw_lg_ereignis WHERE id > {} AND partner > 0 AND partner_echt = 0 AND art IN "
++                "('almosen_gegeben', 'gildenhilfe', 'diebstahl', 'wegezoll', 'beschuldigt') ORDER BY id LIMIT 2000", sDeedId)))
++            do
++            {
++                Field* f = r->Fetch();
++                sDeedId = f[0].Get<uint64>();
++                std::string const art = f[1].Get<std::string>();
++                uint32 const guid = f[2].Get<uint32>(), partner = f[3].Get<uint32>();
++                // who did it to whom: almosen_gegeben/diebstahl/wegezoll are written by the doer, gildenhilfe and
++                // beschuldigt by the one it happened to
++                bool const doerIsGuid = art == "almosen_gegeben" || art == "diebstahl" || art == "wegezoll";
++                uint32 const doer = doerIsGuid ? guid : partner, other = doerIsGuid ? partner : guid;
++                bool const help = art == "almosen_gegeben" || art == "gildenhilfe";
++                if (doer == other)
++                    continue;
++                CharacterCacheEntry const* cd = sCharacterCache->GetCharacterCacheByGuid(ObjectGuid::Create<HighGuid::Player>(doer));
++                CharacterCacheEntry const* co = sCharacterCache->GetCharacterCacheByGuid(ObjectGuid::Create<HighGuid::Player>(other));
++                if (!cd || !co || !sRandomAccounts.count(cd->AccountId) || !sRandomAccounts.count(co->AccountId))
++                    continue;
++                if (Player::TeamIdForRace(cd->Race) != Player::TeamIdForRace(co->Race))
++                    continue;   // across factions only PvP counts
++                uint64 key = Key(doer, other);
++                Bond& b = sBonds[key];
++                if (b.cross)
++                    continue;
++                Touch(b, now);
++                bool const ab = doer == KeyA(key);
++                if (help)
++                {
++                    b.score = std::min(SCORE_CAP, b.score + 8.0f);
++                    b.src[SRC_HELP] += 8.0f;
++                    uint16& n = ab ? b.helpAB : b.helpBA;
++                    n = uint16(std::min<uint32>(n + 1u, 60000u));
++                }
++                else
++                {
++                    b.score = std::max(0.0f, b.score - 10.0f);
++                    b.rival = std::min(RIVAL_CAP, b.rival + 2.0f);
++                    uint16& n = ab ? b.wrongAB : b.wrongBA;
++                    n = uint16(std::min<uint32>(n + 1u, 60000u));
++                }
++                if (b.kind != KIND_NONE)
++                    b.textAt = 0;   // rewrite the notes this tick
++                ++deeds;
++            } while (r->NextRow());
++
+     // 4. Decide: new, changed, faded relationships
+     while (!sNewTimes.empty() && uint32(now) - sNewTimes.front() >= 3600)
+         sNewTimes.pop_front();
+@@ -911,8 +1030,8 @@ void PBC_BotBondsTick()
+ 
+     static uint32 sTicks = 0;
+     ++sTicks;
+-    bool loud = sTicks <= 3 || sTicks % std::max<uint32>(1, 3600 / sCfg.interval) == 0 || created || changed;
++    bool loud = sTicks <= 3 || sTicks % std::max<uint32>(1, 3600 / sCfg.interval) == 0 || created || changed || deeds;
+     PBC_Log(loud ? PBC_LogLevel::PBC_DEFAULT : PBC_LogLevel::PBC_DEBUG,
+-             "BotBonds: {} bots online, {} contacts, {} kills, {} pairs; new {}, changed {}, ended {}, pruned {}",
+-             bots.size(), contacts.size(), kills.size(), sBonds.size(), created, changed, ended, prune.size());
++             "BotBonds: {} bots online, {} contacts, {} kills, {} deeds, {} pairs; new {}, changed {}, ended {}, pruned {}",
++             bots.size(), contacts.size(), kills.size(), deeds, sBonds.size(), created, changed, ended, prune.size());
+ }

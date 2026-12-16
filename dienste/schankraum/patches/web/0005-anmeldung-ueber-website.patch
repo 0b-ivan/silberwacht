@@ -1,0 +1,144 @@
+diff --git a/packages/client/components/auth/src/flows/FlowLogin.tsx b/packages/client/components/auth/src/flows/FlowLogin.tsx
+index 6fd9857..1a262be 100644
+--- a/packages/client/components/auth/src/flows/FlowLogin.tsx
++++ b/packages/client/components/auth/src/flows/FlowLogin.tsx
+@@ -1,4 +1,4 @@
+-import { Match, Show, Switch } from "solid-js";
++import { Match, Show, Switch, createSignal, onMount } from "solid-js";
+ 
+ import { Trans } from "@lingui/solid/macro";
+ 
+@@ -22,8 +22,36 @@ export default function FlowLogin() {
+   const state = useState();
+   const modals = useModals();
+   const error = useError();
+-  const { lifecycle, isLoggedIn, isError, login, selectUsername, logout } =
+-    useClientLifecycle();
++  const {
++    lifecycle,
++    isLoggedIn,
++    isError,
++    login,
++    loginSilberwacht,
++    selectUsername,
++    logout,
++  } = useClientLifecycle();
++
++  /**
++   * Silberwacht (SW-700): kein eigenes Passwort – angemeldet wird über das Website-Konto.
++   * Nicht auf der Website angemeldet → WordPress-Anmeldung, danach zurück in den Schankraum.
++   */
++  const [swFehler, setSwFehler] = createSignal("");
++  async function silberwacht() {
++    setSwFehler("");
++    try {
++      if (!(await loginSilberwacht())) {
++        location.href =
++          "/wp-login.php?redirect_to=" +
++          encodeURIComponent(import.meta.env.BASE_URL);
++      }
++    } catch (e) {
++      setSwFehler(error(e));
++    }
++  }
++  onMount(() => {
++    if (!isLoggedIn() && lifecycle.state() === State.Ready) silberwacht();
++  });
+ 
+   /**
+    * Log into account
+@@ -56,29 +84,22 @@ export default function FlowLogin() {
+           <>
+             <FlowTitle
+               subtitle={
+-                <Trans>Log in to pick up right where you left off.</Trans>
++                <>Der Schankraum von Silberwacht – angemeldet wird mit deinem Website-Konto.</>
+               }
+             >
+-              <Trans>Welcome back</Trans>
++              <>Willkommen im Schankraum</>
+             </FlowTitle>
+-            <Form onSubmit={performLogin}>
+-              <Fields fields={["email", "password"]} />
+-              <Column gap="sm" align class="auth-help-links">
+-                <A href="/login/reset">
+-                  <Button variant="text">
+-                    <Trans>Forgot password?</Trans>
+-                  </Button>
+-                </A>
+-                <A href="/login/resend">
+-                  <Button variant="text">
+-                    <Trans>Resend verification</Trans>
+-                  </Button>
+-                </A>
+-              </Column>
+-              <Button type="submit" size="md">
+-                <Trans>Log in</Trans>
++            <Column gap="md" align>
++              <Show
++                when={swFehler()}
++                fallback={<Text>Anmeldung über dein Silberwacht-Konto …</Text>}
++              >
++                <Text>{swFehler()}</Text>
++              </Show>
++              <Button size="md" onPress={silberwacht}>
++                Mit Silberwacht anmelden
+               </Button>
+-            </Form>
++            </Column>
+           </>
+         }
+       >
+diff --git a/packages/client/components/client/Controller.ts b/packages/client/components/client/Controller.ts
+index 5730077..2cdc98c 100644
+--- a/packages/client/components/client/Controller.ts
++++ b/packages/client/components/client/Controller.ts
+@@ -5,6 +5,7 @@ import { Accessor, Setter, createMemo, createSignal } from "solid-js";
+ 
+ import { API, Client, ConnectionState, ProtocolV1 } from "stoat.js";
+ 
++import { CONFIGURATION } from "@revolt/common";
+ import { useError } from "@revolt/i18n";
+ import { ModalControllerExtended } from "@revolt/modal";
+ import type { State as ApplicationState } from "@revolt/state";
+@@ -601,6 +602,40 @@ export default class ClientController {
+     return true;
+   };
+ 
++  /**
++   * Silberwacht (SW-700): Anmeldung über das Website-Konto. Caddy prüft vorher das WordPress-Cookie und reicht den
++   * Spieler an POST /auth/session/silberwacht durch; ohne Website-Anmeldung kommt 401.
++   * @returns false, wenn der Browser nicht auf der Website angemeldet ist
++   */
++  loginSilberwacht = async () => {
++    const antwort = await fetch(
++      `${CONFIGURATION.DEFAULT_API_URL.replace(/\/$/, "")}/auth/session/silberwacht`,
++      { method: "POST", credentials: "same-origin" },
++    );
++    if (antwort.status === 401 || antwort.status === 403) return false;
++    if (!antwort.ok) throw "Die Anmeldung über Silberwacht ist fehlgeschlagen.";
++
++    const session = (await antwort.json()) as API.ResponseLogin;
++    if (session.result === "Disabled") {
++      throw t`This account is disabled.`;
++    }
++    if (session.result !== "Success") throw "Die Anmeldung über Silberwacht ist fehlgeschlagen.";
++
++    const createdSession = {
++      _id: session._id,
++      token: session.token,
++      userId: session.user_id,
++      valid: false,
++    };
++
++    this.state.auth.addSession(createdSession);
++    this.lifecycle.transition({
++      type: TransitionType.LoginUncached,
++      session: createdSession,
++    });
++    return true;
++  };
++
+   selectUsername = async (username: string) => {
+     await this.instance.client.api.post("/onboard/complete", {
+       username,

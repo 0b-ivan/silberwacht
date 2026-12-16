@@ -1,0 +1,1619 @@
+SW 0058: Navi – Routenplanung für Bot-Reisen über das Wegenetz, robust gegen Tod, Schlachtfeld und Zieländerung
+
+User-Wunsch 25.11.: Ein Bot mit Ziel plant wie ein Navi eine Route mit den passenden Verkehrsmitteln und nimmt sie –
+dynamisch, auch wenn er unterwegs stirbt, in eine Arena kommt oder sein Vorhaben ändert.
+
+Planen: A* über das Wegenetz von Playerbots (Knoten und Kanten direkt aus playerbots_travelnode*, das Laden in mod-playerbots
+ist nie aufgerufen; ~2600 Knoten auf den Kontinenten, Fußwege mit Länge, Schwimmanteil und Gegnerstufe je Fraktion; die eingebaute Suche ist
+nicht threadsicher und gibt eine Sperre nicht frei – deshalb eine eigene Kopie als Graph). Dazu eigene Knoten:
+Flugmeister (Flüge über FindTaxiPath), Kais der 16 Linien (Wartezeit aus dem Fahrplan), Mondportal, Dunkles Portal
+(nur für Bots, die schon drüben waren – der erste Weg bleibt SwPortal), Kugeln der Translokation Unterstadt ↔ Silbermond.
+Aufzüge (Unterstadt, Donnerfels) sind Fußwege – MoveFarTo fährt sie. Kosten = Zeit; Gegner > 3 Stufen über dem Bot und
+Wachen der anderen Fraktion verlängern den Weg (meiden statt verbieten). Flugfähige Bots (ab 70, Nordend mit
+Kaltwetterflug) planen mit Fluggeschwindigkeit ohne Gefahr.
+
+Fahren: Fußwege als Wegpunkte (überholte werden übersprungen); Fortschrittswächter – kein Fortschritt in
+Navi.KeinFortschrittSek: Kante für diesen Bot sperren, neu planen. Unterbrechung (Sprung > 150 yd von außen, Pause
+> 120 s, andere Karte): vom aktuellen Ort neu planen. Schlachtfeld/Arena/Instanz: Reise ruht. Gruppe mit echtem Spieler:
+Reise endet. Neues Ziel (Reisen(..., ersetzen)): alte Route fällt weg, außer an Bord/im Flug. Nach Navi.NeuplanenMax
+Fehlschlägen Notlösung: unbeobachtet ans Ziel, sonst aufgeben.
+MoveFarTo: weite RPG-Wege (ab Navi.WegAb) auf derselben Landmasse laufen übers Navi; danach bleibt das RPG-Vorhaben.
+Konsole: „rndbot schiff plan <Name> <Karte> <x> <y> <z>“ zeigt die Route, „rndbot schiff <Name> …“ startet sie.
+Schalter: Playerbots.Sw.Navi.Enable/WegAb/Anschluss/Gefahr/KeinFortschrittSek/NeuplanenMax/Log.
+Netz: Splitter auf derselben Landmasse werden mit kurzen Brücken (≤ 250 yd) verbunden; Aufbau einmal im Welt-Thread beim Start.
+Anschlüsse (Start, Ziel, Kais, Flugmeister) bevorzugen große Netz-Splitter (≥ 30 Knoten), sonst hingen z. B. der Zeppelinturm
+von Tirisfal an einem Splitter oben auf dem Turm. Karte: laufende Route je Bot alle 20 s nach acore_characters.sw_navi_route
+(sql/characters/2026-11-25-sw-navi-route.sql; Fußweg-Wegpunkte, Flüge entlang TaxiPathNode, Überfahrten entlang des
+Fahrplans), Schalter Playerbots.Sw.Navi.Karte.
+Gefahr: in Hauptstädten zählt die Gegnerstufe nicht (das Wegenetz zählt Wesen späterer Inhalte mit: Ruinen von Lordaeron
+Stufe 60), Aufschlag höchstens das Sechsfache. Quest-Ziele (DoQuest, Abgabe): Höhe = begehbare Fläche knapp über dem
+Gelände (SwBodenHoehe) statt der obersten Fläche (MAX_HEIGHT traf Baumkronen, Dächer, Felskuppen → „steckt fest“-Teleport).
+Stadtleben nicht während einer anderen Reise; ohne Weg sucht NaviWeg je Bot erst nach einer Minute wieder.
+Gefahr je Fußweg selbst aus den Spawns bestimmt (nur normale Phase, ohne Ereignis-Wesen, nur feindliche): die Werte im
+Wegenetz zählten ausphasierte Allianz-Truppen der Schlacht um Unterstadt mit – Horde-Bots mieden den Weg vom Zeppelin.
+MoveFarTo „steckt fest“: Notfall-Teleport landet auf dem Boden (SwBodenHoehe), ohne gültigen Boden kein Teleport.
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index c2744d1..afd4173 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -381,6 +381,13 @@ namespace
+ 
+         if (!sConfigMgr->GetOption<bool>("Playerbots.CityLife.Enable", true))
+             return false;
++        // SW 0058: auf einer anderen Reise (Navi) – kein Stadtbesuch dazwischen (sonst Teleport als Ausweg)
++        if (SwSchiff::Unterwegs(bot))
++        {
++            std::lock_guard<std::mutex> lock(gCityLifeMutex);
++            if (!gCityAnreise.count(bot->GetGUID().GetCounter()))
++                return false;
++        }
+         // SW 0055: auf dem Weg in die Stadt – angekommen: ohne neuen Wurf bleiben; noch unterwegs: die Reise führt
+         bool anreise = false;
+         {
+@@ -839,7 +846,7 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
+         float dx = nearestPoi.x, dy = nearestPoi.y;
+ 
+         // z = MAX_HEIGHT as we do not know accurate z
+-        float dz = std::max(bot->GetMap()->GetHeight(dx, dy, MAX_HEIGHT), bot->GetMap()->GetWaterLevel(dx, dy));
++        float dz = std::max(SwBodenHoehe(bot->GetMap(), bot->GetPhaseMask(), dx, dy), bot->GetMap()->GetWaterLevel(dx, dy));
+ 
+         // double check for GetQuestPOIPosAndObjectiveIdx
+         if (dz == INVALID_HEIGHT || dz == VMAP_INVALID_HEIGHT_VALUE)
+@@ -957,7 +964,7 @@ bool NewRpgDoQuestAction::DoCompletedQuest(NewRpgInfo::DoQuest& data)
+         // now we get the place to get rewarded
+         float dx = poiInfo[0].pos.x, dy = poiInfo[0].pos.y;
+         // z = MAX_HEIGHT as we do not know accurate z
+-        float dz = std::max(bot->GetMap()->GetHeight(dx, dy, MAX_HEIGHT), bot->GetMap()->GetWaterLevel(dx, dy));
++        float dz = std::max(SwBodenHoehe(bot->GetMap(), bot->GetPhaseMask(), dx, dy), bot->GetMap()->GetWaterLevel(dx, dy));
+ 
+         // double check for GetQuestPOIPosAndObjectiveIdx
+         if (dz == INVALID_HEIGHT || dz == VMAP_INVALID_HEIGHT_VALUE)
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index fae2319..1ec1f9b 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -54,6 +54,19 @@
+ #include "MotionMaster.h"
+ #include "MoveSpline.h"
+ 
++float SwBodenHoehe(Map* map, uint32 phaseMask, float x, float y)
++{
++    float const oben = map->GetHeight(x, y, MAX_HEIGHT);
++    float const gelaende = map->GetGridHeight(x, y);
++    if (gelaende <= INVALID_HEIGHT)
++        return oben;
++    // begehbare Fläche bis 6 yd über dem Gelände (Brücke, Hausboden, Steg), sonst das Gelände selbst
++    float const nah = map->GetHeight(phaseMask, x, y, gelaende + 6.0f, true, 30.0f);
++    if (nah > INVALID_HEIGHT && nah != VMAP_INVALID_HEIGHT_VALUE)
++        return nah;
++    return gelaende;
++}
++
+ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
+ {
+     if (dest == WorldPosition())
+@@ -72,6 +85,10 @@ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
+         SwSchiff::Starte(bot, dest.GetMapId(), dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ(), "Weg"))
+         return true;
+ 
++    // SW 0057 Navi: weite Wege auf derselben Landmasse mit Routenplanung (Wegenetz, Gefahr, Flugmeister, Aufzüge)
++    if (SwSchiff::NaviWeg(bot, dest.GetMapId(), dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ()))
++        return true;
++
+     // SW Aufzüge: Ebenenwechsel (Unterstadt ↔ oben) mit dem Aufzug statt Herumirren und Teleport
+     {
+         bool elevResult = false;
+@@ -173,9 +190,23 @@ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
+             bot->GetName(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId(),
+             dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ(), dest.GetMapId(), bot->GetZoneId(),
+             zone_name);
++        // SW 0058: Ziel auf den Boden setzen – Ziele mit falscher Höhe (Baumkrone, Felskuppe, z = -500 unter der Welt)
++        // ließen den Bot in der Luft oder im Nichts landen; ohne gültigen Boden lieber etwas anderes tun
++        WorldPosition ziel = dest;
++        if (dest.GetMapId() == bot->GetMapId())
++        {
++            float const boden = SwBodenHoehe(bot->GetMap(), bot->GetPhaseMask(), dest.GetPositionX(), dest.GetPositionY());
++            if (boden <= INVALID_HEIGHT || boden == VMAP_INVALID_HEIGHT_VALUE)
++            {
++                botAI->rpgInfo.ChangeToIdle();
++                return false;
++            }
++            if (std::fabs(boden - dest.GetPositionZ()) > 8.0f)
++                ziel = WorldPosition(dest.GetMapId(), dest.GetPositionX(), dest.GetPositionY(), boden + 0.5f);
++        }
+         bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
+-        SwTeleLog(bot, "steckt-fest", dest.GetMapId(), dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ());
+-        return bot->TeleportTo(dest);
++        SwTeleLog(bot, "steckt-fest", ziel.GetMapId(), ziel.GetPositionX(), ziel.GetPositionY(), ziel.GetPositionZ());
++        return bot->TeleportTo(ziel);
+     }
+ 
+     float dis = bot->GetExactDist(dest);
+@@ -1319,7 +1350,7 @@ bool NewRpgBaseAction::GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector
+             if (bot->GetDistance2d(dx, dy) >= 1500.0f)
+                 continue;
+ 
+-            float dz = std::max(bot->GetMap()->GetHeight(dx, dy, MAX_HEIGHT), bot->GetMap()->GetWaterLevel(dx, dy));
++            float dz = std::max(SwBodenHoehe(bot->GetMap(), bot->GetPhaseMask(), dx, dy), bot->GetMap()->GetWaterLevel(dx, dy));
+ 
+             if (dz == INVALID_HEIGHT || dz == VMAP_INVALID_HEIGHT_VALUE)
+                 continue;
+@@ -1391,7 +1422,7 @@ bool NewRpgBaseAction::GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector
+         if (bot->GetDistance2d(dx, dy) >= 1500.0f)
+             continue;
+ 
+-        float dz = std::max(bot->GetMap()->GetHeight(dx, dy, MAX_HEIGHT), bot->GetMap()->GetWaterLevel(dx, dy));
++        float dz = std::max(SwBodenHoehe(bot->GetMap(), bot->GetPhaseMask(), dx, dy), bot->GetMap()->GetWaterLevel(dx, dy));
+ 
+         if (dz == INVALID_HEIGHT || dz == VMAP_INVALID_HEIGHT_VALUE)
+             continue;
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.h b/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
+index 3e935a6..37f56ed 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
+@@ -79,4 +79,9 @@ protected:
+     const uint32 stuckTime = 90 * IN_MILLISECONDS;
+ };
+ 
++// SW 0058: Bodenhöhe eines Zielpunkts ohne bekanntes z – Geländehöhe plus begehbare Fläche knapp darüber (Brücken,
++// Böden), statt der obersten Fläche (MAX_HEIGHT traf Baumkronen in Teldrassil, Dächer, Felskuppen: der Bot kam nie an
++// und wurde nach 90 s „steckt fest“ dorthin teleportiert)
++float SwBodenHoehe(Map* map, uint32 phaseMask, float x, float y);
++
+ #endif
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 6260a67..bd05538 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -419,6 +419,9 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
+     if (!sPlayerbotAIConfig.RandomBotAutologin || !sPlayerbotAIConfig.Enabled)
+         return;
+ 
++    // SW 0058: Navi-Netz einmal im Welt-Thread bauen (~10 s), nicht beim ersten Plan in einem Karten-Thread
++    SwSchiff::NaviVorbereiten();
++
+     if (sPlayerbotAIConfig.RandomBotConcentrateInPlayerZone)
+         UpdatePlayerZones();
+ 
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index adc3e9e..1c52919 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -9,6 +9,9 @@
+ #include <cfloat>
+ #include <cmath>
+ #include <mutex>
++#include <functional>
++#include <queue>
++#include <unordered_set>
+ #include <sstream>
+ #include <unordered_map>
+ #include <vector>
+@@ -16,10 +19,12 @@
+ #include "AiObjectContext.h"
+ #include "Config.h"
+ #include "DBCStores.h"
++#include "DatabaseEnv.h"
+ #include "G3D/Vector3.h"
+ #include "GameTime.h"
+ #include "Group.h"
+ #include "SwBotAuction.h"
++#include "SwElevator.h"
+ #include "SwPortal.h"
+ #include "LastMovementValue.h"
+ #include "Log.h"
+@@ -33,6 +38,7 @@
+ #include "Player.h"
+ #include "PlayerbotAI.h"
+ #include "PlayerbotAIConfig.h"
++#include "PlayerbotsDatabase.h"
+ #include "Playerbots.h"
+ #include "Random.h"
+ #include "RandomPlayerbotMgr.h"
+@@ -209,18 +215,57 @@ namespace
+     };
+     constexpr int ROUTEN_N = int(sizeof(ROUTEN) / sizeof(ROUTEN[0]));
+ 
+-    // Mondportal am Fuß und in der Krone von Teldrassil (AreaTrigger.dbc, Radius 10)
++    // Mondportal am Fuß und in der Krone von Teldrassil (AreaTrigger.dbc, Radius 10); seit 0057 auch das Dunkle Portal
++    // (Ort aus AreaTrigger.dbc) und die Kugeln der Translokation Unterstadt ↔ Silbermond (Ziel fest) – nur fürs Navi
++    enum PortalBedingung : uint8 { PB_KEINE = 0, PB_DUNKLES_PORTAL };
+     struct Portal
+     {
+-        uint32 trigger;
++        uint32 trigger;   // AreaTrigger (0 = Gegenstand wie die Kugel: Ziel tx/ty/tz)
+         uint32 map;
+-        float x, y, z;
++        float x, y, z;    // 0/0/0 = Ort aus AreaTrigger.dbc
+         char const* name;
++        uint32 zielMap = 0;
++        float tx = 0, ty = 0, tz = 0;
++        uint8 fraktion = 3;  // F_BEIDE
++        uint8 erweiterung = 0;
++        uint8 bedingung = PB_KEINE;
++        bool nurNavi = false;
+     };
+-    Portal const PORTALE[] = {
++    Portal PORTALE[] = {
+         {527, 1, 9947.5f, 2630.0f, 1318.6f, "Darnassus → Rut'theran"},
+         {542, 1, 8799.4f, 969.8f, 30.2f, "Rut'theran → Darnassus"},
++        {4354, 0, 0.0f, 0.0f, 0.0f, "Dunkles Portal → Scherbenwelt", 0, 0, 0, 0, 3, 1, PB_DUNKLES_PORTAL, true},
++        {4352, 530, 0.0f, 0.0f, 0.0f, "Dunkles Portal → Verwüstete Lande", 0, 0, 0, 0, 3, 1, PB_KEINE, true},
++        {0, 0, 1805.8f, 348.9f, 70.9f, "Kugel der Translokation → Silbermond", 530, 10021.0f, -7014.2f, 49.7f, 2, 1, PB_KEINE, true},
++        {0, 530, 10032.4f, -7000.3f, 61.3f, "Kugel der Translokation → Unterstadt", 0, 1807.5f, 346.5f, 71.0f, 2, 1, PB_KEINE, true},
+     };
++
++    // Ziel eines Portals (AreaTrigger-Ziel oder fest)
++    bool PortalZiel(Portal const& po, uint32& m, float& x, float& y, float& z, float& o)
++    {
++        if (po.trigger)
++        {
++            AreaTriggerTeleport const* at = sObjectMgr->GetAreaTriggerTeleport(po.trigger);
++            if (!at)
++                return false;
++            m = at->target_mapId; x = at->target_X; y = at->target_Y; z = at->target_Z; o = at->target_Orientation;
++            return true;
++        }
++        m = po.zielMap; x = po.tx; y = po.ty; z = po.tz; o = 0.0f;
++        return po.zielMap || po.tx != 0.0f;
++    }
++
++    // Ort eines Portals ohne feste Koordinaten aus AreaTrigger.dbc (einmal, vor dem ersten Navi-Plan)
++    void PortaleAufloesen()
++    {
++        for (Portal& po : PORTALE)
++            if (po.trigger && po.x == 0.0f && po.y == 0.0f)
++                if (AreaTrigger const* at = sObjectMgr->GetAreaTrigger(po.trigger))
++                {
++                    po.map = at->map;
++                    po.x = at->x; po.y = at->y; po.z = at->z;
++                }
++    }
+     constexpr int PORTALE_N = int(sizeof(PORTALE) / sizeof(PORTALE[0]));
+ 
+     // Fahrplan je Linie aus dem Transporter-Template (beim ersten Gebrauch)
+@@ -318,6 +363,10 @@ namespace
+         uint32 fm = 0;
+         float fx = 0, fy = 0, fz = 0;
+         std::vector<uint32> knoten;
++        // SW 0057 Navi: Wegpunkte eines Fußwegs (Wegenetz) und die Netzkante dorthin (0 = Anschluss)
++        std::vector<G3D::Vector3> punkte;
++        std::vector<uint64> kanten;
++        uint32 pIdx = 0;
+     };
+     enum Phase : uint8
+     {
+@@ -345,6 +394,16 @@ namespace
+         bool flugVersucht = false;
+         uint32 lastStep = 0;
+         uint32 lastSit = 0;
++        // SW 0057 Navi: Fortschritt, Unterbrechungen, Neuplanung
++        bool ersatzLeer = false;             // true: am Ende den RPG-Status nicht auf Leerlauf setzen (Weg aus MoveFarTo)
++        std::unordered_set<uint64> gesperrt;  // Netzkanten, an denen dieser Bot gescheitert ist
++        uint8 neu = 0;                       // Neuplanungen dieser Reise
++        uint32 lastExec = 0;                 // letzter Schritt der Aktion (0 = Bezugspunkt neu setzen)
++        uint32 lastMap = 0;
++        float lastX = 0, lastY = 0;
++        float bestD = FLT_MAX;               // bester Abstand zum aktuellen Wegpunkt …
++        uint32 bestMs = 0;                   // … seit
++        uint32 karteMs = 0;                  // letzte Route für die Live-Karte
+     };
+     std::mutex gMutex;
+     std::unordered_map<uint32, Reise> gReisen;
+@@ -366,6 +425,9 @@ namespace
+     {
+         r.phase = phase;
+         r.phaseMs = getMSTime();
++        r.lastExec = 0;  // eigener Schritt (Teleport, Überfahrt …): kein „Sprung“ für die Unterbrechungserkennung
++        r.bestD = FLT_MAX;
++        r.bestMs = r.phaseMs;
+     }
+ 
+     std::string Beschreibung(Reise const& r)
+@@ -387,7 +449,11 @@ namespace
+                 o << "Flug " << (a ? a->name[sWorld->GetDefaultDbcLocale()] : "?") << "–" << (b ? b->name[sWorld->GetDefaultDbcLocale()] : "?");
+             }
+             else
++            {
+                 o << (l.ziel ? "Ziel" : "laufen");
++                if (l.punkte.size() > 1)
++                    o << "·" << l.punkte.size();
++            }
+             o << (i == r.idx ? "]" : "");
+         }
+         return o.str();
+@@ -443,6 +509,8 @@ namespace
+         for (int p = 0; p < PORTALE_N; ++p)
+         {
+             Portal const& po = PORTALE[p];
++            if (po.nurNavi)
++                continue;
+             AreaTriggerTeleport const* at = sObjectMgr->GetAreaTriggerTeleport(po.trigger);
+             if (!at)
+                 continue;
+@@ -622,6 +690,740 @@ namespace
+         legs = std::move(neu);
+     }
+ 
++    // ------------------------------------------------------------------------------------------------ SW 0057 Navi
++    // Routenplanung wie ein Navi: A* über das Wegenetz von Playerbots (playerbots_travelnode*, beim Start geladen:
++    // ~2600 Knoten auf den Kontinenten, Fußwege mit echter Länge, Schwimmanteil und höchster Gegnerstufe je Fraktion)
++    // plus eigene Knoten für Flugmeister (Flüge über FindTaxiPath), Kais der 16 Linien (Fahrplan) und das Mondportal.
++    // Aufzüge (Unterstadt, Donnerfels) bleiben Fußwege – MoveFarTo fährt sie selbst (SwElevator).
++    // Kosten = Zeit in Sekunden; Gefahr (Gegner deutlich über der eigenen Stufe, Wachen der anderen Fraktion) verlängert
++    // den Weg, statt ihn zu verbieten – so findet der Bot immer einen Weg, meidet aber, was ihn umbringen würde.
++    bool NaviAn() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Navi.Enable", true); }
++    bool NaviLog() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Navi.Log", false); }
++
++    enum NArt : uint8 { N_NETZ, N_FM, N_KAI, N_PORTAL };
++    enum EArt : uint8 { E_GEHEN, E_FLUG, E_SCHIFF, E_PORTAL };
++    struct NKnoten
++    {
++        uint32 map;
++        float x, y, z;
++        uint8 land;
++        uint8 art;
++        int32 ref = -1;          // N_FM: Index in gFM; N_KAI: route * 2 + seite; N_PORTAL: Portal
++        uint8 fraktion = F_BEIDE;
++        bool stadt = false;      // Hauptstadt (AREA_FLAG_CAPITAL)
++    };
++    struct NKante
++    {
++        uint32 nach;
++        uint8 art;
++        float dist = 0, swim = 0;
++        uint8 mob = 0, wacheA = 0, wacheH = 0;  // höchste Stufe: Gegner beider Seiten, Wesen nur der Allianz/Horde freundlich
++        int32 ref = -1;                          // E_SCHIFF: route * 2 + seite; E_PORTAL: Portal; E_FLUG: Ziel-FM
++        float fix = 0;                           // feste Sekunden (Warten, Einsteigen, Aufzug)
++        uint8 fraktion = F_BEIDE;
++    };
++    struct NFM
++    {
++        uint32 entry, taxi;
++        uint8 fraktion;
++        uint32 knoten;
++    };
++    std::vector<NKnoten> gK;
++    std::vector<std::vector<NKante>> gA;
++    std::vector<NFM> gFM;
++    std::vector<uint32> gTeil;  // Größe des Netz-Splitters je Netzknoten (Anschlüsse bevorzugen große Splitter)
++    std::once_flag gNetzOnce;
++
++    uint8 LandAm(uint32 map, float x, float y, float z)
++    {
++        if (map != 0 && map != 1 && map != 530 && map != 571)
++            return L_KEINS;
++        if (map == 0 || map == 571)
++            return LandAus(map, 0, 0, z);
++        Map* m = sMapMgr->CreateBaseMap(map);
++        if (!m)
++            return L_KEINS;
++        uint32 zone = 0, area = 0;
++        m->GetZoneAndAreaId(PHASEMASK_NORMAL, zone, area, x, y, z);
++        return LandAus(map, zone, area, z);
++    }
++
++    float Abst3(NKnoten const& a, float x, float y, float z)
++    {
++        float const dx = a.x - x, dy = a.y - y, dz = (a.z - z) * 3.0f;  // Höhe zählt dreifach (Ebenen in Städten)
++        return std::sqrt(dx * dx + dy * dy + dz * dz);
++    }
++
++    // die n nächsten Netzknoten auf derselben Karte und Landmasse; minTeil: nur Knoten großer Splitter (Turmspitzen,
++    // Transporter-Plattformen und abgerissene Pfadstücke hängen sonst den Anschluss ans Netz ab)
++    std::vector<std::pair<float, uint32>> Naechste(uint32 map, float x, float y, float z, uint8 land, float maxD, size_t n,
++                                                   uint32 minTeil = 0)
++    {
++        std::vector<std::pair<float, uint32>> v;
++        for (uint32 i = 0; i < gK.size(); ++i)
++        {
++            NKnoten const& k = gK[i];
++            if (k.art != N_NETZ || k.map != map || k.land != land || std::fabs(k.x - x) > maxD || std::fabs(k.y - y) > maxD)
++                continue;
++            if (minTeil && (i >= gTeil.size() || gTeil[i] < minTeil))
++                continue;
++            float const d = Abst3(k, x, y, z);
++            if (d <= maxD)
++                v.emplace_back(d, i);
++        }
++        std::sort(v.begin(), v.end());
++        if (v.size() > n)
++            v.resize(n);
++        return v;
++    }
++
++    void Verbinden(uint32 a, uint32 b, float extra = 1.2f)
++    {
++        float const d = std::hypot(gK[a].x - gK[b].x, gK[a].y - gK[b].y) * extra;
++        NKante e{};
++        e.nach = b;
++        e.art = E_GEHEN;
++        e.dist = d;
++        gA[a].push_back(e);
++        e.nach = a;
++        gA[b].push_back(e);
++    }
++
++    uint32 NeuerKnoten(NKnoten const& k)
++    {
++        gK.push_back(k);
++        gA.emplace_back();
++        return uint32(gK.size() - 1);
++    }
++
++    void AnsNetz(uint32 k, float maxD = 250.0f)
++    {
++        NKnoten const kn = gK[k];
++        // die zwei nächsten Knoten großer Splitter (≥ 30) und der nächste überhaupt
++        auto nah = Naechste(kn.map, kn.x, kn.y, kn.z, kn.land, maxD, 2, 30);
++        if (nah.empty())
++            nah = Naechste(kn.map, kn.x, kn.y, kn.z, kn.land, maxD * 3.0f, 1, 30);
++        for (auto const& p : Naechste(kn.map, kn.x, kn.y, kn.z, kn.land, maxD, 1))
++            if (std::find_if(nah.begin(), nah.end(), [&](auto const& q) { return q.second == p.second; }) == nah.end())
++                nah.push_back(p);
++        for (auto const& [d, i] : nah)
++            Verbinden(k, i);
++    }
++
++    void NetzBauen()
++    {
++        uint32 const t0 = getMSTime();
++        // Wegenetz direkt aus der DB (TravelMgr::LoadQuestTravelTable, das es laden würde, ruft mod-playerbots nie auf;
++        // die 1,4 Mio. Pfadpunkte braucht das Navi nicht – Länge, Schwimmanteil und Gegnerstufe stehen an der Kante)
++        std::unordered_map<uint32, uint32> idx;  // DB-id → Knoten
++        if (QueryResult res = PlayerbotsDatabase.Query("SELECT id, name, map_id, x, y, z, linked FROM playerbots_travelnode"))
++        {
++            do
++            {
++                Field* f = res->Fetch();
++                uint32 const m = f[2].Get<uint32>();
++                if (m != 0 && m != 1 && m != 530 && m != 571)
++                    continue;
++                float const x = f[3].Get<float>(), y = f[4].Get<float>(), z = f[5].Get<float>();
++                NKnoten k{m, x, y, z, LandAm(m, x, y, z), N_NETZ};
++                if (k.land == L_KEINS)
++                    continue;
++                if (Map* bm = sMapMgr->CreateBaseMap(m))
++                    if (AreaTableEntry const* zone = sAreaTableStore.LookupEntry(bm->GetZoneId(PHASEMASK_NORMAL, x, y, z)))
++                        k.stadt = (zone->flags & AREA_FLAG_CAPITAL) != 0;
++                idx[f[0].Get<uint32>()] = NeuerKnoten(k);
++            } while (res->NextRow());
++        }
++        // Aufzüge, die SwElevator kennt (Unterstadt, Donnerfels): als Fußweg mit Wartezeit
++        auto aufzug = [](uint32 entry)
++        {
++            for (uint32 i = 0; i < SwElevator::Count(); ++i)
++                if (SwElevator::Get(i).goEntry == entry)
++                    return true;
++            return false;
++        };
++        uint32 kanten = 0;
++        if (QueryResult res = PlayerbotsDatabase.Query(
++                "SELECT node_id, to_node_id, type, object, distance, swim_distance, extra_cost, calculated, max_creature_0, "
++                "max_creature_1, max_creature_2 FROM playerbots_travelnode_link"))
++        {
++            do
++            {
++                Field* f = res->Fetch();
++                auto von = idx.find(f[0].Get<uint32>());
++                auto zu = idx.find(f[1].Get<uint32>());
++                if (von == idx.end() || zu == idx.end() || gK[von->second].map != gK[zu->second].map)
++                    continue;
++                uint8 const typ = f[2].Get<uint8>();
++                NKnoten const& a = gK[von->second];
++                NKnoten const& b = gK[zu->second];
++                float const gerade = std::hypot(b.x - a.x, b.y - a.y);
++                NKante e{};
++                e.nach = zu->second;
++                e.art = E_GEHEN;
++                if (typ == uint8(TravelNodePathType::walk))
++                {
++                    e.dist = std::max(f[4].Get<float>(), gerade);
++                    e.swim = std::min(f[5].Get<float>(), e.dist);
++                    // in Hauptstädten keine „Gegner“: dort zählen Wesen späterer Inhalte (Ereignisse, Phasen) mit, die es im
++                    // Zeitalter nicht gibt (Ruinen von Lordaeron: Stufe 60 → Stufe-19-Bot nahm den Umweg über Grom'gol).
++                    // Wachen der anderen Fraktion zählen weiter.
++                    e.mob = (a.stadt || b.stadt) ? 0 : f[8].Get<uint8>();
++                    e.wacheA = f[9].Get<uint8>();
++                    e.wacheH = f[10].Get<uint8>();
++                }
++                else if (typ == uint8(TravelNodePathType::transport) && aufzug(uint32(f[3].Get<uint64>())))
++                {
++                    e.dist = gerade;
++                    e.fix = 25.0f;
++                }
++                else
++                    continue;  // Schiffe/Zeppeline/Portale nimmt das Navi aus den eigenen, geprüften Daten
++                gA[von->second].push_back(e);
++                ++kanten;
++            } while (res->NextRow());
++        }
++        uint32 const netz = uint32(gK.size());
++
++        // Gefahr je Fußweg selbst bestimmen. Die vorberechneten Werte im Wegenetz zählen alle Spawns mit – auch
++        // ausphasierte (Schlacht um Unterstadt: Allianz-Truppen in den Ruinen von Lordaeron machten Horde-Bots den Weg vom
++        // Zeppelin in die Stadt 30-mal teurer) und Ereignis-Wesen. Hier: nur normale Phase, ohne game_event_creature,
++        // nur wirklich feindliche Wesen; Abtastung der Strecke alle 60 yd, Umkreis 45 yd.
++        uint32 gefahrKanten = 0;
++        {
++            std::unordered_set<uint32> ereignis;
++            if (QueryResult res = WorldDatabase.Query("SELECT guid FROM game_event_creature"))
++                do
++                    ereignis.insert(res->Fetch()[0].Get<uint32>());
++                while (res->NextRow());
++            FactionTemplateEntry const* fa = sFactionTemplateStore.LookupEntry(1);  // Mensch
++            FactionTemplateEntry const* fh = sFactionTemplateStore.LookupEntry(2);  // Orc
++            struct Wesen
++            {
++                float x, y;
++                uint8 stufe, art;  // art 0: beiden feindlich, 1: nur der Allianz freundlich, 2: nur der Horde freundlich
++            };
++            std::unordered_map<uint64, std::vector<Wesen>> raster;
++            auto zelle = [](uint32 m, float x, float y)
++            {
++                return (uint64(m) << 40) | (uint64(uint32(int32(std::floor(x / 100.0f)) + 100000)) << 20) |
++                       uint64(uint32(int32(std::floor(y / 100.0f)) + 100000) & 0xFFFFF);
++            };
++            for (auto const& [guid, cd] : sObjectMgr->GetAllCreatureData())
++            {
++                if ((cd.mapid != 0 && cd.mapid != 1 && cd.mapid != 530 && cd.mapid != 571) || !(cd.phaseMask & PHASEMASK_NORMAL) ||
++                    ereignis.count(guid))
++                    continue;
++                CreatureTemplate const* ct = sObjectMgr->GetCreatureTemplate(cd.id);
++                if (!ct || !fa || !fh)
++                    continue;
++                FactionTemplateEntry const* fe = sFactionTemplateStore.LookupEntry(ct->faction);
++                if (!fe)
++                    continue;
++                ReputationRank const ra = Unit::GetFactionReactionTo(fe, fa);
++                ReputationRank const rh = Unit::GetFactionReactionTo(fe, fh);
++                uint8 art;
++                if (ra <= REP_HOSTILE && rh <= REP_HOSTILE)
++                    art = 0;
++                else if (ra > REP_NEUTRAL && rh <= REP_HOSTILE)
++                    art = 1;
++                else if (rh > REP_NEUTRAL && ra <= REP_HOSTILE)
++                    art = 2;
++                else
++                    continue;  // neutral oder beiden freundlich
++                raster[zelle(cd.mapid, cd.posX, cd.posY)].push_back({cd.posX, cd.posY, uint8(std::min<uint32>(ct->maxlevel, 255)), art});
++            }
++            for (uint32 a = 0; a < netz; ++a)
++                for (NKante& e : gA[a])
++                {
++                    if (e.art != E_GEHEN || e.nach >= netz)
++                        continue;
++                    NKnoten const& ka = gK[a];
++                    NKnoten const& kb = gK[e.nach];
++                    uint8 lv[3] = {0, 0, 0};
++                    float const d = std::hypot(kb.x - ka.x, kb.y - ka.y);
++                    uint32 const n = std::max<uint32>(1, uint32(d / 60.0f));
++                    for (uint32 i = 0; i <= n; ++i)
++                    {
++                        float const t = float(i) / float(n);
++                        float const px = ka.x + (kb.x - ka.x) * t, py = ka.y + (kb.y - ka.y) * t;
++                        for (int dx = -1; dx <= 1; ++dx)
++                            for (int dy = -1; dy <= 1; ++dy)
++                            {
++                                auto it = raster.find(zelle(ka.map, px + dx * 100.0f, py + dy * 100.0f));
++                                if (it == raster.end())
++                                    continue;
++                                for (Wesen const& w : it->second)
++                                    if ((w.x - px) * (w.x - px) + (w.y - py) * (w.y - py) < 45.0f * 45.0f)
++                                        lv[w.art] = std::max(lv[w.art], w.stufe);
++                            }
++                    }
++                    e.mob = (ka.stadt || kb.stadt) ? 0 : lv[0];
++                    e.wacheA = lv[1];
++                    e.wacheH = lv[2];
++                    ++gefahrKanten;
++                }
++        }
++
++        // Lücken im Wegenetz (Splitter auf derselben Landmasse, z. B. abgerissene Pfade) mit kurzen Brücken schließen:
++        // je Knoten eines kleineren Splitters zum nächsten Knoten eines anderen Splitters (≤ 250 yd, Höhe ≤ 30 yd).
++        // Klappt der Weg nicht, sperrt der Fortschrittswächter die Brücke für den Bot.
++        uint32 bruecken = 0;
++        {
++            std::vector<uint32> teil(netz);
++            for (uint32 i = 0; i < netz; ++i)
++                teil[i] = i;
++            std::function<uint32(uint32)> wurzel = [&](uint32 a)
++            {
++                while (teil[a] != a)
++                {
++                    teil[a] = teil[teil[a]];
++                    a = teil[a];
++                }
++                return a;
++            };
++            for (uint32 a = 0; a < netz; ++a)
++                for (NKante const& e : gA[a])
++                    if (e.nach < netz)
++                        teil[wurzel(a)] = wurzel(e.nach);
++            std::unordered_map<uint32, uint32> groesse;
++            for (uint32 a = 0; a < netz; ++a)
++                ++groesse[wurzel(a)];
++            for (uint32 a = 0; a < netz; ++a)
++            {
++                uint32 const ra = wurzel(a);
++                float best = 250.0f;
++                int32 ziel = -1;
++                for (uint32 b = 0; b < netz; ++b)
++                {
++                    if (gK[b].map != gK[a].map || gK[b].land != gK[a].land || std::fabs(gK[b].z - gK[a].z) > 30.0f)
++                        continue;
++                    uint32 const rb = wurzel(b);
++                    if (rb == ra || groesse[rb] < groesse[ra])
++                        continue;  // nur vom kleineren zum (gleich) größeren Splitter
++                    float const d = std::hypot(gK[b].x - gK[a].x, gK[b].y - gK[a].y);
++                    if (d < best)
++                    {
++                        best = d;
++                        ziel = int32(b);
++                    }
++                }
++                if (ziel >= 0)
++                {
++                    Verbinden(a, uint32(ziel), 1.5f);
++                    ++bruecken;
++                }
++            }
++            // Splittergrößen nach den Brücken
++            for (uint32 a = 0; a < netz; ++a)
++                teil[a] = a;
++            for (uint32 a = 0; a < netz; ++a)
++                for (NKante const& e : gA[a])
++                    if (e.nach < netz)
++                        teil[wurzel(a)] = wurzel(e.nach);
++            groesse.clear();
++            for (uint32 a = 0; a < netz; ++a)
++                ++groesse[wurzel(a)];
++            gTeil.assign(netz, 0);
++            for (uint32 a = 0; a < netz; ++a)
++                gTeil[a] = groesse[wurzel(a)];
++        }
++
++        // Flugmeister beider Fraktionen (gleicher Flugpunkt + Wesen = ein Knoten)
++        for (TeamId team : {TEAM_ALLIANCE, TEAM_HORDE})
++            for (auto const& [guid, info] : sTravelMgr.GetFlightMasters(team))
++            {
++                if (!info.taxiNodeId)
++                    continue;
++                uint8 const bit = team == TEAM_ALLIANCE ? F_ALLI : F_HORDE;
++                bool da = false;
++                for (NFM& f : gFM)
++                    if (f.taxi == info.taxiNodeId && f.entry == info.templateEntry)
++                    {
++                        f.fraktion |= bit;
++                        gK[f.knoten].fraktion |= bit;
++                        da = true;
++                    }
++                if (da)
++                    continue;
++                WorldPosition const& p = info.pos;
++                NKnoten k{p.GetMapId(), p.GetPositionX(), p.GetPositionY(), p.GetPositionZ(),
++                          LandAm(p.GetMapId(), p.GetPositionX(), p.GetPositionY(), p.GetPositionZ()), N_FM};
++                if (k.land == L_KEINS)
++                    continue;
++                k.ref = int32(gFM.size());
++                k.fraktion = bit;
++                uint32 const ki = NeuerKnoten(k);
++                gFM.push_back({info.templateEntry, info.taxiNodeId, bit, ki});
++                AnsNetz(ki);
++            }
++        uint32 fluege = 0;
++        for (uint32 a = 0; a < gFM.size(); ++a)
++            for (uint32 b = 0; b < gFM.size(); ++b)
++            {
++                if (a == b || gFM[a].taxi == gFM[b].taxi || !(gFM[a].fraktion & gFM[b].fraktion))
++                    continue;
++                NKnoten const& ka = gK[gFM[a].knoten];
++                NKnoten const& kb = gK[gFM[b].knoten];
++                if (ka.map != kb.map || ka.land != kb.land)
++                    continue;
++                std::vector<uint32> pfad = sTravelNodeMap.FindTaxiPath(gFM[a].taxi, gFM[b].taxi);
++                if (pfad.size() < 2)
++                    continue;
++                float lang = 0;
++                for (size_t i = 1; i < pfad.size(); ++i)
++                {
++                    TaxiNodesEntry const* p0 = sTaxiNodesStore.LookupEntry(pfad[i - 1]);
++                    TaxiNodesEntry const* p1 = sTaxiNodesStore.LookupEntry(pfad[i]);
++                    if (p0 && p1)
++                        lang += std::hypot(p1->x - p0->x, p1->y - p0->y);
++                }
++                NKante e{};
++                e.nach = gFM[b].knoten;
++                e.art = E_FLUG;
++                e.dist = lang * 1.25f;  // Flugrouten sind kurvig
++                e.fix = 45.0f;          // zum Flugmeister, buchen, aufsteigen, landen
++                e.ref = int32(b);
++                e.fraktion = gFM[a].fraktion & gFM[b].fraktion;
++                gA[gFM[a].knoten].push_back(e);
++                ++fluege;
++            }
++
++        // Kais der Linien und das Mondportal
++        for (int r = 0; r < ROUTEN_N; ++r)
++        {
++            uint32 ks[2];
++            for (int s = 0; s < 2; ++s)
++            {
++                Kai const& kai = ROUTEN[r].kai[s];
++                NKnoten k{kai.map, kai.wx, kai.wy, kai.wz, LandAm(kai.map, kai.wx, kai.wy, kai.wz), N_KAI};
++                k.ref = r * 2 + s;
++                k.fraktion = ROUTEN[r].fraktion;
++                ks[s] = NeuerKnoten(k);
++                AnsNetz(ks[s]);
++            }
++            for (int s = 0; s < 2; ++s)
++            {
++                NKante e{};
++                e.nach = ks[1 - s];
++                e.art = E_SCHIFF;
++                e.ref = r * 2 + s;
++                e.fraktion = ROUTEN[r].fraktion;
++                gA[ks[s]].push_back(e);
++            }
++        }
++        PortaleAufloesen();
++        for (int p = 0; p < PORTALE_N; ++p)
++        {
++            Portal const& po = PORTALE[p];
++            uint32 tm = 0;
++            float tx = 0, ty = 0, tz = 0, to = 0;
++            if (!PortalZiel(po, tm, tx, ty, tz, to) || (po.x == 0.0f && po.y == 0.0f))
++                continue;
++            NKnoten ein{po.map, po.x, po.y, po.z, LandAm(po.map, po.x, po.y, po.z), N_PORTAL};
++            ein.ref = p;
++            ein.fraktion = po.fraktion;
++            NKnoten aus{tm, tx, ty, tz, LandAm(tm, tx, ty, tz), N_PORTAL};
++            if (ein.land == L_KEINS || aus.land == L_KEINS)
++                continue;
++            aus.ref = -1;
++            uint32 const ke = NeuerKnoten(ein), ka = NeuerKnoten(aus);
++            AnsNetz(ke);
++            AnsNetz(ka);
++            NKante e{};
++            e.nach = ka;
++            e.art = E_PORTAL;
++            e.ref = p;
++            gA[ke].push_back(e);
++        }
++        LOG_INFO("playerbots", "[SW Navi] Netz: {} Knoten ({} Wegenetz, {} Flugmeister), {} Fußwege ({} mit Gefahr neu bestimmt), {} Brücken, {} Flüge, {} Linien – {} ms",
++                 gK.size(), netz, gFM.size(), kanten, gefahrKanten, bruecken, fluege, ROUTEN_N, GetMSTimeDiffToNow(t0));
++    }
++
++    uint64 KantenSchluessel(uint32 a, uint32 b) { return (uint64(a) << 32) | b; }
++
++    struct NaviErgebnis
++    {
++        std::vector<Leg> legs;
++        float sekunden = 0;
++        uint32 schritte = 0;
++        std::string detail;  // je Kante: Art, Ort, Länge, Gegnerstufe, Kosten (Konsole „plan“)
++    };
++
++    // A* von der Bot-Position zum Ziel. gesperrt: Kanten, an denen dieser Bot gescheitert ist.
++    bool NaviPlanen(Player* bot, uint32 map, float x, float y, float z, std::unordered_set<uint64> const& gesperrt,
++                    NaviErgebnis& out)
++    {
++        std::call_once(gNetzOnce, NetzBauen);
++        if (gK.empty())
++            return false;
++        uint8 const vonLand = LandVon(bot);
++        uint8 const zuLand = LandVon(bot, map, x, y, z);
++        if (vonLand == L_KEINS || zuLand == L_KEINS)
++            return false;
++        bool const alli = bot->GetTeamId() == TEAM_ALLIANCE;
++        uint8 const bit = alli ? F_ALLI : F_HORDE;
++        uint8 const erw = bot->GetSession() ? bot->GetSession()->Expansion() : 0;
++        uint32 const stufe = bot->GetLevel();
++        float tempo = stufe >= 40 ? 11.0f : 7.0f;  // zu Fuß bzw. beritten (yd/s)
++        // SW 0036: wer in der Scherbenwelt bzw. (mit Kaltwetterflug) in Nordend fliegen kann, fliegt die Fußwege selbst
++        bool fliegtSelbst = false;
++        if (sConfigMgr->GetOption<bool>("Playerbots.Sw.Fliegen", true) && stufe >= 70 &&
++            (bot->HasSpell(34090) || bot->HasSpell(34091)))  // Experten-/Meisterreiten
++        {
++            if (vonLand == L_SCHERBENWELT && zuLand == L_SCHERBENWELT)
++                fliegtSelbst = true;
++            else if (vonLand == L_NORDEND && zuLand == L_NORDEND && bot->HasSpell(54197))
++                fliegtSelbst = true;
++        }
++        if (fliegtSelbst)
++            tempo = 24.0f;
++        bool const gefahr = sConfigMgr->GetOption<bool>("Playerbots.Sw.Navi.Gefahr", true);
++        bool const fliegen = sConfigMgr->GetOption<bool>("Playerbots.Sw.Reisen.Fliegen", true);
++        float const anschluss = sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Anschluss", 500.0f);
++
++        uint32 const S = uint32(gK.size()), G = S + 1;
++        float const bx = bot->GetPositionX(), by = bot->GetPositionY(), bz = bot->GetPositionZ();
++        uint32 const bm = bot->GetMapId();
++
++        auto kosten = [&](NKante const& e, uint32 von) -> float
++        {
++            if (gesperrt.count(KantenSchluessel(von, e.nach)))
++                return -1.0f;
++            switch (e.art)
++            {
++                case E_GEHEN:
++                {
++                    if (fliegtSelbst)
++                        return e.dist / tempo + e.fix;  // über Gegner und Wasser hinweg
++                    float t = (e.dist - e.swim) / tempo + e.swim / 3.5f;
++                    if (gefahr)
++                    {
++                        // Gegner > 3 Stufen über dem Bot: je Stufe 25 % länger, höchstens das Sechsfache (die Werte im
++                        // Wegenetz zählen auch Wesen aus Ereignissen/Phasen mit – meiden, nicht ausschließen)
++                        int32 const dm = int32(e.mob) - int32(stufe);
++                        if (dm > 3)
++                            t *= std::min(6.0f, 1.0f + 0.25f * float(dm - 3));
++                        int32 const df = int32(alli ? e.wacheH : e.wacheA) - int32(stufe);  // Wachen der anderen Seite
++                        if (df > 0)
++                            t *= std::min(30.0f, 1.0f + 0.3f * float(df));
++                    }
++                    return t + e.fix;
++                }
++                case E_FLUG:
++                {
++                    if (!fliegen || !(e.fraktion & bit))
++                        return -1.0f;
++                    NFM const& a = gFM[gK[von].ref];
++                    NFM const& b = gFM[e.ref];
++                    if (!SwPortal::FlugpunktErlaubt(bot, a.taxi) || !SwPortal::FlugpunktErlaubt(bot, b.taxi))
++                        return -1.0f;
++                    return e.dist / 30.0f + e.fix;
++                }
++                case E_SCHIFF:
++                {
++                    int const r = e.ref / 2, s = e.ref % 2;
++                    if (!(ROUTEN[r].fraktion & bit) || ROUTEN[r].erweiterung > erw)
++                        return -1.0f;
++                    Fahrplan const& p = Plan(r);
++                    if (!p.ok)
++                        return -1.0f;
++                    return p.periode / 2000.0f + p.fahrt[s] / 1000.0f + 30.0f;
++                }
++                case E_PORTAL:
++                {
++                    Portal const& po = PORTALE[e.ref];
++                    if (!(po.fraktion & bit) || po.erweiterung > erw)
++                        return -1.0f;
++                    // erster Weg in die Scherbenwelt bleibt SwPortal (Treppe, Wartezeit, Flug) – das Navi nimmt das Portal
++                    // nur für Bots, die schon drüben waren
++                    if (po.bedingung == PB_DUNKLES_PORTAL && (stufe < 58 || SwPortal::Gesperrt(bot, 530, 3483)))
++                        return -1.0f;
++                    return 10.0f;
++                }
++            }
++            return -1.0f;
++        };
++
++        // Anschluss von Start und Ziel ans Netz
++        std::vector<std::pair<uint32, float>> vonStart;
++        std::unordered_map<uint32, float> zumZiel;
++        for (float weit : {anschluss, anschluss * 3.0f})
++        {
++            if (vonStart.empty())
++            {
++                for (auto const& [d, i] : Naechste(bm, bx, by, bz, vonLand, weit, 4, 30))
++                    vonStart.emplace_back(i, d * 1.3f / tempo);
++                for (auto const& [d, i] : Naechste(bm, bx, by, bz, vonLand, weit, 2))
++                    vonStart.emplace_back(i, d * 1.3f / tempo);
++            }
++            if (zumZiel.empty())
++            {
++                for (auto const& [d, i] : Naechste(map, x, y, z, zuLand, weit, 4, 30))
++                    zumZiel[i] = d * 1.3f / tempo;
++                for (auto const& [d, i] : Naechste(map, x, y, z, zuLand, weit, 2))
++                    zumZiel[i] = d * 1.3f / tempo;
++            }
++        }
++        float direkt = -1.0f;
++        if (bm == map && vonLand == zuLand)
++        {
++            float const d = std::hypot(x - bx, y - by);
++            if (d < anschluss * 1.5f)
++                direkt = d * 1.2f / tempo;
++        }
++        if ((vonStart.empty() || zumZiel.empty()) && direkt < 0)
++            return false;
++
++        size_t const n = gK.size() + 2;
++        std::vector<float> g(n, FLT_MAX);
++        std::vector<int32> vor(n, -1);
++        std::vector<int32> vorKante(n, -1);  // Index der Kante in gA[vor] (-1: Anschluss/direkt)
++        std::vector<bool> fertig(n, false);
++        using Eintrag = std::pair<float, uint32>;
++        std::priority_queue<Eintrag, std::vector<Eintrag>, std::greater<Eintrag>> offen;
++        auto h = [&](uint32 i)
++        {
++            if (i == G)
++                return 0.0f;
++            NKnoten const& k = gK[i];
++            return k.map == map ? std::hypot(k.x - x, k.y - y) / 30.0f : 0.0f;  // Flugtempo: unterschätzt nie
++        };
++        auto entspannen = [&](uint32 v, uint32 u, float c, int32 kante)
++        {
++            if (c < 0 || g[u] + c >= g[v])
++                return;
++            g[v] = g[u] + c;
++            vor[v] = int32(u);
++            vorKante[v] = kante;
++            offen.emplace(g[v] + h(v), v);
++        };
++        g[S] = 0;
++        offen.emplace(0.0f, S);
++        uint32 schritte = 0;
++        while (!offen.empty())
++        {
++            uint32 const u = offen.top().second;
++            offen.pop();
++            if (fertig[u])
++                continue;
++            fertig[u] = true;
++            ++schritte;
++            if (u == G)
++                break;
++            if (u == S)
++            {
++                for (auto const& [i, c] : vonStart)
++                    entspannen(i, S, c, -1);
++                if (direkt >= 0)
++                    entspannen(G, S, direkt, -1);
++                continue;
++            }
++            auto zz = zumZiel.find(u);
++            if (zz != zumZiel.end())
++                entspannen(G, u, zz->second, -1);
++            for (size_t ki = 0; ki < gA[u].size(); ++ki)
++            {
++                NKante const& e = gA[u][ki];
++                if (fertig[e.nach])
++                    continue;
++                entspannen(e.nach, u, kosten(e, u), int32(ki));
++            }
++        }
++        if (vor[G] < 0)
++            return false;
++
++        std::vector<uint32> pfad;
++        for (int32 v = int32(G); v >= 0; v = vor[v])
++            pfad.push_back(uint32(v));
++        std::reverse(pfad.begin(), pfad.end());
++
++        // in Abschnitte übersetzen: Fußwege zusammenfassen (Wegpunkte), Flug/Schiff/Portal einzeln
++        out.legs.clear();
++        out.sekunden = g[G];
++        out.schritte = schritte;
++        Leg geh{};
++        geh.art = GEHEN;
++        bool gehOffen = false;
++        auto gehPunkt = [&](uint32 v, uint32 u)
++        {
++            float px = v == G ? x : gK[v].x, py = v == G ? y : gK[v].y, pz = v == G ? z : gK[v].z;
++            uint32 const pm = v == G ? map : gK[v].map;
++            if (!gehOffen)
++            {
++                geh = Leg{};
++                geh.art = GEHEN;
++                gehOffen = true;
++            }
++            geh.map = pm;
++            geh.x = px; geh.y = py; geh.z = pz;
++            geh.punkte.emplace_back(px, py, pz);
++            geh.kanten.push_back(u < S && v < S ? KantenSchluessel(u, v) : 0);
++        };
++        auto gehSchliessen = [&](bool ziel)
++        {
++            if (!gehOffen)
++                return;
++            geh.ziel = ziel;
++            out.legs.push_back(geh);
++            gehOffen = false;
++        };
++        std::ostringstream det;
++        for (size_t i = 1; i < pfad.size(); ++i)
++        {
++            uint32 const u = pfad[i - 1], v = pfad[i];
++            int32 const ki = vorKante[v];
++            NKante const* e = (ki >= 0 && u < S) ? &gA[u][ki] : nullptr;
++            {
++                float const vx = v == G ? x : gK[v].x, vy = v == G ? y : gK[v].y, vz = v == G ? z : gK[v].z;
++                det << "\n   " << (e ? char("GFSP"[e->art]) : '-') << " " << int32(vx) << "," << int32(vy) << "," << int32(vz)
++                    << (e ? " " + std::to_string(int32(e->dist)) + "yd m" + std::to_string(e->mob) + " a" +
++                                std::to_string(e->wacheA) + " h" + std::to_string(e->wacheH)
++                          : std::string(" Anschluss"))
++                    << " → " << int32(g[v]) << "s";
++            }
++            if (!e || e->art == E_GEHEN)
++            {
++                gehPunkt(v, u);
++                continue;
++            }
++            gehSchliessen(false);
++            Leg l{};
++            if (e->art == E_FLUG)
++            {
++                NFM const& a = gFM[gK[u].ref];
++                NFM const& b = gFM[e->ref];
++                l.art = FLUG;
++                l.map = gK[v].map;
++                l.x = gK[v].x; l.y = gK[v].y; l.z = gK[v].z;
++                l.fm = a.entry;
++                l.fx = gK[u].x; l.fy = gK[u].y; l.fz = gK[u].z;
++                l.knoten = sTravelNodeMap.FindTaxiPath(a.taxi, b.taxi);
++            }
++            else if (e->art == E_SCHIFF)
++            {
++                l.art = SCHIFF;
++                l.route = int8(e->ref / 2);
++                l.seite = int8(e->ref % 2);
++                Kai const& nach = ROUTEN[l.route].kai[1 - l.seite];
++                l.map = nach.map;
++                l.x = nach.wx; l.y = nach.wy; l.z = nach.wz;
++            }
++            else
++            {
++                l.art = PORTAL;
++                l.portal = int8(e->ref);
++                l.map = gK[v].map;
++                l.x = gK[v].x; l.y = gK[v].y; l.z = gK[v].z;
++            }
++            out.legs.push_back(l);
++        }
++        gehSchliessen(true);
++        out.detail = det.str();
++        // ein Schiff verlangt, vorher am Warteplatz zu stehen: der letzte Fußweg davor endet dort (Kai-Knoten) – passt.
++        return !out.legs.empty();
++    }
++
+     // ------------------------------------------------------------------------------------------------ Transporter
+     MotionTransport* FindeSchiff(Map* map, uint32 entry)
+     {
+@@ -804,14 +1606,201 @@ namespace
+         Angekommen(bot, r, nach);
+     }
+ 
++
++    // ------------------------------------------------------------------------------------------------ Route für die Karte
++    // SW 0058: laufende Route je Bot nach acore_characters.sw_navi_route (Live-Karte zeichnet sie nach): Punkte ab der
++    // aktuellen Position – Fußwege über die Wegpunkte, Flüge entlang TaxiPathNode, Überfahrten entlang des Fahrplans.
++    bool RouteKarteAn() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Navi.Karte", true); }
++
++    std::string RoutePunkte(Player* bot, Reise const& r)
++    {
++        std::ostringstream o;
++        o << "[";
++        bool erst = true;
++        float lx = 0, ly = 0;
++        uint32 lm = UINT32_MAX;
++        char la = 0;
++        auto add = [&](uint32 m, float x, float y, char a)
++        {
++            if (m == lm && a == la && std::fabs(x - lx) < 3.0f && std::fabs(y - ly) < 3.0f)
++                return;
++            o << (erst ? "" : ",") << "[" << m << "," << int32(x) << "," << int32(y) << ",\"" << a << "\"]";
++            erst = false;
++            lm = m; lx = x; ly = y; la = a;
++        };
++        add(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), 'g');
++        for (size_t i = r.idx; i < r.legs.size(); ++i)
++        {
++            Leg const& l = r.legs[i];
++            switch (l.art)
++            {
++                case GEHEN:
++                    for (size_t k = (i == r.idx ? l.pIdx : 0); k < l.punkte.size(); ++k)
++                        add(l.map, l.punkte[k].x, l.punkte[k].y, 'g');
++                    add(l.map, l.x, l.y, 'g');
++                    break;
++                case FLUG:
++                {
++                    add(l.map, l.fx, l.fy, 'g');
++                    for (size_t k = 1; k < l.knoten.size(); ++k)
++                    {
++                        auto von = sTaxiPathSetBySource.find(l.knoten[k - 1]);
++                        if (von == sTaxiPathSetBySource.end())
++                            continue;
++                        auto nach = von->second.find(l.knoten[k]);
++                        if (nach == von->second.end() || !nach->second || nach->second->ID >= sTaxiPathNodesByPath.size())
++                            continue;
++                        TaxiPathNodeList const& pn = sTaxiPathNodesByPath[nach->second->ID];
++                        for (size_t j = 0; j < pn.size(); j += 2)
++                            if (pn[j])
++                                add(pn[j]->mapid, pn[j]->x, pn[j]->y, 'f');
++                    }
++                    add(l.map, l.x, l.y, 'f');
++                    break;
++                }
++                case SCHIFF:
++                {
++                    Route const& ro = ROUTEN[l.route];
++                    Kai const& von = ro.kai[l.seite];
++                    Kai const& nach = ro.kai[1 - l.seite];
++                    add(von.map, von.wx, von.wy, 'g');
++                    TransportTemplate const* t = sTransportMgr->GetTransportTemplate(ro.entry);
++                    int32 ab = -1, an = -1;
++                    if (t)
++                        for (size_t k = 0; k < t->keyFrames.size(); ++k)
++                        {
++                            KeyFrame const& kf = t->keyFrames[k];
++                            if (!kf.IsStopFrame())
++                                continue;
++                            auto nah = [&](Kai const& kai)
++                            {
++                                float dx = kf.Node->x - kai.sx, dy = kf.Node->y - kai.sy;
++                                return kf.Node->mapid == kai.map && dx * dx + dy * dy < 100.0f;
++                            };
++                            if (nah(von))
++                                ab = int32(k);
++                            if (nah(nach))
++                                an = int32(k);
++                        }
++                    if (ab >= 0 && an >= 0)
++                    {
++                        size_t const n = t->keyFrames.size();
++                        for (size_t k = size_t(ab); k != size_t(an); k = (k + 1) % n)
++                        {
++                            TaxiPathNodeEntry const* node = t->keyFrames[k].Node;
++                            add(node->mapid, node->x, node->y, 's');
++                        }
++                    }
++                    else
++                        add(von.map, von.sx, von.sy, 's');
++                    add(nach.map, nach.sx, nach.sy, 's');
++                    add(nach.map, nach.wx, nach.wy, 'g');
++                    break;
++                }
++                case PORTAL:
++                {
++                    Portal const& po = PORTALE[l.portal];
++                    add(po.map, po.x, po.y, 'g');
++                    add(l.map, l.x, l.y, 'p');
++                    break;
++                }
++            }
++        }
++        o << "]";
++        return o.str();
++    }
++
++    void RouteSchreiben(Player* bot, Reise const& r)
++    {
++        if (!RouteKarteAn() || !bot)
++            return;
++        std::string punkte = RoutePunkte(bot, r);
++        std::string grund = r.grund;
++        CharacterDatabase.EscapeString(grund);
++        CharacterDatabase.Execute(
++            "REPLACE INTO sw_navi_route (guid, grund, ziel_map, ziel_x, ziel_y, abschnitt, abschnitte, punkte, upd) "
++            "VALUES ({}, '{}', {}, {}, {}, {}, {}, '{}', UNIX_TIMESTAMP())",
++            bot->GetGUID().GetCounter(), grund, r.map, int32(r.x), int32(r.y), r.idx, uint32(r.legs.size()), punkte);
++    }
++
++    void RouteLoeschen(uint32 guid)
++    {
++        if (RouteKarteAn())
++            CharacterDatabase.Execute("DELETE FROM sw_navi_route WHERE guid = {}", guid);
++    }
++
+     void Beenden(Player* bot, PlayerbotAI* botAI, char const* wie)
+     {
+         if (LogAn())
+             LOG_INFO("playerbots", "[SW Schiff] {} – Reise {}", bot->GetName(), wie);
++        bool leer = true;
++        if (Reise* r = Finde(bot->GetGUID().GetCounter()))
++            leer = !r->ersatzLeer;
+         Loeschen(bot->GetGUID().GetCounter());
+-        if (botAI)
++        RouteLoeschen(bot->GetGUID().GetCounter());
++        if (botAI && leer)
+             botAI->rpgInfo.ChangeToIdle();
+     }
++
++    // Plan einer Reise bauen: Navi (Wegenetz), sonst der alte Planer (Linien) bzw. ein gerader Fußweg mit Flügen
++    bool PlanBauen(Player* bot, Reise& r, bool auchLand)
++    {
++        if (NaviAn())
++        {
++            NaviErgebnis e;
++            uint32 const t0 = getMSTime();
++            if (NaviPlanen(bot, r.map, r.x, r.y, r.z, r.gesperrt, e))
++            {
++                r.legs = std::move(e.legs);
++                if (NaviLog())
++                    LOG_INFO("playerbots", "[SW Navi] {} plant {} Abschnitte, ~{} min, {} Knoten in {} ms", bot->GetName(),
++                             r.legs.size(), uint32(e.sekunden / 60.0f), e.schritte, GetMSTimeDiffToNow(t0));
++                return true;
++            }
++            if (NaviLog())
++                LOG_INFO("playerbots", "[SW Navi] {} findet keinen Weg im Netz ({} → {}:{:.0f},{:.0f}) – alter Planer",
++                         bot->GetName(), bot->GetMapId(), r.map, r.x, r.y);
++        }
++        if (!Planen(bot, r.map, r.x, r.y, r.z, r.legs))
++        {
++            uint8 const land = LandVon(bot);
++            if (!auchLand || !bot->IsAlive() || bot->GetMapId() != r.map || land == L_KEINS ||
++                LandVon(bot, r.map, r.x, r.y, r.z) != land)
++                return false;
++            Leg l{};
++            l.art = GEHEN;
++            l.map = r.map;
++            l.x = r.x; l.y = r.y; l.z = r.z;
++            l.ziel = true;
++            r.legs = {l};
++        }
++        FluegeEinbauen(bot, r.legs);
++        return true;
++    }
++
++    // vom aktuellen Ort neu planen (nach Tod, Schlachtfeld, Teleport von außen, gescheitertem Abschnitt …)
++    bool Neuplanen(Player* bot, PlayerbotAI* botAI, Reise& r, char const* warum)
++    {
++        uint32 const maxNeu = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Navi.NeuplanenMax", 5);
++        bool const gesehen = botAI && botAI->HasPlayerNearby(150.0f);
++        if (++r.neu > maxNeu || !PlanBauen(bot, r, true))
++        {
++            // Notlösung: kein Weg (mehr) – ankommen, als wäre er gereist, aber nie vor Spieleraugen
++            if (!gesehen)
++                Springen(bot, r.map, r.x, r.y, r.z);
++            Beenden(bot, botAI, gesehen ? "aufgegeben (kein Weg)" : "kein Weg – ans Ziel gesetzt");
++            return false;
++        }
++        r.idx = 0;
++        r.fehl = 0;
++        r.flugVersucht = false;
++        Setze(r, P_LAUF);
++        if (LogAn())
++            LOG_INFO("playerbots", "[SW Schiff] {} plant neu ({}, {}.): {}", bot->GetName(), warum, uint32(r.neu),
++                     Beschreibung(r));
++        RouteSchreiben(bot, r);
++        return true;
++    }
+ }  // namespace
+ 
+ namespace SwSchiff
+@@ -854,31 +1843,31 @@ namespace SwSchiff
+         return a != L_KEINS && b != L_KEINS && a != b;
+     }
+ 
+-    static bool StarteIntern(Player* bot, uint32 mapId, float x, float y, float z, char const* grund, bool auchLand)
++    static bool StarteIntern(Player* bot, uint32 mapId, float x, float y, float z, char const* grund, bool auchLand,
++                             bool ersetzen = false, bool ersatzLeer = false)
+     {
+         if (!Aktiv() || !bot || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->InBattleground() ||
+-            !ZufallsBotOhneSpieler(bot) || Unterwegs(bot))
++            !ZufallsBotOhneSpieler(bot))
+             return false;
++        if (Unterwegs(bot))
++        {
++            // SW 0057: neues Vorhaben unterwegs – das alte Ziel fällt weg, außer der Bot sitzt im Schiff oder Flugzeug
++            if (!ersetzen || Faehrt(bot) || bot->IsInFlight())
++                return false;
++            Loeschen(bot->GetGUID().GetCounter());
++            if (LogAn())
++                LOG_INFO("playerbots", "[SW Schiff] {} ändert sein Ziel ({})", bot->GetName(), grund);
++        }
+         // Händler der Handelsgilden („Wölfe“) gehören an ihr Auktionshaus – SwBotAuction holt sie sonst mitten auf der
+         // Reise per Teleport zurück (Staging 25.11.: Tula im Flug nach Camp Taurajo zurück nach Orgrimmar)
+         if (SwBotAuction::IsWolf(bot))
+             return false;
+         Reise r;
+-        if (!Planen(bot, mapId, x, y, z, r.legs))
+-        {
+-            // SW 0055: Ziel auf derselben Landmasse – laufen, weite Strecken mit dem Flugmeister
+-            uint8 const land = LandVon(bot);
+-            if (!auchLand || !bot->IsAlive() || bot->GetMapId() != mapId || land == L_KEINS ||
+-                LandVon(bot, mapId, x, y, z) != land)
+-                return false;
+-            Leg l{};
+-            l.art = GEHEN;
+-            l.map = mapId;
+-            l.x = x; l.y = y; l.z = z;
+-            l.ziel = true;
+-            r.legs = {l};
+-        }
+-        FluegeEinbauen(bot, r.legs);
++        r.map = mapId;
++        r.x = x; r.y = y; r.z = z;
++        r.ersatzLeer = ersatzLeer;
++        if (!PlanBauen(bot, r, auchLand))
++            return false;
+         r.start = Jetzt();
+         r.map = mapId;
+         r.x = x; r.y = y; r.z = z;
+@@ -899,19 +1888,47 @@ namespace SwSchiff
+ 
+     bool Starte(Player* bot, uint32 mapId, float x, float y, float z, char const* grund)
+     {
+-        return StarteIntern(bot, mapId, x, y, z, grund, false);
++        // aus MoveFarTo (Weg über das Wasser): danach weiter im alten RPG-Vorhaben
++        return StarteIntern(bot, mapId, x, y, z, grund, false, false, std::string(grund) == "Weg");
+     }
+ 
+     bool ReisenAn() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Reisen.Enable", true); }
+ 
+-    bool Reisen(Player* bot, uint32 mapId, float x, float y, float z, char const* grund)
++    bool Reisen(Player* bot, uint32 mapId, float x, float y, float z, char const* grund, bool ersetzen)
+     {
+         if (!bot || !bot->IsInWorld() || !bot->IsAlive() || !ReisenAn())
+             return false;
+         if (bot->GetMapId() == mapId &&
+             bot->GetExactDist2d(x, y) < sConfigMgr->GetOption<float>("Playerbots.Sw.Reisen.MinDistanz", 150.0f))
+             return false;
+-        return StarteIntern(bot, mapId, x, y, z, grund, true);
++        return StarteIntern(bot, mapId, x, y, z, grund, true, ersetzen, std::string(grund) == "Weg");
++    }
++
++    void NaviVorbereiten()
++    {
++        if (NaviAn())
++            std::call_once(gNetzOnce, NetzBauen);
++    }
++
++    bool NaviWeg(Player* bot, uint32 mapId, float x, float y, float z)
++    {
++        if (!NaviAn() || !ReisenAn() || !bot || Unterwegs(bot) || bot->GetMapId() != mapId)
++            return false;
++        if (SwPortal::Unterwegs(bot))  // Weg zum Dunklen Portal / Treppe: SwPortal führt selbst
++            return false;
++        float const ab = sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.WegAb", 1200.0f);
++        if (ab <= 0.0f || bot->GetExactDist2d(x, y) < ab)
++            return false;
++        // ohne Weg nicht bei jedem MoveFarTo-Schritt neu suchen: eine Minute Pause je Bot
++        thread_local std::unordered_map<uint32, uint32> gescheitert;
++        uint32 const guid = bot->GetGUID().GetCounter();
++        auto it = gescheitert.find(guid);
++        if (it != gescheitert.end() && GetMSTimeDiffToNow(it->second) < MINUTE * IN_MILLISECONDS)
++            return false;
++        if (Reisen(bot, mapId, x, y, z, "Weg"))
++            return true;
++        gescheitert[guid] = getMSTime();
++        return false;
+     }
+ 
+     bool StattTeleport(Player* bot, uint32 mapId, float x, float y, float z)
+@@ -1168,8 +2185,38 @@ namespace SwSchiff
+                 Plan(r);
+             return true;
+         }
++        // SW 0057: „schiff plan <Name> <Karte> <x> <y> <z>“ zeigt die Navi-Route, ohne loszugehen
++        bool nurPlan = false;
++        if (name == "plan")
++        {
++            nurPlan = true;
++            in >> name;
++        }
+         uint32 map = 0;
+         float x = 0, y = 0, z = 0;
++        if (nurPlan)
++        {
++            if (!(in >> map >> x >> y >> z))
++                return false;
++            Player* pb = ObjectAccessor::FindPlayerByName(name, true);
++            if (!pb)
++                return false;
++            Reise r;
++            r.map = map;
++            r.x = x; r.y = y; r.z = z;
++            NaviErgebnis e;
++            uint32 const t0 = getMSTime();
++            bool const ok = NaviPlanen(pb, map, x, y, z, r.gesperrt, e);
++            r.legs = e.legs;
++            uint32 punkte = 0;
++            for (Leg const& l : r.legs)
++                punkte += uint32(l.punkte.size());
++            LOG_INFO("playerbots", "[SW Navi] Plan {} (Stufe {}) → {}:{:.0f},{:.0f}: {} – ~{} min, {} Wegpunkte, {} Knoten, {} ms: {}",
++                     pb->GetName(), pb->GetLevel(), map, x, y, ok ? "ok" : "KEIN WEG", uint32(e.sekunden / 60.0f), punkte,
++                     e.schritte, GetMSTimeDiffToNow(t0), Beschreibung(r));
++            LOG_INFO("playerbots", "[SW Navi] Kanten:{}", e.detail);
++            return ok;
++        }
+         if (!(in >> map >> x >> y >> z))
+         {
+             LOG_ERROR("playerbots", "[SW Schiff] Aufruf: rndbot schiff <Name> <Karte> <x> <y> <z> | rndbot schiff status");
+@@ -1183,7 +2230,7 @@ namespace SwSchiff
+         }
+         if (Unterwegs(bot))
+             Loeschen(bot->GetGUID().GetCounter());
+-        if (!Starte(bot, map, x, y, z, "Konsole"))
++        if (!StarteIntern(bot, map, x, y, z, "Konsole", true, true))
+         {
+             LOG_ERROR("playerbots", "[SW Schiff] {}: kein Weg mit Schiff/Zeppelin von {} nach {}", name, LAND_NAME[LandVon(bot)],
+                       LAND_NAME[LandVon(bot, map, x, y, z)]);
+@@ -1202,6 +2249,9 @@ bool SwSchiffReiseTrigger::IsActive()
+         return false;
+     // im Flug bleibt der Auslöser für einen FLUG-Abschnitt an: die Aktion merkt sich so, dass der Bot abgehoben hat
+     bool const flugAbschnitt = r->idx < r->legs.size() && r->legs[r->idx].art == FLUG;
++    // SW 0057: in Schlachtfeld, Arena oder Instanz ruht die Reise
++    if (!bot->GetMap() || bot->GetMap()->Instanceable())
++        return false;
+     if (!bot->IsAlive() || bot->IsInCombat() || (bot->IsInFlight() && !flugAbschnitt) || bot->IsBeingTeleported())
+         return false;
+     if (r->idx < r->legs.size() && r->legs[r->idx].art == SCHIFF && r->phase >= P_KANTE)
+@@ -1226,29 +2276,108 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+         return true;
+     }
+ 
++    // SW 0057: in einer Gruppe mit einem echten Spieler bestimmt der Spieler den Weg
++    if (!ZufallsBotOhneSpieler(bot))
++    {
++        Beenden(bot, nullptr, "abgebrochen (Gruppe mit Spieler)");
++        return false;
++    }
++    // Schlachtfeld, Arena, Instanz: die Reise ruht und geht danach vom aktuellen Ort weiter (Auslöser ist dort aus)
++    if (LandVon(bot) == L_KEINS)
++        return false;
++
++    {
++        Leg const& cur = r.legs[r.idx];
++        uint32 const now = getMSTime();
++        bool const imFlug = cur.art == FLUG && (r.phase == P_EINSTEIGEN || r.phase == P_FAHREN);
++        // Unterbrechung: Sprung von außen (Tod → Friedhof, Teleport, Rückkehr vom Schlachtfeld) oder lange Pause (Kampf,
++        // Tod, Ruhezustand) – vom aktuellen Ort neu planen statt am alten Faden weiterzuziehen
++        if (r.lastExec && !imFlug)
++        {
++            bool const sprung = r.lastMap != bot->GetMapId() || bot->GetExactDist2d(r.lastX, r.lastY) > 150.0f;
++            bool const pause = GetMSTimeDiffToNow(r.lastExec) > 120 * IN_MILLISECONDS;
++            if (sprung || pause)
++            {
++                r.lastExec = 0;
++                Neuplanen(bot, botAI, r, sprung ? "nach einem Sprung" : "nach einer Pause");
++                return true;
++            }
++        }
++        r.lastExec = now ? now : 1;
++        // Route für die Live-Karte alle 20 s (Rest ab der aktuellen Position)
++        if (!r.karteMs || GetMSTimeDiffToNow(r.karteMs) > 20 * IN_MILLISECONDS)
++        {
++            r.karteMs = now ? now : 1;
++            RouteSchreiben(bot, r);
++        }
++        r.lastMap = bot->GetMapId();
++        r.lastX = bot->GetPositionX();
++        r.lastY = bot->GetPositionY();
++    }
++
+     Leg const& leg = r.legs[r.idx];
+     float const laufenMax = LaufenMax();
+ 
+-    // Ziel auf einer anderen Karte als erwartet (gestorben und woanders belebt, Teleport von außen …): neu planen
++    // Ziel auf einer anderen Karte als erwartet: neu planen
+     uint32 const sollMap = leg.art == SCHIFF ? ROUTEN[leg.route].kai[leg.seite].map
+                          : leg.art == PORTAL ? PORTALE[leg.portal].map
+                                              : leg.map;
+     if (bot->GetMapId() != sollMap)
+     {
+-        uint32 const m = r.map;
+-        float const x = r.x, y = r.y, z = r.z;
+-        std::string const grund = r.grund;
+-        Loeschen(guid);
+-        if (!SwSchiff::Starte(bot, m, x, y, z, grund.c_str()))
+-            botAI->rpgInfo.ChangeToIdle();
++        Neuplanen(bot, botAI, r, "andere Karte");
+         return true;
+     }
+ 
++    // Fortschrittswächter: kommt der Bot dem aktuellen Wegpunkt nicht näher, gilt die Kante als blockiert
++    auto keinFortschritt = [&](float d, uint64 kante) -> bool
++    {
++        uint32 const sek = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Navi.KeinFortschrittSek", 75);
++        if (d + 5.0f < r.bestD)
++        {
++            r.bestD = d;
++            r.bestMs = getMSTime();
++            return false;
++        }
++        if (!sek || GetMSTimeDiffToNow(r.bestMs) < sek * IN_MILLISECONDS || bot->IsInCombat())
++            return false;
++        if (kante)
++            r.gesperrt.insert(kante);
++        Neuplanen(bot, botAI, r, "kein Fortschritt");
++        return true;
++    };
++
+     switch (leg.art)
+     {
+         case GEHEN:
+         {
++            // SW 0057: Wegpunkte des Navis (Wegenetz) nacheinander, überholte überspringen
++            Leg& lg = r.legs[r.idx];
++            while (lg.pIdx + 1 < lg.punkte.size())
++            {
++                G3D::Vector3 const& p = lg.punkte[lg.pIdx];
++                G3D::Vector3 const& q = lg.punkte[lg.pIdx + 1];
++                float const dp = bot->GetExactDist2d(p.x, p.y);
++                float const pq = std::hypot(q.x - p.x, q.y - p.y);
++                if (dp < 15.0f || bot->GetExactDist2d(q.x, q.y) < pq)
++                {
++                    lg.pIdx++;
++                    r.bestD = FLT_MAX;
++                    r.bestMs = getMSTime();
++                    continue;
++                }
++                break;
++            }
++            if (lg.pIdx + 1 < lg.punkte.size())
++            {
++                G3D::Vector3 const& p = lg.punkte[lg.pIdx];
++                if (keinFortschritt(bot->GetExactDist2d(p.x, p.y), lg.pIdx < lg.kanten.size() ? lg.kanten[lg.pIdx] : 0))
++                    return true;
++                return MoveFarTo(WorldPosition(lg.map, p.x, p.y, p.z));
++            }
+             float const d = bot->GetExactDist(leg.x, leg.y, leg.z);
++            if (!lg.punkte.empty() &&
++                keinFortschritt(d, lg.pIdx < lg.kanten.size() ? lg.kanten[lg.pIdx] : 0))
++                return true;
+             if (d < (leg.ziel ? 25.0f : 4.0f))
+             {
+                 r.idx++;
+@@ -1258,7 +2387,7 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+                 return true;
+             }
+             // SW 0055: unterwegs (nach Tod, Umweg …) zu weit geworden: lieber fliegen als springen
+-            if (d > FlugAb() && !r.flugVersucht)
++            if (lg.punkte.empty() && d > FlugAb() && !r.flugVersucht)
+             {
+                 r.flugVersucht = true;
+                 std::vector<Leg> neu;
+@@ -1273,9 +2402,10 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+                     return true;
+                 }
+             }
+-            if (d > laufenMax && !botAI->HasPlayerNearby(150.0f))
++            if (lg.punkte.empty() && d > laufenMax && !botAI->HasPlayerNearby(150.0f))
+             {
+                 Springen(bot, leg.map, leg.x, leg.y, leg.z);
++                Setze(r, P_LAUF);
+                 return true;
+             }
+             return MoveFarTo(WorldPosition(leg.map, leg.x, leg.y, leg.z));
+@@ -1347,19 +2477,22 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+             Portal const& po = PORTALE[leg.portal];
+             if (bot->GetExactDist(po.x, po.y, po.z) < 5.0f)
+             {
+-                AreaTriggerTeleport const* at = sObjectMgr->GetAreaTriggerTeleport(po.trigger);
+-                if (!at)
++                uint32 tm = 0;
++                float tx = 0, ty = 0, tz = 0, to = 0;
++                if (!PortalZiel(po, tm, tx, ty, tz, to))
+                     return false;
+                 if (LogAn())
+-                    LOG_INFO("playerbots", "[SW Schiff] {} geht durchs Mondportal {}", bot->GetName(), po.name);
++                    LOG_INFO("playerbots", "[SW Schiff] {} geht durchs Portal {}", bot->GetName(), po.name);
+                 r.idx++;
+                 Setze(r, P_LAUF);
+                 if (bot->IsMounted())
+                     bot->Dismount();
+                 bot->GetMotionMaster()->Clear();
+-                SwTeleLog(bot, "schiff-areatrigger", at->target_mapId, at->target_X, at->target_Y, at->target_Z);
+-                return bot->TeleportTo(at->target_mapId, at->target_X, at->target_Y, at->target_Z, at->target_Orientation);
++                SwTeleLog(bot, "schiff-areatrigger", tm, tx, ty, tz);
++                return bot->TeleportTo(tm, tx, ty, tz, to);
+             }
++            if (bot->GetExactDist(po.x, po.y, po.z) < 40.0f && std::fabs(bot->GetPositionZ() - po.z) < 6.0f)
++                return MoveTo(po.map, po.x, po.y, po.z, false, false, false, true);
+             return MoveFarTo(WorldPosition(po.map, po.x, po.y, po.z));
+         }
+         case SCHIFF:
+diff --git a/src/Mgr/Travel/SwSchiff.h b/src/Mgr/Travel/SwSchiff.h
+index 9ddf9c0..bbac347 100644
+--- a/src/Mgr/Travel/SwSchiff.h
++++ b/src/Mgr/Travel/SwSchiff.h
+@@ -43,7 +43,12 @@ namespace SwSchiff
+     bool Starte(Player* bot, uint32 mapId, float x, float y, float z, char const* grund);
+     // SW 0055: zu einem Ziel auf derselben oder einer anderen Landmasse reisen (laufen, Flugmeister, Schiff …) statt
+     // zu springen (Playerbots.Sw.Reisen.*); false = nicht möglich (dann wie bisher)
+-    bool Reisen(Player* bot, uint32 mapId, float x, float y, float z, char const* grund);
++    // ersetzen: läuft schon eine Reise, gilt das neue Ziel (außer an Bord oder im Flug)
++    bool Reisen(Player* bot, uint32 mapId, float x, float y, float z, char const* grund, bool ersetzen = false);
++    // SW 0057: weiter Weg aus MoveFarTo (ab Playerbots.Sw.Navi.WegAb) über das Navi; danach gilt das RPG-Vorhaben weiter
++    bool NaviWeg(Player* bot, uint32 mapId, float x, float y, float z);
++    // Netz des Navis bauen (einmal, Welt-Thread beim Start)
++    void NaviVorbereiten();
+     // aus RandomTeleport: statt des Teleports hinreisen (Playerbots.Sw.Schiff.Chance, Playerbots.Sw.Reisen.*)
+     bool StattTeleport(Player* bot, uint32 mapId, float x, float y, float z);
+     // Ein-/Aussteigen und Überfahrt im eigenen Takt (alle ~200 ms aus PlayerbotAI::UpdateAI); true = KI ruht

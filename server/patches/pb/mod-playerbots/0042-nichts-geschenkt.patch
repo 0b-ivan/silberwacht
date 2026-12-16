@@ -1,0 +1,196 @@
+SW 0042: Nichts geschenkt – Stufen nur durch Spielen, Portal-Pflicht bis 67, Fliegen nach Zeitalter, Kaltwetterflug kaufen
+
+Staging 20.11.2026 (Wechsel TBC → WotLK, Bericht nachttest-20261120/bots-nordend.md): 66 Bots wurden am Tag 0 auf
+genau 70 gewürfelt (38 von Stufe 6–54), RandomizeFirst setzte neue Charaktere auf bis zu 74, Todesritter sprangen
+von 55 auf 69, alle 70er mussten erst durchs Dunkle Portal, jeder Bot hatte Kaltwetterflug ab Stufe 1.
+Entscheidung des Users: kein Bot bekommt Stufen geschenkt, neue Charaktere beginnen auf 1 (Todesritter 55).
+- Playerbots.Sw.Retire.NieHoeher = 1: Stufenverteilung (AdjustBotToRange) und SkipBotLevel setzen nie höher,
+  RandomizeFirst würfelt nicht mehr (Stufe bleibt, mindestens 1 bzw. 55; bis Neuling.StartZoneUpTo und für
+  Todesritter kein Teleport aus dem Startgebiet). Söldner (AddClass) und Bot-Buddy sind nicht betroffen.
+- SwPortal::Aufbruch: bei MaxPlayerLevel > 70 nur Stufe 58–67.
+- CheckMountStateAction: Flugreittier erst ab Playerbots.UseFlyMountAtMinLevel (sw setzt im TBC-Zeitalter 70).
+- SwPortal::Tick: in Nordend ab Playerbots.Sw.Kaltwetterflug.Stufe (77) kauft ein Bot Kaltwetterflug für
+  Playerbots.Sw.Kaltwetterflug.Preis (10000000 Kupfer = 1000 g), sofern er das Gold hat.
+
+diff --git a/src/Ai/Base/Actions/CheckMountStateAction.cpp b/src/Ai/Base/Actions/CheckMountStateAction.cpp
+index cacc751..e7ecf57 100644
+--- a/src/Ai/Base/Actions/CheckMountStateAction.cpp
++++ b/src/Ai/Base/Actions/CheckMountStateAction.cpp
+@@ -500,6 +500,10 @@ static bool BotCanUseFlyingMount(Player const* bot)
+ {
+     if (bot->GetPureSkillValue(SKILL_RIDING) < 225)
+         return false;
++    // SW 0042: Fliegen erst ab Playerbots.UseFlyMountAtMinLevel (sw: TBC-Zeitalter 70 wie im Original, sonst 60) –
++    // Expertenreiten aus der Zeit davor gilt nicht
++    if (bot->GetLevel() < uint32(sPlayerbotAIConfig.UseFlyMountAtMinLevel))
++        return false;
+ 
+     AreaTableEntry const* area = sAreaTableStore.LookupEntry(bot->GetAreaId());
+     if (!area || !area->IsFlyable())
+diff --git a/src/Bot/SwRetire.cpp b/src/Bot/SwRetire.cpp
+index 1c58017..be595a2 100644
+--- a/src/Bot/SwRetire.cpp
++++ b/src/Bot/SwRetire.cpp
+@@ -53,6 +53,7 @@ namespace
+         bool neulingStart = false;      // Neuling.Level = start (Stufe 1) statt bereich
+         uint32 neulingMaxLevel = 0;     // 0 = Höchststufe − 1
+         bool neulingEnable = false;
++        bool nieHoeher = false;         // SW 0042: nie auf eine höhere Stufe würfeln
+         uint32 neulingStartZoneUpTo = 5;
+         uint32 neulingMaxPerDay = 60;
+         uint32 neulingPendingTimeout = 7200;
+@@ -140,6 +141,7 @@ namespace
+         cfg.neulingStart = lvl == "start";
+         cfg.neulingMaxLevel = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.MaxLevel", 0);
+         cfg.neulingEnable = sConfigMgr->GetOption<bool>("Playerbots.Sw.Neuling.Enable", false);
++        cfg.nieHoeher = sConfigMgr->GetOption<bool>("Playerbots.Sw.Retire.NieHoeher", false);
+         cfg.neulingStartZoneUpTo = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.StartZoneUpTo", 5);
+         cfg.neulingMaxPerDay = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.MaxPerDay", 60);
+         cfg.neulingPendingTimeout =
+@@ -732,6 +734,28 @@ namespace SwRetire
+                  bot->GetGUID().GetCounter(), uint32(von), uint32(nach), quelle, bot->GetTotalPlayedTime() / MINUTE);
+     }
+ 
++    bool NieHoeher() { return Enabled() && cfg.nieHoeher; }
++
++    bool ErsteStufe(Player* bot, uint32& level, bool& keinTeleport)
++    {
++        if (!NieHoeher() || !bot)
++            return false;
++        uint32 const dk = sWorld->getIntConfig(CONFIG_START_HEROIC_PLAYER_LEVEL);
++        bool const istDk = bot->getClass() == CLASS_DEATH_KNIGHT;
++        level = std::max<uint32>(bot->GetLevel(), istDk ? dk : 1u);
++        keinTeleport = istDk ? level <= dk : level <= cfg.neulingStartZoneUpTo;
++        return true;
++    }
++
++    void LogHoeherGesperrt(Player* bot, uint8 nach, char const* quelle)
++    {
++        if (!bot)
++            return;
++        ++zGesperrt;
++        LOG_DEBUG("playerbots", "Ruhestand: Rückwurf nach oben gesperrt für {} (#{}, Stufe {} → {}) [{}].", bot->GetName(),
++                  bot->GetGUID().GetCounter(), uint32(bot->GetLevel()), uint32(nach), quelle);
++    }
++
+     void LogGesperrt(Player* bot, char const* quelle)
+     {
+         if (!Enabled() || !bot)
+diff --git a/src/Bot/SwRetire.h b/src/Bot/SwRetire.h
+index 188a748..642492d 100644
+--- a/src/Bot/SwRetire.h
++++ b/src/Bot/SwRetire.h
+@@ -46,6 +46,16 @@ namespace SwRetire
+     // Info-Log, wenn ein Rückwurf gesperrt wurde
+     void LogGesperrt(Player* bot, char const* quelle);
+ 
++    // ---- 0042 Nichts geschenkt ----
++    // Playerbots.Sw.Retire.NieHoeher: kein Weg setzt einen Bot auf eine höhere Stufe (Stufenverteilung, SkipBotLevel,
++    // RandomizeFirst). Stufen entstehen nur durch Spielen; neue Charaktere bleiben auf ihrer Startstufe (1, Todesritter 55).
++    bool NieHoeher();
++    // RandomizeFirst unter NieHoeher: Stufe bleibt (mindestens Startstufe), keinTeleport = im Startgebiet bleiben
++    // (bis Neuling.StartZoneUpTo; Todesritter bleiben in Acherus). false = NieHoeher aus.
++    bool ErsteStufe(Player* bot, uint32& level, bool& keinTeleport);
++    // Gesperrter Rückwurf nach oben – nur Debug-Log (die Stufenverteilung versucht es bei jedem Durchlauf neu)
++    void LogHoeherGesperrt(Player* bot, uint8 nach, char const* quelle);
++
+     // ---- 0028 Stufenverteilung über den ganzen Pool ----
+     // Zählt alle Typ-1-Bots einer Fraktion (ohne Ruheständler, ohne Vorrat, ohne nicht einloggbare Todesritter) je Bereich.
+     // Vorgemerkte Neulinge zählen schon in ihrem Zielbereich. Rückgabe: Gesamtzahl (auch Bots außerhalb aller Bereiche).
+diff --git a/src/Bot/RandomBotLevelMgr.cpp b/src/Bot/RandomBotLevelMgr.cpp
+index e6bb2c8..4a62423 100644
+--- a/src/Bot/RandomBotLevelMgr.cpp
++++ b/src/Bot/RandomBotLevelMgr.cpp
+@@ -379,6 +379,13 @@ void RandomBotLevelMgr::AdjustBotToRange(Player* bot, int targetRangeIndex, Team
+         newLevel = urand(range.Lower, range.Upper);
+     }
+ 
++    // SW 0042: nichts geschenkt – nie auf eine höhere Stufe (Bereiche darüber füllen sich nur durch Spielen)
++    if (SwRetire::NieHoeher() && newLevel > botOriginalLevel)
++    {
++        SwRetire::LogHoeherGesperrt(bot, newLevel, "Stufenverteilung");
++        return;
++    }
++
+     PlayerbotFactory newFactory(bot, newLevel);
+     newFactory.Randomize(false);
+     SwRetire::LogRueckwurf(bot, botOriginalLevel, newLevel, "Stufenverteilung");
+@@ -980,6 +987,13 @@ void RandomBotLevelMgr::SkipBotLevel(Player* player, uint8 currentLevel)
+     if (player->getClass() == CLASS_DEATH_KNIGHT && levelToSkipTo < dkMinLevel)
+         levelToSkipTo = dkMinLevel;
+ 
++    // SW 0042: nichts geschenkt
++    if (SwRetire::NieHoeher() && levelToSkipTo > currentLevel)
++    {
++        SwRetire::LogHoeherGesperrt(player, levelToSkipTo, "SkipBotLevel");
++        return;
++    }
++
+     // Dismount before randomization to prevent a wrong mount at the new level.
+     if (player->IsMounted())
+         player->Dismount();
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index a1639d1..5397e94 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -2730,6 +2730,15 @@ void RandomPlayerbotMgr::RandomizeFirst(Player* bot)
+         level = bot->getClass() == CLASS_DEATH_KNIGHT
+                     ? std::max(swNeulingLevel, sWorld->getIntConfig(CONFIG_START_HEROIC_PLAYER_LEVEL))
+                     : swNeulingLevel;
++    // SW 0042: nichts geschenkt – kein Zufallswurf, die Stufe bleibt (neu: 1 im Startgebiet, Todesritter 55 in Acherus)
++    uint32 swErsteStufe = 0;
++    bool swErstKeinTeleport = false;
++    bool const swNieHoeher = SwRetire::ErsteStufe(bot, swErsteStufe, swErstKeinTeleport);
++    if (swNieHoeher)
++    {
++        level = swErsteStufe;
++        swKeinTeleport = swErstKeinTeleport;
++    }
+ 
+     uint8 const swVon = bot->GetLevel();
+     SetValue(bot, "level", level);
+@@ -2765,7 +2774,7 @@ void RandomPlayerbotMgr::RandomizeFirst(Player* bot)
+     if (pmo)
+         pmo->finish();
+ 
+-    if (swNeuling && swKeinTeleport)
++    if ((swNeuling || swNieHoeher) && swKeinTeleport)
+         return;
+ 
+     RandomTeleportForLevel(bot);
+diff --git a/src/Mgr/Travel/SwPortal.cpp b/src/Mgr/Travel/SwPortal.cpp
+index d58582c..97f3f71 100644
+--- a/src/Mgr/Travel/SwPortal.cpp
++++ b/src/Mgr/Travel/SwPortal.cpp
+@@ -246,6 +246,10 @@ namespace SwPortal
+     {
+         if (!Aktiv() || !IstZufallsBotOhneSpieler(bot) || bot->GetLevel() < MIN_STUFE)
+             return false;
++        // SW 0042: im WotLK-Zeitalter nur 58–67 durchs Portal – ab 68 geht es nach Nordend (Staging 20.11.: 70 frisch
++        // gewürfelte 70er mussten erst durchs Portal und standen dann auf der Höllenfeuerhalbinsel)
++        if (sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL) > 70 && bot->GetLevel() >= 68)
++            return false;
+         if (!bot->GetSession() || bot->GetSession()->Expansion() < 1)
+             return false;
+         if (Angekommen(bot, WELT_SCHERBEN))
+@@ -387,6 +391,20 @@ namespace SwPortal
+                         bot->m_taxi.SetTaximaskNode(node);
+             }
+         }
++
++        // SW 0042: Kaltwetterflug wird nicht mehr geschenkt (RandomBotSpellIds leer) – in Nordend ab Stufe 77 kauft ein
++        // Bot ihn wie ein Spieler für 1000 g (Playerbots.Sw.Kaltwetterflug.Stufe / .Preis in Kupfer)
++        static uint32 const kwStufe = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Kaltwetterflug.Stufe", 77);
++        static uint32 const kwPreis = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Kaltwetterflug.Preis", 10000000);
++        constexpr uint32 SPELL_KALTWETTERFLUG = 54197;
++        if (map == 571 && kwStufe && bot->GetLevel() >= kwStufe && !bot->IsInFlight() && !bot->IsInCombat() &&
++            !bot->HasSpell(SPELL_KALTWETTERFLUG) && bot->GetMoney() >= kwPreis)
++        {
++            bot->ModifyMoney(-int32(kwPreis));
++            bot->learnSpell(SPELL_KALTWETTERFLUG);
++            LOG_INFO("playerbots", "[SW Kaltwetterflug] {} (Stufe {}) kauft Kaltwetterflug für {} g", bot->GetName(),
++                     bot->GetLevel(), kwPreis / 10000);
++        }
+     }
+ }
+ 

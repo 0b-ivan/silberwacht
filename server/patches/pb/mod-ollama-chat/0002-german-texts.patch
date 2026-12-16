@@ -1,0 +1,597 @@
+diff --git a/src/mod-ollama-chat_events.cpp b/src/mod-ollama-chat_events.cpp
+index 867f116..3f33631 100644
+--- a/src/mod-ollama-chat_events.cpp
++++ b/src/mod-ollama-chat_events.cpp
+@@ -1,4 +1,5 @@
+ #include "mod-ollama-chat_events.h"
++#include "mod-ollama-chat_locale.h"
+ #include "mod-ollama-chat_config.h"
+ #include "mod-ollama-chat_world.h"
+ #include "mod-ollama-chat_expression.h"
+@@ -108,23 +109,23 @@ namespace
+                               const std::string& detail)
+     {
+         if (type == g_EventTypeDefeated || type == g_EventTypePetDefeated)
+-            return SafeFormat("{} killed {}", actor, detail);
++            return SafeFormat("{} hat {} getötet", actor, detail);
+         if (type == g_EventTypeDefeatedPlayer)
+-            return SafeFormat("{} cut down {} in a fight", actor, detail);
++            return SafeFormat("{} hat {} im Kampf niedergestreckt", actor, detail);
+         if (type == g_EventTypeDied)
+-            return SafeFormat("{} was killed", actor);
++            return SafeFormat("{} ist gestorben", actor);
+         if (type == g_EventTypeGotItem)
+-            return SafeFormat("{} picked up {}", actor, detail);
++            return SafeFormat("{} hat {} bekommen", actor, detail);
+         if (type == g_EventTypeCompletedQuest)
+-            return SafeFormat("{} finished the task '{}'", actor, detail);
++            return SafeFormat("{} hat die Aufgabe '{}' erledigt", actor, detail);
+         if (type == g_EventTypeLeveledUp)
+-            return SafeFormat("{} grew stronger, now level {}", actor, detail);
++            return SafeFormat("{} ist stärker geworden, jetzt Stufe {}", actor, detail);
+         if (type == g_EventTypeAchievement)
+-            return SafeFormat("{} earned recognition for {}", actor, detail);
++            return SafeFormat("{} hat den Erfolg {} errungen", actor, detail);
+         if (type == g_EventTypeWonDuel)
+-            return SafeFormat("{} beat {} in a duel", actor, detail);
++            return SafeFormat("{} hat {} im Duell besiegt", actor, detail);
+         if (type == g_EventTypeLearnedSpell)
+-            return SafeFormat("{} learned {}", actor, detail);
++            return SafeFormat("{} hat {} gelernt", actor, detail);
+         return "";
+     }
+ }
+@@ -353,7 +354,7 @@ ChatOnKill::ChatOnKill()
+ void ChatOnKill::OnPlayerCreatureKill(Player* killer, Creature* victim)
+ {
+     if (killer && victim)
+-        eventChatter.DispatchGameEvent(killer, g_EventTypeDefeated, victim->GetName());
++        eventChatter.DispatchGameEvent(killer, g_EventTypeDefeated, OllamaUnitName(victim));
+ }
+ 
+ void ChatOnKill::OnPlayerPVPKill(Player* killer, Player* killed)
+@@ -365,7 +366,7 @@ void ChatOnKill::OnPlayerPVPKill(Player* killer, Player* killed)
+ void ChatOnKill::OnPlayerCreatureKilledByPet(Player* owner, Creature* victim)
+ {
+     if (owner && victim)
+-        eventChatter.DispatchGameEvent(owner, g_EventTypePetDefeated, victim->GetName());
++        eventChatter.DispatchGameEvent(owner, g_EventTypePetDefeated, OllamaUnitName(victim));
+ }
+ 
+ // --------------------------------------------------------------------------
+@@ -381,19 +382,19 @@ void ChatOnLoot::OnPlayerStoreNewItem(Player* player, Item* item, uint32 /*count
+     ItemTemplate const* tmpl = item->GetTemplate();
+ 
+     if (tmpl->Quality >= ITEM_QUALITY_UNCOMMON)
+-        eventChatter.DispatchGameEvent(player, g_EventTypeGotItem, tmpl->Name1);
++        eventChatter.DispatchGameEvent(player, g_EventTypeGotItem, OllamaItemName(tmpl));
+ 
+     if (!player->GetGuild() || !g_EnableGuildEventChatter)
+         return;
+ 
+     if (tmpl->Quality == ITEM_QUALITY_EPIC && !g_GuildEventTypeEpicGear.empty())
+     {
+-        eventChatter.DispatchGameEvent(player, g_GuildEventTypeEpicGear, tmpl->Name1);
++        eventChatter.DispatchGameEvent(player, g_GuildEventTypeEpicGear, OllamaItemName(tmpl));
+     }
+     else if (tmpl->Quality == ITEM_QUALITY_RARE && !g_GuildEventTypeRareGear.empty())
+     {
+         if (tmpl->Class == ITEM_CLASS_WEAPON || tmpl->Class == ITEM_CLASS_ARMOR)
+-            eventChatter.DispatchGameEvent(player, g_GuildEventTypeRareGear, tmpl->Name1);
++            eventChatter.DispatchGameEvent(player, g_GuildEventTypeRareGear, OllamaItemName(tmpl));
+     }
+ }
+ 
+@@ -418,7 +419,7 @@ void ChatOnQuest::OnPlayerCompleteQuest(Player* player, Quest const* quest)
+     if (!player || !quest)
+         return;
+ 
+-    eventChatter.DispatchGameEvent(player, g_EventTypeCompletedQuest, quest->GetTitle());
++    eventChatter.DispatchGameEvent(player, g_EventTypeCompletedQuest, OllamaQuestTitle(quest));
+ 
+     if (player->GetGuild() && g_EnableGuildEventChatter &&
+         !g_GuildEventTypeDungeonComplete.empty() &&
+@@ -426,7 +427,7 @@ void ChatOnQuest::OnPlayerCompleteQuest(Player* player, Quest const* quest)
+     {
+         eventChatter.DispatchGameEvent(
+             player, g_GuildEventTypeDungeonComplete,
+-            SafeFormat("{} in {}", quest->GetTitle(), OllamaContinentName(player)));
++            SafeFormat("{} in {}", OllamaQuestTitle(quest), OllamaContinentName(player)));
+     }
+ }
+ 
+@@ -442,7 +443,7 @@ void ChatOnLearn::OnPlayerLearnSpell(Player* player, uint32 spellID)
+ 
+     SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellID);
+     if (spellInfo && spellInfo->SpellName[0] && *spellInfo->SpellName[0])
+-        eventChatter.DispatchGameEvent(player, g_EventTypeLearnedSpell, spellInfo->SpellName[0]);
++        eventChatter.DispatchGameEvent(player, g_EventTypeLearnedSpell, OllamaDbcString(spellInfo->SpellName));
+ }
+ 
+ // --------------------------------------------------------------------------
+@@ -499,13 +500,13 @@ void ChatOnAchievement::OnPlayerAchievementComplete(Player* player, AchievementE
+     if (!player || !achievement || !achievement->name[0])
+         return;
+ 
+-    eventChatter.DispatchGameEvent(player, g_EventTypeAchievement, achievement->name[0]);
++    eventChatter.DispatchGameEvent(player, g_EventTypeAchievement, OllamaDbcString(achievement->name));
+ 
+     if (player->GetGuild() && g_EnableGuildEventChatter &&
+         !g_GuildEventTypeGuildAchievement.empty() &&
+         OllamaIsRealPlayer(player))
+     {
+-        eventChatter.DispatchGameEvent(player, g_GuildEventTypeGuildAchievement, achievement->name[0]);
++        eventChatter.DispatchGameEvent(player, g_GuildEventTypeGuildAchievement, OllamaDbcString(achievement->name));
+     }
+ }
+ 
+diff --git a/src/mod-ollama-chat_expression.cpp b/src/mod-ollama-chat_expression.cpp
+index 7948b09..3ecad21 100644
+--- a/src/mod-ollama-chat_expression.cpp
++++ b/src/mod-ollama-chat_expression.cpp
+@@ -359,15 +359,15 @@ std::string Expression_BuildGesturePrompt()
+         const char* name   = bucket[urand(0, static_cast<uint32>(bucket.size() - 1))];
+ 
+         if (!tags.empty())
+-            tags += (i + 1 == take) ? " or " : ", ";
++            tags += (i + 1 == take) ? " oder " : ", ";
+ 
+         tags += "[emote:";
+         tags += name;
+         tags += "]";
+     }
+ 
+-    return " You may end your reply with a single gesture tag such as " + tags +
+-           " when one genuinely fits -- any common emote name works. Omit it otherwise.";
++    return " Du darfst deine Antwort mit genau einem Gesten-Tag wie " + tags +
++           " beenden, wenn eine Geste wirklich passt (die englischen Emote-Namen bleiben so). Sonst lass es weg.";
+ }
+ 
+ uint32_t LookupTextEmoteId(const std::string& name)
+diff --git a/src/mod-ollama-chat_handler.cpp b/src/mod-ollama-chat_handler.cpp
+index 048d1c7..9811ffc 100644
+--- a/src/mod-ollama-chat_handler.cpp
++++ b/src/mod-ollama-chat_handler.cpp
+@@ -27,6 +27,7 @@
+ #include <ctime>
+ #include "DatabaseEnv.h"
+ #include "mod-ollama-chat_handler.h"
++#include "mod-ollama-chat_locale.h"
+ #include "mod-ollama-chat_api.h"
+ #include "mod-ollama-chat_personality.h"
+ #include "mod-ollama-chat_config.h"
+@@ -683,7 +684,7 @@ std::string GetBotHistoryPrompt(uint64_t botGuid, uint64_t playerGuid, std::stri
+         return result;
+ 
+     Player* player = ObjectAccessor::FindPlayer(ObjectGuid(playerGuid));
+-    std::string playerName = player ? player->GetName() : "The player";
++    std::string playerName = player ? player->GetName() : "Der Spieler";
+ 
+     result += SafeFormat(g_ChatHistoryHeaderTemplate, fmt::arg("player_name", playerName));
+ 
+@@ -720,8 +721,9 @@ std::string ChatHandler_GetBotSpellInfo(Player* bot)
+         if (bot->HasSpellCooldown(spellId))
+             continue;
+         
+-        const char* name = spellInfo->SpellName[0];
+-        if (!name || !*name)
++        const std::string nameStr = OllamaDbcString(spellInfo->SpellName);
++        const char* name = nameStr.c_str();
++        if (!*name)
+             continue;
+         
+         std::string costText;
+@@ -729,17 +731,17 @@ std::string ChatHandler_GetBotSpellInfo(Player* bot)
+         {
+             switch (spellInfo->PowerType)
+             {
+-                case POWER_MANA: costText = std::to_string(spellInfo->ManaCost) + " mana"; break;
+-                case POWER_RAGE: costText = std::to_string(spellInfo->ManaCost) + " rage"; break;
+-                case POWER_FOCUS: costText = std::to_string(spellInfo->ManaCost) + " focus"; break;
+-                case POWER_ENERGY: costText = std::to_string(spellInfo->ManaCost) + " energy"; break;
+-                case POWER_RUNIC_POWER: costText = std::to_string(spellInfo->ManaCost) + " runic power"; break;
+-                default: costText = std::to_string(spellInfo->ManaCost) + " unknown resource"; break;
++                case POWER_MANA: costText = std::to_string(spellInfo->ManaCost) + " Mana"; break;
++                case POWER_RAGE: costText = std::to_string(spellInfo->ManaCost) + " Wut"; break;
++                case POWER_FOCUS: costText = std::to_string(spellInfo->ManaCost) + " Fokus"; break;
++                case POWER_ENERGY: costText = std::to_string(spellInfo->ManaCost) + " Energie"; break;
++                case POWER_RUNIC_POWER: costText = std::to_string(spellInfo->ManaCost) + " Runenmacht"; break;
++                default: costText = std::to_string(spellInfo->ManaCost) + " unbekannte Ressource"; break;
+             }
+         }
+         else
+         {
+-            costText = "no cost";
++            costText = "keine Kosten";
+         }
+         
+         // Get base spell name (without rank)
+@@ -998,23 +1000,23 @@ std::string ChatHandler_GetCombatSummary(Player* bot)
+ 
+     if (inCombat)
+     {
+-        oss << "IN COMBAT: ";
++        oss << "IM KAMPF: ";
+         if (victim)
+         {
+-            oss << "Target: " << victim->GetName()
+-                << ", Level: " << victim->GetLevel()
+-                << ", HP: " << victim->GetHealth() << "/" << victim->GetMaxHealth();
++            oss << "Ziel: " << OllamaUnitName(victim)
++                << ", Stufe: " << victim->GetLevel()
++                << ", LP: " << victim->GetHealth() << "/" << victim->GetMaxHealth();
+         }
+         else
+         {
+-            oss << "No current target";
++            oss << "Kein Ziel";
+         }
+         oss << ". ";
+         printResource(oss);
+     }
+     else
+     {
+-        oss << "NOT IN COMBAT. ";
++        oss << "NICHT IM KAMPF. ";
+         printResource(oss);
+     }
+     return oss.str();
+@@ -1029,7 +1031,7 @@ std::string GenerateBotGameStateSnapshot(Player* bot)
+     std::string group;
+     std::vector<std::string> groupInfo = ChatHandler_GetGroupStatus(bot);
+     if (!groupInfo.empty()) {
+-        group += "Group members:\n";
++        group += "Gruppenmitglieder:\n";
+         for (const auto& entry : groupInfo) group += " - " + entry + "\n";
+     }
+ 
+@@ -1044,29 +1046,21 @@ std::string GenerateBotGameStateSnapshot(Player* bot)
+             continue;
+ 
+         // get the English title as a fallback
+-        std::string title = quest->GetTitle();
+-
+-        // then, if we have a locale record, overwrite it
+-        if (auto const* locale = sObjectMgr->GetQuestLocale(questId))
+-        {
+-            int locIdx = bot->GetSession()->GetSessionDbLocaleIndex();
+-            if (locIdx >= 0)
+-                ObjectMgr::GetLocaleString(locale->Title, locIdx, title);
+-        }
++        std::string title = OllamaQuestTitle(quest);
+ 
+         // Convert quest status to readable string
+         std::string statusText;
+         switch (qsd.Status)
+         {
+-            case QUEST_STATUS_NONE:       statusText = "not started"; break;
+-            case QUEST_STATUS_COMPLETE:   statusText = "complete (ready to turn in)"; break;
+-            case QUEST_STATUS_INCOMPLETE: statusText = "in progress"; break;
+-            case QUEST_STATUS_FAILED:     statusText = "failed"; break;
+-            case QUEST_STATUS_REWARDED:   statusText = "completed and rewarded"; break;
+-            default:                      statusText = "unknown"; break;
++            case QUEST_STATUS_NONE:       statusText = "nicht begonnen"; break;
++            case QUEST_STATUS_COMPLETE:   statusText = "erledigt (bereit zur Abgabe)"; break;
++            case QUEST_STATUS_INCOMPLETE: statusText = "in Arbeit"; break;
++            case QUEST_STATUS_FAILED:     statusText = "fehlgeschlagen"; break;
++            case QUEST_STATUS_REWARDED:   statusText = "abgeschlossen und belohnt"; break;
++            default:                      statusText = "unbekannt"; break;
+         }
+ 
+-        quests += "Quest \"" + title + "\" is " + statusText + "\n";
++        quests += "Quest \"" + title + "\": " + statusText + "\n";
+     }
+ 
+     std::string los;
+@@ -1948,8 +1942,8 @@ std::string GenerateBotPrompt(Player* bot, std::string playerMessage, Player* pl
+     std::string botRole             = CleanRoleForPrompt(ChatHelper::FormatClass(bot, AiFactory::GetPlayerSpecTab(bot)));
+     std::string botGender           = (botGenderByte == 0 ? "Male" : "Female");
+     std::string botFaction          = (bot->GetTeamId() == TEAM_ALLIANCE ? "Alliance" : "Horde");
+-    std::string botGuild            = (bot->GetGuild() ? bot->GetGuild()->GetName() : "No Guild");
+-    std::string botGroupStatus      = (bot->GetGroup() ? "In a group" : "Solo");
++    std::string botGuild            = (bot->GetGuild() ? bot->GetGuild()->GetName() : "keine Gilde");
++    std::string botGroupStatus      = (bot->GetGroup() ? "in einer Gruppe" : "allein unterwegs");
+     uint32_t botGold                = bot->GetMoney() / 10000;
+ 
+     std::string playerName          = player->GetName();
+@@ -1960,8 +1954,8 @@ std::string GenerateBotPrompt(Player* bot, std::string playerMessage, Player* pl
+     uint8_t playerGenderByte        = player->getGender();
+     std::string playerGender        = (playerGenderByte == 0 ? "Male" : "Female");
+     std::string playerFaction       = (player->GetTeamId() == TEAM_ALLIANCE ? "Alliance" : "Horde");
+-    std::string playerGuild         = (player->GetGuild() ? player->GetGuild()->GetName() : "No Guild");
+-    std::string playerGroupStatus   = (player->GetGroup() ? "In a group" : "Solo");
++    std::string playerGuild         = (player->GetGuild() ? player->GetGuild()->GetName() : "keine Gilde");
++    std::string playerGroupStatus   = (player->GetGroup() ? "in einer Gruppe" : "allein unterwegs");
+     uint32_t playerGold             = player->GetMoney() / 10000;
+     float playerDistance            = player->IsInWorld() && bot->IsInWorld() ? player->GetDistance(bot) : -1.0f;
+ 
+diff --git a/src/mod-ollama-chat_locale.h b/src/mod-ollama-chat_locale.h
+new file mode 100644
+index 0000000..9b72896
+--- /dev/null
++++ b/src/mod-ollama-chat_locale.h
+@@ -0,0 +1,76 @@
++#ifndef MOD_OLLAMA_CHAT_LOCALE_H
++#define MOD_OLLAMA_CHAT_LOCALE_H
++
++// Namen in der Server-Sprache (DBC.Locale) statt fest Englisch: Zauber, Erfolge,
++// Gegenstände, Quests und Kreaturen landen so in der Sprache im Prompt, in der
++// die Bots auch antworten sollen. Fällt auf Englisch zurück, wenn nichts da ist.
++
++#include "Creature.h"
++#include "ItemTemplate.h"
++#include "ObjectMgr.h"
++#include "PlayerbotAI.h"
++#include "QuestDef.h"
++#include "Unit.h"
++#include "World.h"
++
++#include <string>
++
++inline LocaleConstant OllamaLocale()
++{
++    return sWorld->GetDefaultDbcLocale();
++}
++
++template <class A>
++inline std::string OllamaDbcString(A const& arr)
++{
++    char const* s = arr[OllamaLocale()];
++    if (s && *s)
++        return s;
++    return arr[0] ? arr[0] : "";
++}
++
++inline std::string OllamaItemName(ItemTemplate const* t)
++{
++    if (!t)
++        return "";
++    std::string name = t->Name1;
++    if (ItemLocale const* l = sObjectMgr->GetItemLocale(t->ItemId))
++        ObjectMgr::GetLocaleString(l->Name, OllamaLocale(), name);
++    return name;
++}
++
++inline std::string OllamaQuestTitle(Quest const* q)
++{
++    if (!q)
++        return "";
++    std::string title = q->GetTitle();
++    if (QuestLocale const* l = sObjectMgr->GetQuestLocale(q->GetQuestId()))
++        ObjectMgr::GetLocaleString(l->Title, OllamaLocale(), title);
++    return title;
++}
++
++inline std::string OllamaQuestObjective(Quest const* q, uint32 i)
++{
++    if (!q || i >= QUEST_OBJECTIVES_COUNT)
++        return "";
++    std::string text = q->ObjectiveText[i];
++    if (QuestLocale const* l = sObjectMgr->GetQuestLocale(q->GetQuestId()))
++        if (i < l->ObjectiveText.size())
++            ObjectMgr::GetLocaleString(l->ObjectiveText[i], OllamaLocale(), text);
++    return text;
++}
++
++inline std::string OllamaUnitName(Unit const* u)
++{
++    if (!u)
++        return "";
++    if (u->GetTypeId() == TYPEID_UNIT)
++    {
++        std::string name = PlayerbotAI::GetLocalizedCreatureName(u->GetEntry());
++        if (!name.empty())
++            return name;
++    }
++    return u->GetName();
++}
++
++#endif
+diff --git a/src/mod-ollama-chat_topics.cpp b/src/mod-ollama-chat_topics.cpp
+index 8779b2a..3ada2bd 100644
+--- a/src/mod-ollama-chat_topics.cpp
++++ b/src/mod-ollama-chat_topics.cpp
+@@ -3,6 +3,7 @@
+ #include "mod-ollama-chat_roleplay.h"
+ #include "mod-ollama-chat_world.h"
+ #include "mod-ollama-chat-utilities.h"
++#include "mod-ollama-chat_locale.h"
+ 
+ #include "Bag.h"
+ #include "CellImpl.h"
+@@ -115,14 +116,14 @@ namespace
+     {
+         if (!p)
+             return "";
+-        if (p->isDead())          return "lying dead";
+-        if (p->IsInCombat())      return "fighting";
+-        if (p->IsMounted())       return "mounted up";
+-        if (p->IsInFlight())      return "flying overhead";
+-        if (p->isAFK())           return "standing idle";
+-        if (p->IsSitState())      return "sitting down";
+-        if (p->GetHealthPct() < 35.0f) return "badly hurt";
+-        return "passing by";
++        if (p->isDead())          return "liegt tot am Boden";
++        if (p->IsInCombat())      return "kämpft gerade";
++        if (p->IsMounted())       return "sitzt auf dem Reittier";
++        if (p->IsInFlight())      return "fliegt über dich hinweg";
++        if (p->isAFK())           return "steht untätig herum";
++        if (p->IsSitState())      return "sitzt am Boden";
++        if (p->GetHealthPct() < 35.0f) return "ist schwer verletzt";
++        return "kommt gerade vorbei";
+     }
+ 
+     std::string ClassName(Player* p)
+@@ -130,7 +131,7 @@ namespace
+         PlayerbotAI* ai = PlayerbotsMgr::instance().GetPlayerbotAI(p);
+         if (ai && ai->GetChatHelper())
+             return ai->GetChatHelper()->FormatClass(p->getClass());
+-        return "adventurer";
++        return "Abenteurer";
+     }
+ 
+     std::string RaceName(Player* p)
+@@ -138,7 +139,7 @@ namespace
+         PlayerbotAI* ai = PlayerbotsMgr::instance().GetPlayerbotAI(p);
+         if (ai && ai->GetChatHelper())
+             return ai->GetChatHelper()->FormatRace(p->getRace());
+-        return "traveller";
++        return "Reisender";
+     }
+ 
+     std::string TimeOfDayText()
+@@ -152,13 +153,13 @@ namespace
+ #endif
+         const int hour = local.tm_hour;
+ 
+-        if (hour < 5)  return "the dead of night";
+-        if (hour < 8)  return "early morning";
+-        if (hour < 12) return "mid-morning";
+-        if (hour < 14) return "midday";
+-        if (hour < 18) return "afternoon";
+-        if (hour < 21) return "dusk";
+-        return "night";
++        if (hour < 5)  return "tiefste Nacht";
++        if (hour < 8)  return "früher Morgen";
++        if (hour < 12) return "Vormittag";
++        if (hour < 14) return "Mittag";
++        if (hour < 18) return "Nachmittag";
++        if (hour < 21) return "Abenddämmerung";
++        return "Nacht";
+     }
+ 
+     // --- gatherers --------------------------------------------------------
+@@ -225,10 +226,10 @@ namespace
+             {
+                 std::string need;
+                 if (m->GetHealthPct() < 35.0f)
+-                    need = "badly hurt and needs healing";
++                    need = "schwer verletzt und braucht Heilung";
+                 else if (m->getPowerType() == POWER_MANA && m->GetMaxPower(POWER_MANA) > 0 &&
+                          (float(m->GetPower(POWER_MANA)) / float(m->GetMaxPower(POWER_MANA))) < 0.2f)
+-                    need = "nearly out of mana";
++                    need = "fast ohne Mana";
+                 else
+                     continue;
+ 
+@@ -333,7 +334,7 @@ namespace
+ 
+             Add(out, TopicCategory::World, key, list,
+                 SafeFormat(PickOne(list),
+-                           fmt::arg("creature_name", interesting->GetName()),
++                           fmt::arg("creature_name", OllamaUnitName(interesting)),
+                            fmt::arg("creature_level", interesting->GetLevel()),
+                            fmt::arg("level_delta",
+                                     int32(interesting->GetLevel()) - int32(bot->GetLevel()))));
+@@ -345,7 +346,7 @@ namespace
+             {
+                 Add(out, TopicCategory::Activity, "danger", g_EnvCommentDanger,
+                     SafeFormat(PickOne(g_EnvCommentDanger),
+-                               fmt::arg("creature_name", interesting->GetName()),
++                               fmt::arg("creature_name", OllamaUnitName(interesting)),
+                                fmt::arg("level_delta",
+                                         int32(interesting->GetLevel()) - int32(bot->GetLevel()))));
+             }
+@@ -353,23 +354,23 @@ namespace
+ 
+         if (namedNpc)
+         {
+-            std::string role = "someone";
+-            if (namedNpc->IsInnkeeper())       role = "innkeeper";
+-            else if (namedNpc->IsVendor())     role = "merchant";
+-            else if (namedNpc->IsQuestGiver()) role = "quest giver";
+-            else if (namedNpc->IsTrainer())    role = "trainer";
++            std::string role = "jemand";
++            if (namedNpc->IsInnkeeper())       role = "Gastwirt";
++            else if (namedNpc->IsVendor())     role = "Händler";
++            else if (namedNpc->IsQuestGiver()) role = "Auftraggeber";
++            else if (namedNpc->IsTrainer())    role = "Lehrer";
+ 
+             if (!g_EnvCommentNamedNpc.empty())
+                 Add(out, TopicCategory::World, "named_npc", g_EnvCommentNamedNpc,
+                     SafeFormat(PickOne(g_EnvCommentNamedNpc),
+-                               fmt::arg("npc_name", namedNpc->GetName()),
++                               fmt::arg("npc_name", OllamaUnitName(namedNpc)),
+                                fmt::arg("npc_role", role)));
+ 
+             // The pre-existing vendor and questgiver pools stay wired up.
+             if (namedNpc->IsVendor() && !g_EnvCommentVendor.empty())
+                 Add(out, TopicCategory::World, "vendor", g_EnvCommentVendor,
+                     SafeFormat(PickOne(g_EnvCommentVendor),
+-                               fmt::arg("vendor_name", namedNpc->GetName())));
++                               fmt::arg("vendor_name", OllamaUnitName(namedNpc))));
+ 
+             if (namedNpc->IsQuestGiver() && !g_EnvCommentQuestgiver.empty())
+             {
+@@ -379,7 +380,7 @@ namespace
+ 
+                 Add(out, TopicCategory::World, "questgiver", g_EnvCommentQuestgiver,
+                     SafeFormat(PickOne(g_EnvCommentQuestgiver),
+-                               fmt::arg("questgiver_name", namedNpc->GetName()),
++                               fmt::arg("questgiver_name", OllamaUnitName(namedNpc)),
+                                fmt::arg("quest_count", questCount)));
+             }
+         }
+@@ -402,7 +403,7 @@ namespace
+                 GameObject* go = named[PickIndex(named.size())];
+                 Add(out, TopicCategory::World, "gameobject", g_EnvCommentGameObject,
+                     SafeFormat(PickOne(g_EnvCommentGameObject),
+-                               fmt::arg("object_name", go->GetName())));
++                               fmt::arg("object_name", PlayerbotAI::GetLocalizedGameObjectName(go->GetEntry()))));
+             }
+         }
+ 
+@@ -461,15 +462,15 @@ namespace
+             {
+                 if (!quest->ObjectiveText[i].empty())
+                 {
+-                    objective = quest->ObjectiveText[i];
++                    objective = OllamaQuestObjective(quest, i);
+                     break;
+                 }
+             }
+             if (objective.empty())
+-                objective = quest->GetDetails().empty() ? "finish what you started"
+-                                                        : "see it through";
++                objective = quest->GetDetails().empty() ? "zu Ende bringen, was du angefangen hast"
++                                                        : "die Sache durchziehen";
+ 
+-            active.emplace_back(quest->GetTitle(), objective);
++            active.emplace_back(OllamaQuestTitle(quest), objective);
+         }
+ 
+         if (!active.empty())
+@@ -519,7 +520,7 @@ namespace
+                 if (item->GetTemplate())
+                     Add(out, TopicCategory::Self, "equipped_item", g_EnvCommentEquippedItem,
+                         SafeFormat(PickOne(g_EnvCommentEquippedItem),
+-                                   fmt::arg("item_name", item->GetTemplate()->Name1)));
++                                   fmt::arg("item_name", OllamaItemName(item->GetTemplate()))));
+             }
+         }
+ 
+@@ -535,12 +536,12 @@ namespace
+                     continue;
+                 if (info->SpellFamilyName == SPELLFAMILY_GENERIC)
+                     continue;
+-                const char* name = info->SpellName[0];
+-                if (!name || !*name)
++                const std::string name = OllamaDbcString(info->SpellName);
++                if (name.empty())
+                     continue;
+ 
+                 spells.emplace_back(name, info->ManaCost ? std::to_string(info->ManaCost)
+-                                                         : std::string("nothing"));
++                                                         : std::string("nichts"));
+                 if (spells.size() >= 64)
+                     break;
+             }
+@@ -579,7 +580,7 @@ namespace
+             if (!bagItems.empty())
+             {
+                 Item* item = bagItems[PickIndex(bagItems.size())];
+-                const std::string name = item->GetTemplate()->Name1;
++                const std::string name = OllamaItemName(item->GetTemplate());
+ 
+                 if (!g_EnvCommentBagItem.empty())
+                     Add(out, TopicCategory::Self, "bag_item", g_EnvCommentBagItem,

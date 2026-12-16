@@ -1,0 +1,14 @@
+diff --git a/packages/client/src/index.tsx b/packages/client/src/index.tsx
+index 635f248..3e9bfc4 100644
+--- a/packages/client/src/index.tsx
++++ b/packages/client/src/index.tsx
+@@ -198,7 +198,8 @@ if (!escapeSelfEmbed())
+       <DeviceContext>
+         <I18nProvider>
+           <SnackbarProvider controller={snackbarCtrl}>
+-            <Router>
++            {/* Silberwacht (SW-698): Unterpfad /schankraum/ – Basis aus vite base (BASE_PATH) */}
++            <Router base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
+               <Route path="/i/:host" component={InstanceContext}>
+                 {routes()}
+               </Route>

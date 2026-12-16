@@ -1,0 +1,112 @@
+diff --git a/src/server/game/Maps/Map.cpp b/src/server/game/Maps/Map.cpp
+--- a/src/server/game/Maps/Map.cpp
++++ b/src/server/game/Maps/Map.cpp
+@@ -19,6 +19,7 @@
+ #include "Battleground.h"
+ #include "CellImpl.h"
+ #include "Chat.h"
++#include "Config.h"
+ #include "DisableMgr.h"
+ #include "DynamicTree.h"
+ #include "GameTime.h"
+@@ -28,6 +29,7 @@
+ #include "InstanceScript.h"
+ #include "IVMapMgr.h"
+ #include "LFGMgr.h"
++#include "LootMgr.h"
+ #include "MapGrid.h"
+ #include "MapInstanced.h"
+ #include "Metric.h"
+@@ -36,6 +38,7 @@
+ #include "ObjectAccessor.h"
+ #include "ObjectMgr.h"
+ #include "Pet.h"
++#include "Player.h"
+ #include "PoolMgr.h"
+ #include "ScriptMgr.h"
+ #include "TC9Sidecar.h"
+@@ -1754,10 +1757,84 @@
+         packet.clear();                                     // clean the string
+     }
+ }
++
++// SW 0008: Respawn nach Nachfrage. Stirbt ein Mob oder wird ein Objekt verbraucht, zählt der Server, wie viele
++// Spieler und Bots im Umkreis genau dieses Ziel noch für eine offene Quest brauchen (Kill-Ziel oder Questbeute).
++// Ab zwei Wartenden wird die Respawn-Zeit durch ihre Zahl geteilt, nie unter das Minimum. Wer nur grindet,
++// beschleunigt nichts. Sw.Respawn.Nachfrage.Enable (1), .Radius (80 m), .Minimum (30 s).
++namespace
++{
++    bool SwBrauchtKreatur(Player* player, Creature const* creature)
++    {
++        CreatureTemplate const* tmpl = creature->GetCreatureTemplate();
++        QuestStatusMap const& stand = player->getQuestStatusMap();
++        for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
++        {
++            uint32 const questId = player->GetQuestSlotQuestId(slot);
++            if (!questId)
++                continue;
++            auto const it = stand.find(questId);
++            if (it == stand.end() || it->second.Status != QUEST_STATUS_INCOMPLETE)
++                continue;
++            Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
++            if (!quest)
++                continue;
++            for (uint8 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
++            {
++                int32 const ziel = quest->RequiredNpcOrGo[i];
++                if (ziel <= 0 || it->second.CreatureOrGOCount[i] >= quest->RequiredNpcOrGoCount[i])
++                    continue;
++                if (uint32(ziel) == tmpl->Entry || uint32(ziel) == tmpl->KillCredit[0] || uint32(ziel) == tmpl->KillCredit[1])
++                    return true;
++            }
++        }
++        return tmpl->lootid && LootTemplates_Creature.HaveQuestLootForPlayer(tmpl->lootid, player);
++    }
+ 
++    uint32 SwRespawnNachNachfrage(Map const* map, WorldObject const* obj, uint32 respawnDelay)
++    {
++        if (!sConfigMgr->GetOption<bool>("Sw.Respawn.Nachfrage.Enable", true, false))
++            return 0;
++        uint32 const minimum = sConfigMgr->GetOption<uint32>("Sw.Respawn.Nachfrage.Minimum", 30, false);
++        if (respawnDelay <= minimum || map->Instanceable())
++            return 0;
++
++        Creature const* creature = obj->ToCreature();
++        GameObject const* go = obj->ToGameObject();
++        if (creature)
++        {
++            if (!creature->GetSpawnId() || creature->IsQuestGiver() || creature->isWorldBoss()
++                || creature->GetCreatureTemplate()->rank == CREATURE_ELITE_RARE
++                || creature->GetCreatureTemplate()->rank == CREATURE_ELITE_RAREELITE)
++                return 0;
++        }
++        else if (!go || !go->GetSpawnId() || go->GetGoType() == GAMEOBJECT_TYPE_QUESTGIVER)
++            return 0;
++
++        float const radius = sConfigMgr->GetOption<float>("Sw.Respawn.Nachfrage.Radius", 80.0f, false);
++        uint32 wartende = 0;
++        Map::PlayerList const& players = map->GetPlayers();
++        for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
++        {
++            Player* player = itr->GetSource();
++            if (!player || !player->IsInWorld() || player->IsGameMaster() || !player->IsWithinDist(obj, radius))
++                continue;
++            if (creature ? SwBrauchtKreatur(player, creature) : go->ActivateToQuest(player))
++                ++wartende;
++        }
++        if (wartende < 2)
++            return 0;
++        return std::max<uint32>(std::ceil(double(respawnDelay) / wartende), minimum);
++    }
++}
++
+ uint32 Map::ApplyDynamicModeRespawnScaling(WorldObject const* obj, uint32 respawnDelay) const
+ {
+     ASSERT(obj->GetMap() == this);
++
++    // SW 0008: zuerst nach Nachfrage am Ort (0 = greift nicht, dann die Zonen-Rechnung darunter)
++    if (uint32 const swDelay = SwRespawnNachNachfrage(this, obj, respawnDelay))
++        return swDelay;
+ 
+     float rate = sWorld->getFloatConfig(obj->IsGameObject() ? CONFIG_RESPAWN_DYNAMICRATE_GAMEOBJECT : CONFIG_RESPAWN_DYNAMICRATE_CREATURE);
+ 

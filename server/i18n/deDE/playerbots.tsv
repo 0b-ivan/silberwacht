@@ -1,0 +1,469 @@
+# Deutsche Übersetzung der Playerbots-Antworten (Patch patches/pb/mod-playerbots/0002).
+# Art<TAB>Englisch<TAB>Deutsch. = ganze Nachricht, ^ Anfang, ~ Teilstück. {} = Platzhalter, {1} {2} … = Reihenfolge.
+# Neu laden: Server neu starten. Befehlswörter (follow, stay, add, init …) bleiben absichtlich englisch.
+^	Not enough money	Nicht genug Geld
+^	Not enough reputation	Nicht genug Ruf
+^	Learned spells: 	Gelernte Zauber: 
+^	got {} from bank	{} aus der Bank geholt
+^	put {} to bank	{} in die Bank gelegt
+=	=== Bank ===	=== Bank ===
+^	|cffff0000Playerbot system is currently disabled!	|cffff0000Das Playerbot-System ist gerade deaktiviert!
+^	Command can only be used from an active session	Der Befehl geht nur aus einer aktiven Sitzung
+^	Error - session player not found	Fehler – Spieler der Sitzung nicht gefunden
+^	Command can only be used by a GM	Den Befehl dürfen nur GMs benutzen
+^	Command can only be used within a battleground	Der Befehl geht nur auf einem Schlachtfeld
+^	This battleground has no paths and is unsupported	Für dieses Schlachtfeld gibt es keine Wege, es wird nicht unterstützt
+^	Creature not found	Kreatur nicht gefunden
+^	GameObject not found	Objekt nicht gefunden
+^	Moving to objective {}, {}, Distance: 	Gehe zum Ziel {}, {}, Entfernung: 
+^	Repositioning to exit the LoS target!	Ich stelle mich um, raus aus der Sichtlinie!
+=	--- Elixir ---	--- Elixier ---
+=	--- Flask ---	--- Fläschchen ---
+=	--- Scroll ---	--- Rolle ---
+=	--- Food ---	--- Essen ---
+=	--- Enchant ---	--- Verzauberung ---
+^	Nobody sells {} nearby	Hier in der Nähe verkauft niemand {}
+^	Buying {}	Kaufe {}
+^	Unknown spell {}	Unbekannter Zauber {}
+^	Cannot cast {}	Kann {} nicht wirken
+^	Casting {}	Wirke {}
+~	|cffffff00(x{} left)|r	|cffffff00(noch {}x)|r
+^	Cast {} is failed	{} wirken ist fehlgeschlagen
+^	Chat set to {}	Chat eingestellt auf {}
+^	Current chat is {}	Aktueller Chat ist {}
+^	You can change any strategy except loot	Du kannst jede Strategie ändern außer loot
+^	Active first talent	Erste Talentspezialisierung aktiv
+^	Active second talent	Zweite Talentspezialisierung aktiv
+^	Auto pick talents	Talente automatisch verteilt
+^	Unknown command.	Unbekannter Befehl.
+^	My current talent spec is: 	Meine aktuelle Skillung ist: 
+^	Talents usage: talents switch <1/2>, talents autopick, talents spec list, talents spec <specName>, talents apply <link>.	Benutzung: talents switch <1/2>, talents autopick, talents spec list, talents spec <Skillungsname>, talents apply <Link>.
+^	Total {} specs found	{} Skillungen gefunden
+^	Picking {}	Nehme {}
+^	Spec {} not found	Skillung {} nicht gefunden
+^	Invalid link {}	Ungültiger Link {}
+^	Applying {}	Übernehme {}
+^	Back from the grave!	Zurück von den Toten!
+^	You are too far away from me! I will there soon.	Du bist zu weit weg! Ich bin gleich da.
+^	Max DPS!	Vollgas!
+^	Add Naxx Strategies!	Naxx-Strategien aktiv!
+^	Add Bwl Strategies!	PSF-Strategien aktiv!
+^	found: 	gefunden: 
+^	I dont see my rti attack target	Ich sehe mein markiertes Angriffsziel nicht
+^	Traveling to {}	Reise nach {}
+^	(Forced) 	(Erzwungen) 
+^	Following group for {}	Folge der Gruppe für {}
+^	Following group to {}	Folge der Gruppe nach {}
+^	Following group 	Folge der Gruppe 
+^	Continuing for {}	Mache weiter mit {}
+^	Continuing to {}	Reise weiter nach {}
+^	Continuing 	Mache weiter 
+^	Traveling for {}	Unterwegs für {}
+^	Traveling selling items	Unterwegs, um Sachen zu verkaufen
+^	Traveling 	Unterwegs 
+~	 for exploration	 zum Erkunden
+~	 for grinding money	 zum Goldfarmen
+~	 for good loot	 für gute Beute
+~	selling items	Sachen verkaufen
+^	No where to travel. Idling a bit.	Kein Reiseziel. Ich warte ein bisschen.
+~	 quest destinations found.	 Questziele gefunden.
+^	=== Custom strategies ===	=== Eigene Strategien ===
+^	Usage: cs <name> <idx> <command>	Benutzung: cs <Name> <Index> <Befehl>
+^	Destination {} not found.	Ziel {} nicht gefunden.
+^	Quest {} not found.	Quest {} nicht gefunden.
+^	Node {} created.	Knoten {} angelegt.
+^	Node can not be removed.	Knoten kann nicht entfernt werden.
+^	Node removed.	Knoten entfernt.
+~	 destroyed	 zerstört
+^	Fine.. I'll stay right here..	Na gut.. dann bleib ich eben hier..
+^	Wherever you go, I'll follow..	Wohin du auch gehst, ich folge dir..
+^	I'm just waiting for the ominous music now...	Jetzt fehlt nur noch die unheilvolle Musik...
+^	Noooooooo.. you just couldn't ask for directions, huh?	Neeeeein.. du konntest wohl nicht einfach nach dem Weg fragen, was?
+^	Oh boy.. another genius idea...	Na toll.. schon wieder so eine geniale Idee...
+^	No thanks.. I had some back at the last village	Nein danke.. ich hatte schon was im letzten Dorf
+^	Do I look like a dog to you?!	Seh ich für dich aus wie ein Hund?!
+^	Keep doing that and I'll roll those eyes right out of your head..	Mach so weiter und ich roll dir die Augen gleich aus dem Kopf..
+^	Lovely... just lovely..	Herrlich... einfach herrlich..
+^	You think that's going to help you?!	Glaubst du, das hilft dir?!
+^	equipping {}	lege {} an
+^	Equipping {} in ranged slot	Lege {} in den Fernkampfplatz
+^	Main hand upgrade found. Moving {} to offhand	Bessere Haupthand gefunden. {} wandert in die Nebenhand
+^	Equipping {} in main hand	Lege {} in die Haupthand
+^	Equipping {} in offhand	Lege {} in die Nebenhand
+^	Equipping {}	Lege {} an
+^	Usage: glyph equip <6 glyph item IDs> (3 major, 3 minor).	Benutzung: glyph equip <6 Glyphen-IDs> (3 große, 3 kleine).
+^	Not enought empty sockets for all glyphs.	Nicht genug freie Plätze für alle Glyphen.
+^	Glyphs updated.	Glyphen aktualisiert.
+^	Usage: flag cloak/helm/pvp on/set/off/clear/toggle/?	Benutzung: flag cloak/helm/pvp on/set/off/clear/toggle/?
+~	 flag is 	 ist 
+^	Got {} from {}	{} von {} bekommen
+^	Cannot get {} from {}- my bags are full	Kann {} von {} nicht nehmen – meine Taschen sind voll
+^	I am at {},{}	Ich bin bei {},{}
+^	Clearing travel target	Reiseziel gelöscht
+^	It is too far away	Das ist zu weit weg
+^	Moving to position {}	Gehe zur Position {}
+^	Moving to {},{}	Gehe zu {},{}
+^	Moving to {}	Gehe zu {}
+^	path is: 	Weg: 
+~	 of length 	 mit Länge 
+~	 with offset 	 mit Versatz 
+^	It is in water	Das ist im Wasser
+^	I can't go there	Da komme ich nicht hin
+^	Whisper 'go x,y', 'go [game object]', 'go unit' or 'go position' and I will go there	Flüster mir 'go x,y', 'go [Objekt]', 'go unit' oder 'go position', dann gehe ich hin
+^	Unknown gossip option	Unbekannte Gesprächsoption
+^	I need to talk first	Ich muss erst reden
+^	I'm not in your guild!	Ich bin nicht in deiner Gilde!
+^	Cannot find the guild bank nearby	Hier ist keine Gildenbank in der Nähe
+^	I can't put {} to guild bank. I have no rights to put items in the first guild bank tab	Ich kann {} nicht in die Gildenbank legen. Ich darf im ersten Gildenbankfach nichts ablegen
+~	 put to guild bank	 in die Gildenbank gelegt
+^	Sorry, I am happy in my guild :)	Sorry, ich bin glücklich in meiner Gilde :)
+^	Whisper any of: 	Flüster mir einen davon: 
+~	, [item], [quest] or [object] link	, einen [Gegenstand]-, [Quest]- oder [Objekt]-Link
+^	Possible strategies (co/nc/dead commands): 	Mögliche Strategien (Befehle co/nc/dead): 
+^	You already have the maximum number of characters	Du hast schon die maximale Anzahl an Charakteren
+^	You cannot hire higher level characters than you	Du kannst keine Charaktere anheuern, die höher sind als du
+^	You cannot hire me - I barely know you. Make sure you have at least {} as a trade discount	Du kannst mich nicht anheuern – ich kenne dich kaum. Du brauchst mindestens {} als Handelsrabatt
+^	I will join you at your next relogin	Ich komme beim nächsten Einloggen mit
+=	--- consumable ---	--- Verbrauchbares ---
+=	--- container ---	--- Behälter ---
+=	--- weapon ---	--- Waffen ---
+=	--- armor ---	--- Rüstung ---
+=	--- reagent ---	--- Reagenzien ---
+=	--- projectile ---	--- Munition ---
+=	--- trade goods ---	--- Handwerkswaren ---
+=	--- recipe ---	--- Rezepte ---
+=	--- quiver ---	--- Köcher ---
+=	--- quest items ---	--- Questgegenstände ---
+=	--- keys ---	--- Schlüssel ---
+=	--- other ---	--- Sonstiges ---
+~	 (soulbound)	 (seelengebunden)
+=	--- Incompleted quests ---	--- Offene Quests ---
+=	--- Completed quests ---	--- Abgeschlossene Quests ---
+=	--- Summary ---	--- Zusammenfassung ---
+^	Total: {} / 25 (incompleted: {}, completed: {})	Gesamt: {} / 25 (offen: {}, abgeschlossen: {})
+^	[Active] traveling {}	[Aktiv] unterwegs {}
+~	 destinations 	 Ziele 
+~	 points. 	 Punkte. 
+~	 crowded.	 überfüllt.
+~	 out of range.	 außer Reichweite.
+~	 not active	 nicht aktiv
+^	No spells found.	Keine Zauber gefunden.
+=	=== Spells ===	=== Zauber ===
+^	My log level set to {}	Mein Log-Level ist jetzt {}
+^	My log level is {}	Mein Log-Level ist {}
+^	Loot strategy: 	Plünderstrategie: 
+^	Always loot items: 	Immer plündern: 
+^	Loot strategy set to {}	Plünderstrategie eingestellt auf {}
+^	|cFF000000Will loot {}	|cFF000000Plündere {}
+^	|c00FF0000Won't loot {}	|c00FF0000Plündere {} nicht
+^	Item(s) removed from always loot list	Gegenstände von der Immer-plündern-Liste entfernt
+^	Item(s) added to always loot list	Gegenstände zur Immer-plündern-Liste hinzugefügt
+=	=== Mailbox ===	=== Briefkasten ===
+~	 day(s)	 Tag(e)
+^	Not enough bag space	Nicht genug Platz in den Taschen
+~	|cff00ff00 processed	|cff00ff00 erledigt
+~	|cffff0000 deleted	|cffff0000 gelöscht
+^	There is no mailbox nearby	Hier ist kein Briefkasten in der Nähe
+^	whisper 'mail ?' to query mailbox, 'mail take/delete/read filter' to take/delete/read mails by filter	Flüster 'mail ?' für den Briefkasten, 'mail take/delete/read Filter' zum Nehmen/Löschen/Lesen
+~	: I don't know how to do that	: Ich weiß nicht, wie das geht
+^	Heading to: 	Unterwegs zu: 
+^	Waiting a bit for 	Ich warte kurz auf 
+^	Please hurry up 	Beeil dich bitte 
+^	All paths not in LOS	Kein Weg in Sichtlinie
+^	I live, again!	Ich lebe wieder!
+^	I am stuck while following	Ich hänge fest beim Folgen
+^	I will there soon.	Ich bin gleich da.
+^	I am stuck while fleeing	Ich hänge fest beim Fliehen
+^	Nowhere to flee	Kein Fluchtweg
+^	I'm avoiding {} ({}) Radius {} - [Aura]	Ich weiche {} ({}) aus, Radius {} – [Aura]
+^	I'm avoiding {} ({}) Radius {} - [Trap]	Ich weiche {} ({}) aus, Radius {} – [Falle]
+^	I'm avoiding {} ({}) Radius {} - [Unit Trigger]	Ich weiche {} ({}) aus, Radius {} – [Auslöser]
+^	Disable disperse	Verteilen aus
+^	Enable disperse distance {}	Verteilen an, Abstand {}
+^	Enable disperse first	Schalte zuerst das Verteilen an
+^	Increase disperse distance to {}	Verteilungsabstand erhöht auf {}
+^	Invalid disperse distance {}	Ungültiger Verteilungsabstand {}
+^	Set disperse distance to {}	Verteilungsabstand auf {} gesetzt
+~	(Current disperse distance: {})	(Aktueller Verteilungsabstand: {})
+^	Opened item: {}	Geöffnet: {}
+^	Sorry, I am already in such team	Sorry, ich bin schon in so einem Team
+^	Sorry, I am in a guild already	Sorry, ich bin schon in einer Gilde
+^	Sorry, I am invited to a guild already	Sorry, ich bin schon in eine Gilde eingeladen
+^	Sorry, I already signed this pettition	Sorry, das habe ich schon unterschrieben
+^	Thanks for the invite!	Danke für die Einladung!
+^	Position {} is set to {},{}	Position {} ist auf {},{} gesetzt
+^	Position {} is not set	Position {} ist nicht gesetzt
+^	Position {} is set	Position {} ist gesetzt
+^	Position {} is reset	Position {} ist zurückgesetzt
+~	 is set to 	 ist gesetzt auf 
+~	 is not set	 ist nicht gesetzt
+^	Whisper position <name> ?/set/reset	Flüster position <Name> ?/set/reset
+^	The stay position is too far to return. I am going to stay where I am now	Die Warteposition ist zu weit weg. Ich bleibe da, wo ich jetzt bin
+^	Sell: {}	Verkauf: {}
+^	Buy: {}	Kauf: {}
+~	|c0000FF00completed|r ---	|c0000FF00abgeschlossen|r ---
+~	|c00FF0000not completed|r ---	|c00FF0000nicht abgeschlossen|r ---
+^	Quest template not found.	Quest nicht gefunden.
+^	Quest [ {} ] completed	Quest [ {} ] abgeschlossen
+^	Quest completed {}	Quest abgeschlossen: {}
+^	Quest log is full	Das Questlog ist voll
+^	Bags are full	Die Taschen sind voll
+^	Accepted {}	Angenommen: {}
+^	Cannot accept	Kann ich nicht annehmen
+^	Can't take	Kann ich nicht nehmen
+^	Already on	Habe ich schon
+^	Failed timer for {}	Zeit abgelaufen für {}
+^	Quest: {} confirm accept	Quest: {} Annahme bestätigt
+~	 range set to: 	 Reichweite gesetzt auf: 
+~	 range: 	 Reichweite: 
+~	 (default)	 (Standard)
+^	Out of ammo!	Keine Munition mehr!
+^	No pet!	Kein Begleiter!
+^	Pet is unhappy!	Mein Begleiter ist unglücklich!
+~	Far away	Weit weg
+^	Repair: {} ({})	Reparatur: {} ({})
+^	Cannot find any npc to repair at	Hier ist niemand, der reparieren kann
+^	AI was reset to defaults	KI auf Standard zurückgesetzt
+^	I see a {}. 	Ich sehe {}. 
+~	Let's look at it.	Schauen wir es uns an.
+~	Let's fish a bit.	Lass uns ein bisschen angeln.
+~	Should we go nearer?	Sollen wir näher hin?
+^	Welcome back!	Willkommen zurück!
+^	I am not a spirit	Ich bin kein Geist
+^	Cannot talk to quest giver	Ich kann nicht mit dem Auftraggeber reden
+~	 rewarded	 belohnt
+~	 set to: 	 gesetzt auf: 
+^	RTS control enabled.	RTS-Steuerung aktiviert.
+^	Aedm (Awesome energetic do move) spell trained.	Zauber Aedm (Awesome energetic do move) gelernt.
+^	RTS control spell removed.	RTS-Steuerungszauber entfernt.
+^	Mana save level: {}	Mana-Sparstufe: {}
+^	Mana save level set: {}	Mana-Sparstufe gesetzt: {}
+^	I will play with this loot type only if I'm in your guild :/	Diese Plünderart mache ich nur mit, wenn ich in deiner Gilde bin :/
+^	Usage: s gray/*/vendor/<quality> [all]/[item link]	Benutzung: s gray/*/vendor/<Qualität> [all]/[Gegenstandslink]
+^	Selling {} for {}	Verkaufe {} für {}
+^	Selling {}	Verkaufe {}
+~	 (keeping {})	 (behalte {})
+^	Here is the money you asked for	Hier ist das Geld, um das du gebeten hast
+^	Here are the item(s) you asked for	Hier sind die Sachen, um die du gebeten hast
+~	|cffffff00(x{} given)|r 	|cffffff00({}x gegeben)|r 
+^	Ignored spell list is empty	Die Liste ignorierter Zauber ist leer
+^	Ignored spell list: 	Ignorierte Zauber: 
+^	Unknown spell	Unbekannter Zauber
+~	 removed from ignored spells	 aus den ignorierten Zaubern entfernt
+~	 added to ignored spells	 zu den ignorierten Zaubern hinzugefügt
+~	|cffffffff Bag	|cffffffff Taschen
+~	|cffffffff Dur	|cffffffff Haltb.
+~	|cffff0000Incompleted|r	|cffff0000Offen|r
+~	|cff00ff00Available|r	|cff00ff00Verfügbar|r
+~	|cffff0000Failed|r	|cffff0000Fehlgeschlagen|r
+~	|cffff0000Rewarded|r	|cffff0000Belohnt|r
+^	Rewarded {}	Belohnung: {}
+^	Unable to find suitable reward. Asking for help....	Ich finde keine passende Belohnung. Hilf mir mal....
+^	Choose reward: 	Wähl eine Belohnung: 
+^	Reward pending	Belohnung ausstehend
+^	Available pet families: 	Verfügbare Tierfamilien: 
+~	Exotic: 	Exotisch: 
+^	Using portal: {}	Benutze Portal: {}
+^	Teleporting using {}	Teleportiere mit {}
+^	Cannot find any portal to teleport	Ich finde kein Portal zum Teleportieren
+~	requires spell focus	braucht einen Zauberfokus
+~	cannot cast here	kann hier nicht gewirkt werden
+~	requires item	braucht einen Gegenstand
+~	requires weapon	braucht eine Waffe
+~	not ready	nicht bereit
+~	interrupted	unterbrochen
+~	cannot cast	kann nicht gewirkt werden
+^	No glyphs equipped	Keine Glyphen eingesetzt
+^	Glyphs: {}	Glyphen: {}
+=	--- Auras ---	--- Auren ---
+^	Estimated Group DPS: {}	Geschätzter Gruppen-DPS: {}
+^	Calculated score of {} : {}	Berechnete Wertung von {} : {}
+^	Wait for me!	Wartet auf mich!
+~	|cffcc2222hated	|cffcc2222Hasserfüllt
+~	|cffff0000hostile	|cffff0000Feindselig
+~	|cffee6622unfriendly	|cffee6622Unfreundlich
+~	|cffffff00neutral	|cffffff00Neutral
+~	|cff00ff00friendly	|cff00ff00Freundlich
+~	|cff00ff88honored	|cff00ff88Wohlwollend
+~	|cff00ffccrevered	|cff00ffccRespektvoll
+~	|cff00ffffexalted	|cff00ffffEhrfürchtig
+~	|cff808080unknown	|cff808080unbekannt
+^	Attacking {}	Greife {} an
+=	--- Attackers ---	--- Angreifer ---
+=	--- Threat ---	--- Bedrohung ---
+^	Discount up to: {}	Rabatt bis zu: {}
+^	I can't unlock this item.	Das kann ich nicht aufschließen.
+~	 - too expensive	 – zu teuer
+~	 - learned	 – gelernt
+^	--- Can learn from {} ---	--- Kann lernen bei {} ---
+^	Total cost: {}	Gesamtkosten: {}
+^	maintenance command is not allowed, please check the configuration.	Der Befehl maintenance ist nicht erlaubt, bitte die Konfiguration prüfen.
+^	I'm maintaining	Ich bringe mich auf Stand
+~	 unequipped	 abgelegt
+^	Used Pick Lock on: {}	Schlossknacken benutzt an: {}
+^	Failed to cast Pick Lock.	Schlossknacken ist fehlgeschlagen.
+^	No item in the Do Not Trade slot.	Kein Gegenstand im Feld "Wird nicht gehandelt".
+^	Cannot unlock this item.	Das kann ich nicht aufschließen.
+^	Lockpicking skill too low ({}/{}) to unlock: {}	Schlossknacken zu niedrig ({}/{}) für: {}
+^	Cannot unlock, Pick Lock spell is missing.	Kann nicht aufschließen, mir fehlt Schlossknacken.
+^	Picking Lock on traded item: {}	Knacke das Schloss am gehandelten Gegenstand: {}
+^	playing with {}	spielt mit {}
+~	|cffffffff lvl), 	|cffffffff Stufe), 
+^	I'll buy {} for {}	Ich kaufe {} für {}
+^	Invalid formation: |cffff0000{}	Ungültige Formation: |cffff0000{}
+^	Please set to any of:|cffffffff chaos (default), near, queue, circle, line, shield, arrow, melee, far	Bitte eine davon wählen:|cffffffff chaos (Standard), near, queue, circle, line, shield, arrow, melee, far
+^	Formation set to: {}	Formation gesetzt: {}
+^	Invalid stance: |cffff0000{}	Ungültige Haltung: |cffff0000{}
+^	Please set to any of:|cffffffff near (default), tank, turnback, behind	Bitte eine davon wählen:|cffffffff near (Standard), tank, turnback, behind
+^	Stance set to: {}	Haltung gesetzt: {}
+^	Defile on {} - move to the edge!	Entweihen auf {} – geh an den Rand!
+^	Start to do quest {}	Fange mit Quest {} an
+^	Invalid quest {}	Ungültige Quest {}
+^	Invalid quest	Ungültige Quest
+^	Unknown command {}	Unbekannter Befehl {}
+^	Max wait time is 20 seconds!	Höchstens 20 Sekunden warten!
+^	Added {} instance strategy	Instanzstrategie {} hinzugefügt
+~	: impossible	: unmöglich
+~	: useless	: nutzlos
+~	: failed	: fehlgeschlagen
+~	: unknown action	: unbekannte Aktion
+^	|cffff0000|Disabling pet auto-cast for 	|cffff0000|Schalte Auto-Zauber des Begleiters aus für 
+^	|cFF00ff00|Enabling pet auto-cast for 	|cFF00ff00|Schalte Auto-Zauber des Begleiters an für 
+^	Purpose | Available / Needed 	Zweck | Vorhanden / Benötigt 
+^	invalid command: {}	ungültiger Befehl: {}
+^	Failure: You are not allowed to control bot {}	Fehler: Du darfst den Bot {} nicht steuern
+^	Failure: You have added too many bots (more than {})	Fehler: Du hast zu viele Bots hinzugefügt (mehr als {})
+~	bot system is disabled	Bot-System ist deaktiviert
+~	player already logged in	Spieler ist schon eingeloggt
+~	character not found	Charakter nicht gefunden
+~	you can only add bots from your own account or linked accounts	du kannst nur Bots vom eigenen oder verknüpften Accounts hinzufügen
+~	player is offline	Spieler ist offline
+~	not your bot	nicht dein Bot
+~	bot not found	Bot nicht gefunden
+^	ERROR: You can not use this command during combat.	FEHLER: Diesen Befehl kannst du im Kampf nicht benutzen.
+~	The command is not allowed, use init=auto instead.	Der Befehl ist nicht erlaubt, nimm stattdessen init=auto.
+~	Initialization already in progress, please wait.	Die Initialisierung läuft schon, bitte warten.
+~	ok, gear score limit: {}(for epic)	ok, Gearscore-Grenze: {} (für episch)
+~	Initialization quests	Quests werden initialisiert
+~	unknown command	unbekannter Befehl
+^	You may only add bots from an active session	Bots kannst du nur aus einer aktiven Sitzung hinzufügen
+^	You cannot control bots yet	Du kannst noch keine Bots steuern
+^	usage: list/reload/tweak/self or add/addaccount/init/remove PLAYERNAME	Benutzung: list/reload/tweak/self oder add/addaccount/init/remove SPIELERNAME
+^	usage: addclass CLASSNAME [male|female|0|1]	Benutzung: addclass KLASSE [male|female|0|1]
+^	usage: list/reload/tweak/self or add/init/remove PLAYERNAME or addclass CLASSNAME [male|female]	Benutzung: list/reload/tweak/self oder add/init/remove SPIELERNAME oder addclass KLASSE [male|female]
+^	usage: list/reload/tweak/self or add/init/remove PLAYERNAME	Benutzung: list/reload/tweak/self oder add/init/remove SPIELERNAME
+^	ERROR: Only GM can use this command.	FEHLER: Diesen Befehl dürfen nur GMs benutzen.
+^	initself ok, gs = {}	initself ok, GS = {}
+^	Config reloaded.	Konfiguration neu geladen.
+^	Set tweakvalue to {}	tweakvalue gesetzt auf {}
+^	SelfBot is now deactivated.	SelfBot ist jetzt aus.
+^	SelfBot is now active.	SelfBot ist jetzt an.
+^	You do not have permission to create bot by addclass command	Du darfst keine Bots per addclass erstellen
+^	addclass: invalid CLASSNAME(warrior/paladin/hunter/rogue/priest/shaman/mage/warlock/druid/dk)	addclass: ungültige KLASSE (warrior/paladin/hunter/rogue/priest/shaman/mage/warlock/druid/dk)
+^	Error: Invalid Class. Try again.	Fehler: Ungültige Klasse. Versuch es nochmal.
+^	Unknown gender : {} (male/female/0/1)	Unbekanntes Geschlecht: {} (male/female/0/1)
+^	Your level is too low to summon Deathknight	Deine Stufe ist zu niedrig für einen Todesritter
+^	Add class failed, no available characters!	addclass fehlgeschlagen, keine Charaktere frei!
+^	Add class {}	Klasse hinzugefügt: {}
+^	you must be in group	du musst in einer Gruppe sein
+^	Neither account nor character '{}' found	Weder Account noch Charakter '{}' gefunden
+^	Could not find account for character '{}'	Kein Account zum Charakter '{}' gefunden
+^	Character '{}' not found	Charakter '{}' nicht gefunden
+^	Bot roster: 	Bot-Liste: 
+^	Classes Available:	Verfügbare Klassen:
+~	|t Warrior	|t Krieger
+~	|t Paladin	|t Paladin
+~	|t Hunter	|t Jäger
+~	|t Rogue	|t Schurke
+~	|t Priest	|t Priester
+~	|t Shaman	|t Schamane
+~	|t Mage	|t Magier
+~	|t Warlock	|t Hexenmeister
+~	|t Druid	|t Druide
+^	(Usage: .bot lookup CLASS)	(Benutzung: .bot lookup KLASSE)
+^	Security key set successfully.	Sicherheitsschlüssel gesetzt.
+^	Account not found.	Account nicht gefunden.
+^	Invalid security key.	Ungültiger Sicherheitsschlüssel.
+^	Account linked successfully.	Account verknüpft.
+^	No linked accounts.	Keine verknüpften Accounts.
+^	Linked accounts:	Verknüpfte Accounts:
+^	- Unknown account	- Unbekannter Account
+^	Account unlinked successfully.	Verknüpfung aufgehoben.
+^	Usage: .playerbots account setKey <securityKey>	Benutzung: .playerbots account setKey <Sicherheitsschlüssel>
+^	PlayerbotMgr instance not found.	PlayerbotMgr-Instanz nicht gefunden.
+^	Usage: .playerbots account link <accountName> <securityKey>	Benutzung: .playerbots account link <Accountname> <Sicherheitsschlüssel>
+^	Usage: .playerbots account unlink <accountName>	Benutzung: .playerbots account unlink <Accountname>
+^	I'm kind of busy now	Ich bin gerade beschäftigt
+^	I'll do it later	Mach ich später
+^	You are too low level: |cffff0000{}|cffffffff/|cff00ff00{}	Deine Stufe ist zu niedrig: |cffff0000{}|cffffffff/|cff00ff00{}
+^	Your gearscore is too low: |cffff0000{}|cffffffff/|cff00ff00{} |cffff0000{}%|cffffffff/|cff00ff00{}%	Dein Gearscore ist zu niedrig: |cffff0000{}|cffffffff/|cff00ff00{} |cffff0000{}%|cffffffff/|cff00ff00{}%
+^	I have a master already	Ich habe schon einen Meister
+^	You are a bot	Du bist ein Bot
+^	You are the enemy	Du bist der Feind
+^	I'm dead. Will do it later	Ich bin tot. Mach ich später
+^	Invite me to your group first	Lad mich erst in deine Gruppe ein
+^	You must be closer to invite me to your group. I am in 	Du musst näher kommen, um mich einzuladen. Ich bin in 
+^	I am in a full group. Will do it later	Meine Gruppe ist voll. Mach ich später
+^	I am currently leading a group. I can invite you if you want.	Ich leite gerade eine Gruppe. Ich kann dich einladen, wenn du willst.
+^	I am in a group with {}. You can ask him for invite.	Ich bin in einer Gruppe mit {}. Frag ihn nach einer Einladung.
+^	I am in a group with someone else. You can ask him for invite.	Ich bin mit jemand anderem in einer Gruppe. Frag ihn nach einer Einladung.
+^	I am in a queue for BG. Will do it later	Ich bin für ein Schlachtfeld angemeldet. Mach ich später
+^	I am in a queue for dungeon. Will do it later	Ich bin für einen Dungeon angemeldet. Mach ich später
+^	I can't do that	Das kann ich nicht
+^	talent link is invalid. Must be in format 0-0-0	Talentlink ungültig. Format muss 0-0-0 sein
+^	talent link is invalid. Needs atleast one number.	Talentlink ungültig. Braucht mindestens eine Zahl.
+^	spec is not for this class. {} has {} points above max rank.	Skillung passt nicht zur Klasse. {} hat {} Punkte über dem Höchstrang.
+^	spec is invalid. Talent:{} needs: {} at rank: {}	Skillung ungültig. Talent {} braucht: {} auf Rang {}
+^	spec is is invalid. Talent {} is selected with only {} in row below it.	Skillung ungültig. Talent {} ist gewählt, aber nur {} Punkte in der Reihe darunter.
+^	spec is for a higher level. ({})	Skillung ist für eine höhere Stufe. ({})
+^	|cff00ff00This server runs with |cff00ccffmod-playerbots|r 	|cff00ff00Dieser Server läuft mit |cff00ccffmod-playerbots|r 
+^	|cff00ff00Playerbots:|r The server is configured with {} bots.	|cff00ff00Playerbots:|r Der Server ist für {} Bots eingerichtet.
+# Inventar-Fehler (InventoryChangeFailureAction, SW-583, 08.12.2026)
+=	My level is too low	Meine Stufe ist zu niedrig
+=	My skill level is too low	Meine Fertigkeit ist zu niedrig
+=	Invalid slot	Falscher Platz
+=	My bags are full	Meine Taschen sind voll
+=	This bag is not empty	Die Tasche ist nicht leer
+=	Cannot trade equipped bags	Angelegte Taschen kann ich nicht handeln
+=	Invalid slot (only ammo is required)	Falscher Platz (nur Munition)
+=	I don't have necessary skill	Dafür fehlt mir die Fertigkeit
+=	No equipment slot available	Kein Ausrüstungsplatz frei
+=	I will never be able to use this	Das werde ich nie benutzen können
+=	Cannot equip with two-handed weapon equipped	Geht nicht mit angelegter Zweihandwaffe
+=	I cannot dual-wield	Ich kann nicht beidhändig kämpfen
+=	This item cannot go in this bag	Das passt nicht in diese Tasche
+=	I can't carry anymore of those	Davon kann ich nicht mehr tragen
+=	Item cannot stack	Lässt sich nicht stapeln
+=	Item cannot be equipped	Kann ich nicht anlegen
+=	Cannot swap these items	Die Gegenstände lassen sich nicht tauschen
+=	Nothing to equip	Nichts zum Anlegen
+=	Cannot find the item	Ich finde den Gegenstand nicht
+=	Cannot drop soulbound items	Seelengebundenes kann ich nicht wegwerfen
+=	I am out of range	Ich bin zu weit weg
+=	Invalid split number	Falsche Anzahl zum Teilen
+=	Cannot split this	Das lässt sich nicht teilen
+=	Missing reagents	Mir fehlen Reagenzien
+=	This is not a bag	Das ist keine Tasche
+=	The bag is not empty	Die Tasche ist nicht leer
+=	This is not my item	Das gehört mir nicht
+=	Only quiver can be equipped	Nur ein Köcher geht
+=	I must purchase the slot before	Den Taschenplatz muss ich erst kaufen
+=	I am too far away from bank	Ich bin zu weit von der Bank weg
+=	This item is locked	Der Gegenstand ist gesperrt
+=	I am stunned	Ich bin betäubt
+=	I am dead	Ich bin tot
+=	I can't do this right now	Das geht gerade nicht
+=	Internal error	Interner Fehler
+=	Only bolts are allowed	Nur Bolzen erlaubt
+=	Ammo poach is allowed	Nur ein Munitionsbeutel geht
+=	Item can't be wrapped	Lässt sich nicht einpacken
+=	Already looted	Schon geplündert
+=	My inventory is full	Mein Inventar ist voll
+=	My bank is full	Mein Bankfach ist voll
+=	Item item is sold out	Ausverkauft
+=	This object is busy	Das ist gerade belegt
+=	I am in combat	Ich bin im Kampf
+=	Cannot do while disarmed	Geht nicht, ich bin entwaffnet
+=	Not enough rank	Rang zu niedrig
+=	Too many special bags	Zu viele Spezialtaschen
+=	Cannot loot this right now	Kann ich gerade nicht plündern

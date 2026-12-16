@@ -1,0 +1,31 @@
+--- a/packages/client/components/app/menus/UserContextMenu.tsx
++++ b/packages/client/components/app/menus/UserContextMenu.tsx
+@@ -447,6 +447,28 @@
+         </ContextMenuButton>
+ 
+         <ContextMenuDivider />
++      </Show>
++
++      {/* Silberwacht SW-762: Nachricht aus dem Spiel (Maske = Charaktername) → Charakterseite der Website */}
++      <Show when={props.contextMessage?.masquerade?.name}>
++        <ContextMenuButton
++          symbol={
++            <IconSlot>
++              <Symbol size={16}>person_search</Symbol>
++            </IconSlot>
++          }
++          onClick={() =>
++            window.open(
++              "/charakter/" +
++                encodeURIComponent(props.contextMessage!.masquerade!.name!) +
++                "/",
++              "_blank",
++              "noopener",
++            )
++          }
++        >
++          Charakter {props.contextMessage!.masquerade!.name}
++        </ContextMenuButton>
+       </Show>
+ 
+       {/* Quick actions: Profile, Message, Mention */}

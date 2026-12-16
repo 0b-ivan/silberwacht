@@ -1,0 +1,1808 @@
+[
+ {
+  "typ": "g",
+  "id": 1,
+  "titel": "Dun Morogh",
+  "text": "Die verschneiten Gipfel und Täler von Dun Morogh sind seit jeher die Heimat der Zwerge und Gnome. Tief im Fels liegt Eisenschmiede, die Hauptstadt der Zwerge, während im Westen das verlorene Gnomeregan an die Verstrahlung und die Troggs erinnert. Zwischen Bärenhöhlen, Frostmähnentrollen und rauchenden Brauereien beginnt hier für viele junge Abenteurer der Allianz die Reise.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Dun_Morogh"
+ },
+ {
+  "typ": "g",
+  "id": 3,
+  "titel": "Ödland",
+  "text": "Ein ausgedörrtes Land aus rotem Fels, tiefen Schluchten und heißem Wind. Die Dunkeleisenzwerge graben hier nach Schätzen, Oger und die Orks der Feste Kargath beanspruchen die Höhen, und schwarze Drachen kreisen über den Klippen. In den alten Ruinen von Uldaman liegt ein Erbe der Titanen verborgen, nach dem die Forscherliga seit Jahren sucht.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Badlands"
+ },
+ {
+  "typ": "g",
+  "id": 4,
+  "titel": "Verwüstete Lande",
+  "text": "Eine verbrannte, rotbraune Ödnis im äußersten Süden der Östlichen Königreiche, gezeichnet von der dämonischen Magie, die einst das Dunkle Portal öffnete. Noch immer wacht die Festung Nethergarde über das Tor zur Scherbenwelt, durch das Truppen der Allianz und der Horde ziehen. Zwischen Kratern und Dornengestrüpp lauern Dämonen, Oger und verwilderte Bestien, die die verderbte Erde hervorgebracht hat.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Blasted_Lands"
+ },
+ {
+  "typ": "g",
+  "id": 8,
+  "titel": "Sümpfe des Elends",
+  "text": "Ein feuchtes, von Nebel verhangenes Sumpfland im Süden der Östlichen Königreiche, zwischen dem Gebirgspass der Totenwinde und der Verwüsteten Lande. Die Horde hält hier den Außenposten Steinard, während im trüben Wasser Krokilisken, Moorbestien und verlorene Draenei hausen. Tief im Sumpf liegt der versunkene Tempel von Atal'Hakkar, in dem Trolle einst dem Blutgott Hakkar dienten.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Swamp_of_Sorrows"
+ },
+ {
+  "typ": "g",
+  "id": 9,
+  "titel": "Nordhaintal",
+  "text": "Das stille Tal im Norden des Waldes von Elwynn ist um die Abtei von Nordhain gewachsen, deren Priester und Ritter hier neue Rekruten Sturmwinds ausbilden. Trotz der friedlichen Wiesen und Weinberge ist das Tal nicht sicher: Kobolde wühlen in den Minen, Wölfe streifen durch den Wald, und Banditen machen den Mönchen zu schaffen. Für viele Menschen beginnt hier ihr Weg als Verteidiger der Allianz.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Northshire_Valley"
+ },
+ {
+  "typ": "g",
+  "id": 10,
+  "titel": "Dämmerwald",
+  "text": "Ein Wald, über dem ewige Dämmerung liegt. Seit die Geißel und dunkle Mächte hier Fuß fassten, streifen Worgen, Untote und riesige Spinnen zwischen den knorrigen Bäumen umher. Die Nachtwache schützt das Städtchen Dunkelhain, während auf dem Friedhof von Rabenflucht die Toten keine Ruhe finden und aus Karazhan ein Schatten über das Land fällt.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Duskwood"
+ },
+ {
+  "typ": "g",
+  "id": 11,
+  "titel": "Sumpfland",
+  "text": "Ein feuchtes, nebliges Marschland zwischen Khaz Modan und dem Norden, in dem Regen, Moos und Morast den Weg erschweren. Am Hafen von Menethil legen die Schiffe der Allianz an, während im Osten die düsteren Zinnen von Grim Batol aufragen, wo Orcs des Drachenmalklans hausen. Gnolle, Raptoren und Krokilisken machen die Pfade durch das Sumpfland zusätzlich gefährlich.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Wetlands"
+ },
+ {
+  "typ": "g",
+  "id": 12,
+  "titel": "Wald von Elwynn",
+  "text": "Die sanften Wälder und Felder rund um Sturmwind sind das Herzland des Königreichs der Menschen. Bauern bestellen ihre Höfe, in Goldhain treffen sich Reisende und junge Abenteurer. Doch auch hier ist nicht alles friedlich: Kobolde wühlen in den Minen, Murlocs bevölkern die Seeufer, und die Banditen der Defiasbruderschaft treiben ihr Unwesen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Elwynn_Forest"
+ },
+ {
+  "typ": "g",
+  "id": 14,
+  "titel": "Durotar",
+  "text": "Das karge, rote Land im Osten Kalimdors wurde nach Durotan benannt, dem Vater Thralls. Hier fanden die befreiten Orcs eine neue Heimat und gründeten Orgrimmar, die Hauptstadt der Horde. Zwischen staubigen Schluchten, Dornengestrüpp und der Küste mit den Echoinseln der Dunkelspeertrolle müssen sich die Siedler gegen Skorpide, Stacheleber und die Agenten der Brennenden Klinge behaupten.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Durotar"
+ },
+ {
+  "typ": "g",
+  "id": 15,
+  "titel": "Düstermarschen",
+  "text": "Nebelverhangene Sümpfe an der Ostküste Kalimdors, voller Krokilisken, Schlammbestien und alter Geister. Auf einer Insel vor der Küste wacht Theramore, die Hafenstadt der Lady Jaina Prachtmeer, während die Horde im Dorf Brackenwall ihren Posten hält. Tief im Süden verbirgt sich Onyxias Hort, der Unterschlupf der schwarzen Drachenkönigin.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Dustwallow_Marsh"
+ },
+ {
+  "typ": "g",
+  "id": 16,
+  "titel": "Azshara",
+  "text": "Eine zerklüftete, herbstlich gefärbte Küstenregion im Nordosten Kalimdors, benannt nach der einstigen Königin der Hochgeborenen. Überall zeugen versunkene Tempel und zerfallene Bauten von der Pracht des alten Nachtelfenreichs, in denen heute Naga, Geister der Hochgeborenen und blaue Drachen umgehen. Horde und Allianz halten sich hier nur in kleinen Außenposten, umgeben von Satyrn, Riesen und gierigen Schatzsuchern.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Azshara"
+ },
+ {
+  "typ": "g",
+  "id": 17,
+  "titel": "Brachland",
+  "text": "Eine weite, sonnenverbrannte Savanne im Herzen Kalimdors, durchzogen von staubigen Straßen. Am Wegekreuz kreuzen sich die Handelsrouten der Horde, an der Küste liegt die Goblinstadt Ratschet. Zentauren, Stacheleber der Klingenhauer und wilde Tiere machen das Land unsicher, und in den Höhlen des Wehklagens wuchert eine unheimliche Verderbnis.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 19,
+  "titel": "Zul'Gurub",
+  "text": "Die gewaltige Tempelstadt der Gurubashi-Trolle liegt tief im Dschungel des Schlingendorntals. Einst Herz eines mächtigen Trollreiches, ist sie heute die Hochburg der Priester des Blutgottes Hakkar des Seelenschinders, die ihren Gott in die Welt zurückholen wollen. Der Zandalari-Stamm ruft Helden auf, die Hohepriester und ihre wilden Bestiengötter zu bezwingen, bevor Hakkars Macht ganz Azeroth bedroht.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Zul%27Gurub"
+ },
+ {
+  "typ": "g",
+  "id": 24,
+  "titel": "Abtei von Nordhain",
+  "text": "Die Abtei von Nordhain liegt in einem stillen Tal im Wald von Elwynn und ist für viele junge Menschen der erste Schritt in die Welt. Priester und Paladine bilden hier im Namen des Heiligen Lichts aus, doch Kobolde in den Minen, Wölfe im Unterholz und erste Banditen sorgen dafür, dass die Ruhe nie lange währt.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 25,
+  "titel": "Der Schwarzfels",
+  "text": "Ein gewaltiger, rauchender Vulkan zwischen der Sengenden Schlucht und der Brennenden Steppe, der am Ende des Kriegs der drei Hämmer entstand, als die Dunkeleisenzwerge einen Feuerfürsten beschworen. In seinen glühenden Tiefen herrschen bis heute die Dunkeleisenzwerge unter Imperator Thaurissan, gebunden an Ragnaros, den sie einst riefen. Weiter oben haben sich Orcs des Schwarzfelsklans und die schwarzen Drachen Nefarians eingenistet – kaum ein Ort der Östlichen Königreiche birgt so viele Feinde unter einem Dach.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Blackrock_Mountain"
+ },
+ {
+  "typ": "g",
+  "id": 28,
+  "titel": "Westliche Pestländer",
+  "text": "Einst fruchtbares Ackerland von Lordaeron, heute von der Seuche der Geißel gezeichnet. Untote ziehen durch verlassene Höfe, und die Stadt Andorhal ist ein Schlachtfeld zwischen Lebenden und Toten. Der Scharlachrote Kreuzzug verteidigt seine Stellungen mit fanatischem Eifer, und auf der Insel Caer Darrow lehrt die Scholomance verbotene Totenbeschwörung.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Western_Plaguelands"
+ },
+ {
+  "typ": "g",
+  "id": 33,
+  "titel": "Schlingendorntal",
+  "text": "Das Schlingendorntal ist ein dichter, schwüler Dschungel im Süden der Östlichen Königreiche, durchzogen von Ruinen des alten Gurubashi-Reiches. Tiger, Raptoren und Gorillas lauern im Unterholz, Trollstämme verteidigen ihre Tempel, und an der Südspitze liegt die Goblinstadt Beutebucht als Hafen für Händler und Piraten. Großwildjäger wie Hemet Nesingwary suchen hier ihre Trophäen, während Allianz und Horde um jeden Außenposten ringen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 35,
+  "titel": "Beutebucht",
+  "text": "Ein Piratennest in einer Bucht an der Südspitze des Schlingendorntals, erbaut in und um den gewaltigen Schädel eines Seeungeheuers. Die Goblins des Dampfdruckkartells halten den Hafen neutral, sodass Händler, Abenteurer und Halunken beider Fraktionen hier verkehren. Die Blutsegelbukaniere betrachten die Stadt allerdings als ihre Beute.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Booty_Bay"
+ },
+ {
+  "typ": "g",
+  "id": 36,
+  "titel": "Alteracgebirge",
+  "text": "Ein raues Bergland nördlich des Vorgebirges des Hügellands, in dem einst das Königreich Alterac lag, bis der Verrat seines Königs an der Allianz es zu Fall brachte. Heute ziehen Söldner des Syndikats durch die verlassenen Dörfer, und in den Ruinen der alten Hauptstadt haben sich Oger festgesetzt. Am Rand der Berge zeugt ein Krater davon, wo die Magierstadt Dalaran stand, bevor sie nach Nordend aufbrach.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 38,
+  "titel": "Loch Modan",
+  "text": "Ein grünes Bergland mit einem großen Stausee, das zum Reich der Zwerge von Eisenschmiede gehört. Im Dorf Thelsamar sammeln sich Reisende, und auf den Höhen wachen alte Festungen über das Tal. Troggs dringen aus den Tiefen der Erde, Kobolde besetzen die Minen, und die Dunkeleisenzwerge sind eine ständige Bedrohung.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Loch_Modan"
+ },
+ {
+  "typ": "g",
+  "id": 40,
+  "titel": "Westfall",
+  "text": "Die einst fruchtbaren Felder von Westfall liegen westlich des Waldes von Elwynn und waren lange die Kornkammer Sturmwinds. Heute sind viele Höfe verlassen, Erntegolems laufen außer Kontrolle, und die Defiasbruderschaft treibt in den Ruinen und Minen ihr Unwesen. Die Volksmiliz auf der Späherkuppe versucht mit wenigen Mitteln, die verbliebenen Bauern zu schützen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Westfall"
+ },
+ {
+  "typ": "g",
+  "id": 41,
+  "titel": "Gebirgspass der Totenwinde",
+  "text": "Ein öder Gebirgspass zwischen Dämmerwald und den Sümpfen des Elends, in dem selbst das Licht müde wirkt. Kalte Winde fegen über verdorrtes Land, Geister und verfluchte Kreaturen streifen umher. Über allem ragt Karazhan auf, der einstige Turm des Magiers Medivh, dessen dunkles Erbe den ganzen Pass prägt.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Deadwind_Pass"
+ },
+ {
+  "typ": "g",
+  "id": 44,
+  "titel": "Rotkammgebirge",
+  "text": "Ein sonniges Bergland östlich des Waldes von Elwynn mit roten Felsen, Kiefernwäldern und einem großen See, an dem das Städtchen Seenhain liegt. Die Bewohner fühlen sich vom Königreich Sturmwind oft im Stich gelassen, denn aus den Bergen drängen Gnolle und Orcs des Schwarzfelsklans heran. Verlassene Wachtürme und verwüstete Höfe künden vom ständigen Kampf um dieses Grenzland.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Redridge_Mountains"
+ },
+ {
+  "typ": "g",
+  "id": 45,
+  "titel": "Arathihochland",
+  "text": "Das raue Hochland war einst die Wiege von Arathor, dem ersten Reich der Menschen. Heute liegen dort die Ruinen von Stromgarde, um die Menschen, Oger und das Syndikat streiten. Die Allianz hält die Zuflucht, die Horde Hammerfall, und in den Hügeln hausen Trolle und Harpyien.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Arathi_Highlands"
+ },
+ {
+  "typ": "g",
+  "id": 46,
+  "titel": "Brennende Steppe",
+  "text": "Die Brennende Steppe ist ein verkohltes Land aus Asche, Lava und schwelenden Ruinen nördlich des Rotkammgebirges. Seit dem Zweiten Krieg herrschen hier die Orcs des Schwarzfelsclans, die vom Schwarzfels aus das Umland beherrschen, während Feuerelementare und schwarze Drachen ihre eigenen Ziele verfolgen. Von Morgans Wacht aus halten die Allianz und ein paar unerschrockene Abenteurer dagegen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Burning_Steppes"
+ },
+ {
+  "typ": "g",
+  "id": 47,
+  "titel": "Hinterland",
+  "text": "Ein grünes, hügeliges Bergland nördlich des Arathihochlands. Am Nistgipfel leben die Wildhammerzwerge mit ihren Greifen, während Waldtrolle aus Jintha'Alor und anderen Festungen die Wälder als ihr altes Reich verteidigen. Wilde Tiere, Oger und versprengte Hexer machen die Pfade zusätzlich gefährlich.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Hinterlands"
+ },
+ {
+  "typ": "g",
+  "id": 51,
+  "titel": "Sengende Schlucht",
+  "text": "Eine verbrannte Schlucht aus Asche, Schlacke und glühenden Spalten, in die die Dunkeleisenzwerge tiefe Minen getrieben haben. Feuerelementare durchstreifen das Land, und Sklaven schuften unter den Peitschen der Dunkeleisen. Auf einem Felsvorsprung hält die Thoriumbruderschaft die Stellung, abtrünnige Schmiede, die sich von Thaurissans Herrschaft losgesagt haben. Am Ende der Schlucht öffnet sich der Weg zum Schwarzfels.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Searing_Gorge"
+ },
+ {
+  "typ": "g",
+  "id": 65,
+  "titel": "Drachenöde",
+  "text": "Eine endlose Eisebene im Herzen Nordends, übersät mit den gewaltigen Knochen von Drachen, die hier zum Sterben herkamen. Über dem Land thront der Wyrmruhtempel, Sitz der Drachenaspekte, während die Geißel von Naxxramas aus ihren Schatten wirft. An der Pforte des Zorns stellten sich Allianz und Horde dem Lichkönig – mit verheerenden Folgen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Dragonblight"
+ },
+ {
+  "typ": "g",
+  "id": 66,
+  "titel": "Zul'Drak",
+  "text": "Zul'Drak ist das alte Reich der Drakkari-Eistrolle auf einer Hochebene im Herzen Nordends, zwischen den Grizzlyhügeln und den Sturmgipfeln. Bedrängt von der Geißel opfern die verzweifelten Trolle ihre eigenen Götter, um deren Macht an sich zu reißen, und doch zerfällt ihr Reich. Der Argentumkreuzzug führt den Kampf gegen die Untoten, und in Gundrak liegt das letzte Bollwerk der Drakkari.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Zul%27Drak"
+ },
+ {
+  "typ": "g",
+  "id": 67,
+  "titel": "Die Sturmgipfel",
+  "text": "Ein wildes Hochgebirge im Nordosten Nordends, umtost von Schneestürmen und Gewittern. Frostriesen, Sturmriesen und Eisenzwerge ringen hier um Gipfel und Täler, und die Söhne Hodirs hüten ihre uralten Traditionen. In den Bergen erhebt sich Ulduar, eine gewaltige Anlage der Titanen, deren Geheimnisse Brann Bronzebart und viele andere zu ergründen suchen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Storm_Peaks"
+ },
+ {
+  "typ": "g",
+  "id": 85,
+  "titel": "Tirisfal",
+  "text": "Ein düsteres, ewig nebelverhangenes Waldland im Norden Lordaerons, einst fruchtbares Kernland des Menschenreichs. Heute ist es die Heimat der Verlassenen, die in Brill und unter den Ruinen der Hauptstadt ihr neues Leben führen. Die Geißel ist nie ganz verschwunden, und im Osten hält der Scharlachrote Kreuzzug mit seinem Kloster unbeirrt an seinem Feldzug gegen alle Untoten fest.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Tirisfal_Glades"
+ },
+ {
+  "typ": "g",
+  "id": 130,
+  "titel": "Silberwald",
+  "text": "Ein düsterer, nebliger Nadelwald südlich von Tirisfal, in dem die Verlassenen ihre Herrschaft festigen. Vom Grabmal aus kämpfen sie gegen die Magier von Dalaran, Worgen und Spinnen, die zwischen den Bäumen lauern. Über allem thront die finstere Burg Schattenfang, in der sich der wahnsinnige Erzmagier Arugal verschanzt hat.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Silverpine_Forest"
+ },
+ {
+  "typ": "g",
+  "id": 131,
+  "titel": "Kharanos",
+  "text": "Kharanos ist ein gemütliches Zwergendorf im verschneiten Tal von Dun Morogh, auf halbem Weg nach Eisenschmiede. Das Gasthaus und die nahe Brauerei der Donnerbräus sind weithin bekannt, und Reisende wärmen sich hier vor ihrem Aufbruch in die Berge. Rund um das Dorf kämpfen Bewohner mit Troggs, Lepragnomen und den Frostmähnentrollen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Kharanos"
+ },
+ {
+  "typ": "g",
+  "id": 132,
+  "titel": "Eisklammtal",
+  "text": "Ein verschneites Tal im Westen von Dun Morogh, in dem junge Zwerge und Gnome ihre ersten Abenteuer bestehen. Troggs sind aus den Tiefen hervorgebrochen, Frostmähnentrolle lauern in ihren Höhlen und Wölfe streifen durch den Schnee. Über einen Tunnel gelangt man von hier ins Herz von Dun Morogh.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Coldridge_Valley"
+ },
+ {
+  "typ": "g",
+  "id": 133,
+  "titel": "Gnomeregan",
+  "text": "Die einstige Hauptstadt der Gnome tief unter den verschneiten Gipfeln von Dun Morogh, ein Wunderwerk aus Zahnrädern, Rohren und Hallen. Als Troggs aus der Tiefe hervorbrachen, setzte man auf Rat von Robogenieur Thermadraht eine Strahlungswaffe ein, die die Stadt verseuchte und viele Gnome tötete. Seitdem herrschen dort verstrahlte Troggs, Lepragnome und der Verräter Thermadraht selbst über die Ruinen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Gnomeregan"
+ },
+ {
+  "typ": "g",
+  "id": 139,
+  "titel": "Östliche Pestländer",
+  "text": "Das Herz der Pestländer ist von der Seuche völlig verwüstet: Der Boden ist verdorrt, die Bäume sind abgestorben, Untote streifen umher. Hier liegt die gefallene Stadt Stratholme, und an der Kapelle des Hoffnungslichts hält die Argentumdämmerung tapfer stand. Über dem Land schwebt Acherus, die Festung der Ritter der Schwarzen Klinge.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Eastern_Plaguelands"
+ },
+ {
+  "typ": "g",
+  "id": 141,
+  "titel": "Teldrassil",
+  "text": "Teldrassil ist der gewaltige Weltenbaum, den die Druiden der Nachtelfen vor der Nordküste Kalimdors pflanzten, um ihre verlorene Unsterblichkeit wiederzuerlangen. Ohne den Segen der Drachen wuchs er jedoch nur unvollkommen, und eine leise Verderbnis befällt seine Wälder. In seiner Krone liegen Darnassus und mehrere Elfensiedlungen, von denen aus Schildwachen und Druiden die junge Heimat ihres Volkes schützen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Teldrassil"
+ },
+ {
+  "typ": "g",
+  "id": 148,
+  "titel": "Dunkelküste",
+  "text": "Ein langgezogener, nebliger Küstenstreifen im Nordwesten Kalimdors. Die Nachtelfen von Auberdine wachen über das Land, doch in den alten Ruinen ihres Volkes regen sich ruhelose Geister, verderbte Furbolgs und Anhänger finsterer Kulte. Von den Docks Auberdines legen Schiffe nach Teldrassil und zu den Königreichen jenseits des Meeres ab.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Darkshore"
+ },
+ {
+  "typ": "g",
+  "id": 154,
+  "titel": "Todesend",
+  "text": "Ein kleines, verfallenes Dorf mit Friedhof und Kapelle im Westen von Tirisfal, wo die Verlassenen aus den Grüften ins Unleben zurückgeholt werden. Hier lernen frisch erwachte Untote, wer sie sind und dass Sylvanas Windläufer ihnen die Freiheit vom Lichkönig geschenkt hat. Ganz in der Nähe streifen umherirrende Untote und vorgeschobene Späher des Scharlachroten Kreuzzugs umher.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Deathknell"
+ },
+ {
+  "typ": "g",
+  "id": 188,
+  "titel": "Laubschattental",
+  "text": "Ein stilles, von Sonnenlicht durchflutetes Tal im Norden Teldrassils, in dem junge Nachtelfen ihre ersten Schritte gehen. Im Mittelpunkt erhebt sich der mächtige Baum Aldrassil, um den sich Druiden, Schildwachen und Lehrmeister versammeln. Doch selbst hier regen sich Unruhen unter den Waldbewohnern.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 206,
+  "titel": "Burg Utgarde",
+  "text": "Burg Utgarde thront auf den Felsen des Heulenden Fjords und ist eine der wichtigsten Festungen der Vrykul. Unter der Herrschaft König Ymirons haben sich die Riesenkrieger dem Lichkönig angeschlossen und rüsten sich hier für den Krieg. In den Hallen der Burg treffen Eindringlinge auf Schmiede, Runenmeister und schließlich auf Prinz Keleseth und Ingvar den Brandschatzer.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Utgarde_Keep"
+ },
+ {
+  "typ": "g",
+  "id": 209,
+  "titel": "Burg Schattenfang",
+  "text": "Eine düstere Burg hoch über dem Silberwald, einst Sitz des Barons Silberlein. Der Erzmagier Arugal beschwor hier Worgen aus einer anderen Welt und verwandelte die Bewohner in Bestien. Seitdem herrschen er und seine Kreaturen über die Gemäuer, und kaum jemand, der sie betritt, kehrt unversehrt zurück.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Shadowfang_Keep"
+ },
+ {
+  "typ": "g",
+  "id": 210,
+  "titel": "Eiskrone",
+  "text": "Eine gewaltige Eiswüste im Herzen Nordends, die der Lichkönig zu seiner Festung gemacht hat. Über dem Gletscher erhebt sich die Eiskronenzitadelle, umgeben von Nekropolen, Knochenwerkstätten und Heerlagern der Geißel. Der Argentumkreuzzug, die Ritter der Schwarzen Klinge und die Flotten von Allianz und Horde kämpfen sich hier Schritt für Schritt an den Frostthron heran.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Icecrown"
+ },
+ {
+  "typ": "g",
+  "id": 215,
+  "titel": "Mulgore",
+  "text": "Ein grünes, weitläufiges Grasland im Herzen Kalimdors und die Heimat der Tauren. Von den Felsplateaus von Donnerfels aus wachen die Häuptlinge der Bluthufe über ihr Volk, das im Einklang mit der Erdenmutter lebt. Kodoherden und Ebenschreiter ziehen über die Ebenen, doch Stacheleber und Gnolle bedrohen den Frieden.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Mulgore"
+ },
+ {
+  "typ": "g",
+  "id": 220,
+  "titel": "Hochwolkenebene",
+  "text": "Die Hochwolkenebene ist eine grasige Hochfläche im Norden von Mulgore und das Ausbildungsgebiet junger Tauren. Im Lager Narache lernen sie bei den Ältesten die Wege der Jagd und der Erdenmutter, bevor sie hinab nach Donnerfels ziehen. Ebenenschreiter, Berglöwen und die Stacheleber stellen ihre ersten Prüfungen dar.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 221,
+  "titel": "Camp Narache",
+  "text": "Das Lager Camp Narache liegt im Norden Mulgores und ist der Ort, an dem junge Tauren ihre Ausbildung beginnen. Hier lernen sie Jagd, Naturverbundenheit und die Wege der Erdmutter. Wilde Ebenenschreiter, Berglöwen und die Stacheleber der Borstennacken stellen die Neulinge auf die Probe.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Camp_Narache"
+ },
+ {
+  "typ": "g",
+  "id": 236,
+  "titel": "Burg Schattenfang",
+  "text": "Eine düstere Burg auf einem Felsen über dem Silberwald, einst Sitz von Baron Silberlein. Der Erzmagier Arugal beschwor hier Worgen, um gegen die Geißel zu kämpfen, doch die Bestien entglitten seiner Kontrolle und rissen die Bewohner mit in den Wahnsinn. Seitdem herrscht Arugal mit seinen Worgen über die Burg, und die Verlassenen im Silberwald behalten sie argwöhnisch im Blick.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Shadowfang_Keep"
+ },
+ {
+  "typ": "g",
+  "id": 267,
+  "titel": "Vorgebirge des Hügellands",
+  "text": "Sanftes Hügelland südlich von Alterac, um das Allianz und Horde erbittert ringen. Die Menschen halten die Hafenstadt Süderstade, die Verlassenen das Dorf Tarrens Mühle. Hier liegen auch die Ruinen der Burg Durnholde, wo einst ein junger Thrall in Gefangenschaft aufwuchs.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Hillsbrad_Foothills"
+ },
+ {
+  "typ": "g",
+  "id": 279,
+  "titel": "Dalarankrater",
+  "text": "Wo einst die prächtige Magierstadt Dalaran stand, klafft heute ein tiefer Krater in den Hügeln des Alteracgebirges. Nachdem die Stadt im Dritten Krieg verwüstet und wiederaufgebaut worden war, hob die Kirin Tor sie vollständig in die Luft und versetzte sie nach Nordend. Zurück blieben Trümmer, verstreute Magie und Plünderer, die nach dem suchen, was die Magier zurückgelassen haben.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Dalaran_Crater"
+ },
+ {
+  "typ": "g",
+  "id": 331,
+  "titel": "Eschental",
+  "text": "Ein uralter, dämmriger Wald im Norden Kalimdors, den die Nachtelfen als heiliges Land verehren. Seit die Orks hierher kamen, tobt in Eschental ein bitterer Konflikt: Der Kriegshymnenklan schlägt Holz für die Horde, während Schildwachen von Astranaar aus den Wald verteidigen. Verderbte Furbolgs, Satyrn und alte Dämonenspuren erinnern an finstere Zeiten.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Ashenvale"
+ },
+ {
+  "typ": "g",
+  "id": 357,
+  "titel": "Feralas",
+  "text": "Ein dichter, feuchter Urwald im Südwesten Kalimdors mit riesigen Bäumen, Wasserfällen und einer zerklüfteten Küste. Unter dem Blätterdach verbergen sich die Ruinen von Eldre'Thalas, heute als Düsterbruch bekannt, sowie verfallene Bauten der Hochgeborenen. Gnolle, Oger, Yetis und Naga machen das Land unsicher, während die Nachtelfen der Mondfederfeste und die Tauren von Camp Mojache um ihren Halt ringen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Feralas"
+ },
+ {
+  "typ": "g",
+  "id": 361,
+  "titel": "Teufelswald",
+  "text": "Ein einst prächtiger Wald im Norden Kalimdors, der durch dämonische Magie vergiftet wurde. Teufelsenergie sickert in Quellen und Pflanzen, Satyrn und verderbte Tiere ziehen durch das Unterholz. Der Schattenrat versteckt sich in Jaedenar, während Druiden des Zirkels des Cenarius versuchen, das Land zu heilen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Felwood"
+ },
+ {
+  "typ": "g",
+  "id": 363,
+  "titel": "Das Tal der Prüfungen",
+  "text": "Im Tal der Prüfungen beginnt für junge Orcs und Trolle der Weg in die Horde. Unter der Aufsicht erfahrener Krieger müssen sie sich in den heißen Schluchten Durotars gegen Skorpide, Eber und Wichtel bewähren und ersten Kultisten der Brennenden Klinge entgegentreten. Wer hier besteht, darf weiter nach Klingenhügel und schließlich nach Orgrimmar ziehen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Valley_of_Trials"
+ },
+ {
+  "typ": "g",
+  "id": 393,
+  "titel": "Strand der Dunkelspeere",
+  "text": "Ein Küstenabschnitt Durotars, benannt nach den Dunkelspeertrollen, die sich nach ihrer Flucht der Horde anschlossen. Von hier aus blickt man auf die Echoinseln, die alte Zuflucht des Stammes. Krabben und Murlocs bevölkern den Strand, und die Trolle halten in der Gegend ein wachsames Auge auf Eindringlinge.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 394,
+  "titel": "Grizzlyhügel",
+  "text": "Ein waldreiches Hügelland im Osten Nordends zwischen Drachenöde und Heulendem Fjord, in dem Bären, Wölfe und Furbolgs durch die Kiefernwälder ziehen. Die Trolle von Drak'Tharon kämpfen hier verzweifelt gegen die Geißel, während Holzfäller und Siedler die Bäume roden. Allianz und Horde liefern sich in den Grizzlyhügeln einen offenen Krieg um Rohstoffe und Stellungen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Grizzly_Hills"
+ },
+ {
+  "typ": "g",
+  "id": 400,
+  "titel": "Tausend Nadeln",
+  "text": "Eine gewaltige Schlucht im Süden Kalimdors, aus der hohe Felsnadeln emporragen. Auf ihren Gipfeln liegt der Freiwindposten der Tauren, in der Tiefe die Schimmernde Ebene, auf der Goblins und Gnome Rennen veranstalten. Zentauren der Galak streifen durch die Täler, und der Weg führt weiter nach Tanaris.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Thousand_Needles"
+ },
+ {
+  "typ": "g",
+  "id": 405,
+  "titel": "Desolace",
+  "text": "Desolace ist ein ausgedörrtes, ödes Land im Westen Kalimdors, über dem ein Hauch von Tod und Verfall liegt. Die verfeindeten Zentaurenstämme der Gelkis und Magram ringen um die Vorherrschaft, Satyrn und Dämonen lauern in alten Ruinen, und die Geister der Vorfahren wachen über alte Grabstätten. Nur wenige Außenposten wie Nijelspitze und die Schattenflucht trotzen der Trostlosigkeit.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Desolace"
+ },
+ {
+  "typ": "g",
+  "id": 406,
+  "titel": "Steinkrallengebirge",
+  "text": "Ein zerklüftetes Gebirge im Westen Kalimdors mit bewaldeten Hängen und tiefen Schluchten. Die Goblins der Venture Co. roden die alten Wälder und verwüsten das Land, was Druiden und Naturgeister gegen sie aufbringt. Die Horde hält Sonnenfels, die Nachtelfen wachen vom Steinkrallengipfel aus über das Gebirge.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Stonetalon_Mountains"
+ },
+ {
+  "typ": "g",
+  "id": 440,
+  "titel": "Tanaris",
+  "text": "Eine weite, heiße Wüste im Süden Kalimdors mit Dünen, Felsen und vereinzelten Oasen. Gadgetzan, die Stadt der Goblins des Dampfdruckkartells, ist Handelsplatz und Zuflucht für Reisende jeder Fraktion. Im Sand liegen die Ruinen der Trollstadt Zul'Farrak, Banditen lauern an den Wegen, und im Osten verbirgt sich der Eingang zu den Höhlen der Zeit, die der bronzene Drachenschwarm bewacht.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Tanaris"
+ },
+ {
+  "typ": "g",
+  "id": 490,
+  "titel": "Krater von Un'Goro",
+  "text": "Ein riesiger, dampfender Krater voller urzeitlicher Wildnis im Süden Kalimdors. Teufelssaurier, Pterrordaxe und gefräßige Pflanzen beherrschen den Dschungel, und in den Höhlen breiten sich die Silithiden aus. Kristalle und Pylonen erzählen von der Arbeit der Titanen, die an diesem Ort einst Leben erschufen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Un%27Goro_Crater"
+ },
+ {
+  "typ": "g",
+  "id": 493,
+  "titel": "Mondlichtung",
+  "text": "Die Mondlichtung ist ein heiliges Tal in den Bergen nördlich von Teufelswald, in dem ewiger Frühling herrscht. Hier liegt Nachthafen, das Zentrum des Zirkels des Cenarius, wo Druiden der Nachtelfen und Tauren Seite an Seite leben. Im Smaragdgrünen Traum ruht Erzdruide Malfurion Sturmgrimm, und die Mondlichtung ist ein Ort des Friedens, der Allianz und Horde gleichermaßen offensteht.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Moonglade"
+ },
+ {
+  "typ": "g",
+  "id": 495,
+  "titel": "Der heulende Fjord",
+  "text": "Eine raue Fjordlandschaft im Südosten Nordends mit steilen Klippen, dunklen Wäldern und tosender See. Die Allianz landete in Valgarde, die Verlassenen errichteten eigene Stützpunkte an der Küste, und beide stoßen auf die kriegerischen Vrykul, die von Burg Utgarde aus das Land beherrschen. Walfänger, Wölfe und die Geißel machen den Fjord zu einem harten Ankunftsort.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Howling_Fjord"
+ },
+ {
+  "typ": "g",
+  "id": 618,
+  "titel": "Winterquell",
+  "text": "Ein abgelegenes, verschneites Hochtal im Norden Kalimdors, abgeschirmt von hohen Bergen und erreichbar über den Teufelswald. Rund um die Goblinsiedlung Ewige Warte leben Frostsäbler, Eulenbären, Yetis und Furbolgs des Winterfellklans. In den Bergen nisten blaue Drachen, und in den Ruinen der Hochgeborenen wie in finsteren Schluchten treiben Dämonen und alte Schatten ihr Unwesen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Winterspring"
+ },
+ {
+  "typ": "g",
+  "id": 702,
+  "titel": "Rut'theran",
+  "text": "Ein kleines Hafendorf am Fuß des Weltenbaums Teldrassil. Von hier fahren Schiffe nach Auberdine an der Dunkelküste und zur Exodar, und ein Portal führt hinauf nach Darnassus. Hippogryphen und ihre Betreuer sorgen für die Verbindung zum Festland. Am Strand begegnen Reisende oft zum ersten Mal der Allianz jenseits der Nachtelfen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 717,
+  "titel": "Das Verlies",
+  "text": "Das Verlies ist das Gefängnis von Sturmwind, in dem Verbrecher, Defias und andere Feinde des Königreichs festgehalten werden. Bei einem Aufstand haben die Häftlinge die Wachen überwältigt und den Zellentrakt übernommen. Die Stadtwache sucht nun Freiwillige, die die Anführer der Revolte ausschalten und die Ordnung wiederherstellen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 718,
+  "titel": "Die Höhlen des Wehklagens",
+  "text": "Ein Höhlensystem in einer Oase des Brachlands, aus dem unheimliche, klagende Laute dringen. Der Druide Naralex wollte hier das Land heilen, verlor sich jedoch in einem Albtraum. Seine Schüler, die Druiden des Giftzahns, sind seitdem verderbt und herrschen über Raptoren, Schlangen und andere Kreaturen der Höhlen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Wailing_Caverns"
+ },
+ {
+  "typ": "g",
+  "id": 719,
+  "titel": "Tiefschwarze Grotte",
+  "text": "Ein halb überfluteter Tempelkomplex an der Westküste des Eschentals, einst ein Heiligtum der Nachtelfen zu Ehren Elunes. Heute nutzen der Schattenhammerkult und Naga die versunkenen Hallen, in denen dunkle Rituale zu Ehren der Alten Götter stattfinden. In den tiefsten Becken haust Aku'mai, eine gewaltige Bestie, die die Kultisten als Diener uralter Mächte verehren.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Blackfathom_Deeps"
+ },
+ {
+  "typ": "g",
+  "id": 722,
+  "titel": "Hügel der Klingenhauer",
+  "text": "Ein unheimliches Labyrinth aus Dornenranken am Südrand des Brachlands, Heimat der Stacheleber der Klingenhauer. Eine dunkle Macht hat dort Wurzeln geschlagen: die Geißel hat die Stacheleber für sich gewonnen. Unter der Führung des Lichs Amnennar des Kältebringers erheben sich die Toten.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Razorfen_Downs"
+ },
+ {
+  "typ": "g",
+  "id": 796,
+  "titel": "Das Scharlachrote Kloster",
+  "text": "Das Scharlachrote Kloster liegt im Nordosten von Tirisfal und ist das Hauptquartier des Scharlachroten Kreuzzugs. Die fanatischen Ordenskrieger jagen hier alles, was sie für untot oder verdorben halten, und haben dabei längst ihren Verstand verloren. Bibliothek, Waffenkammer, Kathedrale und Friedhof werden von Hochinquisitorin Weißsträhne, Scharlachroter Kommandant Mograine und Herod verteidigt.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Scarlet_Monastery"
+ },
+ {
+  "typ": "g",
+  "id": 978,
+  "titel": "Zul'Farrak",
+  "text": "Eine Trollstadt in der Wüste von Tanaris, Hochburg der Sandwuttrolle. Hinter sonnengebleichten Mauern verehren sie ihre dunklen Götter, halten Gefangene für Opfer und hüten die riesige Hydra Gahz'rilla. Zwischen Tempeln und Pyramiden lauern Basilisken und auferstandene Krieger aus der Vergangenheit der Stadt.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Zul%27Farrak"
+ },
+ {
+  "typ": "g",
+  "id": 1116,
+  "titel": "Mondfederfeste",
+  "text": "Eine Festung der Nachtelfen auf einer Insel vor der Küste von Feralas, die nur per Schiff oder Hippogryph erreichbar ist. Schildwachen und Druiden halten von hier aus die Grenzen ihres Volkes gegen Oger, Gnolle und die Horde, und erforschen die Ruinen des alten Eldre'Thalas. Für Reisende der Allianz ist sie der wichtigste sichere Hafen im Westen Kalimdors.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Feathermoon_Stronghold"
+ },
+ {
+  "typ": "g",
+  "id": 1196,
+  "titel": "Turm Utgarde",
+  "text": "Die höchste Spitze der Burg Utgarde im Heulenden Fjord, Sitz des Vrykulkönigs Ymiron. Von hier aus herrscht der König über sein Volk, das sich der Geißel und dem Lichkönig angeschlossen hat. Protodrachen kreisen über den Zinnen, und die Vrykul bereiten sich auf ihren endgültigen Krieg vor.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 1377,
+  "titel": "Silithus",
+  "text": "Silithus ist eine trostlose Wüste im äußersten Süden Kalimdors, durchzogen von Insektenbauten der Silithiden. Hinter dem Skarabäuswall liegt Ahn'Qiraj, die Festung der Qiraji, die dem Alten Gott C'Thun dienen. Von Burg Cenarius aus beobachtet der Zirkel des Cenarius die Bedrohung, während der Schattenhammer in der Wüste Elementare beschwört.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Silithus"
+ },
+ {
+  "typ": "g",
+  "id": 1417,
+  "titel": "Versunkener Tempel",
+  "text": "Der Versunkene Tempel, auch Tempel von Atal'Hakkar genannt, liegt halb vom Wasser verschluckt in den Sümpfen des Elends. Einst diente er Trollen, die den Blutgott Hakkar den Seelenschinder anbeteten; die Drachen des Grünen Drachenschwarms versenkten ihn zur Strafe. Doch in seinen Tiefen versuchen Anhänger Hakkars bis heute, ihren Gott zurückzuholen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 1497,
+  "titel": "Unterstadt",
+  "text": "Die Hauptstadt der Verlassenen liegt in den Katakomben und Gruften unter den Ruinen von Lordaeron, der einstigen Hauptstadt der Menschen. Unter der Herrschaft der Bansheekönigin Sylvanas Windläufer forscht die Königliche Apothekervereinigung in grünlich beleuchteten Gewölben an neuen Seuchen. Kanäle voller Unrat, Aufzüge zur Oberfläche und kreisförmige Viertel prägen diese finstere, aber stolze Bastion der Horde.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 1517,
+  "titel": "Uldaman",
+  "text": "Ein uraltes Gewölbe der Titanen tief unter dem Ödland. Hier wurden Geheimnisse über den Ursprung der Zwerge bewahrt, die ihre Vorfahren aus Stein erschaffen hatten. Heute wühlen Troggs und Dunkeleisenzwerge in den Hallen, und uralte Wächter erwachen, wenn ungebetene Gäste kommen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Uldaman"
+ },
+ {
+  "typ": "g",
+  "id": 1519,
+  "titel": "Sturmwind",
+  "text": "Sturmwind ist die Hauptstadt der Menschen und das politische Herz der Allianz. Nach ihrer Zerstörung im Ersten Krieg wurde die Stadt prächtiger denn je wiederaufgebaut; heute regiert König Varian Wrynn von der Burg aus. Kathedrale, Magierviertel, Zwergendistrikt und der Hafen machen die Stadt zu einem lebendigen Treffpunkt aller Völker der Allianz.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 1537,
+  "titel": "Eisenschmiede",
+  "text": "Die Hauptstadt der Zwerge, tief in den Berg Khaz Modan unter Dun Morogh gehauen. In der Großen Schmiede glüht das Feuer ohne Unterlass, und König Magni Bronzebart regiert von seinem Thron aus über sein Volk. Seit dem Fall Gnomeregans leben auch viele Gnome hier, und die Forscherliga hat in der Stadt ihren Sitz.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Ironforge"
+ },
+ {
+  "typ": "g",
+  "id": 1581,
+  "titel": "Die Todesminen",
+  "text": "Ein verzweigtes Minennetz unter Mondbruch im Westfall, in dem die Defiasbruderschaft ihr geheimes Versteck eingerichtet hat. Die einstigen Steinmetze, um ihren Lohn für den Wiederaufbau Sturmwinds betrogen, schmieden unter Edwin van Cleef Rachepläne gegen das Königreich. Tief in der Mine liegt sogar ein Piratenschiff vor Anker, das die Bruderschaft für ihren Angriff ausrüstet.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Deadmines"
+ },
+ {
+  "typ": "g",
+  "id": 1583,
+  "titel": "Schwarzfelsspitze",
+  "text": "Die obersten Teile des Schwarzfels zwischen der Brennenden Steppe und der Sengenden Schlucht. Hier hat sich die Schwarzfelshorde unter Kriegshäuptling Rend Schwarzfaust verschanzt. Über ihnen herrscht der schwarze Drachenschwarm, angeführt von General Drakkisath, der im Auftrag Nefarians die Spitze bewacht.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 1584,
+  "titel": "Schwarzfelstiefen",
+  "text": "Die Schwarzfelstiefen sind ein riesiges Höhlenreich tief im Inneren des Schwarzfels, das die Dunkeleisenzwerge in eine Stadt aus Lava und Stahl verwandelt haben. Seit sie im Krieg der Drei Hämmer Ragnaros beschworen, dienen sie dem Feuerfürsten. Imperator Dagran Thaurissan herrscht vom Thronsaal aus; an seiner Seite steht Prinzessin Moira Bronzebart, die Tochter des Königs von Eisenschmiede.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 1637,
+  "titel": "Orgrimmar",
+  "text": "Die Hauptstadt der Horde, errichtet in einer Felsschlucht im Norden Durotars und benannt nach Orgrim Schicksalshammer. Kriegshäuptling Thrall regiert von der Feste Grommash aus über Orks, Trolle, Tauren und ihre Verbündeten. Lärmende Basare, Schmieden und das Tal der Weisheit machen die Stadt zum Herz der Horde in Kalimdor.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Orgrimmar"
+ },
+ {
+  "typ": "g",
+  "id": 1638,
+  "titel": "Donnerfels",
+  "text": "Die Hauptstadt der Tauren thront auf hohen Tafelbergen über den Ebenen von Mulgore, verbunden durch Hängebrücken und erreichbar über Aufzüge. Unter der Führung von Cairne Bluthuf leben die Tauren hier im Einklang mit der Erdenmutter, umgeben von Zelten, Totems und Feuerstellen. Auf der Anhöhe der Geister und der Ältestenanhöhe pflegen Schamanen und Druiden die Traditionen ihres Volkes.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Thunder_Bluff"
+ },
+ {
+  "typ": "g",
+  "id": 1657,
+  "titel": "Darnassus",
+  "text": "Die Hauptstadt der Nachtelfen liegt hoch oben in den Ästen des Weltenbaums Teldrassil. Zwischen Mondschein und uralten Bäumen stehen der Tempel des Mondes, in dem Tyrande Wisperwind residiert, und die Enklave des Cenarius. Darnassus ist ein Ort der Stille und der alten Traditionen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Darnassus"
+ },
+ {
+  "typ": "g",
+  "id": 1717,
+  "titel": "Kral der Klingenhauer",
+  "text": "Der Kral der Klingenhauer ist ein Labyrinth aus riesigen Dornenranken im Süden des Brachlands, eine der Urheimaten der Stachelebereber. Hier soll der Halbgott Agamaggan gefallen sein, aus dessen Blut die Dornen wuchsen. Heute herrscht Charlga Klingenflanke über den Kral, und die Stammespriester schmieden dunkle Pläne gegen die Siedler Kalimdors.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Razorfen_Kraul"
+ },
+ {
+  "typ": "g",
+  "id": 1769,
+  "titel": "Holzschlundfeste",
+  "text": "Ein verzweigtes Tunnelsystem der Holzschlundfurbolgs, das den Teufelswald mit Winterquell verbindet. Im Gegensatz zu vielen anderen Furbolgs sind die Holzschlund nicht der Verderbnis verfallen und hüten ihre Traditionen. Fremde dürfen ihre Gänge nur passieren, wenn sie sich das Vertrauen des Stammes verdient haben.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Timbermaw_Hold"
+ },
+ {
+  "typ": "g",
+  "id": 1941,
+  "titel": "Höhlen der Zeit",
+  "text": "Ein riesiges Höhlensystem im Osten von Tanaris, das der bronzene Drachenschwarm unter Nozdormu hütet. Von hier aus wachen die Drachen über den Fluss der Zeit, der von einer geheimnisvollen Macht verzerrt wird. Abenteurer reisen durch die Zeitportale in entscheidende Momente der Vergangenheit, um zu verhindern, dass der Lauf der Geschichte verfälscht wird.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Caverns_of_Time"
+ },
+ {
+  "typ": "g",
+  "id": 1977,
+  "titel": "Zul'Gurub",
+  "text": "Die verfallene Hauptstadt des Gurubashi-Reichs im Dschungel des Schlingendorntals. Einst diente sie dem Blutgott Hakkar, dessen Priester erneut versuchen, ihn in die Welt zu rufen. Zwischen den überwucherten Tempeln lauern Trollkrieger, Raubkatzen und Schlangen, und die Stadt gilt als einer der gefährlichsten Orte des Dschungels.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Zul%27Gurub"
+ },
+ {
+  "typ": "g",
+  "id": 2017,
+  "titel": "Stratholme",
+  "text": "Stratholme war einst eine der schönsten Städte Lordaerons, bis Prinz Arthas ihre verseuchten Bewohner niedermachte, um sie vor der Seuche zu bewahren. Heute ist die Stadt geteilt: Im Westen verteidigt der Scharlachrote Kreuzzug seine Bastion, im Osten herrscht die Geißel. Hinter den Mauern regiert der Todesritter Baron Totenschwur im Namen des Lichkönigs.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Stratholme"
+ },
+ {
+  "typ": "g",
+  "id": 2057,
+  "titel": "Scholomance",
+  "text": "Eine Schule der dunklen Künste in den Gewölben unter Caer Darrow in den Westlichen Pestländern. Einst Sitz der Adelsfamilie Barov, wurde sie vom Kult der Verdammten übernommen, der hier Nekromanten ausbildet. Unter Dunkelmeister Gandling lernen Schüler, die Toten zu erwecken und der Geißel zu dienen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Scholomance"
+ },
+ {
+  "typ": "g",
+  "id": 2079,
+  "titel": "Insel Alcaz",
+  "text": "Eine kleine, felsige Insel vor der Ostküste der Düstermarschen, nicht weit von der Hafenstadt Theramore entfernt. Zwischen verfallenen Mauern und Klippen ist es still geworden, nur an den Ufern tummeln sich Meereskreaturen. Wer hierher übersetzt, findet Spuren älterer Zeiten und wenig Gesellschaft.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Alcaz_Island"
+ },
+ {
+  "typ": "g",
+  "id": 2100,
+  "titel": "Maraudon",
+  "text": "Ein weitläufiges Höhlensystem in Desolace, das den Zentauren heilig ist, denn hier liegt ihr Stammvater Zaetar begraben. Die verderbte Kraft der Elementarprinzessin Theradras hat die unterirdischen Gärten und Wasser vergiftet. Zentauren, Elementare und verderbte Wesen bewachen die tiefen Hallen, in deren Zentrum Theradras selbst wartet.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Maraudon"
+ },
+ {
+  "typ": "g",
+  "id": 2159,
+  "titel": "Onyxias Hort",
+  "text": "In einer feuchten Höhle in den Düstermarschen ruht Onyxia, die Brut Todesschwinges und Herrin der schwarzen Drachen. Jahrelang hat sie sich in menschlicher Gestalt in Sturmwind eingeschlichen, um die Menschen zu beherrschen. In ihrem Hort, umgeben von Welpen und Wächtern, erwartet sie nun all jene, die es wagen, ihren Schatz zu fordern.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 2257,
+  "titel": "Die Tiefenbahn",
+  "text": "Die Tiefenbahn ist ein unterirdischer Schienenweg, der Sturmwind und Eisenschmiede miteinander verbindet. Gnomische und zwergische Ingenieure gruben sie tief unter dem Gebirge hindurch, und ein Teil der Strecke führt sogar unter Wasser. Für die Allianz ist sie eine der wichtigsten Verbindungen zwischen den beiden Städten.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 2300,
+  "titel": "Höhlen der Zeit",
+  "text": "Der Eingangsbereich zu den Höhlen der Zeit im Osten von Tanaris, wo der bronzene Drachenschwarm Wache hält. Hinter dem gewundenen Tunnel öffnet sich eine Halle voller Sanduhren und schimmernder Portale, die in die Vergangenheit führen. Hier bereiten sich Abenteurer darauf vor, Eindringlinge aufzuhalten, die den Lauf der Geschichte verändern wollen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Caverns_of_Time"
+ },
+ {
+  "typ": "g",
+  "id": 2437,
+  "titel": "Der Flammenschlund",
+  "text": "Ein Netz aus Lavahöhlen unter Orgrimmar, das die Hauptstadt der Horde mit dem Herzen der Erde verbindet. In der Tiefe haben sich Troggs und ein Kult von Dämonenanbetern eingenistet, die der Horde aus dem Verborgenen schaden wollen. Für junge Abenteurer der Horde ist es eine erste ernste Bewährungsprobe.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 2557,
+  "titel": "Düsterbruch",
+  "text": "Düsterbruch, im Elfischen Eldre'Thalas genannt, ist eine verfallene Stadt der Hochgeborenen in den Wäldern von Feralas. Einst ein Juwel der alten Kaldorei, wird sie heute von den Gordok-Ogern, von Satyrn und verbliebenen Elfen bewohnt, die von einem gefangenen Dämon ihre Macht beziehen. Drei Flügel voller Geheimnisse warten auf mutige Abenteurer.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Dire_Maul"
+ },
+ {
+  "typ": "g",
+  "id": 2562,
+  "titel": "Karazhan",
+  "text": "Ein einsamer Turm im Gebirgspass der Totenwinde, einst Heim des Magiers Medivh, des letzten Wächters von Tirisfal. Hier plante er, von Sargeras besessen, das Öffnen des Dunklen Portals. Seit seinem Tod ist der Ort von Geistern, wilder Magie und finsteren Kräften erfüllt.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Karazhan"
+ },
+ {
+  "typ": "g",
+  "id": 2597,
+  "titel": "Alteractal",
+  "text": "Ein verschneites Tal im Süden des Alteracgebirges, in dem die Zwerge des Sturmlanzenklans und die Orcs des Frostwolfklans erbittert um die Vorherrschaft ringen. Zwischen Bunkern, Friedhöfen und Türmen tobt ein Krieg, in den sich Allianz und Horde mit ganzer Kraft geworfen haben. Am Ende entscheidet sich die Schlacht in den Festungen der Anführer Vanndar Sturmlanze und Drek'Thar.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 2677,
+  "titel": "Pechschwingenhort",
+  "text": "Die finstere Höhle Nefarians, des Sohnes von Todesschwinge, auf der Spitze der Schwarzfelsspitze. Hier experimentiert der schwarze Drache mit Drachenblut, um eine neue, überlegene Brut zu schaffen. Seine Diener – Drachen, Drachenwesen und Dämonen – bewachen das Labor, und im Hort selbst erwartet Nefarian jeden, der es wagt, ihn herauszufordern.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 2717,
+  "titel": "Geschmolzener Kern",
+  "text": "Der Geschmolzene Kern ist ein Labyrinth aus Lava und Glut unter dem Schwarzfels. Hier ist Ragnaros der Feuerfürst gefangen, seit die Dunkeleisenzwerge ihn im Krieg der Drei Hämmer beschworen. Feuerelementare, Kernhunde und Majordomus Exekutus bewachen den Weg zu ihm, und wer den Feuerfürsten stellen will, braucht eine starke Gemeinschaft.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 2817,
+  "titel": "Kristallsangwald",
+  "text": "Ein Wald im Herzen Nordends, dessen Bäume zu schimmerndem Kristall erstarrt sind. Die Magie der blauen Drachen hat das Land verwandelt, und ein leiser, klingender Ton liegt in der Luft. Hoch über dem Wald schwebt die Stadt Dalaran, während am Boden Allianz und Horde in Vorposten um Einfluss ringen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Crystalsong_Forest"
+ },
+ {
+  "typ": "g",
+  "id": 2839,
+  "titel": "Alteractal",
+  "text": "Ein schneebedecktes Hochtal tief im Alteracgebirge, um das Sturmlanzenzwerge und Frostwolforcs seit Langem streiten. Die Zwerge suchen hier nach Bodenschätzen und Relikten, die Orcs sehen in dem Tal ihre angestammte Heimat. Aus dem Streit ist ein offener Krieg geworden, in dem Allianz und Horde Türme, Friedhöfe und Minen erobern.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3277,
+  "titel": "Kriegshymnenschlucht",
+  "text": "Eine bewaldete Schlucht im Eschental, in der die Silberschwingen der Nachtelfen und der Kriegshymnenklan der Orcs um die Kontrolle der Wälder kämpfen. Das Holzfällen der Orcs ist den Nachtelfen ein Dorn im Auge, und so entbrennt ein unaufhörlicher Kampf um das Banner des Gegners.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3358,
+  "titel": "Arathibecken",
+  "text": "Das Arathibecken ist ein fruchtbares Tal im Arathihochland, reich an Rohstoffen wie Holz, Eisen und Gold. Der Bund von Arathor will die Ländereien für die Allianz zurückgewinnen, während die Entweihten der Verlassenen sie für die Horde beanspruchen. Wer Hof, Mine, Sägewerk, Schmiede und Ställe kontrolliert, entscheidet den Kampf.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3428,
+  "titel": "Ahn'Qiraj",
+  "text": "Ahn'Qiraj ist die Festung der insektenhaften Qiraji im Süden von Silithus, lange hinter dem Skarabäuswall verschlossen. Im Inneren dient ein ganzes Reich einem Alten Gott, C'Thun, der in den Tiefen des Tempels haust. Die Bronzedrachen und Nachtelfen hielten die Qiraji einst zurück, doch aus Ahn'Qiraj droht immer wieder eine Rückkehr des Schwarms.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3429,
+  "titel": "Ruinen von Ahn'Qiraj",
+  "text": "Die zerfallenen äußeren Bereiche der Festung Ahn'Qiraj im Süden von Silithus, lange hinter dem Skarabäuswall verschlossen. Hier haben die insektenhaften Qiraji ein Heer versammelt, das Kalimdor zu überrennen droht. Die Truppen des Zirkels des Cenarius kämpfen gegen ihre Schwärme, angeführt von Ossirian dem Narbenlosen, der über die Ruinen wacht.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Ruins_of_Ahn%27Qiraj"
+ },
+ {
+  "typ": "g",
+  "id": 3430,
+  "titel": "Immersangwald",
+  "text": "Ein zauberhaftes Waldland im Norden der Östlichen Königreiche, Heimat der Blutelfen. Goldene Bäume und schimmernde Magie prägen die Landschaft rund um Silbermond. Doch die Todesschneise zieht sich wie eine Narbe durch den Wald – ein Mahnmal des Angriffs der Geißel.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Eversong_Woods"
+ },
+ {
+  "typ": "g",
+  "id": 3431,
+  "titel": "Insel der Sonnenwanderer",
+  "text": "Die Insel der Sonnenwanderer liegt im Norden des Immersangwalds und ist der Ausbildungsort junger Blutelfen. Hier lernen die Neulinge den Umgang mit arkaner Energie und üben sich gegen entflohene Manawyrme und Verdammte, die ihrer Magiesucht erlegen sind. Von hier aus geht es weiter in die Wälder um Silbermond.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Sunstrider_Isle"
+ },
+ {
+  "typ": "g",
+  "id": 3433,
+  "titel": "Geisterlande",
+  "text": "Ein düsteres, von Untoten heimgesuchtes Land südlich des Immersangwalds. Die Todesschneise, die Arthas auf seinem Weg zum Sonnenbrunnen hinterließ, zieht sich mitten hindurch. Die Blutelfen von Tristessa kämpfen gegen die Geißel des Lichs Dar'Khan, während im Osten die Amanitrolle aus Zul'Aman lauern.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Ghostlands"
+ },
+ {
+  "typ": "g",
+  "id": 3456,
+  "titel": "Naxxramas",
+  "text": "Eine fliegende Nekropole der Geißel, die bedrohlich über der Drachenöde schwebt und Kel'Thuzad als Festung dient. In ihren vier Flügeln hausen Abscheulichkeiten, Spinnenwesen, Seuchenbringer und die Todesritter des Lichkönigs. Wer bis in Kel'Thuzads Gemächer vordringt, stellt sich einem der mächtigsten Diener Arthas' und seiner untoten Armee.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Naxxramas"
+ },
+ {
+  "typ": "g",
+  "id": 3483,
+  "titel": "Höllenfeuerhalbinsel",
+  "text": "Eine verbrannte Halbinsel in der Scherbenwelt, direkt hinter dem Dunklen Portal. Allianz und Horde haben hier mit der Ehrenfeste und Thrallmar ihre ersten Stützpunkte errichtet. Die Höllenfeuerzitadelle beherbergt die Teufelsorcs, und die Brennende Legion zieht ihre Kräfte zusammen. Überall künden verbrannte Erde und Trümmer von den Kriegen, die dieses Land zerrissen haben.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Hellfire_Peninsula"
+ },
+ {
+  "typ": "g",
+  "id": 3487,
+  "titel": "Silbermond",
+  "text": "Silbermond ist die strahlende Hauptstadt der Blutelfen im Immersangwald. Nach der Verwüstung durch Arthas und die Geißel wurde die östliche Hälfte prachtvoll wiederaufgebaut, während die Todesschneise sich noch immer bis an die Stadttore zieht. Unter Regent Lord Lor'themar Theron ist die Stadt Teil der Horde, und ihre Magister halten die arkanen Energien in Gang.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3518,
+  "titel": "Nagrand",
+  "text": "Eine weite, grüne Steppe der Scherbenwelt, über der schwebende Inseln am Himmel ziehen. Hier leben die Mag'har, Orks, die nie dem Blut der Dämonen verfielen, sowie die Draenei von Telaar und die Kurenai. Herden von Talbuks und Clefthufen ziehen über das Land, und Oger, Elementare und der Kampf um Halaa sorgen für Unruhe.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Nagrand"
+ },
+ {
+  "typ": "g",
+  "id": 3519,
+  "titel": "Wälder von Terokkar",
+  "text": "Ein dichter, dunkler Wald im Süden der Scherbenwelt, der im Süden in die tote Knochenwüste übergeht. Im Norden liegt die Stadt Shattrath, Zuflucht der Naaru und Treffpunkt der Aldor und Seher, im Süden die Ruinen von Auchindoun, einst heilige Grabstätte der Draenei. Arakkoa, Holzschlundorcs und Geister der Toten machen die Pfade zwischen den Bäumen unsicher.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Terokkar_Forest"
+ },
+ {
+  "typ": "g",
+  "id": 3520,
+  "titel": "Schattenmondtal",
+  "text": "Ein düsteres, von Teufelsmagie verseuchtes Tal im Südosten der Scherbenwelt. Hier ragt der Schwarze Tempel in den Himmel, die Festung von Illidan Sturmgrimm. Netherdrachen kreisen über dem Land, und Aldor wie Seher kämpfen gegen die Diener Illidans und der Legion.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Shadowmoon_Valley"
+ },
+ {
+  "typ": "g",
+  "id": 3521,
+  "titel": "Zangarmarschen",
+  "text": "Die Zangarmarschen sind ein gewaltiges Sumpfgebiet in der Scherbenwelt, bewachsen von riesigen Pilzen und durchzogen von leuchtendem Wasser. Die Sporlinge, Draenei von Telredor und die Expedition des Cenarius leben hier, doch die Naga von Lady Vashj entziehen dem Land das Wasser für Illidan. Unter den Pilzwäldern verbirgt sich auch der Echsenkessel mit ihren Pumpstationen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Zangarmarsh"
+ },
+ {
+  "typ": "g",
+  "id": 3522,
+  "titel": "Schergrat",
+  "text": "Ein zerklüftetes Gebirge im Norden der Scherbenwelt, durchzogen von Felsnadeln, die wie Klingen in den Himmel ragen. Oger, Gronn und Arakkoa bewohnen die schroffen Täler, und Gruul der Drachenschlächter herrscht aus seinem Unterschlupf über die Gronn. Grüne Teufelsenergie und Dämonen künden von Illidans und der Legion Einfluss.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Blade%27s_Edge_Mountains"
+ },
+ {
+  "typ": "g",
+  "id": 3523,
+  "titel": "Nethersturm",
+  "text": "Ein zerrissenes Land im Norden der Scherbenwelt, dessen Erde durch den Zusammenbruch Draenors in schwebende Inseln zerbrochen ist. Die Blutelfen von Kael'thas Sonnenwanderer saugen mit gewaltigen Manaschmieden die Energie des Nethers ab, und in der Festung der Stürme residiert der Prinz selbst. Goblins in Area 52, die Astralen des Konsortiums und Dämonen der Legion ringen hier um Macht und Magie.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Netherstorm"
+ },
+ {
+  "typ": "g",
+  "id": 3524,
+  "titel": "Azurmythosinsel",
+  "text": "Eine grüne Insel vor der Westküste Kalimdors, auf der die Draenei mit ihrem Raumschiff Exodar notlanden mussten. Bei der Azurwacht beginnen sie, sich eine neue Heimat aufzubauen. Doch der Absturz hat Teile der Insel verwüstet, und Naga sowie andere Feinde stören den mühsam errungenen Frieden.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Azuremyst_Isle"
+ },
+ {
+  "typ": "g",
+  "id": 3525,
+  "titel": "Blutmythosinsel",
+  "text": "Die Blutmythosinsel liegt nördlich der Azurmythosinsel vor der Küste Kalimdors und wurde beim Absturz der Exodar schwer getroffen. Rote Kristalle und Teufelsenergie haben Pflanzen und Tiere verwandelt. Von der Blutwacht aus kämpfen die Draenei gegen Blutelfen, Satyrn und die Naga, die sich auf der Insel festgesetzt haben.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Bloodmyst_Isle"
+ },
+ {
+  "typ": "g",
+  "id": 3526,
+  "titel": "Am'mental",
+  "text": "Ein ruhiges Tal im Süden der Azurmythosinsel, in dem die Draenei nach dem Absturz der Exodar ihre neue Heimat aufbauen. Junge Draenei beginnen hier ihre Ausbildung und helfen, die Folgen des Absturzes zu bewältigen. Verwirrte Mondweidenhirsche, Wildtiere und Blutelfen, die das Schiff sabotieren wollen, stellen sie dabei auf die Probe.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Ammen_Vale"
+ },
+ {
+  "typ": "g",
+  "id": 3535,
+  "titel": "Höllenfeuerzitadelle",
+  "text": "Eine riesige, rot-schwarze Festung im Herzen der Höllenfeuerhalbinsel, einst Hauptquartier der Horde auf Draenor. Heute gehört sie den Höllenorcs, die unter Kargath Messerfaust aus dem Blut des Grubenlords Magtheridon neue Krieger gewinnen. In ihren Tiefen liegt Magtheridon selbst in Ketten, und von hier aus ziehen die Höllenorcs über die ganze Halbinsel.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Hellfire_Citadel"
+ },
+ {
+  "typ": "g",
+  "id": 3537,
+  "titel": "Boreanische Tundra",
+  "text": "Eine kalte, windgepeitschte Küste im Westen Nordends, an der Allianz und Horde ihre Expeditionen gegen den Lichkönig landen. Die Valianzfeste und die Kriegshymnenfeste dienen ihnen als Stützpunkte. Tuskarr, Taunka und Mammuts leben in der Tundra, während im Norden die blauen Drachen von Kaltarra lauern.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Borean_Tundra"
+ },
+ {
+  "typ": "g",
+  "id": 3545,
+  "titel": "Höllenfeuerzitadelle",
+  "text": "Die Höllenfeuerzitadelle ist die gewaltige Festung der Teufelsorcs im Zentrum der Höllenfeuerhalbinsel. Hier tranken die Orcs einst das Blut Mannoroths, und heute hält Kargath Messerfaust die Zitadelle für Illidan. In ihren Tiefen liegt der Grubenlord Magtheridon in Ketten, dessen Blut den Orcs dämonische Macht verleiht.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Hellfire_Citadel"
+ },
+ {
+  "typ": "g",
+  "id": 3557,
+  "titel": "Die Exodar",
+  "text": "Die Exodar ist ein gewaltiges dimensionales Schiff, das nach der Flucht der Draenei aus der Scherbenwelt auf der Azurmythosinsel abstürzte. Heute dient es dem Propheten Velen und seinem Volk als Hauptstadt und Zuflucht. Im Inneren leuchtet das Licht des Naaru O'ros, und die Draenei haben sich der Allianz angeschlossen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Exodar"
+ },
+ {
+  "typ": "g",
+  "id": 3606,
+  "titel": "Hyjalgipfel",
+  "text": "Eine Reise in die Vergangenheit zur Schlacht um den Berg Hyjal, als Menschen, Orcs und Nachtelfen gemeinsam gegen die Brennende Legion standen. Jaina Prachtmeer, Thrall und Tyrande Wisperwind verteidigen hier nacheinander ihre Stellungen, während der Weltenbaum von Dämonen bedrängt wird. Am Ende greift Archimonde der Entweiher selbst an, um den Weltenbaum zu verschlingen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3607,
+  "titel": "Höhle des Schlangenschreins",
+  "text": "Eine überflutete Höhle im Herzen des Echsenkessels in den Zangarmarschen. Hier hat Lady Vashj, eine Dienerin Illidans, ihre Naga versammelt und pumpt das Wasser der Marschen ab. So will sie die Marschen austrocknen und die Macht über das Land erringen – zum Schaden aller, die vom Wasser leben.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3679,
+  "titel": "Skettis",
+  "text": "Skettis ist die Hauptstadt der Arakkoa im Süden der Wälder von Terokkar. Ihre Priester haben sich dunkler Schattenmagie verschrieben, und das Volk schottet sich hinter den Bergen von der Welt ab. Die Himmelswache der Sha'tari versucht, die bedrohlichen Rituale der Arakkoa zu verhindern.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Skettis"
+ },
+ {
+  "typ": "g",
+  "id": 3688,
+  "titel": "Auchindoun",
+  "text": "Auchindoun war die heilige Totenstadt der Draenei in den Wäldern von Terokkar, ein Ort der Ahnen und Seelen. Eine Katastrophe, ausgelöst durch die Machenschaften des Schattenrats, zerstörte sie und schuf die Knochenwüste ringsum. In ihren zerstörten Hallen haben sich heute Auchenai, Arakkoa des Sethekk-Kults und dunkle Mächte eingenistet.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Auchindoun"
+ },
+ {
+  "typ": "g",
+  "id": 3696,
+  "titel": "Die Hügelwand",
+  "text": "Eine abgelegene Hügelkette am Rand der Wälder von Terokkar, die das dichte Waldland gegen die benachbarten Gebiete abgrenzt. Zwischen Felsen und alten Bäumen streifen Raubtiere umher, und nur selten verirrt sich ein Reisender in diese stille Gegend.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3703,
+  "titel": "Shattrath",
+  "text": "Die Stadt des Lichts liegt im Nordwesten der Wälder von Terokkar und ist Zuflucht für Flüchtlinge aus der ganzen Scherbenwelt. Hier herrscht der Naaru A'dal, und die Aldor und Seher ringen um seine Gunst. Für Abenteurer ist die Stadt der wichtigste Treffpunkt und Ausgangspunkt für Reisen in alle Teile der Scherbenwelt.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Shattrath_City"
+ },
+ {
+  "typ": "g",
+  "id": 3711,
+  "titel": "Sholazarbecken",
+  "text": "Das Sholazarbecken ist ein üppiger Dschungel mitten im eisigen Nordend, abgeschirmt von hohen Bergketten. Die Titanen schufen das Tal einst als Hort des Lebens, und ihre Anlagen halten es bis heute warm. Hier streiten die Wolvar der Wildherzen mit den Orakeln, Hemet Nesingwary geht auf Großwildjagd, und uralte Titanenwerke warten auf ihre Erweckung.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Sholazar_Basin"
+ },
+ {
+  "typ": "g",
+  "id": 3715,
+  "titel": "Die Dampfkammer",
+  "text": "Die Dampfkammer liegt im Herzen des Echsenkessels in den Zangarmarschen. Mit gewaltigen Pumpen und Maschinen entziehen die Naga von Lady Vashj der Marschenlandschaft ihr Wasser, um es für Illidans Pläne zu nutzen. Kriegsherr Kalithresh überwacht die Anlage, die von Naga-Kriegern und Dampfelementaren bewacht wird.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3716,
+  "titel": "Der Tiefensumpf",
+  "text": "Ein überwucherter Abschnitt des Echsenkessels in den Zangarmarschen, in dem riesige Pilze, Sporenwesen und Moorbestien hausen. Die Naga von Lady Vashj haben das Gebiet im Zuge ihrer Wasserpumpen in Besitz genommen und missbrauchen seine Kreaturen. In den Tiefen lauert eine gewaltige Sporenbestie, die das Herz dieses fauligen Sumpfes beherrscht.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3717,
+  "titel": "Die Sklavenunterkünfte",
+  "text": "Ein Teil des Echsenkessels in den Zangarmarschen, in dem die Naga der Lady Vashj Gefangene halten. Zerschlagene und andere Gefangene müssen hier Sklavenarbeit leisten, um die Pläne der Naga zu verwirklichen. Abenteurer kommen, um die Gefangenen zu befreien und den Naga Einhalt zu gebieten.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3789,
+  "titel": "Schattenlabyrinth",
+  "text": "Das Schattenlabyrinth liegt in den Tiefen von Auchindoun in den Wäldern von Terokkar. Der Schattenrat hat die einstige Grabstätte der Draenei übernommen und dort ein mächtiges Klangelementar namens Murmur beschworen. Kultisten, Teufelsorcs und Dämonenbeschwörer bewachen die Gänge, durch die Abenteurer zu Murmur vordringen müssen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3790,
+  "titel": "Auchenaikrypta",
+  "text": "Die Auchenaikrypta sind die Grabgewölbe der Draenei unter Auchindoun. Die Auchenai-Priester, die hier über die Toten wachen sollten, sind von der Macht des Todes besessen und verehren sie nun. Unter Exarch Maladaar haben sie die Ruhe der Ahnen gestört, und ruhelose Seelen irren durch die Gewölbe.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3792,
+  "titel": "Managruft",
+  "text": "Ein Teil der Ruinen von Auchindoun in der Knochenwüste, wo die Draenei einst ihre Toten zur Ruhe betteten. Heute plündern Astrale unter Nexusprinz Shaffar die Gewölbe und versuchen, die Macht der Grabkammern für sich zu nutzen. Zwischen beschworenen Wesen und geisterhaften Wächtern kämpfen Abenteurer darum, die Plünderer aus den heiligen Hallen zu vertreiben.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3805,
+  "titel": "Zul'Aman",
+  "text": "Die uralte Festung der Amanitrolle in den Geisterlanden, Sitz des Kriegsherrn Zul'jin. Die Trolle haben die Macht ihrer Tiergötter an sich gebunden, um sich an den Elfen von Quel'Thalas zu rächen. Hinter ihren Mauern warten zahllose Krieger, Schamanen und gezähmte Bestien auf den Befehl zum Angriff.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Zul%27Aman"
+ },
+ {
+  "typ": "g",
+  "id": 3820,
+  "titel": "Auge des Sturms",
+  "text": "Das Auge des Sturms ist ein zerrissener Felsbrocken über dem Nichts im Nethersturm, an dem sich gewaltige arkane Kräfte bündeln. Allianz und Horde kämpfen hier um die Kontrolle über vier Türme und die Flagge in der Mitte. Wer die Energien des Auges kontrolliert, gewinnt einen wichtigen Vorteil im Ringen um die Scherbenwelt.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3836,
+  "titel": "Magtheridons Kammer",
+  "text": "Magtheridons Kammer liegt tief unter der Höllenfeuerzitadelle auf der Höllenfeuerhalbinsel. Hier hält Illidan den Grubenlord Magtheridon, einst Herrscher der Scherbenwelt, in Ketten gefangen. Aus seinem Blut werden die Teufelsorks gezüchtet, die die Zitadelle verteidigen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3840,
+  "titel": "Der Schwarze Tempel",
+  "text": "Eine gewaltige Festung im Schattenmondtal, einst der Tempel von Karabor und heiliger Ort der Draenei. Nach den Verwüstungen der Orcs und Dämonen hat Illidan Sturmgrimm hier seinen Thron errichtet, umgeben von Naga, Höllenorcs und seinen Illidari. Akama und die Aschenzungen-Zerschlagenen sowie Maiev Schattensang suchen einen Weg, den Verräter in seinem eigenen Bollwerk zu stürzen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Black_Temple"
+ },
+ {
+  "typ": "g",
+  "id": 3842,
+  "titel": "Festung der Stürme",
+  "text": "Ein gewaltiges Raumschiff der Naaru, das über dem Nethersturm schwebt. Prinz Kael'thas Sonnenwanderer hat es mit seinen Blutelfen erobert und nutzt seine Energie für seine Zwecke. Die Festung ist in mehrere Bereiche aufgeteilt, in denen sich Diener des Prinzen und mächtige Wesen aufhalten.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Tempest_Keep"
+ },
+ {
+  "typ": "g",
+  "id": 3845,
+  "titel": "Festung der Stürme",
+  "text": "Die Festung der Stürme ist eine schwebende Festung der Naaru im Nethersturm, ein mächtiges Dimensionsschiff mit vier Kammern. Kael'thas Sonnenwanderer und seine Blutelfen haben sie erobert und missbrauchen die Energie des gefangenen Naaru. In der Botanika, der Mechanar, der Arkatraz und dem Auge selbst warten Diener des Prinzen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Tempest_Keep"
+ },
+ {
+  "typ": "g",
+  "id": 3896,
+  "titel": "Aldorhöhe",
+  "text": "Die Aldorhöhe ist ein hoch gelegener Stadtteil von Shattrath und Heimat der Aldor, eines alten Ordens draenischer Priester. Sie stehen dem Naaru A'dal und den Sha'tar treu zur Seite und wachen mit Strenge über die Stadt. Ihre Rivalen, die Seher, residieren auf der gegenüberliegenden Terrasse.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 3905,
+  "titel": "Der Echsenkessel",
+  "text": "Ein riesiger unterirdischer Komplex in den Zangarmarschen, in dem die Naga von Lady Vashj mit gewaltigen Pumpen das Wasser der Marschen abziehen. Die Expedition des Cenarius befürchtet, dass dadurch das gesamte Ökosystem der Region zugrunde geht. In den Sklavenunterkünften, im Tiefensumpf, in der Dampfkammer und in der Höhle des Schlangenschreins treiben Vashjs Diener ihr Werk voran.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Coilfang_Reservoir"
+ },
+ {
+  "typ": "g",
+  "id": 4024,
+  "titel": "Kaltarra",
+  "text": "Eine Insel im Norden der Boreanischen Tundra, die dem blauen Drachenschwarm als Heimat dient. Hier liegt der Nexus, in dem Malygos, der Hüter der Magie, die Macht über die arkane Energie Azeroths an sich reißen will. Die Magier der Kirin Tor beobachten das Geschehen vom Transitusschild aus.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Coldarra"
+ },
+ {
+  "typ": "g",
+  "id": 4075,
+  "titel": "Sonnenbrunnenplateau",
+  "text": "Das Sonnenbrunnenplateau liegt auf der Insel von Quel'Danas, wo einst der Sonnenbrunnen die Kraft der Hochelfen speiste. Nun wollen Kael'thas' Getreue mithilfe des Brunnens den Dämonenherrscher Kil'jaeden nach Azeroth holen. Die Offensive der Zerschmetterten Sonne versucht dies zu verhindern, doch die Truppen der Brennenden Legion stehen bereits bereit.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Sunwell_Plateau"
+ },
+ {
+  "typ": "g",
+  "id": 4080,
+  "titel": "Insel von Quel'Danas",
+  "text": "Eine Insel nördlich des Immersangwalds, auf der der Sonnenbrunnen liegt, die Quelle der Magie der Hochelfen. Kael'thas Sonnenwanderer will ihn nutzen, um Kil'jaeden nach Azeroth zu rufen. Die Offensive der Zerschmetterten Sonne, ein Bündnis aus Aldor, Sehern und Blutelfen, hat hier ihren Stützpunkt, um den Plan zu vereiteln.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Isle_of_Quel%27Danas"
+ },
+ {
+  "typ": "g",
+  "id": 4100,
+  "titel": "Das Ausmerzen von Stratholme",
+  "text": "Eine Reise durch die Höhlen der Zeit zu einem der dunkelsten Tage Lordaerons, als Prinz Arthas die Stadt Stratholme säubern ließ, um ihre Bewohner vor der Seuche zu bewahren. Uther und Jaina wenden sich hier von ihm ab, und Arthas jagt dem Schreckenslord Mal'Ganis durch die brennenden Straßen nach. Der Ewige Drachenschwarm versucht, diesen Wendepunkt zu verfälschen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4131,
+  "titel": "Terrasse der Magister",
+  "text": "Eine Festung auf der Insel von Quel'Danas, die von Prinz Kael'thas Sonnenwanderer besetzt wurde. Nach seiner Niederlage in der Festung der Stürme hat der Prinz hier Zuflucht gefunden und schmiedet Pläne, um Kil'jaeden in die Welt zu rufen. Die Terrasse ist voller Blutelfen und Dämonen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Magisters%27_Terrace"
+ },
+ {
+  "typ": "g",
+  "id": 4196,
+  "titel": "Feste Drak'Tharon",
+  "text": "Die Feste Drak'Tharon ist ein uraltes Bollwerk der Drakkari an der Grenze von Zul'Drak und den Grizzlyhügeln. Durch den Verrat des Trollfürsten Drakuru fiel die Festung an die Geißel, die sie nun als Brücke nach Zul'Drak nutzt. Im Inneren herrscht der Prophet Tharon'ja, der sich vom Lichkönig mehr Macht erhofft.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Drak%27Tharon_Keep"
+ },
+ {
+  "typ": "g",
+  "id": 4197,
+  "titel": "Tausendwintersee",
+  "text": "Ein gefrorenes Tal im Westen Nordends, um das Allianz und Horde einen unablässigen Krieg führen. Belagerungsmaschinen rollen über das Eis, um die Festung im Herzen des Gebiets zu stürmen oder zu halten. Wer sie beherrscht, erhält Zugang zur Kammer Archavons und den Schätzen der Titanen darunter.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Wintergrasp"
+ },
+ {
+  "typ": "g",
+  "id": 4228,
+  "titel": "Das Oculus",
+  "text": "Ein schwebendes Gebilde aus Ringen und Kugeln über dem Nexus in der Boreanischen Tundra, Teil des Reiches des blauen Drachenschwarms. Malygos' Diener bewahren hier ihre Magie und führen ihren Krieg gegen alle Sterblichen, die Magie gebrauchen. Abenteurer reiten auf Drachen des Wyrmruhtempels durch die Ringe, um Leywächter Eregos und seine Getreuen zu besiegen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4264,
+  "titel": "Die Hallen des Steins",
+  "text": "Ein Teil der Titanenstadt Ulduar in den Sturmgipfeln, in dem Brann Bronzebart die Geheimnisse der Erschaffung der Zwerge erforscht. Die Hallen sind voller uralter Wächter und Eisenzwerge, die das Wissen der Titanen schützen. Der Wächter Sjonnir der Eisenformer erwartet die Eindringlinge im Kern der Hallen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4265,
+  "titel": "Der Nexus",
+  "text": "Der Nexus liegt unter den Eisflächen von Kaltarra im Norden der Boreanischen Tundra und ist das Heiligtum des blauen Drachenschwarms. Malygos, der Aspekt der Magie, will von hier aus allen Magiegebrauch auf Azeroth beenden. Die Kirin Tor und der rote Drachenschwarm stellen sich ihm entgegen; in der tiefsten Kammer hält der blaue Schwarm die rote Drachin Keristrasza gefangen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Nexus"
+ },
+ {
+  "typ": "g",
+  "id": 4272,
+  "titel": "Die Hallen der Blitze",
+  "text": "Die Hallen der Blitze sind ein Teil von Ulduar in den Sturmgipfeln, ein gewaltiger Komplex der Titanen voller Maschinen und eiserner Wächter. Hier hat Loken, ein abtrünniger Hüter, seine Herrschaft errichtet und lenkt die Eisenzwerge und Sturmriesen gegen ihre eigenen Schöpfer. Blitze zucken durch die Säle, die einst der Ordnung der Welt dienten.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4273,
+  "titel": "Ulduar",
+  "text": "Eine uralte Titanenstadt hoch in den Sturmgipfeln, erbaut als Kerker für Yogg-Saron, den Alten Gott des Todes und des Wahnsinns. Doch der Gefangene hat seine Wärter verdorben, und die Wächter Ulduars kämpfen nun gegen alle, die eindringen. In ihren Hallen offenbaren sich die größten Geheimnisse über die Erschaffung Azeroths.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Ulduar"
+ },
+ {
+  "typ": "g",
+  "id": 4277,
+  "titel": "Azjol-Nerub",
+  "text": "Das uralte unterirdische Reich der Neruber unter der Drachenöde. Einst war es eine mächtige Zivilisation, die vom Lichkönig im Spinnenkrieg besiegt wurde. Heute hausen hier untote Neruber unter ihrem einstigen König Anub'arak, der nun dem Lichkönig dient. Die letzten freien Neruber kämpfen in den Tunneln verbissen gegen die Geißel.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Azjol-Nerub"
+ },
+ {
+  "typ": "g",
+  "id": 4298,
+  "titel": "Pestländer: Die Scharlachrote Enklave",
+  "text": "Die Scharlachrote Enklave ist ein abgelegenes Gebiet in den Östlichen Pestländern, in dem die Geißel ihre Todesritter ausbildet. Hoch über der Enklave schwebt die Nekropole Acherus, von der aus der Lichkönig neue Ritter in den Kampf schickt. Nach dem Angriff auf Neu-Avalon führt die Schlacht an der Kapelle des Hoffnungsvollen Lichts dazu, dass sich die Ritter der Schwarzen Klinge vom Lichkönig lossagen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4342,
+  "titel": "Acherus: Die Schwarze Festung",
+  "text": "Die Schwarze Festung Acherus ist eine fliegende Nekropole des Lichkönigs, die über der Scharlachroten Enklave in den Östlichen Pestländern schwebt. Hier erwachen die Todesritter, die Arthas gegen die Lebenden aussendet. Nach ihrer Abkehr vom Lichkönig wurde Acherus zum Sitz der Ritter der Schwarzen Klinge unter Darion Mograine.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Acherus:_The_Ebon_Hold"
+ },
+ {
+  "typ": "g",
+  "id": 4384,
+  "titel": "Strand der Uralten",
+  "text": "Eine Küste mit einer alten Festung der Titanen, deren Tore ein mächtiges Relikt verbergen. Allianz und Horde wechseln sich als Angreifer und Verteidiger ab: Die einen stürmen mit Belagerungsmaschinen die Mauern, die anderen halten sie mit Geschützen und Befestigungen. Wer zuerst das Relikt erreicht, kann den Ausgang der Schlacht für sich entscheiden.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Strand_of_the_Ancients"
+ },
+ {
+  "typ": "g",
+  "id": 4395,
+  "titel": "Dalaran",
+  "text": "Die Stadt der Magier schwebt hoch über dem Kristallsangwald in Nordend. Die Kirin Tor haben sie hierher gebracht, um den blauen Drachenschwarm und den Lichkönig zu bekämpfen. Dalaran ist ein neutraler Ort, in dem sich Abenteurer aus Allianz und Horde treffen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Dalaran_(kingdom)"
+ },
+ {
+  "typ": "g",
+  "id": 4415,
+  "titel": "Die Violette Festung",
+  "text": "Die Violette Festung ist das magische Gefängnis von Dalaran, in dem die Kirin Tor gefährliche Wesen festhalten. Der blaue Drachenschwarm greift sie an, um die Gefangenen zu befreien und die Kirin Tor zu schwächen. Unter Leitung von Leutnant Sinclari müssen Helden die Portale schließen und am Ende die Drachin Cyanigosa abwehren.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4416,
+  "titel": "Gundrak",
+  "text": "Gundrak war einst die Hauptstadt des Drakkarireichs in Zul'Drak und das Zentrum des Loa-Kults. In ihren Tempeln opfern die verzweifelten Eistrolle sogar ihre eigenen Götter, um sich gegen die Geißel zu wappnen. Der Prophet Gal'darah führt die Verteidigung der letzten Festung der Drakkari an.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Gundrak"
+ },
+ {
+  "typ": "g",
+  "id": 4445,
+  "titel": "Ulduar",
+  "text": "Die riesige Titanenstadt in den nördlichen Sturmgipfeln, deren gewaltige Tore von gigantischen Maschinen bewacht werden. Einst sollte Ulduar den Alten Gott Yogg-Saron gefangen halten, doch seine Flüstern haben die meisten Wächter verdorben. Brann Bronzebart und die Forscherliga suchen im Gebiet um die Stadt nach Antworten über die Herkunft der Titanen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Ulduar"
+ },
+ {
+  "typ": "g",
+  "id": 4493,
+  "titel": "Das Obsidiansanktum",
+  "text": "Eine verborgene Höhle tief unter dem Wyrmruhtempel in der Drachenöde, in der der schwarze Drachenschwarm heimlich Fuß gefasst hat. Hier werden die Eier einer neuen Brut, der Zwielichtdrachen, ausgebrütet. Der mächtige Sartharion wacht über das Gelege, und seine Gefährten lauern auf den Felsinseln inmitten der Lava.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4494,
+  "titel": "Ahn'kahet: Das Alte Königreich",
+  "text": "Ahn'kahet ist ein Teil des alten Nerubierreichs Azjol-Nerub tief unter der Drachenöde. Seit die Geißel das Königreich überrannte, haben sich dort uralte Wesen der Alten Götter ausgebreitet. Die Gesichtslosen und der Herold Volazj bedrohen den Verstand aller, die in die finsteren Hallen vordringen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4500,
+  "titel": "Das Auge der Ewigkeit",
+  "text": "Das Auge der Ewigkeit liegt im Herzen des Nexus in der Boreanischen Tundra und ist der Sitz des Drachenaspekts Malygos. Von hier aus führt der Herr der Magie seinen Nexuskrieg gegen die Sterblichen, die er für den Missbrauch der Magie verantwortlich macht. Inmitten der Sterne und wirbelnder arkaner Energie tritt er seinen Herausforderern entgegen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4522,
+  "titel": "Eiskronenzitadelle",
+  "text": "Die gewaltige Zitadelle des Lichkönigs, die sich über den Eisgletscher von Eiskrone erhebt. An ihrer höchsten Spitze ruht der Frostthron, auf dem Arthas Menethil herrscht und die Geißel lenkt. Das Äscherne Verdikt, ein Bündnis aus Argentumkreuzzug und Ritter der Schwarzen Klinge, führt die letzte Offensive durch die Hallen hinauf zum Thron.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4613,
+  "titel": "Dalaran",
+  "text": "Das Herz der schwebenden Stadt Dalaran mit ihren violetten Türmen, Geschäften und Werkstätten. Hier befinden sich die Violette Zitadelle der Kirin Tor, die Kanalisation und die Viertel der Allianz und der Horde. Abenteurer kommen hier zusammen, um ihre Ausrüstung zu verbessern und Neuigkeiten auszutauschen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4710,
+  "titel": "Insel der Eroberung",
+  "text": "Die Insel der Eroberung ist eine kleine Insel vor der Küste Nordends, die die Allianz und die Horde als strategischen Vorposten nutzen wollen. In der Schlacht stehen sich Belagerungsmaschinen, Luftschiffe und Werkstätten gegenüber. Wer die Raffinerie, den Steinbruch und die Hangars beherrscht, kann die gegnerische Festung zu Fall bringen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Isle_of_Conquest"
+ },
+ {
+  "typ": "g",
+  "id": 4722,
+  "titel": "Prüfung des Kreuzfahrers",
+  "text": "Die Prüfung des Kreuzfahrers ist ein gewaltiges Kolosseum am Argentumturnier in Eiskrone. Tirion Fordring und der Argentumkreuzzug veranstalten hier Kämpfe, um die stärksten Streiter für den Sturm auf die Eiskronenzitadelle auszuwählen. Doch auch der Lichkönig greift in die Prüfung ein, und unter der Arena wartet ein alter Feind.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4723,
+  "titel": "Prüfung des Champions",
+  "text": "Die Arena im Kolosseum der Kreuzfahrer am Rand von Eiskrone, wo die besten Streiter von Allianz und Horde ihren Mut unter Beweis stellen. Unter den Augen von Hochlord Tirion Fordring treten die Champions gegeneinander und gegen die Argentum-Champions an. Doch das Turnier bleibt nicht ungestört, denn der Lichkönig hat einen geheimnisvollen Schwarzen Ritter geschickt.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4742,
+  "titel": "Hrothgars Landestelle",
+  "text": "Eine karge Küste im Norden der Eiskrone, an der der Argentumkreuzzug seine Truppen landet. Hier kämpfen sie gegen die Kvaldir, wilde Seeräuber aus dem Nebel, die aus dem Meer auftauchen. Die Landestelle dient als Ausgangspunkt für Angriffe auf die Festungen des Lichkönigs.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Hrothgar%27s_Landing"
+ },
+ {
+  "typ": "g",
+  "id": 4769,
+  "titel": "Hrothgars Landestelle",
+  "text": "Hrothgars Landestelle liegt an der Nordküste von Eiskrone und ist der Ausgangspunkt für den Kampf gegen die Kvaldir. Der Argentumkreuzzug hat hier Allianz und Horde zusammengeführt, um die Meer-Vrykul in Schach zu halten. Zwischen Schiffswracks und eisigen Felsen kommt es täglich zu Gefechten mit den Plünderern.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Hrothgar%27s_Landing"
+ },
+ {
+  "typ": "g",
+  "id": 4809,
+  "titel": "Die Seelenschmiede",
+  "text": "Die Seelenschmiede ist der erste Flügel der Säle der gefrorenen Seelen in der Eiskronenzitadelle. Hier schmiedet die Geißel aus gefangenen Seelen neue Diener, bewacht von Bronjahm und dem Verschlinger der Seelen. Jaina Prachtmeer und Sylvanas Windläufer suchen hier nach einem Weg, den Lichkönig zu schwächen.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4812,
+  "titel": "Eiskronenzitadelle",
+  "text": "Die Festung des Lichkönigs, ein dunkles Bollwerk aus Eis und Saronit hoch über dem Eiskronengletscher. In ihren Hallen versammeln sich die mächtigsten Diener der Geißel, von Lord Mark'gar über Todesbringer Saurfang bis zur Blutkönigin Lana'thel. Am Ende des Weges wartet Arthas auf dem Frostthron, der Gegner, gegen den sich alle Völker Azeroths verbündet haben.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4813,
+  "titel": "Grube von Saron",
+  "text": "Eine düstere Mine in der Eiskrone, in der die Geißel Saronit abbaut. Unter der Herrschaft des Geißelfürsten Tyrannus arbeiten hier gefangene Kämpfer der Allianz und der Horde als Sklaven. Jaina Prachtmeer und Sylvanas Windläufer führen den Angriff, um sie zu befreien.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4820,
+  "titel": "Hallen der Reflexion",
+  "text": "Die Hallen der Reflexion liegen tief in der Eiskronenzitadelle. Hier ruht Frostgram, das Schwert des Lichkönigs, und die Seelen seiner Opfer wehen durch die Hallen. Jaina Prachtmeer oder Sylvanas Windläufer wollen hier mehr über Arthas erfahren, doch die Begegnung endet in einer verzweifelten Flucht vor dem Lichkönig selbst.",
+  "wiki": null
+ },
+ {
+  "typ": "g",
+  "id": 4987,
+  "titel": "Das Rubinsanktum",
+  "text": "Das Rubinsanktum liegt unter dem Wyrmruhtempel in der Drachenöde und dient dem Roten Drachenschwarm als Hort seiner Eier. Ein Angriff der Zwielichtdrachen unter dem Befehl von Halion dem Zwielichtzerstörer hat den Frieden des Heiligtums zerstört. Die roten Drachen bitten um Hilfe, um ihre Brut zu retten.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 33,
+  "titel": "Burg Schattenfang",
+  "text": "Eine finstere Burg über dem Silberwald, in der der Erzmagier Arugal einst Worgen beschwor, um gegen die Geißel zu kämpfen. Die Bestien gerieten außer Kontrolle, und seither ist die Burg ein Ort des Wahnsinns, der Flüche und der Wolfsmenschen. Ganz oben erwartet Arugal selbst die Eindringlinge, umgeben von seinen grausamen Schöpfungen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Shadowfang_Keep"
+ },
+ {
+  "typ": "m",
+  "id": 34,
+  "titel": "Verlies von Sturmwind",
+  "text": "Das Gefängnis von Sturmwind beherbergt die gefährlichsten Verbrecher der Stadt. Ein Aufstand hat die Insassen befreit, und Mitglieder der Defiasbruderschaft haben die Kontrolle übernommen. Abenteurer werden gerufen, um die Ordnung wiederherzustellen und die Rädelsführer zur Rechenschaft zu ziehen, bevor der Aufruhr auf die Straßen der Stadt übergreift.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 36,
+  "titel": "Todesminen",
+  "text": "Die Todesminen liegen unter den Feldern von Westfall und dienen der Defiasbruderschaft als geheimes Versteck. Unter der Führung von Edwin VanCleef haben die Steinmetze, die Sturmwind einst um ihren Lohn betrog, hier eine Flotte gebaut. Durch Gänge voller Kobolde und Goblins geht es hinab bis zum Piratenschiff in der großen Höhle.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Great_Sea"
+ },
+ {
+  "typ": "m",
+  "id": 43,
+  "titel": "Die Höhlen des Wehklagens",
+  "text": "In diesem Höhlensystem im Brachland versuchte der Druide Naralex, das Land durch den Smaragdgrünen Traum zu heilen, verfiel jedoch einem Albtraum. Seine Jünger, die Druiden des Giftzahns, sind verderbt und haben die Höhlen in einen Ort des Schreckens verwandelt. Ziel ist es, Naralex aus seinem Schlaf zu wecken und die Verräter zu bezwingen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Wailing_Caverns"
+ },
+ {
+  "typ": "m",
+  "id": 47,
+  "titel": "Kral der Klingenhauer",
+  "text": "Ein Gewirr aus riesigen, dornenbewehrten Ranken im südlichen Brachland, das den Stacheleber als heiliger Ort und Heimstatt dient. Hier soll der Halbgott Agamaggan, der Große Eber, gestorben sein, und aus seinem Blut wuchsen die Dornen. Die Stacheleber unter Charlga Klingenflanke rüsten sich in diesem Labyrinth, um gegen die anderen Völker Kalimdors zu ziehen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Razorfen_Kraul"
+ },
+ {
+  "typ": "m",
+  "id": 48,
+  "titel": "Tiefschwarze Grotte",
+  "text": "Ein versunkener Tempel an der Küste des Eschentals, der einst der Mondgöttin Elune geweiht war. Heute dient er Naga und Kultisten des Schattenhammers als Versteck, die die Alten Götter verehren. In der Tiefe ruht das Ungeheuer Aku'mai, das von den Kultisten verehrt wird.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Blackfathom_Deeps"
+ },
+ {
+  "typ": "m",
+  "id": 70,
+  "titel": "Uldaman",
+  "text": "Uldaman ist eine uralte Titanenanlage tief im Ödland, aus der einst die Irdenen hervorgingen, die Vorfahren der Zwerge. Die Forscherliga sucht hier nach dem Ursprung der Zwerge, doch Troggs, Dunkeleisenzwerge und erwachte Steinwächter versperren den Weg. Am Ende wartet der Titanenwächter Archaedas, der die Scheiben von Norgannon beschützt.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Uldaman"
+ },
+ {
+  "typ": "m",
+  "id": 90,
+  "titel": "Gnomeregan",
+  "text": "Gnomeregan war die prächtige Hauptstadt der Gnome unter Dun Morogh, bis ein Troggangriff und eine verzweifelte Gegenwehr die Stadt verseuchten. Hinter der Katastrophe steht der Verräter Robogenieur Thermadraht, der nun mit verstrahlten Lepragnomen und Maschinen über die Ruinen herrscht. Die überlebenden Gnome hoffen, ihre Heimat eines Tages zurückzuerobern.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Gnomeregan"
+ },
+ {
+  "typ": "m",
+  "id": 109,
+  "titel": "Versunkener Tempel",
+  "text": "Ein uralter Trolltempel in den Sümpfen des Elends, den die Atal'ai einst dem Blutgott Hakkar weihten. Die grünen Drachen versenkten den Tempel, um die Beschwörung des Gottes zu verhindern, doch die Atal'ai versuchen bis heute, Hakkar ins Leben zurückzurufen. Ein Schatten Eranikus', eines gefallenen grünen Drachen, lauert in den Tiefen der gefluteten Hallen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Temple_of_Atal%27Hakkar"
+ },
+ {
+  "typ": "m",
+  "id": 129,
+  "titel": "Hügel der Klingenhauer",
+  "text": "Ein Labyrinth aus Dornen im Süden des Brachlands, in dem die Stacheleber der Klingenhauer ihre Toten begraben. Die Geißel hat sich mit den Stachelebern verbündet, und der Lich Amnennar der Kältebringer erhebt hier eine Armee von Untoten. Abenteurer müssen in die Tiefe vordringen, um ihn zu besiegen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Razorfen_Downs"
+ },
+ {
+  "typ": "m",
+  "id": 189,
+  "titel": "Das Scharlachrote Kloster",
+  "text": "Das Scharlachrote Kloster ist die Hochburg des Scharlachroten Kreuzzugs im Nordosten von Tirisfal. Die vier Flügel – Friedhof, Bibliothek, Waffenkammer und Kathedrale – stecken voller Fanatiker, die jeden Fremden für einen Feind halten. In der Kathedrale wartet Scharlachroter Kommandant Mograine zusammen mit Hochinquisitorin Weißsträhne.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Scarlet_Monastery"
+ },
+ {
+  "typ": "m",
+  "id": 209,
+  "titel": "Zul'Farrak",
+  "text": "In der Wüstenstadt Zul'Farrak herrschen die Sandwuttrolle mit grausamen Ritualen und Opferungen. Abenteurer kämpfen sich durch Tempelanlagen und Pyramiden, befreien Gefangene und stellen sich der Hydra Gahz'rilla. Am Ende wartet Häuptling Ukorz Sandskalp, der die Stadt mit eiserner Hand regiert.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Zul%27Farrak"
+ },
+ {
+  "typ": "m",
+  "id": 229,
+  "titel": "Schwarzfelsspitze",
+  "text": "Der obere Teil des Schwarzfels, eine Festung, in der Orcs des Schwarzfelsklans und schwarze Drachen ihr Hauptquartier errichtet haben. Kriegshäuptling Rend Schwarzfaust sammelt hier eine neue Horde, die von Nefarians Drachenbrut unterstützt wird. Ganz oben herrscht General Drakkisath, der die Elite der schwarzen Drachen befehligt.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 230,
+  "titel": "Schwarzfelstiefen",
+  "text": "Das unterirdische Reich der Dunkeleisenzwerge im Herzen des Schwarzfels. In der Stadt Schattenschmiede herrscht Imperator Dagran Thaurissan, an dessen Seite Prinzessin Moira Bronzebart steht. Die Zwerge dienen Ragnaros, dem Feuerfürsten, und schmieden in den Lavahöhlen ihre Waffen, während Tavernen, Gefängnisse und Arenen die riesige Stadt füllen.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 249,
+  "titel": "Onyxias Hort",
+  "text": "Onyxias Hort liegt in einer Höhle in den Düstermarschen. Die schwarze Drachin, Tochter Todesschwinges, ruht hier auf einem gewaltigen Hort und lauert all jenen auf, die sie herausfordern. Das Ziel der Gruppe ist es, sie zu bezwingen, auch wenn sie sich in die Luft erhebt und ihre Welpen zur Hilfe ruft.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 269,
+  "titel": "Öffnung des Dunklen Portals",
+  "text": "In den Höhlen der Zeit reisen Abenteurer in den Schwarzen Morast, in die Tage, als Medivh das Dunkle Portal öffnete. Der Ewige Drachenschwarm versucht, diesen Moment zu verhindern und so den Lauf der Geschichte zu verändern. Gemeinsam mit den Bronzedrachen muss Medivh beschützt werden, bis Aeonus, der Anführer der Angreifer, besiegt ist.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 289,
+  "titel": "Scholomance",
+  "text": "Eine finstere Schule der Nekromantie in den Gewölben der Burg von Caer Darrow in den Westlichen Pestländern. Hier bildet der Kult der Verdammten unter dem Dunkelmeister Gandling neue Nekromanten für die Geißel aus. Experimente mit Seuchen und Totenbeschwörungen machen die Hallen zu einem der dunkelsten Orte Lordaerons.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Scholomance"
+ },
+ {
+  "typ": "m",
+  "id": 309,
+  "titel": "Zul'Gurub",
+  "text": "Die Hauptstadt des Gurubashi-Reichs im Schlingendorntal, in der der Blutgott Hakkar der Seelenschinder wiedergeboren werden soll. Seine Priester haben die Macht der Tiergötter der Trolle an sich gebunden. Abenteurer müssen die Hohepriester besiegen, um Hakkar aufzuhalten, bevor er die Welt mit seinem Blut überzieht.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Zul%27Gurub"
+ },
+ {
+  "typ": "m",
+  "id": 329,
+  "titel": "Stratholme",
+  "text": "Stratholme ist die von der Seuche zerstörte Stadt in den Östlichen Pestländern. Im lebenden Teil verteidigt der Scharlachrote Kreuzzug seine Bastion, hinter der sich der Schreckenslord Balnazzar verbirgt. Im untoten Teil herrscht Baron Totenschwur, der Todesritter des Lichkönigs, über Seuchenschleicher, Ghule und Abscheulichkeiten.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Stratholme"
+ },
+ {
+  "typ": "m",
+  "id": 349,
+  "titel": "Maraudon",
+  "text": "Maraudon ist ein weitläufiges Höhlensystem in Desolace, das den Zentauren als heiliger Ort gilt. Hier ruhen Zaetar, Sohn des Halbgotts Cenarius, und seine Gefährtin Theradras, die Prinzessin der Erdelementare. Ihr Einfluss verderbt die Höhlen, und im tiefsten Innern stellt sich Prinzessin Theradras selbst den Eindringlingen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Maraudon"
+ },
+ {
+  "typ": "m",
+  "id": 389,
+  "titel": "Der Flammenschlund",
+  "text": "Ein Netz aus glühenden Lavahöhlen tief unter Orgrimmar, die Troggs und dunkle Kulte bewohnen. Anhänger der Brennenden Klinge, die der Brennenden Legion dienen, verbergen sich in den Schluchten und planen, die Hauptstadt der Horde von innen heraus zu stürzen. Mit Taragaman dem Hungerleider lauert hier ein gefährlicher Dämon, der die Kultisten anführt.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 409,
+  "titel": "Geschmolzener Kern",
+  "text": "Das feurige Herz des Schwarzfels, in dem Ragnaros, der Feuerfürst, regiert. Feuerelementare, Lavawesen und andere Kreaturen der Flammen bewachen die Höhlen. Majordomus Exekutus dient seinem Herrn treu und bewacht den Weg zu ihm. Ragnaros ist erst erwacht, als Thaurissan ihn vor Jahrhunderten rief, und seither ist der Schwarzfels sein Reich.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 429,
+  "titel": "Düsterbruch",
+  "text": "Düsterbruch ist eine alte Stadt der Hochgeborenen in Feralas, die in drei Flügel geteilt ist. Im Osten haben sich Satyrn eingenistet, im Westen hält Prinz Tortheldrin einen Dämon gefangen, und im Norden herrschen die Gordok-Oger. Wer ihren König stürzt, wird nach Ogerbrauch selbst als neuer Herrscher gefeiert.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Dire_Maul"
+ },
+ {
+  "typ": "m",
+  "id": 469,
+  "titel": "Pechschwingenhort",
+  "text": "Der Pechschwingenhort liegt in den höchsten Bereichen der Schwarzfelsspitze. Nefarian, Sohn Todesschwinges, züchtet hier chromatische Drachen und plant die Herrschaft über den Berg. Wer bis zu ihm vordringen will, muss sich durch Drachen, Drachkin und finstere Experimente kämpfen.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 509,
+  "titel": "Ruinen von Ahn'Qiraj",
+  "text": "Die äußeren Ruinen der Qiraji-Festung im Süden von Silithus, hinter dem Skarabäuswall lange verborgen. Hier versammelt sich ein riesiges Heer von Insektenwesen, das das Land überrennen will. Der Zirkel des Cenarius unterstützt die Abenteurer im Kampf gegen die Qiraji, an deren Spitze Ossirian der Narbenlose steht.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Ruins_of_Ahn%27Qiraj"
+ },
+ {
+  "typ": "m",
+  "id": 529,
+  "titel": "Arathibecken",
+  "text": "Ein Tal im Arathihochland, das reich an Ressourcen ist. Die Liga von Arathor kämpft gegen die Entweihten der Verlassenen um die Kontrolle über die Minen, Höfe und Sägewerke. Wer die Stellungen hält und so die meisten Ressourcen sammelt, entscheidet den Kampf um das Erbe von Arathor für sich.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 531,
+  "titel": "Tempel von Ahn'Qiraj",
+  "text": "Der Tempel von Ahn'Qiraj ist das Herz des Qiraji-Reiches in Silithus. Hier wird der Alte Gott C'Thun verehrt, der seit Jahrtausenden unter dem Tempel gefangen liegt. Die Zwillingsimperatoren, gewaltige Silithiden und andere Diener des Alten Gottes versuchen, Eindringlinge auf dem Weg zu ihm aufzuhalten.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 532,
+  "titel": "Karazhan",
+  "text": "Medivhs alter Turm im Gebirgspass der Totenwinde birgt bis heute die Echos seiner Vergangenheit. Geisterhafte Gäste feiern noch ihr letztes Fest, ein lebendiges Schachspiel und eine Bühne voller Schatten warten auf Besucher. Im Auftrag des Violetten Auges stellen sich Abenteurer schließlich Prinz Malchezaar, einem Dämonenfürsten, der sich im Turm eingenistet hat.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Karazhan"
+ },
+ {
+  "typ": "m",
+  "id": 533,
+  "titel": "Naxxramas",
+  "text": "Eine fliegende Nekropole über der Drachenöde, die als Festung des Erzlichs Kel'Thuzad dient. In ihren vier Flügeln werden schreckliche Kreaturen gezüchtet, Seuchen hergestellt und die Elite der Todesritter ausgebildet. Am Ende wartet Kel'Thuzad selbst, einer der mächtigsten Diener des Lichkönigs.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Naxxramas"
+ },
+ {
+  "typ": "m",
+  "id": 534,
+  "titel": "Die Schlacht um den Berg Hyjal",
+  "text": "In den Höhlen der Zeit wird die Schlacht um den Berg Hyjal noch einmal ausgetragen. Jaina Prachtmeer, Thrall und Tyrande Wisperwind stellen sich gemeinsam der Brennenden Legion entgegen, um den Weltenbaum zu schützen. Archimonde der Entweiher führt die Dämonen an und will die Macht des Weltenbaums an sich reißen.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 540,
+  "titel": "Höllenfeuerzitadelle: Zerschmetterte Hallen",
+  "text": "Die Zerschmetterten Hallen sind der am stärksten befestigte Teil der Höllenfeuerzitadelle. Hier sammeln sich die besten Krieger der Teufelsorcs unter dem Kriegshäuptling Kargath Messerfaust. Wer es durch die Hallen voller Legionäre, Henker und Folterer schafft, steht schließlich dem Anführer der Teufelsorcs gegenüber.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 542,
+  "titel": "Höllenfeuerzitadelle: Blutkessel",
+  "text": "Der Blutkessel ist Teil der Höllenfeuerzitadelle auf der Höllenfeuerhalbinsel. Mit dem Blut des gefangenen Magtheridon verwandeln Hexer hier Orks in Teufelsorks für Illidans Armeen. Über die Rituale wacht Keli'dan der Zerstörer, der Anführer der Hexer des Schattenrats.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 543,
+  "titel": "Höllenfeuerzitadelle: Bollwerk",
+  "text": "Der äußere Wall der Höllenfeuerzitadelle, den die Höllenorcs gegen die Truppen der Allianz und der Horde verteidigen. Von den Bollwerken aus beobachten sie die Höllenfeuerhalbinsel und bewachen die Zugänge zum Inneren der Festung. Hoch oben erheben sich Vazruden und sein Drache Nazan, die Herren der Mauern.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 544,
+  "titel": "Magtheridons Kammer",
+  "text": "Eine finstere Kammer tief unter der Höllenfeuerzitadelle, in der der Grubenlord Magtheridon gefesselt ist. Die Teufelsorcs nutzen sein Blut, um ihre Krieger zu stärken. Abenteurer müssen sich dem gefesselten Dämon stellen, bevor er sich befreit und seine Rache an allen nimmt, die ihn gefangen hielten.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 545,
+  "titel": "Echsenkessel: Dampfkammer",
+  "text": "Die Dampfkammer ist der Teil des Echsenkessels in den Zangarmarschen, in dem die Naga von Lady Vashj das Wasser des Sumpfes abpumpen. Riesige Maschinen und Ingenieure der Naga arbeiten hier ohne Pause. Das Ziel ist es, Kriegsherr Kalithresh zu stoppen und die Pumpen lahmzulegen.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 546,
+  "titel": "Echsenkessel: Tiefensumpf",
+  "text": "Der Tiefensumpf ist ein überwucherter Teil des Echsenkessels in den Zangarmarschen. Riesige Pilze, Sporlinge und Sumpfbestien bevölkern die feuchten Höhlen, während die Naga hier ihre Herrschaft ausbauen. Tief im Sumpf lauert die Schwarze Pirscherin, eine gewaltige Sporenbestie.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 547,
+  "titel": "Echsenkessel: Sklavenunterkünfte",
+  "text": "Der Bereich im Echsenkessel, in dem die Naga von Lady Vashj Zerschlagene und Sumpfvölker der Zangarmarschen als Sklaven halten. Die Gefangenen müssen dabei helfen, das Wasser aus den Marschen abzupumpen. Im Herzen des Komplexes wacht Quagmirran, eine gewaltige Sumpfbestie, über das Werk.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 548,
+  "titel": "Echsenkessel: Höhle des Schlangenschreins",
+  "text": "Die Höhle des Schlangenschreins ist das Herz des Echsenkessels, in dem Lady Vashj herrscht. Sie dient Illidan Sturmgrimm und will das Wasser der Zangarmarschen kontrollieren. Ihre Naga, Elementare und andere Diener bewachen den Weg zu ihr, der durch dunkles Wasser und gewaltige Pumpwerke führt.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 550,
+  "titel": "Festung der Stürme",
+  "text": "Das Auge ist das Kommandozentrum der Festung der Stürme im Nethersturm, wo Kael'thas Sonnenwanderer residiert. Der Prinz der Blutelfen hält hier einen Naaru gefangen und hat seine vier Berater um sich geschart. Vor ihm wachen der Phönix Al'ar, der Leerhäscher und die Astromantin Solarian.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Tempest_Keep"
+ },
+ {
+  "typ": "m",
+  "id": 552,
+  "titel": "Festung der Stürme: Die Arkatraz",
+  "text": "Die Arkatraz ist ein Gefängnisflügel der Festung der Stürme, einer Naaru-Festung, die Kael'thas Sonnenwanderer im Nethersturm erobert hat. In ihren Zellen werden gefährliche Kreaturen und Dämonen festgehalten, deren Ausbruch katastrophale Folgen hätte. Ein finsterer Herold, der hier das Kommando führt, will die Gefangenen für eigene Zwecke nutzen.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 553,
+  "titel": "Festung der Stürme: Die Botanika",
+  "text": "Eine der schwebenden Bastionen der Festung der Stürme im Nethersturm, in der die Blutelfen von Kael'thas eine Gärtnerei voller exotischer Pflanzen betreiben. Hier experimentieren sie mit Lebensformen aus anderen Welten und Dimensionen. In den Hallen wachsen gefährliche Pflanzenwesen, und an ihrer Spitze wacht ein gewaltiges, verdrehtes Baumwesen.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 554,
+  "titel": "Festung der Stürme: Die Mechanar",
+  "text": "Ein Teil der Festung der Stürme, in dem die Blutelfen von Prinz Kael'thas die Technik der Naaru erforschen und für ihre Zwecke umbauen. Die Mechanar ist voller Maschinen und Konstrukte, die von Pathaleon dem Kalkulator gesteuert werden. Abenteurer müssen sich durch die Werkstätten kämpfen.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 555,
+  "titel": "Auchindoun: Schattenlabyrinth",
+  "text": "Das Schattenlabyrinth ist der tiefste Bereich von Auchindoun und die Hochburg des Schattenrats. Die Kultisten haben hier das Klangelementar Murmur beschworen, dessen Stimme die Hallen erschüttert. Zwischen Dämonenbeschwörern und Rittern des Schattenrats bahnt sich die Gruppe ihren Weg zu Murmur.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 556,
+  "titel": "Auchindoun: Sethekkhallen",
+  "text": "Die Sethekkhallen liegen in den Ruinen von Auchindoun und dienen den Arakkoa des Sethekk-Kults als Heiligtum. Die Sethekk haben sich von ihrem alten Gott abgewandt und verehren Anzu, einen dunklen Vogelgott. Angeführt werden sie vom Klauenkönig Ikiss, der in den tiefsten Gewölben thront.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 557,
+  "titel": "Auchindoun: Managruft",
+  "text": "Ein Teil von Auchindoun in der Knochenwüste, in dem Astrale unter Nexusprinz Shaffar nach den Schätzen der Grabkammern suchen. Mit Beschwörungen und Fallen schützen die Plünderer ihre Beute, während die Geister der Draenei vergeblich auf Ruhe warten. Shaffar selbst ist der mächtigste Gegner in diesen Gewölben.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 558,
+  "titel": "Auchindoun: Auchenaikrypta",
+  "text": "Eine Grabstätte in Auchindoun in den Wäldern von Terokkar, in der die Draenei ihre Toten bestatteten. Die Auchenai, ein Orden von Priestern, sind dem Wahnsinn verfallen und haben die Toten erweckt. Exarch Maladaar führt die Auchenai an und will die Geister der Toten für seine Zwecke nutzen.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 560,
+  "titel": "Die Flucht von Durnholde",
+  "text": "In den Höhlen der Zeit öffnet sich ein Tor in die Vergangenheit, in die Vorgebirge des Hügellands vor dem Dritten Krieg. Die Helden müssen dafür sorgen, dass Thrall aus der Festung Durnholde entkommt, wie es der Lauf der Zeit vorsieht. Doch der Unendliche Drachenschwarm will die Flucht vereiteln, und neben Aedelas Schwarzmoor stellt sich am Ende der Epochenjäger in den Weg.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Hillsbrad_Foothills"
+ },
+ {
+  "typ": "m",
+  "id": 564,
+  "titel": "Der Schwarze Tempel",
+  "text": "Der Schwarze Tempel im Schattenmondtal war einst der Tempel von Karabor, das Heiligtum der Draenei. Heute ist er die Festung Illidan Sturmgrimms, der von hier aus über die Scherbenwelt herrscht. Akama und die Ashtongue helfen den Abenteurern, sich durch Dämonen, Naga und Illidans Gefolgsleute bis zum Verräter selbst vorzukämpfen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Black_Temple"
+ },
+ {
+  "typ": "m",
+  "id": 565,
+  "titel": "Gruuls Unterschlupf",
+  "text": "Eine Höhle in den Schergrat-Bergen, Sitz von Gruul dem Drachenschlächter, dem mächtigsten der Gronn. Seine Brut, angeführt von Hochkönig Maulgar, unterdrückt die Oger des Schergrats und jagt Drachen in der Umgebung. In der Tiefe der Höhle wartet Gruul selbst, ein riesiger Gronn, der für seine Brutalität bekannt ist.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Gruul%27s_Lair"
+ },
+ {
+  "typ": "m",
+  "id": 568,
+  "titel": "Zul'Aman",
+  "text": "Die Festung der Amanitrolle in den Geisterlanden, in der Kriegsherr Zul'jin seine Krieger versammelt. Er hat die Macht der Tiergötter an sich gebunden, um sich an den Elfen zu rächen. Erst wer seine Kriegsherren bezwingt, die die Kräfte von Adler, Bär, Drachenfalke und Luchs in sich tragen, kann Zul'jin herausfordern.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Zul%27Aman"
+ },
+ {
+  "typ": "m",
+  "id": 572,
+  "titel": "Ruinen von Lordaeron",
+  "text": "Die Ruinen von Lordaeron sind eine Arena inmitten der zerstörten Hauptstadt Lordaerons über der Unterstadt. Zwischen verfallenen Mauern und dem einstigen Thronsaal treten Teams von Allianz und Horde gegeneinander an. Wer sich auf den Säulen und Gräbern geschickt bewegt, entscheidet den Kampf.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 574,
+  "titel": "Burg Utgarde",
+  "text": "Burg Utgarde ist eine mächtige Vrykulfestung auf einer Klippe im Heulenden Fjord. Die Vrykul haben sich dem Lichkönig verschrieben und bereiten von hier aus den Krieg gegen die Lebenden vor. In den Hallen herrschen Prinz Keleseth der San'layn und Ingvar der Plünderer, ein grimmiger Vrykulkrieger.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Utgarde_Keep"
+ },
+ {
+  "typ": "m",
+  "id": 575,
+  "titel": "Turm Utgarde",
+  "text": "Die höchsten Hallen der Festung Utgarde am Heulenden Fjord, wo König Ymiron, der Herrscher der Vrykul, residiert. Der Lichkönig hat den König und sein Volk auf seine Seite gezogen und ihre Toten als untote Krieger erweckt. In diesen Hallen kämpfen die Vrykul gegen alle, die ihren König angreifen.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 576,
+  "titel": "Der Nexus",
+  "text": "Ein Labyrinth aus arkaner Energie unter der Insel Kaltarra, in dem Malygos und seine blauen Drachen die Magie Azeroths kontrollieren wollen. Zwischen gefrorenen Hallen und arkanen Strömen warten Diener des Drachenschwarms, und am Ende Keristrasza, eine gefangene rote Drachin, die Malygos sich gefügig gemacht hat.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Nexus"
+ },
+ {
+  "typ": "m",
+  "id": 578,
+  "titel": "Das Oculus",
+  "text": "Das Oculus schwebt über dem Nexus in Kaltarra und ist eine Festung des blauen Drachenschwarms. Auf dem Rücken von Drachen des roten, bronzenen und grünen Schwarms kämpfen sich Abenteurer durch die schwebenden Ringe der Festung. Am Ende wartet Leywächter Eregos, der im Namen von Malygos kämpft.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 580,
+  "titel": "Der Sonnenbrunnen",
+  "text": "Auf dem Plateau des Sonnenbrunnens auf der Insel von Quel'Danas entscheidet sich das Schicksal Azeroths. Kael'thas hat den Sonnenbrunnen missbraucht, um Kil'jaeden den Betrüger in die Welt zu holen. Abenteurer kämpfen gemeinsam mit Kalecgos gegen die Dämonen der Brennenden Legion, um den Eintritt des Dämonenlords zu verhindern.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Sunwell_Plateau"
+ },
+ {
+  "typ": "m",
+  "id": 585,
+  "titel": "Terrasse der Magister",
+  "text": "Eine prächtige Anlage auf der Insel von Quel'Danas, einst ein Ort der Gelehrsamkeit für die Magister der Blutelfen. Hier hat sich Kael'thas Sonnenwanderer verschanzt, um die Brennende Legion zu unterstützen und den Sonnenbrunnen zu nutzen. Abenteurer und die Zerschmetterte Sonne kämpfen gegen den gefallenen Prinzen, ehe er Kil'jaeden auf diese Welt holt.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Magisters%27_Terrace"
+ },
+ {
+  "typ": "m",
+  "id": 595,
+  "titel": "Das Ausmerzen von Stratholme",
+  "text": "In den Höhlen der Zeit wird der Moment noch einmal erlebt, in dem Prinz Arthas Menethil die Stadt Stratholme läutert. Der Ewige Drachenschwarm versucht, die Zeitlinie zu verändern, und Abenteurer müssen Arthas zur Seite stehen. Der Schreckenslord Mal'Ganis wartet am Ende des Weges.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 599,
+  "titel": "Hallen des Steins",
+  "text": "Die Hallen des Steins sind ein Teil von Ulduar in den Sturmgipfeln, in dem die Titanen ihre Geheimnisse bewahrten. Brann Bronzebart braucht hier Schutz, während er das Tribunal der Zeitalter öffnet und die Geschichte der Erdenwesen enthüllt. Der Weg endet bei Sjonnir dem Eisenformer, der Loken treu ergeben ist.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 600,
+  "titel": "Feste Drak'Tharon",
+  "text": "Feste Drak'Tharon ist eine alte Trollfestung an der Grenze zwischen den Grizzlyhügeln und Zul'Drak. Durch den Verrat des Drakkari Drakuru fiel sie an die Geißel, die sie nun als Bollwerk nutzt. Untote Trolle, Nekromanten und der Prophet Tharon'ja, ein Diener des Lichkönigs, bewachen die Mauern.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Drak%27Tharon_Keep"
+ },
+ {
+  "typ": "m",
+  "id": 601,
+  "titel": "Azjol-Nerub",
+  "text": "Das einstige Reich der Neruber, spinnenartiger Wesen, die lange tief unter der Drachenöde herrschten. Im Krieg gegen den Lichkönig fiel das Reich, und viele seiner Bewohner wurden als Gruftlords und Diener der Geißel erweckt. Heute herrscht Anub'arak, einst König der Neruber, als untoter Diener über die zerstörten Hallen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Azjol-Nerub"
+ },
+ {
+  "typ": "m",
+  "id": 602,
+  "titel": "Hallen der Blitze",
+  "text": "Ein Teil der Titanenstadt Ulduar in den Sturmgipfeln, in dem der abtrünnige Titanenwächter Loken herrscht. Die Hallen sind voller Eisenzwerge, Konstrukte und anderer Diener der Titanen. Abenteurer müssen sich durch die Hallen kämpfen, um ihm in seiner Kammer gegenüberzutreten, in der Blitze unaufhörlich zucken.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 603,
+  "titel": "Ulduar",
+  "text": "Ulduar ist eine gewaltige Titanenstadt in den Sturmgipfeln und das Gefängnis des Alten Gottes Yogg-Saron. Die Wächter der Titanen sind seinem Flüstern verfallen, und der Weg führt an Flammenleviathan, Ignis, Kologarn und der Versammlung des Eisens vorbei. Wer bis in die Tiefen vordringt, muss sich am Ende Yogg-Saron und seinem Wahnsinn stellen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Ulduar"
+ },
+ {
+  "typ": "m",
+  "id": 604,
+  "titel": "Gundrak",
+  "text": "Die Tempelstadt Gundrak ist die letzte Bastion der Drakkari in Zul'Drak. Um der Geißel zu widerstehen, rauben die Eistrolle ihren Loa die Macht und opfern sie. Abenteurer dringen in die heiligen Hallen ein, um dem Treiben ein Ende zu setzen und den Propheten Gal'darah zu stellen.",
+  "wiki": "https://warcraft.wiki.gg/wiki/Gundrak"
+ },
+ {
+  "typ": "m",
+  "id": 608,
+  "titel": "Violette Festung",
+  "text": "Ein Gefängnis in Dalaran, in dem die Kirin Tor gefährliche Kreaturen verwahren. Der blaue Drachenschwarm greift das Gefängnis an, um die Insassen zu befreien und Dalaran zu schwächen. Unter der Führung von Cyanigosa versuchen die Angreifer, die Mauern zu durchbrechen und die Wächter zu überwältigen.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 615,
+  "titel": "Das Obsidiansanktum",
+  "text": "Eine Kammer unter dem Wyrmruhtempel, in der der schwarze Drachenschwarm seine Eier hütet. Der Drache Sartharion bewacht die Eier der Zwielichtdrachen, unterstützt von drei weiteren Drachen. Abenteurer müssen Sartharion besiegen, um die finsteren Pläne des schwarzen Drachenschwarms zu durchkreuzen, bevor die neue Brut schlüpft.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 616,
+  "titel": "Das Auge der Ewigkeit",
+  "text": "Das Auge der Ewigkeit ist die Kammer von Malygos, dem Aspekt der Magie, hoch über dem Nexus. Von hier aus will er alle Magiewirker Azeroths vernichten. Mithilfe der roten Drachen müssen Helden den Aspekt in einem Kampf hoch über dem Abgrund in die Knie zwingen.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 619,
+  "titel": "Ahn'kahet: Das Alte Königreich",
+  "text": "Ahn'kahet ist ein Teil des alten Nerubierreichs Azjol-Nerub tief unter der Drachenöde. Gesichtslose und Diener der Alten Götter haben sich hier eingenistet, während Prinz Taldaram und die untoten Nerubier für den Lichkönig wachen. Im Herzen der Gewölbe wartet der Herold Volazj, der den Willen eines uralten Wesens verkündet.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 624,
+  "titel": "Archavons Kammer",
+  "text": "Ein uralter Gewölbekomplex der Titanen unter dem Tausendwintersee, der nur der Fraktion offensteht, die die Festung kontrolliert. In seinen Hallen wachen mächtige Steinwächter, die die Geheimnisse der Titanen beschützen. Archavon der Steinwächter ist der älteste dieser Hüter und verteidigt die Kammer gegen jeden Eindringling.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 631,
+  "titel": "Eiskronenzitadelle",
+  "text": "Die mächtige Festung des Lichkönigs in der Eiskrone. Hier sitzt Arthas Menethil auf dem Frostthron und befehligt die Geißel. Der Argentumkreuzzug und die Ritter der Schwarzen Klinge haben sich zum Äschernen Verdikt vereint, um die Zitadelle zu stürmen und dem Lichkönig ein Ende zu bereiten.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 632,
+  "titel": "Die Seelenschmiede",
+  "text": "Die Seelenschmiede ist der erste Teil der Eiskronenzitadelle, in dem Seelen gefangen und verarbeitet werden. Jaina Prachtmeer oder Sylvanas Windläufer führen die Abenteurer gegen Bronjahm und den Seelenverschlinger. Ihr Ziel ist es, den Weg zu Frostgram und zum Lichkönig zu öffnen.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 649,
+  "titel": "Prüfung des Kreuzfahrers",
+  "text": "Im Kolosseum des Argentumturniers prüfen Tirion Fordring und der Argentumkreuzzug, wer würdig ist, gegen den Lichkönig zu ziehen. Bestien aus Nordend, ein Eredar-Lord, gegnerische Champions und die Valkyrzwillinge stellen sich den Streitern. Den Abschluss bildet Anub'arak, der unter der Arena aus den Tiefen hervorbricht.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 650,
+  "titel": "Prüfung des Champions",
+  "text": "Ein Turnierkampf im Kolosseum der Kreuzfahrer am Rand von Eiskrone, in dem die Champions von Allianz und Horde gegeneinander und gegen die Kämpfer des Argentumkreuzzugs antreten. Hochlord Tirion Fordring beobachtet die Wettkämpfe, um die besten Streiter für den Angriff auf die Eiskronenzitadelle auszuwählen. Am Ende stört ein geheimnisvoller Schwarzer Ritter das Turnier.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 658,
+  "titel": "Grube von Saron",
+  "text": "Eine Saronitmine unter der Eiskrone, in der die Geißel gefangene Kämpfer als Sklaven arbeiten lässt. Der Geißelfürst Tyrannus herrscht über die Mine, der auf einem Frostwyrm über die Schächte wacht. Abenteurer müssen die Sklaven befreien und Tyrannus besiegen, um den Weg tiefer in die Eiskronenzitadelle zu öffnen.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 668,
+  "titel": "Hallen der Reflexion",
+  "text": "In den Hallen der Reflexion liegt Frostgram, das Schwert des Lichkönigs, das einst Arthas zum Untergang führte. Wer die Geister Falric und Marwyn bezwingt, wird vom Lichkönig selbst überrascht. Die Begegnung endet in einer verzweifelten Flucht durch eisige Gänge, während Arthas den Verfolgern nachjagt.",
+  "wiki": null
+ },
+ {
+  "typ": "m",
+  "id": 724,
+  "titel": "Das Rubinsanktum",
+  "text": "Im Rubinsanktum unter dem Wyrmruhtempel kämpfen Abenteurer an der Seite des Roten Drachenschwarms. Zwielichtdrachen haben das Heiligtum gestürmt, um die Eier der roten Drachen zu vernichten. Ihr Anführer ist Halion der Zwielichtzerstörer, ein mächtiger Drache, der zwischen der realen und der Zwielichtwelt kämpft.",
+  "wiki": null
+ }
+]

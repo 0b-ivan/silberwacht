@@ -1,0 +1,65 @@
+{
+ "_info": "SW-433: Bekannte Warnungen/Fehler beim Weltstart. Die Konsole zählt sie nur („N bekannte Hinweise“) und zeigt sie nicht einzeln; welt.jsonl/Server.log/Errors.log behalten jede Zeile. Nur eintragen, was geprüft und bewusst so ist – mit Grund.",
+ "muster": [
+  {
+   "muster": "RequiredSkillPoints.*max possible skill is",
+   "grund": "Zeitalter-Folge: Prolog bis Stufe 19 (SW-403)"
+  },
+  {
+   "muster": "Skill condition specifies invalid skill value",
+   "grund": "Zeitalter-Folge (SW-403)"
+  },
+  {
+   "muster": "lfg_dungeon_rewards.*can never be reached",
+   "grund": "Zeitalter-Folge: Dungeons späterer Stufen (SW-403)"
+  },
+  {
+   "muster": "Script named '(?:npc_jail_break_dughal_or_seecher|npc_marshal_windsor|npc_reginald_windsor|npc_royal_stormwind_guard|npc_squire_rowe)' is assigned in the database, but has no code",
+   "grund": "Windsor-Reihe: Code erst ab Bracket_60_2_1 (SW-403)"
+  },
+  {
+   "muster": "Script named '(?:npc_smartstone_vehicle|go_ahune_ice_stone_1_19)' is not assigned in the database",
+   "grund": "Modul-Skripte ohne DB-Eintrag, harmlos (SW-433)"
+  },
+  {
+   "muster": "Unknown command: 35 \\('waypoint_scripts' script id: 80(14900|25100)\\)",
+   "grund": "Core-Welt-DB: Wegpunkt-Skripte mit Befehl 35 aus TrinityCore, den AzerothCore nicht kennt – harmlos, der Wegpunkt läuft weiter (SW-735)"
+  },
+  {
+   "muster": "CREATURE_FLAG_EXTRA_INSTANCE_BIND but creature are not",
+   "grund": "Core-Welt-DB: Weltboss Lord Kazzak (12397, SpawnId 156950) trägt das Instanzbindungs-Flag außerhalb einer Instanz – harmlos (SW-735)"
+  },
+  {
+   "muster": "has minCount \\( \\d+ \\) != maxCount \\( \\d+ \\) which is not supported",
+   "grund": "Datenfehler der Core-Welt-DB (Mengenangabe an einer Loot-Referenz, der Core nimmt sie nicht), keine Zeitalter-Folge – 12 je Start (Nachttest 12.12., SW-735)"
+  },
+  {
+   "muster": "Table '(?:reference|creature|gameobject|item|pickpocketing|skinning|disenchant|prospecting|milling|fishing|spell|mail)_loot_template'",
+   "grund": "Loot-Tabellen für spätere Zeitalter (SW-403)"
+  },
+  {
+   "muster": "^>> Loaded 0 .*(?:is empty|Is Empty|empty\\.|empty!)",
+   "grund": "Leere Tabellen, die wir nicht nutzen"
+  },
+  {
+   "muster": "^>> Loaded 0 (?:Petitions|Petition signs|Channel Rights)!?$",
+   "grund": "Leere Tabellen, die wir nicht nutzen"
+  },
+  {
+   "muster": "Creature \\(Entry: 12580\\) has assigned gossip menu 12580, but npcflag does not include UNIT_NPC_FLAG_GOSSIP",
+   "grund": "Zeitalter-Folge: Windsor-Maskerade (Gossip) erst ab Bracket_60_2_1 (SW-437)"
+  },
+  {
+   "muster": "SourceGroup 527000 in `condition` table, does not exist in `reference_loot_template`",
+   "grund": "Zeitalter-Folge: Amani-Kriegsbär-Beute erst mit Bracket_70_5 (SW-437)"
+  },
+  {
+   "muster": "No guilds found in database, resetting guild cache",
+   "grund": "frische Datenbank: es gibt noch keine Gilden (Playerbots)"
+  },
+  {
+   "muster": ">> Loaded 0 stored items",
+   "grund": "frische Datenbank: noch keine gespeicherten Gegenstände"
+  }
+ ]
+}

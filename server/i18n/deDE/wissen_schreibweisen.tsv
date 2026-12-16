@@ -1,0 +1,36 @@
+# SW-599 Fragt Cain: Schreibweisen und Spielerwörter → Wort, wie es im deutschen Spiel/Almanach steht. Gelesen von
+# tools/sw_wissen_index.py (Regel „schreibweisen“ im Index, dieselbe Liste nutzt die PHP-Suche in features/fragt_cain.php).
+# Spalte 1: Wort klein, ohne Apostroph (wie die Suche es sieht), Spalte 2: Ersatz (klein). Nur ganze Wörter, vor dem Wortstamm.
+# Kürzer als 3 Buchstaben bringt nichts (die Suche wirft solche Wörter weg); mehrdeutige Kürzel (ah, sw, if, og) bewusst nicht.
+ork	orcs
+orks	orcs
+orken	orcs
+orkin	orcin
+orkisch	orcisch
+orkische	orcische
+orkischen	orcischen
+ogre	oger
+ogres	oger
+ini	instanz
+inis	instanzen
+dungeon	instanz
+dungeons	instanzen
+lvl	stufe
+level	stufe
+flugpunkt	flugmeister
+flugpunkte	flugmeister
+mount	reittier
+mounts	reittiere
+pala	paladin
+hexer	hexenmeister
+warlock	hexenmeister
+dudu	druide
+druid	druide
+schami	schamane
+shaman	schamane
+mage	magier
+warri	krieger
+warrior	krieger
+priest	priester
+hunter	jäger
+rogue	schurke

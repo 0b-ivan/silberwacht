@@ -1,0 +1,86 @@
+From cd313a5b9b73d033afd096e444662283a3f8d191 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sun, 6 Dec 2026 10:08:40 +0100
+Subject: [PATCH] =?UTF-8?q?SW=200142=20W=C3=A4chter/Schwerkraft:=20nur=20?=
+ =?UTF-8?q?an=20Bord=20ausnehmen,=20nicht=20die=20ganze=20Reise=20(SW-489)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Bots mit Reiseplan (auch auf Fußwegen zum Flugmeister/Kai) galten als
+"darf schweben": Wächter und Schwerkraft ließen sie in der Luft hängen,
+der Wächter setzte nur den Kampf zurück und meldete "gelöst" – derselbe
+Bot fror alle 3,5 min am selben Fleck wieder ein. Jetzt nur noch
+SwSchiff::Faehrt (an Bord von Schiff/Bahn) ausgenommen, und die
+Wächter-Meldung nennt, was wirklich geschah.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@silberwacht.invalid>
+---
+ src/Bot/SwBotWaechter.cpp | 27 ++++++++++++++++++++++-----
+ src/Bot/SwSchwerkraft.cpp |  3 ++-
+ 2 files changed, 24 insertions(+), 6 deletions(-)
+
+diff --git a/src/Bot/SwBotWaechter.cpp b/src/Bot/SwBotWaechter.cpp
+index 98ae4c3..48196d2 100644
+--- a/src/Bot/SwBotWaechter.cpp
++++ b/src/Bot/SwBotWaechter.cpp
+@@ -65,8 +65,10 @@ namespace
+     {
+         // SW 0122: ein Fall ohne laufenden Spline ist ein liegengebliebener Zustand (Bots melden keine Landung)
+         bool const faellt = bot->Unit::IsFalling() && !bot->movespline->Finalized();
++        // SW 0142 (SW-489): nur an Bord (Schiff/Bahn), nicht die ganze Reise – zu Fuß unterwegs hingen Bots sonst
++        // dauerhaft in der Luft fest, und „gelöst“ setzte nur den Kampf zurück
+         return bot->IsFlying() || bot->IsInWater() || bot->GetTransport() || bot->IsInFlight() || faellt ||
+-               !bot->GetMap() || bot->GetMap()->Instanceable() || SwSchiff::Unterwegs(bot) ||
++               !bot->GetMap() || bot->GetMap()->Instanceable() || SwSchiff::Faehrt(bot) ||
+                (botAI && botAI->rpgInfo.elevState != 0);
+     }
+ 
+@@ -173,11 +175,26 @@ namespace
+                 {
+                     float boden = 0;
+                     float const hoehe = UeberBoden(bot, boden);
+-                    LOG_INFO("playerbots", "SW Wächter: {} eingefroren seit {} s – {} → gelöst", bot->GetName(),
+-                             now - s.eingefrorenSeit, Zustand(bot, botAI, hoehe));
++                    std::string const z = Zustand(bot, botAI, hoehe);
++                    uint32 const seit = now - s.eingefrorenSeit;
+                     Loesen(bot, botAI);
+-                    if (hoehe > schwebenAb && !DarfSchweben(bot, botAI) && AufDenBoden(bot, botAI, s, boden))
+-                        ++g_schwebend;
++                    // SW 0142 (SW-489): melden, was wirklich geschah – vorher stand immer „gelöst“, auch wenn der Bot
++                    // in der Luft blieb und gleich wieder einfror
++                    char const* ergebnis = "Kampf zurückgesetzt";
++                    if (hoehe > schwebenAb)
++                    {
++                        if (DarfSchweben(bot, botAI))
++                            ergebnis = "Kampf zurückgesetzt, bleibt oben (darf schweben)";
++                        else if (AufDenBoden(bot, botAI, s, boden))
++                        {
++                            ergebnis = "Kampf zurückgesetzt, auf den Boden";
++                            ++g_schwebend;
++                        }
++                        else
++                            ergebnis = "Kampf zurückgesetzt, bleibt oben (zu hoch zum Absetzen)";
++                    }
++                    LOG_INFO("playerbots", "SW Wächter: {} eingefroren seit {} s – {} → {}", bot->GetName(), seit, z,
++                             ergebnis);
+                     ++g_eingefroren;
+                     s.eingefrorenSeit = 0;
+                 }
+diff --git a/src/Bot/SwSchwerkraft.cpp b/src/Bot/SwSchwerkraft.cpp
+index ea7ed13..ffff65d 100644
+--- a/src/Bot/SwSchwerkraft.cpp
++++ b/src/Bot/SwSchwerkraft.cpp
+@@ -101,7 +101,8 @@ namespace
+ 
+     bool Ausgenommen(Player* bot, PlayerbotAI* botAI)
+     {
+-        return AusgenommenFigur(bot) || botAI->rpgInfo.elevState != 0 || SwSchiff::Unterwegs(bot);
++        // SW 0142 (SW-489): nur an Bord, nicht die ganze Reise (Fußwege zum Flugmeister/Kai fielen sonst heraus)
++        return AusgenommenFigur(bot) || botAI->rpgInfo.elevState != 0 || SwSchiff::Faehrt(bot);
+     }
+ 
+     void Fallen(Unit* bot, float boden)
+-- 
+2.56.0
+

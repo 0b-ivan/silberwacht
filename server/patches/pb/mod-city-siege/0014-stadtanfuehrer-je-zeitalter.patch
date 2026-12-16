@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sun, 29 Nov 2026 13:21:32 +0100
+Subject: [PATCH] Stadtanführer je Zeitalter, nur sichtbare Anführer (SW-135)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Silberwacht SW-135: Seit SW-113 ruht König Varian Wrynn (29611) bis zum WotLK-Zeitalter in Phase 16384.
+Die Anführer-Suche prüfte keine Phase, fand den unsichtbaren Varian und machte ihn zum Ziel - die Angreifer
+konnten ihn weder sehen noch treffen, Sturmwind gewann jede Belagerung bei Zeitablauf.
+- CreatureEntryCheck nimmt nur Kreaturen der normalen Phase (PHASEMASK_NORMAL).
+- SwStadtAnfuehrer(): Sturmwind bis MaxPlayerLevel 70 = Hochlord Bolvar Fordragon (1748, Spawn aus
+  sql/world/2026-11-29-sturmwind-bolvar.sql), ab WotLK Varian. Andere Städte unverändert.
+---
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -81,7 +81,9 @@
+         
+         bool operator()(Creature* creature) const
+         {
+-            return creature && creature->GetEntry() == _entry;
++            // SW (Patch 0014, SW-135): nur sichtbare Kreaturen - ein Anführer, der bis zu seinem Zeitalter in Phase 16384
++            // ruht (sw phase_sql, SW-113), wäre sonst ein Ziel, das kein Angreifer sehen oder treffen kann
++            return creature && creature->GetEntry() == _entry && (creature->GetPhaseMask() & PHASEMASK_NORMAL);
+         }
+         
+     private:
+@@ -529,6 +531,15 @@
+     return wahl[urand(0, wahl.size() - 1)];
+ }
+ 
++// SW (Patch 0014, SW-135): Stadtanführer je Zeitalter - Sturmwind regiert bis TBC Hochlord Bolvar Fordragon (1748,
++// Spawn aus sql/world/2026-11-29-sturmwind-bolvar.sql), ab WotLK König Varian Wrynn (29611). Maßgeblich ist MaxPlayerLevel.
++static uint32 SwStadtAnfuehrer(CityData const& city)
++{
++    if (city.id == CITY_STORMWIND && sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL) <= 70)
++        return 1748;
++    return city.targetLeaderEntry;
++}
++
+ // SW (Patch 0011): Register aller jemals von der Belagerung gespawnten NPCs (Angreifer, Verteidiger, Nachspawns) je
+ // Stadt. Am Ende jeder Belagerung und bei ".citysiege cleanup" wird alles daraus entfernt, was noch lebt – auch NPCs, die
+ // aus den Listen der Belagerung gefallen sind (z. B. ein Nachspawn, dessen alter Eintrag nicht mehr gefunden wurde).
+@@ -665,7 +676,7 @@
+     if (!existingLeader)
+     {
+         std::list<Creature*> leaderList;
+-        CitySiege::CreatureEntryCheck check(city.targetLeaderEntry);
++        CitySiege::CreatureEntryCheck check(SwStadtAnfuehrer(city));
+         CitySiege::SimpleCreatureListSearcher<CitySiege::CreatureEntryCheck> searcher(leaderList, check);
+         Cell::VisitObjects(city.leaderX, city.leaderY, map, searcher, 100.0f);
+ 
+@@ -686,7 +697,7 @@
+         if (g_DebugMode)
+         {
+             LOG_INFO("server.loading", "[City Siege] Respawned city leader {} (entry {})",
+-                     existingLeader->GetName(), city.targetLeaderEntry);
++                     existingLeader->GetName(), SwStadtAnfuehrer(city));
+         }
+     }
+ }
+@@ -3134,7 +3145,7 @@
+     if (map)
+     {
+         std::list<Creature*> leaderList;
+-        CitySiege::CreatureEntryCheck check(city->targetLeaderEntry);
++        CitySiege::CreatureEntryCheck check(SwStadtAnfuehrer(*city));
+         CitySiege::SimpleCreatureListSearcher<CitySiege::CreatureEntryCheck> searcher(leaderList, check);
+         Cell::VisitObjects(city->leaderX, city->leaderY, map, searcher, 100.0f);
+         
+@@ -3148,7 +3159,7 @@
+                 if (g_DebugMode)
+                 {
+                     LOG_INFO("server.loading", "[City Siege] Found city leader: {} (Entry: {}, GUID: {})",
+-                             leader->GetName(), city->targetLeaderEntry, leader->GetGUID().ToString());
++                             leader->GetName(), SwStadtAnfuehrer(*city), leader->GetGUID().ToString());
+                 }
+                 break;
+             }
+@@ -3157,7 +3168,7 @@
+         if (!newEvent.cityLeaderGuid)
+         {
+             LOG_ERROR("server.loading", "[City Siege] WARNING: Could not find city leader for {} (Entry: {}). Defenders will auto-win!",
+-                     city->name, city->targetLeaderEntry);
++                     city->name, SwStadtAnfuehrer(*city));
+         }
+     }
+     
+@@ -5179,7 +5190,7 @@
+             {
+                 // Search around the leader's throne coordinates directly
+                 std::list<Creature*> leaderList;
+-                CitySiege::CreatureEntryCheck check(city.targetLeaderEntry);
++                CitySiege::CreatureEntryCheck check(SwStadtAnfuehrer(city));
+                 CitySiege::SimpleCreatureListSearcher<CitySiege::CreatureEntryCheck> searcher(leaderList, check);
+                 Cell::VisitObjects(city.leaderX, city.leaderY, map, searcher, 100.0f);
+                 
+@@ -5251,7 +5262,7 @@
+             {
+                 // Search around the leader's throne coordinates directly - no dependency on siege creatures!
+                 std::list<Creature*> leaderList;
+-                CitySiege::CreatureEntryCheck check(city.targetLeaderEntry);
++                CitySiege::CreatureEntryCheck check(SwStadtAnfuehrer(city));
+                 CitySiege::SimpleCreatureListSearcher<CitySiege::CreatureEntryCheck> searcher(leaderList, check);
+                 Cell::VisitObjects(city.leaderX, city.leaderY, map, searcher, 100.0f);
+                 
+-- 
+2.0
+

@@ -1,0 +1,1073 @@
+SW 0107 Lebensglut 7: Kriminalität – Taschendiebstahl, Wegelagerei, Stadtwache, Kopfgeld, Ruf Gesindel (SW-399)
+
+Auf 0106 (Aussehen). Neu: src/Ai/World/Rpg/SwKriminalitaet.{h,cpp} (Beschreibung im Kopf der .h), registriert in
+src/Script/Playerbots.cpp:
+- Nur aus Not: Landstreicher (~6 %), Gesindel (~10 %), pleite/verschuldet (~1,5 %) je Krimi.PruefMinuten, nach
+  Spielertyp. Echtes Gold wechselt den Besitzer.
+- Taschendiebstahl: hingehen, zugreifen, wegrennen. Wache nah → Krimi.WacheProzent erwischt (Wache ruft, Gold
+  zurück, Arrest), sonst Krimi.ErwischtProzent. Bot-Opfer bemerken es (40 %) und setzen Kopfgeld aus eigener Tasche
+  aus. Echte Spieler nur in Städten/Orten, 1×/Tag, höchstens Krimi.EchtMaxSilber, immer mit Meldung.
+- „.stellen“ (Ziel, 5 m): Beute an die Bestohlenen (online), Kopfgeld an den Spieler, Arrest. Wachen fassen
+  gesuchte Diebe in Hauptstädten auch später (Kopfgeld verfällt).
+- Wegelagerei: Gesindel fordert draußen Wegezoll von allein reisenden, schwächeren Bots (nie echte Spieler).
+- Ruf Gesindel (Lage 6) ab Gesindel.Taten offenen Taten bis gefasst/Gesindel.Tage; Lebensglut setzt die Lage,
+  Gesindel lebt draußen wie Landstreicher, zahlt Gesindel.AufschlagProzent mehr fürs Essen (SwBotAuction).
+- Gilde hilft: wohlhabender Gildenbot gibt Landstreichern/Gesindel 3 Tagesbedarfe.
+- SwLebensglut exportiert Chronik/Erinnern/Zaehle/TagesbedarfVon. Tabellen sw_lg_kopfgeld, sw_lg_tat.
+- Läuft der Gesindel-Ruf ab (ohne Landstreicher zu sein), kommen Wappenrock/Umhang zurück, Chronik „kein_gesindel“.
+- Testhilfe „rndbot lebensglut <Name> stehlen|wegezoll|gesindel“.
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 9506d5f..42157d1 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "SwBotAuction.h"
++#include "SwKriminalitaet.h"
+ #include "SwLebensglut.h"
+ #include "SwTeleLog.h"
+ #include "SwGuildAdmin.h"
+@@ -1390,7 +1391,9 @@ namespace
+                 continue;
+             // SW 0037: Bots zahlen Food.PreisFaktor × Händlerpreis (Zuschlag = Goldsenke), damit Essen und Trinken
+             // einen spürbaren Teil des Einkommens kosten (Ziel ~30 %; Nacht 19./20.11. ohne Faktor: 8,5 %)
+-            uint64 const unit = uint64(w->unit) * std::max<uint32>(1, Opt<uint32>("Food.PreisFaktor", 1));
++            // SW 0107 (SW-399): Gesindel zahlt Gesindel.AufschlagProzent mehr
++            uint64 const unit = uint64(w->unit) * std::max<uint32>(1, Opt<uint32>("Food.PreisFaktor", 1)) *
++                                (100 + SwKriminalitaet::Aufschlag(bot)) / 100;
+             uint32 n = uint32(std::min<uint64>(target - have, budget / unit));
+             if (!n)
+             {
+diff --git a/src/Ai/World/Rpg/SwKriminalitaet.cpp b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+new file mode 100644
+index 0000000..5a43927
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+@@ -0,0 +1,817 @@
++/*
++ * SW 0107 Lebensglut 7: Kriminalität (SW-399) – Beschreibung im Kopf von SwKriminalitaet.h
++ */
++
++#include "SwKriminalitaet.h"
++
++#include "CellImpl.h"
++#include "Chat.h"
++#include "CommandScript.h"
++#include "Creature.h"
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "GridNotifiers.h"
++#include "GridNotifiersImpl.h"
++#include "SwBotAuction.h"
++#include "SwLebensglut.h"
++#include "SwRetire.h"
++#include "SwStadtgespraech.h"
++#include "Log.h"
++#include "ObjectAccessor.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "Playerbots.h"
++#include "Random.h"
++#include "RandomPlayerbotMgr.h"
++#include "ScriptMgr.h"
++
++#include <algorithm>
++#include <initializer_list>
++#include <iterator>
++#include <list>
++#include <mutex>
++#include <sstream>
++#include <unordered_map>
++#include <vector>
++
++namespace
++{
++    uint32 U(char const* key, uint32 def)
++    {
++        return SwBotAuction::Einstellung((std::string("Lebensglut.") + key).c_str(), def);
++    }
++    bool An() { return SwLebensglut::An() && U("Krimi.Enable", 1); }
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++    uint32 Heute() { return Now() / DAY; }
++
++    std::string Esc(std::string s)
++    {
++        std::string out;
++        for (char c : s)
++        {
++            if (c == '\'' || c == '\\')
++                out += '\\';
++            out += c;
++        }
++        return out;
++    }
++
++    std::string Geld(uint64 k)
++    {
++        std::string s;
++        if (k >= 10000)
++            s += std::to_string(k / 10000) + "g ";
++        if (k % 10000 >= 100)
++            s += std::to_string(k % 10000 / 100) + "s ";
++        if (k % 100 || s.empty())
++            s += std::to_string(k % 100) + "k ";
++        s.pop_back();
++        return s;
++    }
++
++    std::string Eins(std::initializer_list<std::string> l)
++    {
++        auto it = l.begin();
++        std::advance(it, urand(0, uint32(l.size()) - 1));
++        return *it;
++    }
++
++    void Melden(Player* p, std::string const& text)
++    {
++        if (p && p->GetSession())
++            ChatHandler(p->GetSession()).SendSysMessage("|cffff8a1f" + text + "|r");
++    }
++
++    Player* Finde(uint32 guid)
++    {
++        return ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(guid));
++    }
++
++    // ---------------------------------------------------------------- Akten
++    struct Tat
++    {
++        uint32 opfer;
++        bool echt;
++        uint8 art;  // 0 Taschendiebstahl, 1 Wegezoll
++        uint64 betrag;
++        uint64 zuschlag;  // Kopfgeld, vom Opfer ausgesetzt
++        uint32 ts;
++    };
++    struct Akte
++    {
++        std::string name;
++        std::vector<Tat> taten;  // offen
++        uint32 letzteTat = 0;
++        uint32 gesindelBis = 0;
++        uint32 arrestBis = 0;
++        uint32 gefasst = 0;
++        uint64 Beute() const
++        {
++            uint64 s = 0;
++            for (Tat const& t : taten)
++                s += t.betrag;
++            return s;
++        }
++        uint64 Kopfgeld() const
++        {
++            uint64 s = 0;
++            for (Tat const& t : taten)
++                s += t.zuschlag;
++            return s;
++        }
++    };
++    std::mutex g_mx;
++    std::unordered_map<uint32, Akte> g_akten;        // Low-GUID des Diebs
++    std::unordered_map<uint32, uint32> g_echtHeute;  // echter Spieler → Tag des letzten Diebstahls
++    std::unordered_map<uint32, uint32> g_pruefAb;    // Bot → nächste Prüfung
++    std::unordered_map<uint32, uint32> g_wacheAb;    // gesuchter Bot → nächste Wachen-Prüfung
++    bool g_geladen = false;
++
++    void AkteSchreiben(uint32 guid, Akte const& a)
++    {
++        std::ostringstream q;
++        q << "REPLACE INTO sw_lg_kopfgeld (guid, name, beute, kopfgeld, taten, letzte_tat, gesindel_bis, arrest_bis, "
++             "gefasst, ts) VALUES ("
++          << guid << ",'" << Esc(a.name) << "'," << a.Beute() << "," << a.Kopfgeld() << "," << a.taten.size() << ","
++          << a.letzteTat << "," << a.gesindelBis << "," << a.arrestBis << "," << a.gefasst << "," << Now() << ")";
++        CharacterDatabase.Execute(q.str());
++    }
++
++    void TatSchreiben(uint32 dieb, Tat const& t)
++    {
++        std::ostringstream q;
++        q << "INSERT INTO sw_lg_tat (ts, dieb, opfer, opfer_echt, art, betrag, zuschlag, zurueck) VALUES (" << t.ts
++          << "," << dieb << "," << t.opfer << "," << (t.echt ? 1 : 0) << "," << uint32(t.art) << "," << t.betrag << ","
++          << t.zuschlag << ",0)";
++        CharacterDatabase.Execute(q.str());
++    }
++
++    void Laden()
++    {
++        g_geladen = true;
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_lg_kopfgeld (guid INT UNSIGNED NOT NULL PRIMARY KEY, "
++            "name VARCHAR(12) NOT NULL DEFAULT '', beute BIGINT UNSIGNED NOT NULL DEFAULT 0, "
++            "kopfgeld BIGINT UNSIGNED NOT NULL DEFAULT 0, taten INT UNSIGNED NOT NULL DEFAULT 0, "
++            "letzte_tat INT UNSIGNED NOT NULL DEFAULT 0, gesindel_bis INT UNSIGNED NOT NULL DEFAULT 0, "
++            "arrest_bis INT UNSIGNED NOT NULL DEFAULT 0, gefasst INT UNSIGNED NOT NULL DEFAULT 0, "
++            "ts INT UNSIGNED NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 "
++            "COMMENT='SW 0107 Akten der Diebe (SW-399)'");
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_lg_tat (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, "
++            "ts INT UNSIGNED NOT NULL, dieb INT UNSIGNED NOT NULL, opfer INT UNSIGNED NOT NULL, "
++            "opfer_echt TINYINT UNSIGNED NOT NULL DEFAULT 0, art TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++            "betrag BIGINT UNSIGNED NOT NULL DEFAULT 0, zuschlag BIGINT UNSIGNED NOT NULL DEFAULT 0, "
++            "zurueck TINYINT UNSIGNED NOT NULL DEFAULT 0, KEY dieb (dieb, zurueck), KEY ts (ts)) ENGINE=InnoDB "
++            "DEFAULT CHARSET=utf8mb4 COMMENT='SW 0107 Taten (SW-399)'");
++        std::lock_guard<std::mutex> lock(g_mx);
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT guid, name, gesindel_bis, arrest_bis, gefasst, letzte_tat FROM sw_lg_kopfgeld"))
++            do
++            {
++                Field* f = r->Fetch();
++                Akte& a = g_akten[f[0].Get<uint32>()];
++                a.name = f[1].Get<std::string>();
++                a.gesindelBis = f[2].Get<uint32>();
++                a.arrestBis = f[3].Get<uint32>();
++                a.gefasst = f[4].Get<uint32>();
++                a.letzteTat = f[5].Get<uint32>();
++            } while (r->NextRow());
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT dieb, opfer, opfer_echt, art, betrag, zuschlag, ts FROM sw_lg_tat WHERE zurueck = 0"))
++            do
++            {
++                Field* f = r->Fetch();
++                g_akten[f[0].Get<uint32>()].taten.push_back({f[1].Get<uint32>(), f[2].Get<uint8>() != 0,
++                                                              f[3].Get<uint8>(), f[4].Get<uint64>(), f[5].Get<uint64>(),
++                                                              f[6].Get<uint32>()});
++            } while (r->NextRow());
++    }
++
++    // ---------------------------------------------------------------- Hilfen
++    bool Frei(Player* bot)
++    {
++        if (!bot || !bot->IsInWorld() || !bot->IsAlive() || bot->IsBeingTeleported() || bot->IsInCombat() ||
++            bot->IsInFlight() || !bot->GetSession() || bot->GetSession()->IsLoggingOut() || bot->GetTradeData())
++            return false;
++        PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
++        Map* m = bot->GetMap();
++        return ai && !ai->HasGameClientMaster() && m && !m->Instanceable() && !bot->InBattleground() &&
++               !bot->GetGroup();
++    }
++
++    bool InOrt(Player* p)
++    {
++        return SwStadtgespraech::InHauptstadt(p) || p->HasRestFlag(REST_FLAG_IN_CITY) ||
++               p->HasRestFlag(REST_FLAG_IN_TAVERN);
++    }
++
++    // Neigung nach Spielertyp (0046), in Prozent
++    uint32 Neigung(Player* bot)
++    {
++        switch (SwRetire::SpielerTyp(bot->GetGUID().GetCounter()))
++        {
++            case 1: return 80;   // Gelegenheit
++            case 2: return 60;   // Stamm
++            case 3: return 120;  // Viel
++            case 4: return 150;  // Twink
++            default: return 100;
++        }
++    }
++
++    struct WachePruef
++    {
++        WorldObject const* obj;
++        float range;
++        bool operator()(Creature* c) const
++        {
++            return c && c->IsAlive() && c->IsGuard() && obj->IsWithinDist(c, range, false);
++        }
++    };
++    Creature* Wache(Player* bei, float umkreis)
++    {
++        std::list<Creature*> nah;
++        WachePruef pruef{bei, umkreis};
++        Acore::CreatureListSearcher<WachePruef> such(bei, nah, pruef);
++        Cell::VisitObjects(bei, such, umkreis);
++        if (nah.empty())
++            return nullptr;
++        nah.sort([bei](Creature* a, Creature* b) { return bei->GetExactDist2dSq(a) < bei->GetExactDist2dSq(b); });
++        return nah.front();
++    }
++
++    void Sitzen(Player* bot)
++    {
++        if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
++            if (ai->rpgInfo.GetStatus() != RPG_REST)
++                ai->rpgInfo.ChangeToRest();
++        bot->StopMoving();
++        bot->SetStandState(UNIT_STAND_STATE_SIT);
++    }
++
++    void Wegrennen(Player* dieb, WorldObject const* von)
++    {
++        PlayerbotAI* ai = GET_PLAYERBOT_AI(dieb);
++        if (!ai)
++            return;
++        float x = 0, y = 0, z = 0;
++        dieb->GetNearPoint(dieb, x, y, z, 0.0f, frand(35.0f, 55.0f), von->GetAngle(dieb));
++        ai->rpgInfo.ChangeToGoCamp(WorldPosition(dieb->GetMapId(), x, y, z));
++    }
++
++    // Gesindel-Ruf nach einer neuen Tat (unter g_mx)
++    void RufPruefen(Player* dieb, Akte& a, uint32 now)
++    {
++        uint32 const tage = std::max<uint32>(1, U("Gesindel.Tage", 3));
++        bool const war = a.gesindelBis > now;
++        if (war || a.taten.size() >= std::max<uint32>(1, U("Gesindel.Taten", 3)))
++            a.gesindelBis = now + tage * DAY;
++        if (!war && a.gesindelBis > now)
++        {
++            SwLebensglut::Chronik(dieb, "gesindel", 0, nullptr, "gilt jetzt als Gesindel");
++            SwLebensglut::Zaehle("gesindel", 1, 0);
++            SwLebensglut::Erinnern(dieb, "Du hast zu oft gestohlen. Man kennt dich jetzt als Gesindel – Händler "
++                                          "verlangen mehr, die Wachen halten nach dir Ausschau.", 7);
++        }
++    }
++
++    // ---------------------------------------------------------------- Fassen
++    // Beute an die Bestohlenen (wer online ist; sonst eingezogen), Kopfgeld an den Fänger (echter Spieler) bzw. an die
++    // Stadtwache (verfällt). Arrest, Ruf zurück. Gibt Beute und Kopfgeld zurück.
++    std::pair<uint64, uint64> Fassen(Player* dieb, Player* faenger, Creature* wache)
++    {
++        uint32 const now = Now();
++        uint32 const guid = dieb->GetGUID().GetCounter();
++        uint64 zurueck = 0, kopfgeld = 0;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            Akte& a = g_akten[guid];
++            a.name = dieb->GetName();
++            uint64 kasse = dieb->GetMoney();
++            for (Tat const& t : a.taten)
++            {
++                uint64 const b = std::min<uint64>(t.betrag, kasse);
++                kasse -= b;
++                zurueck += b;
++                kopfgeld += t.zuschlag;
++                if (Player* o = Finde(t.opfer))
++                {
++                    o->ModifyMoney(int32(b));
++                    if (t.echt)
++                        Melden(o, dieb->GetName() + " wurde gefasst – " + Geld(b) + " sind wieder bei dir.");
++                }
++            }
++            dieb->ModifyMoney(-int32(zurueck));
++            a.taten.clear();
++            a.gesindelBis = 0;
++            a.arrestBis = now + std::max<uint32>(1, U("Krimi.ArrestMinuten", 10)) * MINUTE;
++            ++a.gefasst;
++            AkteSchreiben(guid, a);
++        }
++        CharacterDatabase.Execute("UPDATE sw_lg_tat SET zurueck = 1 WHERE dieb = {} AND zurueck = 0", guid);
++        if (faenger && kopfgeld)
++            faenger->ModifyMoney(int32(kopfgeld));
++        Sitzen(dieb);
++        SwStadtgespraech::Sagen(dieb, Eins({"Schon gut, schon gut! Hier, nimm's zurück.", "Verdammt … erwischt.",
++                                             "Ich hatte doch Hunger …"}));
++        if (wache)
++            wache->Yell(Eins({"Halt! Dieb! Im Namen der Stadt!", "Haltet den Dieb!", "Du kommst mit, Gesindel!"}),
++                        LANG_UNIVERSAL);
++        std::string const wer = faenger ? faenger->GetName()
++                                : wache ? PlayerbotAI::GetLocalizedCreatureName(wache->GetEntry())
++                                        : std::string("die Wache");
++        SwLebensglut::Chronik(dieb, faenger ? "gefasst" : "verhaftet", zurueck, faenger,
++                               "wurde von " + wer + " gefasst");
++        SwLebensglut::Zaehle(faenger ? "gefasst" : "verhaftet", 1, zurueck);
++        if (kopfgeld)
++            SwLebensglut::Zaehle(faenger ? "kopfgeld_bezahlt" : "kopfgeld_verfallen", 1, kopfgeld);
++        SwLebensglut::Erinnern(dieb, "Du wurdest beim Stehlen gefasst (von " + wer + ") und musstest die Beute "
++                                      "herausgeben. Eine Weile saßt du unter Aufsicht fest.", 6);
++        return {zurueck, kopfgeld};
++    }
++
++    // ---------------------------------------------------------------- Taten
++    struct Coup
++    {
++        ObjectGuid dieb, opfer;
++        uint8 art = 0;  // 0 Taschendiebstahl, 1 Wegezoll
++        uint8 schritt = 0;
++        uint32 start = 0, naechster = 0;
++    };
++    std::vector<Coup> g_coups;
++    uint32 g_naechsterSchritt = 0, g_naechsteRunde = 0;
++
++    bool Beschaeftigt(ObjectGuid g)
++    {
++        for (Coup const& c : g_coups)
++            if (c.dieb == g || c.opfer == g)
++                return true;
++        return false;
++    }
++
++    // Taschendiebstahl: zugreifen, Gold wechselt, ggf. erwischt
++    void Zugreifen(Player* d, Player* o)
++    {
++        uint32 const now = Now();
++        bool const echt = IsRealPlayer(o);
++        uint64 const gold = o->GetMoney();
++        uint64 b;
++        if (echt)
++            b = std::min<uint64>(uint64(U("Krimi.EchtMaxSilber", 5)) * 100, gold / 20);
++        else
++            b = std::min<uint64>(gold * urand(3, 8) / 100, SwLebensglut::TagesbedarfVon(d) * 5);
++        b = uint64(b * frand(0.3f, 1.0f));
++        if (b < 10 || gold < b)
++            return;
++        o->ModifyMoney(-int32(b));
++        d->ModifyMoney(int32(b));
++        if (echt)
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            g_echtHeute[o->GetGUID().GetCounter()] = Heute();
++        }
++        // erwischt? Wache in der Nähe macht es wahrscheinlich
++        Creature* wache = Wache(d, 30.0f);
++        uint32 const chance = wache ? U("Krimi.WacheProzent", 50) : U("Krimi.ErwischtProzent", 10);
++        d->HandleEmoteCommand(EMOTE_ONESHOT_POINT);
++        if (urand(0, 99) < chance)
++        {
++            // auf frischer Tat: gleich zurück, Arrest
++            o->ModifyMoney(int32(b));
++            d->ModifyMoney(-int32(b));
++            {
++                std::lock_guard<std::mutex> lock(g_mx);
++                Akte& a = g_akten[d->GetGUID().GetCounter()];
++                a.name = d->GetName();
++                a.arrestBis = now + std::max<uint32>(1, U("Krimi.ArrestMinuten", 10)) * MINUTE;
++                ++a.gefasst;
++                AkteSchreiben(d->GetGUID().GetCounter(), a);
++            }
++            Sitzen(d);
++            if (wache)
++                wache->Yell(Eins({"Haltet den Dieb!", "Halt! Hände weg von fremden Taschen!"}), LANG_UNIVERSAL);
++            else
++                SwStadtgespraech::Sagen(o, Eins({"He! Finger weg!", "Erwischt, du Taschendieb!"}));
++            SwStadtgespraech::Sagen(d, Eins({"Ich … ich wollte nur …", "Schon gut, schon gut!"}));
++            if (echt)
++                Melden(o, d->GetName() + " wollte dir " + Geld(b) +
++                              " aus der Tasche ziehen – auf frischer Tat ertappt.");
++            SwLebensglut::Chronik(d, "verhaftet", b, o, "wurde beim Taschendiebstahl an " + o->GetName() + " ertappt");
++            SwLebensglut::Zaehle("diebstahl_ertappt", 1, b);
++            return;
++        }
++        // geglückt: Opfer merkt es (echte immer), Kopfgeld vom Bot-Opfer aus eigener Tasche
++        bool const bemerkt = echt || urand(0, 99) < 40;
++        uint64 zuschlag = 0;
++        if (bemerkt && !echt && SwLebensglut::LageVon(o) <= SwLebensglut::LAGE_AUSKOMMEN)
++        {
++            zuschlag = std::min<uint64>(b * U("Krimi.KopfgeldProzent", 50) / 100, o->GetMoney());
++            if (zuschlag)
++                o->ModifyMoney(-int32(zuschlag));
++        }
++        Tat const t{o->GetGUID().GetCounter(), echt, 0, b, zuschlag, now};
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            Akte& a = g_akten[d->GetGUID().GetCounter()];
++            a.name = d->GetName();
++            a.taten.push_back(t);
++            a.letzteTat = now;
++            RufPruefen(d, a, now);
++            AkteSchreiben(d->GetGUID().GetCounter(), a);
++        }
++        TatSchreiben(d->GetGUID().GetCounter(), t);
++        SwLebensglut::Zaehle(echt ? "diebstahl_echt" : "diebstahl", 1, b);
++        SwLebensglut::Chronik(d, "diebstahl", b, o, "stahl " + o->GetName() + " " + Geld(b));
++        SwLebensglut::Chronik(o, "bestohlen", b, d,
++                               (bemerkt ? "wurde von " + d->GetName() + " bestohlen"
++                                        : std::string("wurde unbemerkt bestohlen")));
++        if (echt)
++            Melden(o, "Taschendieb! " + d->GetName() + " hat dir " + Geld(b) +
++                          " aus der Tasche gezogen und rennt davon. Hol ihn ein, nimm ihn ins Ziel und tippe .stellen");
++        else if (bemerkt)
++        {
++            SwStadtgespraech::Sagen(o, Eins({"He! Mein Geldbeutel!", "Haltet den Dieb!", "Da! " + d->GetName() +
++                                                                                              " hat mich bestohlen!"}));
++            SwLebensglut::Erinnern(o, d->GetName() + " hat dir " + Geld(b) + " gestohlen." +
++                                           (zuschlag ? " Du hast " + Geld(zuschlag) + " Kopfgeld ausgesetzt." : ""),
++                                    5);
++        }
++        Wegrennen(d, o);
++    }
++
++    // Wegezoll: zahlt der Reisende oder weist er ab?
++    void Wegezoll(Player* d, Player* o)
++    {
++        uint32 const now = Now();
++        uint8 const typ = SwRetire::SpielerTyp(o->GetGUID().GetCounter());
++        uint32 const bereit = (typ == 1 || typ == 5) ? 85 : 70;
++        if (o->GetLevel() > d->GetLevel() + 1 || urand(0, 99) >= bereit)
++        {
++            SwStadtgespraech::Sagen(o, Eins({"Verschwinde, Gesindel!", "Von mir kriegst du nichts.",
++                                              "Versuch's doch, wenn du dich traust."}));
++            SwStadtgespraech::Sagen(d, Eins({"Pah. Ein andermal.", "Glück gehabt …"}));
++            SwLebensglut::Zaehle("wegezoll_abgewiesen", 1, 0);
++            return;
++        }
++        uint64 const b = std::min<uint64>(o->GetMoney() * urand(5, 15) / 100, uint64(d->GetLevel()) * 100);
++        if (b < 10)
++            return;
++        o->ModifyMoney(-int32(b));
++        d->ModifyMoney(int32(b));
++        SwStadtgespraech::Sagen(
++            o, Eins({"Hier, nimm's und verschwinde.", "Schon gut … hier.", "Na gut. Aber lass mich in Ruhe."}));
++        uint64 zuschlag = 0;
++        if (SwLebensglut::LageVon(o) <= SwLebensglut::LAGE_AUSKOMMEN)
++        {
++            zuschlag = std::min<uint64>(b * U("Krimi.KopfgeldProzent", 50) / 100, o->GetMoney());
++            if (zuschlag)
++                o->ModifyMoney(-int32(zuschlag));
++        }
++        Tat const t{o->GetGUID().GetCounter(), false, 1, b, zuschlag, now};
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            Akte& a = g_akten[d->GetGUID().GetCounter()];
++            a.name = d->GetName();
++            a.taten.push_back(t);
++            a.letzteTat = now;
++            RufPruefen(d, a, now);
++            AkteSchreiben(d->GetGUID().GetCounter(), a);
++        }
++        TatSchreiben(d->GetGUID().GetCounter(), t);
++        SwLebensglut::Zaehle("wegezoll", 1, b);
++        SwLebensglut::Chronik(d, "wegezoll", b, o, "erpresste " + Geld(b) + " Wegezoll von " + o->GetName());
++        SwLebensglut::Chronik(o, "ueberfallen", b, d, "zahlte " + d->GetName() + " " + Geld(b) + " Wegezoll");
++        SwLebensglut::Erinnern(o, d->GetName() + " hat dir unterwegs " + Geld(b) + " Wegezoll abgepresst.", 5);
++        Wegrennen(d, o);
++    }
++
++    // Schritt einer laufenden Tat (alle 2 s). true = vorbei
++    bool Schritt(Coup& c, uint32 now)
++    {
++        Player* d = ObjectAccessor::FindConnectedPlayer(c.dieb);
++        Player* o = ObjectAccessor::FindConnectedPlayer(c.opfer);
++        if (!Frei(d) || !o || !o->IsInWorld() || !o->IsAlive() || o->GetMapId() != d->GetMapId() ||
++            now > c.start + 45)
++            return true;
++        if (c.schritt == 0)
++        {
++            if (d->GetDistance(o) > (c.art ? 4.0f : 2.5f))
++            {
++                if (PlayerbotAI* ai = GET_PLAYERBOT_AI(d))
++                    ai->rpgInfo.ChangeToGoCamp(WorldPosition(o));
++                return false;
++            }
++            if (c.art == 0)
++            {
++                Zugreifen(d, o);
++                return true;
++            }
++            o->SetFacingToObject(d);
++            SwStadtgespraech::Sagen(d, Eins({"Geld oder Leben!", "Halt! Wegezoll, Freundchen.",
++                                              "Hübsch alleine unterwegs, was? Her mit dem Gold."}));
++            c.schritt = 1;
++            c.naechster = now + urand(3, 5);
++            return false;
++        }
++        Wegezoll(d, o);
++        return true;
++    }
++
++    // Opfer in der Nähe: Taschendiebstahl (gleiche Fraktion, Bots mit Geld oder echte Spieler im Ort) bzw. Wegezoll
++    Player* OpferSuchen(Player* d, uint8 art)
++    {
++        float const umkreis = float(std::clamp<uint32>(U("Krimi.Umkreis", 30), 10, 60));
++        std::list<Player*> nah;
++        Acore::AnyPlayerInObjectRangeCheck check(d, umkreis, true, true);
++        Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> such(d, nah, check);
++        Cell::VisitObjects(d, such, umkreis);
++        std::vector<Player*> bots, echte;
++        uint32 const heute = Heute();
++        uint64 const bedarf = SwLebensglut::TagesbedarfVon(d);
++        for (Player* p : nah)
++        {
++            if (p == d || p->GetTeamId() != d->GetTeamId() || !p->IsAlive() || p->IsInCombat() || p->IsInFlight() ||
++                Beschaeftigt(p->GetGUID()))
++                continue;
++            if (IsRealPlayer(p))
++            {
++                if (art == 0 && U("Krimi.Echt", 1) && !p->IsGameMaster() && InOrt(p) && p->GetMoney() >= 200)
++                {
++                    std::lock_guard<std::mutex> lock(g_mx);
++                    auto it = g_echtHeute.find(p->GetGUID().GetCounter());
++                    if (it == g_echtHeute.end() || it->second != heute)
++                        echte.push_back(p);
++                }
++                continue;
++            }
++            if (!SwLebensglut::Betrifft(p) || !Frei(p) || SwLebensglut::LageVon(p) > SwLebensglut::LAGE_KNAPP)
++                continue;
++            if (art == 0 && p->GetMoney() >= bedarf)
++                bots.push_back(p);
++            else if (art == 1 && p->GetLevel() <= d->GetLevel() + 1 && p->GetMoney() >= 100)
++                bots.push_back(p);
++        }
++        if (!echte.empty() && (bots.empty() || urand(0, 99) < 30))
++            return echte[urand(0, uint32(echte.size()) - 1)];
++        return bots.empty() ? nullptr : bots[urand(0, uint32(bots.size()) - 1)];
++    }
++
++    // Gilde hilft: ein wohlhabender Gildenbot gibt ein paar Tagesbedarfe
++    void GildeHilft(Player* bot)
++    {
++        if (!bot->GetGuildId() || urand(0, 99) >= 10)
++            return;
++        uint64 const gabe = SwLebensglut::TagesbedarfVon(bot) * 3;
++        for (auto const& [g, helfer] : sRandomPlayerbotMgr.GetAllBots())
++        {
++            if (!helfer || helfer == bot || helfer->GetGuildId() != bot->GetGuildId() || !helfer->IsInWorld() ||
++                SwLebensglut::LageVon(helfer) > SwLebensglut::LAGE_AUSKOMMEN || helfer->GetMoney() < gabe * 10)
++                continue;
++            helfer->ModifyMoney(-int32(gabe));
++            bot->ModifyMoney(int32(gabe));
++            SwLebensglut::Zaehle("gildenhilfe", 1, gabe);
++            SwLebensglut::Chronik(bot, "gildenhilfe", gabe, helfer, "bekam " + Geld(gabe) + " von " +
++                                                                         helfer->GetName() + " aus der Gilde");
++            SwLebensglut::Erinnern(bot, helfer->GetName() + " aus deiner Gilde hat dir " + Geld(gabe) +
++                                             " zugesteckt, damit du wieder auf die Beine kommst.", 6);
++            return;
++        }
++    }
++
++    void Runde(uint32 now)
++    {
++        uint32 const pruefen = std::max<uint32>(2, U("Krimi.PruefMinuten", 10)) * MINUTE;
++        for (auto const& [g, bot] : sRandomPlayerbotMgr.GetAllBots())
++        {
++            if (!bot || !SwLebensglut::Betrifft(bot) || !Frei(bot) || Beschaeftigt(bot->GetGUID()))
++                continue;
++            uint32 const guid = bot->GetGUID().GetCounter();
++            bool gesucht = false;
++            {
++                std::lock_guard<std::mutex> lock(g_mx);
++                auto it = g_akten.find(guid);
++                if (it != g_akten.end())
++                {
++                    if (now < it->second.arrestBis)
++                    {
++                        if (bot->getStandState() != UNIT_STAND_STATE_SIT || bot->isMoving())
++                            Sitzen(bot);
++                        continue;
++                    }
++                    gesucht = !it->second.taten.empty();
++                }
++            }
++            // gesuchte Diebe in Hauptstädten: die Wache hält Ausschau
++            if (gesucht && SwStadtgespraech::InHauptstadt(bot) && now >= g_wacheAb[guid])
++            {
++                g_wacheAb[guid] = now + pruefen;
++                if (Creature* w = Wache(bot, 25.0f))
++                    if (urand(0, 99) < U("Krimi.WacheProzent", 50) / 2)
++                    {
++                        Fassen(bot, nullptr, w);
++                        continue;
++                    }
++            }
++            uint32& ab = g_pruefAb[guid];
++            if (!ab)
++                ab = now + urand(0, pruefen);
++            if (now < ab)
++                continue;
++            ab = now + pruefen;
++            uint8 const lage = SwLebensglut::LageVon(bot);
++            if (lage >= SwLebensglut::LAGE_LANDSTREICHER)
++                GildeHilft(bot);
++            // Chance in Zehntelprozent je Prüfung
++            uint32 basis = 0;
++            if (lage == SwLebensglut::LAGE_GESINDEL)
++                basis = 100;
++            else if (lage == SwLebensglut::LAGE_LANDSTREICHER)
++                basis = 60;
++            else if (lage >= SwLebensglut::LAGE_PLEITE)
++                basis = 15;
++            uint32 const chance = basis * U("Krimi.DiebstahlProzent", 100) / 100 * Neigung(bot) / 100;
++            if (!chance || urand(0, 999) >= chance)
++                continue;
++            bool const stadt = SwStadtgespraech::InHauptstadt(bot);
++            uint8 const art = (lage == SwLebensglut::LAGE_GESINDEL && !stadt && U("Krimi.Wegelagerei", 1)) ? 1 : 0;
++            Player* o = OpferSuchen(bot, art);
++            if (!o)
++                continue;
++            Coup c;
++            c.dieb = bot->GetGUID();
++            c.opfer = o->GetGUID();
++            c.art = art;
++            c.start = c.naechster = now;
++            g_coups.push_back(c);
++        }
++        // Gesindel-Ruf läuft ab (Lebensglut-Takt liest ihn), Akten ohne Inhalt vergessen
++        if (urand(0, 59) == 0)
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            for (auto it = g_akten.begin(); it != g_akten.end();)
++                it = (it->second.taten.empty() && it->second.gesindelBis <= now && it->second.arrestBis <= now)
++                         ? g_akten.erase(it)
++                         : std::next(it);
++            uint32 const heute = Heute();
++            for (auto it = g_echtHeute.begin(); it != g_echtHeute.end();)
++                it = it->second != heute ? g_echtHeute.erase(it) : std::next(it);
++        }
++    }
++
++    void Takt()
++    {
++        uint32 const now = Now();
++        if (!g_geladen)
++            Laden();
++        if (now >= g_naechsterSchritt)
++        {
++            g_naechsterSchritt = now + 2;
++            for (auto it = g_coups.begin(); it != g_coups.end();)
++            {
++                if (now < it->naechster)
++                {
++                    ++it;
++                    continue;
++                }
++                if (Schritt(*it, now))
++                    it = g_coups.erase(it);
++                else
++                {
++                    it->naechster = std::max(it->naechster, now + 2);
++                    ++it;
++                }
++            }
++        }
++        if (now >= g_naechsteRunde)
++        {
++            g_naechsteRunde = now + 10;
++            Runde(now);
++        }
++    }
++
++    // ---------------------------------------------------------------- .stellen
++    bool HandleStellenCommand(ChatHandler* handler)
++    {
++        Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
++        if (!p || !An())
++        {
++            handler->SendSysMessage("Diebe stellen geht gerade nicht.");
++            return true;
++        }
++        Player* ziel = ObjectAccessor::GetPlayer(*p, p->GetTarget());
++        if (!ziel || ziel == p || !GET_PLAYERBOT_AI(ziel))
++        {
++            handler->SendSysMessage("Nimm den Dieb ins Ziel und tippe dann .stellen");
++            return true;
++        }
++        if (!p->IsWithinDist(ziel, 5.0f, false))
++        {
++            handler->SendSysMessage("Zu weit weg – geh näher an " + ziel->GetName() + " heran (5 m).");
++            return true;
++        }
++        bool gesucht = false;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            auto it = g_akten.find(ziel->GetGUID().GetCounter());
++            gesucht = it != g_akten.end() && !it->second.taten.empty();
++        }
++        if (!gesucht)
++        {
++            handler->SendSysMessage(ziel->GetName() + " wird nicht gesucht.");
++            return true;
++        }
++        auto const [beute, kopfgeld] = Fassen(ziel, p, nullptr);
++        Melden(p, "Du hast " + ziel->GetName() + " gestellt! " + Geld(beute) + " gehen an die Bestohlenen zurück" +
++                      (kopfgeld ? ", " + Geld(kopfgeld) + " Kopfgeld gehen an dich." : "."));
++        return true;
++    }
++
++    class KriminalitaetWorldScript : public WorldScript
++    {
++    public:
++        KriminalitaetWorldScript() : WorldScript("SwKriminalitaetWorldScript", {WORLDHOOK_ON_UPDATE}) {}
++
++        void OnUpdate(uint32 /*diff*/) override
++        {
++            if (An())
++                Takt();
++        }
++    };
++
++    class KriminalitaetCommandScript : public CommandScript
++    {
++    public:
++        KriminalitaetCommandScript() : CommandScript("SwKriminalitaetCommandScript") {}
++
++        Acore::ChatCommands::ChatCommandTable GetCommands() const override
++        {
++            static Acore::ChatCommands::ChatCommandTable commandTable = {
++                {"stellen", HandleStellenCommand, SEC_PLAYER, Acore::ChatCommands::Console::No},
++            };
++            return commandTable;
++        }
++    };
++}
++
++namespace SwKriminalitaet
++{
++    bool Gesindel(uint32 guid)
++    {
++        std::lock_guard<std::mutex> lock(g_mx);
++        if (!An())
++            return false;
++        auto it = g_akten.find(guid);
++        return it != g_akten.end() && it->second.gesindelBis > Now();
++    }
++
++    uint32 Aufschlag(Player* bot)
++    {
++        if (!bot || SwLebensglut::LageVon(bot) != SwLebensglut::LAGE_GESINDEL)
++            return 0;
++        return std::min<uint32>(400, U("Gesindel.AufschlagProzent", 50));
++    }
++
++    bool Test(Player* bot, std::string const& was)
++    {
++        if (!bot || !An())
++        {
++            LOG_INFO("playerbots", "SW Kriminalität: aus oder Bot nicht da.");
++            return false;
++        }
++        uint32 const now = Now();
++        if (was == "gesindel")
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            Akte& a = g_akten[bot->GetGUID().GetCounter()];
++            a.name = bot->GetName();
++            a.gesindelBis = now + std::max<uint32>(1, U("Gesindel.Tage", 3)) * DAY;
++            AkteSchreiben(bot->GetGUID().GetCounter(), a);
++            LOG_INFO("playerbots", "SW Kriminalität: {} gilt jetzt als Gesindel (ab dem nächsten Lebensglut-Takt).",
++                     bot->GetName());
++            return true;
++        }
++        uint8 const art = was == "wegezoll" ? 1 : 0;
++        Player* o = Frei(bot) && !Beschaeftigt(bot->GetGUID()) ? OpferSuchen(bot, art) : nullptr;
++        if (!o)
++        {
++            LOG_INFO("playerbots", "SW Kriminalität: {} findet kein Opfer (frei? Umkreis? Lage der Opfer?).",
++                     bot->GetName());
++            return false;
++        }
++        Coup c;
++        c.dieb = bot->GetGUID();
++        c.opfer = o->GetGUID();
++        c.art = art;
++        c.start = c.naechster = now;
++        g_coups.push_back(c);
++        LOG_INFO("playerbots", "SW Kriminalität: {} versucht {} bei {}.", bot->GetName(),
++                 art ? "Wegezoll" : "Taschendiebstahl", o->GetName());
++        return true;
++    }
++
++    void AddScripts()
++    {
++        new KriminalitaetWorldScript();
++        new KriminalitaetCommandScript();
++    }
++}
+diff --git a/src/Ai/World/Rpg/SwKriminalitaet.h b/src/Ai/World/Rpg/SwKriminalitaet.h
+new file mode 100644
+index 0000000..ac7d725
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwKriminalitaet.h
+@@ -0,0 +1,44 @@
++/*
++ * SW 0107 Lebensglut 7: Kriminalität – Taschendiebstahl, Wegelagerei, Stadtwache, Kopfgeld, Ruf Gesindel (SW-399)
++ *
++ * Nur aus Not: Landstreicher, Gesindel und (seltener) pleite/verschuldete Zufallsbots versuchen alle
++ * Krimi.PruefMinuten mit einer Chance nach Lage und Spielertyp (0046) eine Tat. Echtes Gold wechselt den Besitzer.
++ * Taschendiebstahl: der Dieb geht zum Opfer (gleiche Fraktion, Krimi.Umkreis), greift zu und rennt weg. Bot-Opfer
++ *   bemerken es mit Chance und setzen dann aus eigener Tasche Kopfgeld aus (Krimi.KopfgeldProzent der Beute).
++ *   Echte Spieler: nur in Städten/Orten (Rast-Bereich), höchstens einmal am Tag je Spieler, höchstens
++ *   Krimi.EchtMaxSilber; sie bekommen immer eine Meldung mit dem Namen des Diebs (sichtbar, stellbar).
++ * Stellen: echter Spieler nimmt einen gesuchten Dieb ins Ziel (5 m) und tippt „.stellen“ → die Beute geht an die
++ *   Bestohlenen zurück (wer online ist), das Kopfgeld an den Spieler, der Dieb sitzt Krimi.ArrestMinuten fest.
++ * Stadtwache: steht eine Wache nah, wird der Dieb mit Krimi.WacheProzent sofort gefasst (sonst Krimi.ErwischtProzent);
++ *   gesuchte Diebe in Hauptstädten fassen Wachen auch später noch (Kopfgeld verfällt dann an die Stadtwache).
++ * Wegelagerei: Gesindel fordert außerhalb der Städte von allein reisenden, schwächeren Bots Wegezoll – nie von echten
++ *   Spielern.
++ * Ruf Gesindel (Lage 6): ab Gesindel.Taten offenen Taten, bis gefasst oder Gesindel.Tage ohne neue Tat; Gesindel
++ *   zahlt Gesindel.AufschlagProzent mehr fürs Essen, lebt draußen wie Landstreicher (0100), sieht nackt aus (0106).
++ * Ausstieg: gefasst und abgesessen, Arbeit/Almosen wie Landstreicher, Gilde hilft (wohlhabender Gildenbot).
++ * Spuren: Chronik sw_lg_ereignis, Erinnerungen der Opfer, Akten in sw_lg_kopfgeld, Taten in sw_lg_tat.
++ * Alles im Welt-Thread. Schalter Lebensglut.Krimi.* und Lebensglut.Gesindel.*. Braucht Lebensglut.Enable.
++ */
++
++#ifndef SW_KRIMINALITAET_H
++#define SW_KRIMINALITAET_H
++
++#include "Define.h"
++
++#include <string>
++
++class Player;
++
++namespace SwKriminalitaet
++{
++    // Ruf Gesindel (Welt-Thread, aus dem Lebensglut-Takt)
++    bool Gesindel(uint32 guid);
++    // Aufschlag in Prozent beim Einkauf (Gesindel), sonst 0 – thread-sicher
++    uint32 Aufschlag(Player* bot);
++    // Konsole „rndbot lebensglut <Name> stehlen|wegezoll|gesindel“: Tat sofort versuchen bzw. Ruf setzen
++    bool Test(Player* bot, std::string const& was);
++
++    void AddScripts();
++}
++
++#endif
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index cd66e95..77b0212 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -17,6 +17,7 @@
+ #include "GridNotifiersImpl.h"
+ #include "SwBotAuction.h"
+ #include "SwRetire.h"
++#include "SwKriminalitaet.h"
+ #include "SwStadtgespraech.h"
+ #include "Item.h"
+ #include "Log.h"
+@@ -513,7 +514,7 @@ namespace
+             return "auf dem Schlachtfeld";
+         if (bot->GetMap() && bot->GetMap()->IsDungeon())
+             return "im Dungeon";
+-        if (z.lage == SwLebensglut::LAGE_LANDSTREICHER && z.lagerMap == bot->GetMapId() &&
++        if (z.lage >= SwLebensglut::LAGE_LANDSTREICHER && z.lagerMap == bot->GetMapId() &&
+             bot->GetDistance2d(z.lagerX, z.lagerY) < 20.0f)
+             return "am Lagerfeuer";
+         if (z.bettelnAb && Now() < z.bettelnAb && z.lage >= SwLebensglut::LAGE_PLEITE)
+@@ -536,7 +537,7 @@ namespace
+             case RPG_DO_QUEST: return "questet";
+             case RPG_GO_GRIND: return "zieht zur Jagd";
+             case RPG_GO_CAMP:
+-                return z.lage == SwLebensglut::LAGE_LANDSTREICHER ? "zieht zum Lager" : "zieht weiter";
++                return z.lage >= SwLebensglut::LAGE_LANDSTREICHER ? "zieht zum Lager" : "zieht weiter";
+             case RPG_WANDER_NPC: return InHauptstadt(bot) ? "in der Stadt" : "beim Händler";
+             case RPG_DO_GATHER: return "sammelt";
+             case RPG_REST: return z.glut < 10.0f ? "rastet hungrig" : "ruht";
+@@ -589,7 +590,7 @@ namespace
+             return;
+         z.bettelGang = 0;
+         bool const stadt = ImStadtaufenthalt(bot, botAI) || InHauptstadt(bot);
+-        if (!stadt && z.lage != SwLebensglut::LAGE_LANDSTREICHER)
++        if (!stadt && z.lage < SwLebensglut::LAGE_LANDSTREICHER)
+             return;
+         // im Umkreis suchen; wer weiter als 20 m weg ist, zu dem geht der Bettler erst hin
+         float const umkreis = float(std::clamp<uint32>(U("Betteln.Umkreis", 60), 20, 120));
+@@ -631,7 +632,7 @@ namespace
+             // hingehen, nicht hinüberrufen: an die Seite des Angesprochenen, dann gleich betteln
+             // Landstreicher draußen bleiben auf dem Weg zum Lagerfeuer: hingehen nur in der Stadt
+             NewRpgStatus const st = botAI ? botAI->rpgInfo.GetStatus() : RPG_IDLE;
+-            if (botAI && !bot->GetGroup() && (stadt || z.lage != SwLebensglut::LAGE_LANDSTREICHER) &&
++            if (botAI && !bot->GetGroup() && (stadt || z.lage < SwLebensglut::LAGE_LANDSTREICHER) &&
+                 (st == RPG_IDLE || st == RPG_WANDER_RANDOM || st == RPG_WANDER_NPC || st == RPG_REST || st == RPG_GO_CAMP))
+             {
+                 float x = 0, y = 0;
+@@ -778,7 +779,7 @@ namespace
+     void TagwerkZustand(Zustand& z, uint32 now)
+     {
+         bool const war = z.imTagwerk;
+-        if (!B("Tagwerk.Enable", true) || z.lage == SwLebensglut::LAGE_LANDSTREICHER ||
++        if (!B("Tagwerk.Enable", true) || z.lage >= SwLebensglut::LAGE_LANDSTREICHER ||
+             z.glut >= float(U("Tagwerk.GlutBis", 40)))
+             z.imTagwerk = false;
+         else if (z.glut < float(U("Tagwerk.GlutUnter", 25)))
+@@ -947,11 +948,22 @@ namespace
+                           "Ich schlafe heute unter freiem Himmel. Und morgen wohl auch."});
+         }
+         if (alt >= SwLebensglut::LAGE_PLEITE && neu <= SwLebensglut::LAGE_AUSKOMMEN &&
+-            alt != SwLebensglut::LAGE_LANDSTREICHER)
++            alt < SwLebensglut::LAGE_LANDSTREICHER)
+         {
+             Ereignis(bot, "aufstieg", bot->GetMoney(), nullptr, std::string("steigt auf: ") + LageName(alt) + " → " + LageName(neu));
+             Stat("aufstieg", 1, 0);
+         }
++        // 0107 (SW-399): Ruf Gesindel geht vor
++        if (SwKriminalitaet::Gesindel(bot->GetGUID().GetCounter()))
++            neu = SwLebensglut::LAGE_GESINDEL;
++        if (alt == SwLebensglut::LAGE_GESINDEL && neu != SwLebensglut::LAGE_GESINDEL)
++        {
++            Ereignis(bot, "kein_gesindel", bot->GetMoney(), nullptr, "gilt nicht mehr als Gesindel");
++            Stat("kein_gesindel", 1, 0);
++        }
++        // Wappenrock/Umhang wieder an, sobald weder Landstreicher noch Gesindel (auch nach abgelaufenem Ruf)
++        if (neu < SwLebensglut::LAGE_LANDSTREICHER && z.abgelegt)
++            Anziehen(bot, z);
+         z.lage = neu;
+         Aussehen(bot, AussehenSoll(z.lage));  // 0106 (SW-407)
+         TagwerkZustand(z, now);
+@@ -967,7 +979,7 @@ namespace
+                 Betteln(bot, botAI, z);
+             if (z.lage == SwLebensglut::LAGE_VERSCHULDET)
+                 Inkasso(bot, z);
+-            if (z.lage == SwLebensglut::LAGE_LANDSTREICHER)
++            if (z.lage >= SwLebensglut::LAGE_LANDSTREICHER)  // 0107: Gesindel lebt draußen wie Landstreicher
+             {
+                 if (!z.abgelegt && B("Landstreicher.Ablegen", true))
+                     Ablegen(bot, z);
+@@ -1322,6 +1334,20 @@ namespace
+ 
+ namespace SwLebensglut
+ {
++    // ---- 0107 (SW-399): Spuren und Tagesbedarf für die Kriminalität
++    void Chronik(Player* bot, char const* art, uint64 kupfer, Player* partner, std::string const& text)
++    {
++        if (bot)
++            Ereignis(bot, art, kupfer, partner, text);
++    }
++    void Erinnern(Player* bot, std::string const& text, uint8 wichtig)
++    {
++        if (bot && g_pbcGedaechtnis && B("Gedaechtnis", true))
++            Erinnerung(bot, text, wichtig);
++    }
++    void Zaehle(char const* art, uint32 n, uint64 kupfer) { Stat(art, n, kupfer); }
++    uint64 TagesbedarfVon(Player* bot) { return Tagesbedarf(bot); }
++
+     bool An() { return SwBotAuction::FoodNeeds() && B("Enable", false); }
+ 
+     bool Betrifft(Player* bot) { return bot && An() && sRandomPlayerbotMgr.IsRandomBot(bot); }
+@@ -1637,6 +1663,9 @@ namespace SwLebensglut
+             return true;
+         if (was == "takt")
+             g_naechsterTakt = 0;
++        // 0107 Testhilfe (SW-399): sofort eine Tat bzw. den Ruf setzen
++        if (was == "stehlen" || was == "wegezoll" || was == "gesindel")
++            return SwKriminalitaet::Test(bot, was);
+         if (was == "aussehen")  // 0106 Testhilfe: 0 normal, 1 Lumpen, 2 nackt – bis zum nächsten Takt
+         {
+             Aussehen(bot, uint8(std::min<uint32>(wert, 2)));
+diff --git a/src/Ai/World/Rpg/SwLebensglut.h b/src/Ai/World/Rpg/SwLebensglut.h
+index 71b3292..fdd8594 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.h
++++ b/src/Ai/World/Rpg/SwLebensglut.h
+@@ -98,6 +98,12 @@ namespace SwLebensglut
+     // Welt-Thread, Feierabend über den Tagesablauf: glutlose Bots (Low-GUIDs) nach vorn, die müdesten zuerst
+     void MuedeZuerst(std::vector<uint32>& guids);
+ 
++    // ---- 0107 Kriminalität (SW-399): Chronik (sw_lg_ereignis), Erinnerung (mod_pbc_memories), Tagessumme
++    void Chronik(Player* bot, char const* art, uint64 kupfer, Player* partner, std::string const& text);
++    void Erinnern(Player* bot, std::string const& text, uint8 wichtig);
++    void Zaehle(char const* art, uint32 n, uint64 kupfer);
++    uint64 TagesbedarfVon(Player* bot);
++
+     // Konsole: „.playerbots rndbot lebensglut <Name> [glut <n>|pleite|tagwerk|takt|aussehen <0-2>]“ bzw.
+     // „lebensglut status|stadt“
+     // (Test, Ausgabe im Log)
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index 5678eaa..9719725 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -8,6 +8,7 @@
+ #include "SwLebensglut.h"
+ #include "SwLebensglutSpieler.h"
+ #include "SwBotHandel.h"
++#include "SwKriminalitaet.h"
+ #include "SwStadtgespraech.h"
+ #include "SwBotWaechter.h"
+ #include "BattleGroundTactics.h"
+@@ -674,6 +675,7 @@ void AddPlayerbotsScripts()
+     SwLebensglutSpieler::AddScripts();  // SW 0103 (SW-395)
+     SwBotHandel::AddScripts();          // SW 0104 (SW-396)
+     SwStadtgespraech::AddScripts();     // SW 0105 (SW-397)
++    SwKriminalitaet::AddScripts();      // SW 0107 (SW-399)
+     SwBotWaechter::AddScripts();  // SW 0101 (SW-404)
+     new PlayerbotsMiscScript();
+     new PlayerbotsServerScript();

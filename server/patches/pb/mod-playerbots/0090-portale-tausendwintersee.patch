@@ -1,0 +1,57 @@
+SW 0090: Bots nutzen die Portale Dalaran ↔ Tausendwintersee – wie Spieler nur ab Stufe 75 und für die Fraktion der Festung (SW-134, Epic SW-46)
+
+Dalaran → Festung: Zauber 58622, Skript spell_wintergrasp_portal (ab 75 und nur, wenn die eigene Fraktion verteidigt) → 59096
+(5336,9 / 2843,6 / 409,2). Festung → Dalaran: 194012, Zauber 61420 → Violette Zitadelle. Neue Portalbedingung PB_TAUSENDWINTER
+prüft dasselbe über sBattlefieldMgr (auch für den Rückweg, man kommt ohne Festung nicht zu ihm).
+Nicht dabei: Kriegshymnenfeste → Orgrimmar (193206, Zauber 59064) – der Zauber hat in AzerothCore weder Ziel noch Skript,
+das Portal tut auch für Spieler nichts.
+
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 6d0c9ff..b0cfea9 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -21,6 +21,7 @@
+ #include <vector>
+ 
+ #include "AiObjectContext.h"
++#include "BattlefieldMgr.h"
+ #include "Config.h"
+ #include "DBCStores.h"
+ #include "DatabaseEnv.h"
+@@ -221,7 +222,7 @@ namespace
+ 
+     // Mondportal am Fuß und in der Krone von Teldrassil (AreaTrigger.dbc, Radius 10); seit 0057 auch das Dunkle Portal
+     // (Ort aus AreaTrigger.dbc) und die Kugeln der Translokation Unterstadt ↔ Silbermond (Ziel fest) – nur fürs Navi
+-    enum PortalBedingung : uint8 { PB_KEINE = 0, PB_DUNKLES_PORTAL };
++    enum PortalBedingung : uint8 { PB_KEINE = 0, PB_DUNKLES_PORTAL, PB_TAUSENDWINTER };
+     struct Portal
+     {
+         uint32 trigger;   // AreaTrigger (0 = Gegenstand wie die Kugel: Ziel tx/ty/tz)
+@@ -258,6 +259,13 @@ namespace
+         {0, 571, 5947.0f, 568.5f, 640.6f, "Dalaran → Silbermond", 530, 9998.5f, -7106.8f, 47.7f, 2, 2, PB_KEINE, true},
+         {0, 571, 5941.7f, 584.9f, 640.6f, "Dalaran → Shattrath (Horde)", 530, -1904.8f, 5443.4f, -12.4f, 2, 2, PB_KEINE, true},
+         {0, 571, 5781.5f, 841.3f, 680.4f, "Dalaran → Höhlen der Zeit", 1, -8167.2f, -4766.0f, 33.9f, 3, 2, PB_KEINE, true},
++        // SW 0090 Tausendwintersee: Dalaran (Silberne Enklave / Sonnenhäschers Zuflucht) → Festung (Zauber 58622, Skript
++        // spell_wintergrasp_portal → 59096) und zurück (194012, Zauber 61420 → Violette Zitadelle). Wie beim Spieler nur
++        // ab Stufe 75 und nur für die Fraktion, die die Festung hält (PB_TAUSENDWINTER) – auch der Rückweg, weil man ohne
++        // Festung nicht zu ihm kommt.
++        {0, 571, 5686.8f, 773.2f, 647.8f, "Dalaran → Tausendwintersee (Allianz)", 571, 5336.9f, 2843.6f, 409.2f, 1, 2, PB_TAUSENDWINTER, true},
++        {0, 571, 5924.0f, 570.5f, 661.1f, "Dalaran → Tausendwintersee (Horde)", 571, 5336.9f, 2843.6f, 409.2f, 2, 2, PB_TAUSENDWINTER, true},
++        {0, 571, 5413.0f, 2868.2f, 418.7f, "Tausendwinter-Festung → Dalaran", 571, 5820.2f, 835.5f, 680.3f, 3, 2, PB_TAUSENDWINTER, true},
+         // SW 0078 Shattrath (Terrasse des Lichts, gameobject Typ 22, Ziele aus spell_target_position): der wichtigste
+         // Rückweg aus der Scherbenwelt – ohne ihn liefen Bots zum Dunklen Portal zurück. Eisenschmiede hat dort kein
+         // Zielpunkt in der Datenbank: Ziel wie Dalaran → Eisenschmiede. Quel'Danas: Folgezauber 44870.
+@@ -1822,6 +1830,13 @@ namespace
+                     // nur für Bots, die schon drüben waren
+                     if (po.bedingung == PB_DUNKLES_PORTAL && (stufe < 58 || SwPortal::Gesperrt(bot, 530, 3483)))
+                         return -1.0f;
++                    // SW 0090: Tausendwintersee wie spell_wintergrasp_portal – ab 75, nur die Fraktion der Festung
++                    if (po.bedingung == PB_TAUSENDWINTER)
++                    {
++                        Battlefield* wg = sBattlefieldMgr->GetBattlefieldByBattleId(BATTLEFIELD_BATTLEID_WG);
++                        if (!wg || stufe < 75 || wg->GetDefenderTeam() != bot->GetTeamId())
++                            return -1.0f;
++                    }
+                     return 10.0f;
+                 }
+                 case E_BAHN:

@@ -1,0 +1,701 @@
+diff --git a/conf/mod_ollama_chat.conf.dist b/conf/mod_ollama_chat.conf.dist
+index 9617f68..56cf439 100644
+--- a/conf/mod_ollama_chat.conf.dist
++++ b/conf/mod_ollama_chat.conf.dist
+@@ -1526,6 +1526,40 @@ OllamaChat.Roleplay.MetaTermList = "dps|nerf|proc|patch|server|realm|respec|mmo|
+ #        Default: ""
+ OllamaChat.WorldState.BlockedTerms = ""
+ 
++#    OllamaChat.Wissen.Enable
++#        Silberwacht (SW-8, Prototyp): look up what fits each chat reply before
++#        the LLM call -- MySQL FULLTEXT over acore_world.sw_wissen (lore codex
++#        entries and quests, built by sql/world/2026-11-25-sw-wissen.sql), the
++#        bot's zone/area and open quests, and the relationship to the speaker
++#        from mod_pbc_relationships. Filtered by chapter (State, level cap) and
++#        by OllamaChat.WorldState.BlockedTerms. Runs on the dispatcher worker.
++#        Check a line with ".ollama wissen <zone> <text>".
++#        Default: 0
++OllamaChat.Wissen.Enable = 0
++
++#    OllamaChat.Wissen.State
++#        Progression state (as mod_lore_codex_entry.RequiredState) of the
++#        current chapter. -1 = from the level cap (<= 60: 0, <= 70: 8, else 13).
++#        Default: -1
++OllamaChat.Wissen.State = -1
++
++#    OllamaChat.Wissen.MaxEntries / EntryChars
++#        At most this many entries per prompt (plus one open quest), each cut
++#        to EntryChars bytes at a sentence end.
++#        Default: 3 / 300
++OllamaChat.Wissen.MaxEntries = 3
++OllamaChat.Wissen.EntryChars = 300
++
++#    OllamaChat.Wissen.Relationships
++#        Add what the bot knows about the speaker from mod_pbc_relationships.
++#        Default: 1
++OllamaChat.Wissen.Relationships = 1
++
++#    OllamaChat.Wissen.Log
++#        Log every lookup (words, hits, discarded entries, milliseconds).
++#        Default: 0
++OllamaChat.Wissen.Log = 0
++
+ #    OllamaChat.Roleplay.CrossFactionGibberish
+ #        Do not generate say/yell replies across factions. The client renders
+ #        Orcish and Common as gibberish anyway, so a fluent cross-faction reply
+diff --git a/src/mod-ollama-chat_command.cpp b/src/mod-ollama-chat_command.cpp
+index f9d1569..fbc6781 100644
+--- a/src/mod-ollama-chat_command.cpp
++++ b/src/mod-ollama-chat_command.cpp
+@@ -9,6 +9,7 @@
+ #include "mod-ollama-chat_response.h"
+ #include "mod-ollama-chat_roleplay.h"
+ #include "mod-ollama-chat-utilities.h"
++#include "mod-ollama-chat_wissen.h"
+ #include "Log.h"
+ #include "DatabaseEnv.h"
+ #include <thread>
+@@ -47,6 +48,7 @@ ChatCommandTable OllamaChatConfigCommand::GetCommands() const
+         { "reload",      HandleOllamaReloadCommand,  SEC_ADMINISTRATOR, Console::Yes },
+         { "status",      HandleOllamaStatusCommand,  SEC_ADMINISTRATOR, Console::Yes },
+         { "test",        HandleOllamaTestCommand,    SEC_ADMINISTRATOR, Console::Yes },
++        { "wissen",      HandleOllamaWissenCommand,  SEC_ADMINISTRATOR, Console::Yes },
+         { "sentiment",   ollamaSentimentCommandTable },
+         { "personality", ollamaPersonalityCommandTable }
+     };
+@@ -555,3 +557,48 @@ bool OllamaChatConfigCommand::HandleOllamaTestCommand(ChatHandler* handler, Acor
+     handler->PSendSysMessage("[Ollama Chat] Result will appear in the server log (module.ollamachat).");
+     return true;
+ }
++
++// SW-8: show what the knowledge lookup adds to a prompt. From the console the zone must be
++// given and both factions count; in the game zone 0 means the zone you stand in. Runs the
++// database queries right here (one-off GM command), unlike chat, where the worker does it.
++bool OllamaChatConfigCommand::HandleOllamaWissenCommand(ChatHandler* handler, uint32 zone, Acore::ChatCommands::Tail text)
++{
++    WissenFrage f;
++    Player* me = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
++    if (me)
++    {
++        bool const was = Wissen_Enabled();
++        f = Wissen_Frage(me, nullptr, std::string(text));
++        if (!was)
++            f.fraktion = me->GetTeamId() == TEAM_ALLIANCE ? 1 : 2;
++    }
++    f.enabled = true;
++    if (!me)
++        f.fraktion = 3;
++    if (zone)
++    {
++        f.zone = zone;
++        f.area.clear();
++        f.karte = 0xFFFF;   // look the continent up for that zone
++    }
++    else if (me)
++        f.zone = me->GetZoneId();
++    f.message = std::string(text);
++
++    std::string summary;
++    std::string block = Wissen_Block(f, &summary);
++    handler->PSendSysMessage("[Wissen] {}", summary);
++    size_t start = 0;
++    while (start < block.size())
++    {
++        size_t end = block.find('\n', start);
++        if (end == std::string::npos)
++            end = block.size();
++        if (end > start)
++            handler->SendSysMessage(block.substr(start, end - start));
++        start = end + 1;
++    }
++    if (!Wissen_Enabled())
++        handler->SendSysMessage("[Wissen] OllamaChat.Wissen.Enable = 0 – im Chat wird nichts angehängt.");
++    return true;
++}
+diff --git a/src/mod-ollama-chat_command.h b/src/mod-ollama-chat_command.h
+index 4d217ca..94cd987 100644
+--- a/src/mod-ollama-chat_command.h
++++ b/src/mod-ollama-chat_command.h
+@@ -22,6 +22,8 @@ public:
+     // because there was no way to ask it what it thought it was doing.
+     static bool HandleOllamaStatusCommand(ChatHandler* handler);
+     static bool HandleOllamaTestCommand(ChatHandler* handler, Acore::ChatCommands::Tail prompt);
++    // SW-8: what the knowledge lookup would add for <text> in <zone> (0 = where you stand).
++    static bool HandleOllamaWissenCommand(ChatHandler* handler, uint32 zone, Acore::ChatCommands::Tail text);
+ };
+ 
+ #endif // MOD_OLLAMA_CHAT_COMMAND_H
+diff --git a/src/mod-ollama-chat_config.cpp b/src/mod-ollama-chat_config.cpp
+index 9d2962e..ed6e326 100644
+--- a/src/mod-ollama-chat_config.cpp
++++ b/src/mod-ollama-chat_config.cpp
+@@ -893,6 +893,7 @@ void LoadOllamaChatConfig()
+         "dps|nerf|proc|patch|server|realm|respec|mmo|npc|toon|irl|lfg|afk|noob|meta|aggro|dot|hot|aoe|wipe|hitbox|hotfix|expansion");
+     g_RoleplayCrossFactionGibberish   = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.CrossFactionGibberish", true);
+     WorldState_SetBlockedTerms(sConfigMgr->GetOption<std::string>("OllamaChat.WorldState.BlockedTerms", ""));
++    Wissen_LoadConfig();   // SW-8
+ 
+     // --- Embodiment ------------------------------------------------------
+     g_EnableBotFacing                 = sConfigMgr->GetOption<bool>("OllamaChat.EnableBotFacing", true);
+diff --git a/src/mod-ollama-chat_dispatch.cpp b/src/mod-ollama-chat_dispatch.cpp
+index fc26bed..f1a7b25 100644
+--- a/src/mod-ollama-chat_dispatch.cpp
++++ b/src/mod-ollama-chat_dispatch.cpp
+@@ -217,7 +217,13 @@ namespace
+ 
+     void RunChatTask(const Task& task)
+     {
+-        OllamaApiResult api = QueryOllama(task.request.prompt, task.request.kind);
++        // SW-8: look up what fits this conversation here on the worker, never on
++        // the world thread (database round trips, a few ms on wow-01).
++        std::string prompt = task.request.prompt;
++        if (task.request.wissen.enabled)
++            prompt += Wissen_Block(task.request.wissen);
++
++        OllamaApiResult api = QueryOllama(prompt, task.request.kind);
+ 
+         if (!api.ok)
+         {
+diff --git a/src/mod-ollama-chat_dispatch.h b/src/mod-ollama-chat_dispatch.h
+index c0a8e71..277ed0a 100644
+--- a/src/mod-ollama-chat_dispatch.h
++++ b/src/mod-ollama-chat_dispatch.h
+@@ -7,6 +7,7 @@
+ #include "ObjectGuid.h"
+ #include <string>
+ #include <cstdint>
++#include "mod-ollama-chat_wissen.h"
+ 
+ class Player;
+ class Channel;
+@@ -92,6 +93,10 @@ struct OllamaChatRequest
+     bool recordHistory     = false;  // append to conversation history
+     bool recordBotExchange = false;  // same, for a reply to another bot (relationships, B3)
+     bool updateSentiment   = false;  // run sentiment analysis on originMessage
++
++    // Silberwacht SW-8: what to look up before the LLM call (filled on the world
++    // thread, searched on the worker). Not enabled = nothing is added.
++    WissenFrage wissen;
+ };
+ 
+ // Submit a request. Returns false when the queue is at MaxQueueDepth, in which
+diff --git a/src/mod-ollama-chat_handler.cpp b/src/mod-ollama-chat_handler.cpp
+index 02d37e3..a204d7d 100644
+--- a/src/mod-ollama-chat_handler.cpp
++++ b/src/mod-ollama-chat_handler.cpp
+@@ -1776,6 +1776,7 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
+                                     (directAddress || sourceLocal == SRC_PARTY_LOCAL ||
+                                      sourceLocal == SRC_RAID_LOCAL);
+         request.updateSentiment   = !senderIsBot && g_EnableSentimentTracking;
++        request.wissen            = Wissen_Frage(bot, player, msg);   // SW-8, empty when off
+ 
+         if (!OllamaDispatch_Submit(std::move(request)) && g_DebugEnabled)
+         {
+diff --git a/src/mod-ollama-chat_wissen.cpp b/src/mod-ollama-chat_wissen.cpp
+new file mode 100644
+index 0000000..1780c7c
+--- /dev/null
++++ b/src/mod-ollama-chat_wissen.cpp
+@@ -0,0 +1,452 @@
++// Silberwacht SW-8 (Prototyp): Nachschlagen statt fester Prompts. See mod-ollama-chat_wissen.h.
++//
++// The same search as tools/wissen_rag.py (repo), so a line can be checked there first:
++//   python3 tools/wissen_rag.py suche --phase 1_19 --zone 40 "Wer sind die Defias?"
++
++#include "mod-ollama-chat_wissen.h"
++#include "mod-ollama-chat_dispatch.h"   // WorldState_FindBlockedTerm (SW-1)
++#include "mod-ollama-chat_locale.h"
++
++#include "Config.h"
++#include "DatabaseEnv.h"
++#include "DBCStores.h"
++#include "Log.h"
++#include "Player.h"
++#include "QuestDef.h"
++#include "World.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cstring>
++#include <set>
++#include <unordered_set>
++#include <fmt/core.h>
++
++namespace
++{
++    bool     g_WissenEnable        = false;
++    int32_t  g_WissenState         = -1;   // -1: from the level cap (<= 60: 0, <= 70: 8, else 13)
++    uint32_t g_WissenMaxEntries    = 3;
++    uint32_t g_WissenEntryChars    = 300;
++    bool     g_WissenRelationships = true;
++    bool     g_WissenLog           = false;
++
++    // Words that say nothing about the topic. Anything under 4 letters is dropped anyway.
++    // Same list as STOPP in tools/wissen_rag.py.
++    const char* const STOPP_TEXT =
++        "aber alle allem allen aller alles also anders auch bald bist bitte dann darf dass davon dein deine deinen deiner "
++        "dem den denn der des dich dies diese diesem diesen dieser dieses doch dort drei dran durch eben eher euch euer eure "
++        "eurem euren eurer etwas ganz gehen geht gerade gerne gern gibt gibts grad habe haben habt hallo hast hatte heute hier "
++        "hört ihnen ihre ihrem ihren ihrer immer jetzt jemand jemanden kann kannst keine keinen kennst kennt komm komme kommen "
++        "kommt könnt könnte lass lasst leute lieber mach mache machen macht mal manche mehr mein meine meinem meinen meiner "
++        "mich mir mit morgen muss musst nach nein nicht nichts noch oder ohne schon sehr sein seid seine seinem seinen seiner "
++        "selbst sich sicher sind sollen soll sollte sonst sowas super uns unser unsere unter viel viele vielleicht von vom "
++        "wann warum warst weil weiß weißt welche welchem welchen welcher welches wenn werde werden wieder wird wirklich wisst "
++        "wohin woher wollt wollen worden wurde würde zwar zwei über eigentlich gesehen sagen sagt erzähl erzählt erzähle hey "
++        "moin servus grüß gruß danke freund freunde gestern zusammen jemals niemand irgendwo irgendwer irgendwas warte warten "
++        "wartet okay klar genau stimmt echt lust runde abend nacht finde finden findet suche suchen sucht komme kommen "
++        "einen einer eine einem eines lerne lernen lernt bekomme bekommen kriege kriegen brauche brauchen "
++        "denen reden redet redest steckt stecken steckst wissen wisst sieht sehen siehst gehört hören hört weiss frage fragen fragt sagen sagst gesagt einfach wohl ziemlich irgendwie "
++        "abenteuer abenteuern abenteurer abenteurerin abenteurern erlebt erlebnis erlebnisse nächste nächsten nächster "
++        "nächstes wieso weshalb schön toll";
++
++    const char* const ENDUNGEN[] = { "ern", "en", "er", "es", "em", "e", "s", "n" };
++
++    const std::unordered_set<std::string>& Stopp()
++    {
++        static const std::unordered_set<std::string> set = []
++        {
++            std::unordered_set<std::string> s;
++            std::string t(STOPP_TEXT), w;
++            for (char c : t)
++            {
++                if (c == ' ') { if (!w.empty()) s.insert(w); w.clear(); }
++                else w += c;
++            }
++            if (!w.empty())
++                s.insert(w);
++            return s;
++        }();
++        return set;
++    }
++
++    size_t Utf8Len(const std::string& s)
++    {
++        size_t n = 0;
++        for (unsigned char c : s)
++            if ((c & 0xC0) != 0x80)
++                ++n;
++        return n;
++    }
++
++    // Lower-case words (ASCII + ÄÖÜ), apostrophes and hyphens joined, everything else splits.
++    std::vector<std::string> Woerter(const std::string& in)
++    {
++        std::vector<std::string> out;
++        std::string w;
++        auto flush = [&]()
++        {
++            if (!w.empty())
++                out.push_back(w);
++            w.clear();
++        };
++        for (size_t i = 0; i < in.size(); ++i)
++        {
++            unsigned char c = static_cast<unsigned char>(in[i]);
++            if (c < 0x80)
++            {
++                if (std::isalpha(c))
++                    w += static_cast<char>(std::tolower(c));
++                else if (c == '\'' || c == '`' || c == '-')
++                    continue;
++                else
++                    flush();
++                continue;
++            }
++            if (c == 0xC3 && i + 1 < in.size())          // Latin-1 letters (ä ö ü ß é …)
++            {
++                unsigned char d = static_cast<unsigned char>(in[i + 1]);
++                if (d == 0x84 || d == 0x96 || d == 0x9C)
++                    d = static_cast<unsigned char>(d + 0x20);
++                w += static_cast<char>(c);
++                w += static_cast<char>(d);
++                ++i;
++                continue;
++            }
++            if (c == 0xE2 && i + 2 < in.size() && static_cast<unsigned char>(in[i + 1]) == 0x80 &&
++                (static_cast<unsigned char>(in[i + 2]) == 0x98 || static_cast<unsigned char>(in[i + 2]) == 0x99))
++            {
++                i += 2;                                   // ’ ‘
++                continue;
++            }
++            flush();                                      // „ “ – … and anything else
++            while (i + 1 < in.size() && (static_cast<unsigned char>(in[i + 1]) & 0xC0) == 0x80)
++                ++i;
++        }
++        flush();
++        return out;
++    }
++
++    // Message → stems for BOOLEAN MODE (German has no stemmer in MySQL: cut the ending, prefix search).
++    // Kürzel (VC, BSF) stehen in sw_wissen.namen als kz<kürzel> (FULLTEXT nimmt erst ab 3 Zeichen auf).
++    bool Kurzwort(const std::string& w)
++    {
++        if (w.size() < 2 || w.size() > 3)
++            return false;
++        for (char c : w)
++            if (c < 'a' || c > 'z')
++                return false;
++        return true;
++    }
++
++    std::vector<std::string> Suchwoerter(const std::string& text)
++    {
++        std::vector<std::string> out, kurz;
++        for (std::string w : Woerter(text))
++        {
++            if (Kurzwort(w))
++            {
++                if (kurz.size() < 6 && std::find(kurz.begin(), kurz.end(), "kz" + w) == kurz.end())
++                    kurz.push_back("kz" + w);
++                continue;
++            }
++            if (Utf8Len(w) < 4 || Stopp().count(w))
++                continue;
++            for (const char* e : ENDUNGEN)
++            {
++                const size_t el = std::char_traits<char>::length(e);
++                if (w.size() > el && Utf8Len(w) - el >= 4 && w.compare(w.size() - el, el, e) == 0)
++                {
++                    w.resize(w.size() - el);
++                    break;
++                }
++            }
++            if (Utf8Len(w) >= 3 && std::find(out.begin(), out.end(), w) == out.end())
++                out.push_back(w);
++            if (out.size() >= 8)
++                break;
++        }
++        out.insert(out.end(), kurz.begin(), kurz.end());
++        return out;
++    }
++
++    std::string Clean(std::string t)
++    {
++        std::string out;
++        out.reserve(t.size());
++        for (size_t i = 0; i < t.size(); ++i)
++        {
++            char c = t[i];
++            if (c == '$' && i + 1 < t.size())
++            {
++                char d = t[i + 1];
++                if (d == 'B' || d == 'b') { out += ' '; ++i; continue; }
++                if (d && std::strchr("nNcCrR", d)) { out += "Abenteurer"; ++i; continue; }
++                if (d == 'g' || d == 'G')                 // $gmale:female; → male
++                {
++                    size_t colon = t.find(':', i), semi = t.find(';', i);
++                    if (colon != std::string::npos && semi != std::string::npos && colon < semi)
++                    {
++                        out += t.substr(i + 2, colon - i - 2);
++                        i = semi;
++                        continue;
++                    }
++                }
++            }
++            if (c == '\r' || c == '\n' || c == '\t')
++                c = ' ';
++            if (c == ' ' && !out.empty() && out.back() == ' ')
++                continue;
++            out += c;
++        }
++        while (!out.empty() && out.back() == ' ')
++            out.pop_back();
++        return out;
++    }
++
++    // Cut at a sentence end in the second half, else at a word (spaces are ASCII: UTF-8 safe).
++    std::string Kuerzen(const std::string& raw, size_t n)
++    {
++        std::string t = Clean(raw);
++        if (t.size() <= n)
++            return t;
++        std::string cut = t.substr(0, n);
++        size_t p = std::string::npos;
++        for (const char* end : { ". ", "! ", "? " })
++        {
++            size_t q = cut.rfind(end);
++            if (q != std::string::npos && (p == std::string::npos || q > p))
++                p = q;
++        }
++        if (p != std::string::npos && p > n / 2)
++            return cut.substr(0, p + 1);
++        size_t sp = cut.rfind(' ');
++        return (sp == std::string::npos ? cut : cut.substr(0, sp)) + " …";
++    }
++
++    uint32_t State(uint32_t cap)
++    {
++        if (g_WissenState >= 0)
++            return static_cast<uint32_t>(g_WissenState);
++        return cap <= 60 ? 0 : cap <= 70 ? 8 : 13;
++    }
++
++    struct Hit
++    {
++        uint8_t     quelle = 0;
++        uint32_t    ref    = 0;
++        std::string titel, text;
++        int64_t     score  = 0;
++    };
++}
++
++void Wissen_LoadConfig()
++{
++    g_WissenEnable        = sConfigMgr->GetOption<bool>("OllamaChat.Wissen.Enable", false);
++    g_WissenState         = sConfigMgr->GetOption<int32_t>("OllamaChat.Wissen.State", -1);
++    g_WissenMaxEntries    = sConfigMgr->GetOption<uint32_t>("OllamaChat.Wissen.MaxEntries", 3);
++    g_WissenEntryChars    = sConfigMgr->GetOption<uint32_t>("OllamaChat.Wissen.EntryChars", 300);
++    g_WissenRelationships = sConfigMgr->GetOption<bool>("OllamaChat.Wissen.Relationships", true);
++    g_WissenLog           = sConfigMgr->GetOption<bool>("OllamaChat.Wissen.Log", false);
++    if (g_WissenEnable)
++        LOG_INFO("module.ollamachat", "[Ollama Chat] Wissen (SW-8): an, Zustand {}, bis {} Einträge.",
++                 g_WissenState < 0 ? std::string("aus Höchststufe") : std::to_string(g_WissenState), g_WissenMaxEntries);
++}
++
++bool Wissen_Enabled()
++{
++    return g_WissenEnable;
++}
++
++WissenFrage Wissen_Frage(Player* bot, Player* other, const std::string& message)
++{
++    WissenFrage f;
++    if (!g_WissenEnable || !bot)
++        return f;
++    f.enabled  = true;
++    f.zone     = bot->GetZoneId();
++    f.karte    = bot->GetMapId();
++    f.fraktion = bot->GetTeamId() == TEAM_ALLIANCE ? 1 : 2;
++    if (AreaTableEntry const* area = sAreaTableStore.LookupEntry(bot->GetAreaId()))
++        if (area->ID != f.zone)
++            f.area = OllamaDbcString(area->area_name);
++    for (auto const& [questId, status] : bot->getQuestStatusMap())
++        if (status.Status == QUEST_STATUS_INCOMPLETE && f.quests.size() < 20)
++            f.quests.push_back(questId);
++    f.botGuid = bot->GetGUID().GetCounter();
++    if (other && other != bot)
++        f.otherName = other->GetName();
++    f.message = message;
++    return f;
++}
++
++std::string Wissen_Block(const WissenFrage& fr, std::string* summary)
++{
++    if (!fr.enabled)
++        return std::string();
++
++    auto t0 = std::chrono::steady_clock::now();
++    const uint32_t cap   = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
++    const uint32_t state = State(cap);
++    const std::string filter = fmt::format(
++        "min_state <= {0} AND max_state >= {0} AND min_stufe <= {1} AND (fraktion = 0 OR {2} = 3 OR fraktion = {2})",
++        state, cap, fr.fraktion);
++
++    // A name of a later chapter in the message: no knowledge about it, say so instead (SW-1).
++    std::string unbekannt = WorldState_FindBlockedTerm(fr.message);
++    std::vector<std::string> woerter = unbekannt.empty() ? Suchwoerter(fr.message) : std::vector<std::string>();
++    std::string q;
++    for (const std::string& w : woerter)
++        q += (q.empty() ? "" : " ") + w + "*";
++    WorldDatabase.EscapeString(q);
++
++    // Place factor (SW-21): own zone x2, valid everywhere (zone 0, not for quests: there 0 means holiday/class/
++    // profession) or same continent x1.3, NPC cards outside the
++    // own zone x0.8. Full-text relevance is damped (LN) so word frequency does not beat the place: otherwise three
++    // innkeepers in the Barrens come before Gryshka in Orgrimmar ("Gastwirtin" scores lower as a prefix match).
++    uint32_t karte = fr.karte;
++    if (karte == 0xFFFF)
++    {
++        karte = 0xFFFE;
++        if (QueryResult r = WorldDatabase.Query(fmt::format("SELECT karte FROM sw_wissen_zonen WHERE zone = {}", fr.zone)))
++            karte = r->Fetch()[0].Get<uint16>();
++    }
++
++    std::vector<Hit> frage, ort, quest;
++    if (!q.empty())
++    {
++        if (QueryResult r = WorldDatabase.Query(fmt::format(
++                "SELECT quelle, ref, titel, text, CAST(ROUND((1 + LN(1 + (MATCH(titel, namen) AGAINST('{0}' IN BOOLEAN MODE) * 3 "
++                "+ MATCH(titel, namen, text) AGAINST('{0}' IN BOOLEAN MODE)) * IF(quelle = 3, 0.5, 1))) "
++                "* IF(zone = {1}, 2, IF((zone = 0 AND quelle <> 3) OR karte = {3}, 1.3, 1) * IF(quelle = 4, 0.8, 1)) * 1000) AS SIGNED) "
++                "FROM sw_wissen WHERE MATCH(titel, namen, text) AGAINST('{0}' IN BOOLEAN MODE) AND {2} "
++                "AND (quelle <> 3 OR MATCH(titel, namen) AGAINST('{0}' IN BOOLEAN MODE)) "   // quests only by their title
++                "ORDER BY 5 DESC LIMIT 15",
++                q, fr.zone, filter, karte)))
++        {
++            do
++            {
++                Field* f = r->Fetch();
++                frage.push_back({ f[0].Get<uint8>(), f[1].Get<uint32>(), f[2].Get<std::string>(), f[3].Get<std::string>(),
++                                  f[4].Get<int64>() });
++            } while (r->NextRow());
++        }
++    }
++
++    std::string area = fr.area;
++    WorldDatabase.EscapeString(area);
++    if (QueryResult r = WorldDatabase.Query(fmt::format(
++            "SELECT quelle, ref, titel, text, IF(titel = '{0}', 2, 1) FROM sw_wissen WHERE quelle = 1 AND zone = {1} "
++            "AND (art = 0 OR titel = '{0}') AND {2} ORDER BY 5 DESC LIMIT 2", area, fr.zone, filter)))
++    {
++        do
++        {
++            Field* f = r->Fetch();
++            ort.push_back({ f[0].Get<uint8>(), f[1].Get<uint32>(), f[2].Get<std::string>(), f[3].Get<std::string>(), 0 });
++        } while (r->NextRow());
++    }
++
++    if (!fr.quests.empty())
++    {
++        std::string ids;
++        for (uint32_t id : fr.quests)
++            ids += (ids.empty() ? "" : ",") + std::to_string(id);
++        const std::string sc = q.empty() ? std::string("0")
++            : fmt::format("CAST(ROUND(MATCH(titel, namen, text) AGAINST('{}' IN BOOLEAN MODE) * 1000) AS SIGNED)", q);
++        if (QueryResult r = WorldDatabase.Query(fmt::format(
++                "SELECT quelle, ref, titel, text, {} FROM sw_wissen WHERE quelle = 3 AND ref IN ({}) AND {} ORDER BY 5 DESC, ref LIMIT 1",
++                sc, ids, filter)))
++        {
++            Field* f = r->Fetch();
++            quest.push_back({ f[0].Get<uint8>(), f[1].Get<uint32>(), f[2].Get<std::string>(), f[3].Get<std::string>(),
++                              f[4].Get<int64>() });
++        }
++    }
++
++    std::string beziehung;
++    if (g_WissenRelationships && fr.botGuid && !fr.otherName.empty())
++    {
++        std::string name = fr.otherName;
++        CharacterDatabase.EscapeString(name);
++        if (QueryResult r = CharacterDatabase.Query(fmt::format(
++                "SELECT relationship_text FROM mod_pbc_relationships WHERE bot_guid = {} AND target_name = '{}'",
++                fr.botGuid, name)))
++            beziehung = Kuerzen(r->Fetch()[0].Get<std::string>(), g_WissenEntryChars);
++    }
++
++    // Pick: question hits close to the best one, without duplicates (entry + its parts, same quest title)
++    // and without anything that names content of a later chapter.
++    std::set<std::string> seen;
++    std::vector<std::string> verworfen;
++    auto take = [&](const Hit& h) -> bool
++    {
++        const std::string key = h.quelle < 3 ? "k" + std::to_string(h.ref) : "q" + h.titel;
++        if (seen.count(key) || seen.count("t" + h.titel))
++            return false;
++        const std::string blocked = WorldState_FindBlockedTerm(h.titel + " " + h.text);
++        if (!blocked.empty())
++        {
++            verworfen.push_back(h.titel + " (" + blocked + ")");
++            return false;
++        }
++        seen.insert(key);
++        seen.insert("t" + h.titel);
++        return true;
++    };
++
++    const int64_t beste = frage.empty() ? 0 : frage.front().score;
++    const int64_t schwelle = beste * 6 / 10;   // same as SCHWELLE in tools/wissen_rag.py (damped scale)
++    std::vector<const Hit*> wahl;
++    for (const Hit& h : frage)
++        if (wahl.size() < g_WissenMaxEntries && h.score >= schwelle && take(h))
++            wahl.push_back(&h);
++    const size_t nFrage = wahl.size();
++    // At most one place card, only in a free slot and only when the question found something; the own quest
++    // only when it matches the message (SW-21). Small talk gets no block - the bot knows its place anyway.
++    if (nFrage > 0)
++        for (const Hit& h : ort)
++            if (wahl.size() < g_WissenMaxEntries && take(h))
++            {
++                wahl.push_back(&h);
++                break;
++            }
++    for (const Hit& h : quest)
++        if (h.score > 0 && take(h))
++            wahl.push_back(&h);
++
++    std::string out;
++    if (!unbekannt.empty())
++        out += "- „" + unbekannt + "“: davon hast du noch nie gehört. Sag das ehrlich, rate nicht und erfinde nichts dazu.\n";
++    for (const Hit* h : wahl)
++    {
++        std::string label = h->titel;
++        if (h->quelle == 3)
++            label += (!quest.empty() && h == &quest.front()) ? " (deine Quest gerade)" : " (Quest)";
++        out += "- " + label + ": " + Kuerzen(h->text, g_WissenEntryChars) + "\n";
++    }
++    if (!beziehung.empty())
++        out += "- " + fr.otherName + ": " + beziehung + "\n";
++    if (!out.empty())
++        out = "\nWISSEN – was du darüber weißt (nur nutzen, wenn es zum Gespräch passt, nicht vorlesen):\n" + out;
++
++    const auto ms = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count() / 1000.0;
++    if (summary || g_WissenLog)
++    {
++        std::string titel;
++        for (const Hit* h : wahl)
++            titel += (titel.empty() ? "" : " | ") + h->titel;
++        std::string vw;
++        for (const std::string& v : verworfen)
++            vw += (vw.empty() ? "" : ", ") + v;
++        const std::string line = fmt::format(
++            "Zone {} Zustand {} Stufe {} | Wörter: {} | Frage {} Ort {} Quest {} | {}{}{}{} | {:.1f} ms",
++            fr.zone, state, cap, q.empty() ? std::string("–") : q, nFrage, ort.size(), quest.size(),
++            titel.empty() ? std::string("–") : titel, unbekannt.empty() ? "" : " | unbekannt: " + unbekannt,
++            beziehung.empty() ? "" : " | Beziehung", vw.empty() ? "" : " | verworfen: " + vw, ms);
++        if (summary)
++            *summary = line;
++        if (g_WissenLog)
++            LOG_INFO("module.ollamachat", "[Ollama Chat] Wissen: '{}' → {}", fr.message, line);
++    }
++    return out;
++}
+diff --git a/src/mod-ollama-chat_wissen.h b/src/mod-ollama-chat_wissen.h
+new file mode 100644
+index 0000000..ec57bc2
+--- /dev/null
++++ b/src/mod-ollama-chat_wissen.h
+@@ -0,0 +1,44 @@
++#ifndef MOD_OLLAMA_CHAT_WISSEN_H
++#define MOD_OLLAMA_CHAT_WISSEN_H
++
++// Silberwacht SW-8 (Prototyp): Nachschlagen statt fester Prompts.
++//
++// Je Gespräch sucht der Server in acore_world.sw_wissen (Kodex + Quests, gebaut von
++// sql/world/2026-11-25-sw-wissen.sql) per MySQL-FULLTEXT, was zur Nachricht und zum Ort
++// des Bots passt, filtert nach dem Kapitel (Zustand, Höchststufe, Sperrliste SW-1) und
++// hängt höchstens ein paar kurze Einträge an den Prompt. Dazu die Beziehung zum Gegenüber
++// aus mod_pbc_relationships (sonst erreicht sie mod-ollama-chat nie).
++//
++// Ablauf: Wissen_Frage() auf dem Welt-Thread (liest Player), Wissen_Block() im Worker des
++// Dispatchers vor dem LLM-Aufruf (Datenbank-Abfragen, nie auf dem Welt-Thread).
++
++#include <cstdint>
++#include <string>
++#include <vector>
++
++class Player;
++
++struct WissenFrage
++{
++    bool                  enabled  = false;
++    uint32_t              zone     = 0;
++    uint32_t              karte    = 0xFFFF;  // Karte (Kontinent) des Bots; 0xFFFF: aus sw_wissen_zonen
++    uint8_t               fraktion = 0;   // 1 Allianz, 2 Horde, 3 beide (Konsole)
++    std::string           area;           // Teilgebiet in der Server-Sprache
++    std::vector<uint32_t> quests;         // offene Quests des Bots
++    uint64_t              botGuid  = 0;
++    std::string           otherName;      // Gegenüber, für die Beziehung
++    std::string           message;
++};
++
++void Wissen_LoadConfig();
++bool Wissen_Enabled();
++
++// World thread only.
++WissenFrage Wissen_Frage(Player* bot, Player* other, const std::string& message);
++
++// Any thread except the world thread (blocking database queries). Empty if nothing fits.
++// summary (optional) gets one line for the log: words, hits, discarded, milliseconds.
++std::string Wissen_Block(const WissenFrage& frage, std::string* summary = nullptr);
++
++#endif // MOD_OLLAMA_CHAT_WISSEN_H

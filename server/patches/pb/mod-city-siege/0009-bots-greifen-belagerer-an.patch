@@ -1,0 +1,122 @@
+SW (15.11.2026): Belagerungs-Bots greifen die Belagerungs-NPCs an (Nutzer: "Bots ignorieren die Belagerungs-NPCs").
+
+Seit 0003 ist "grind" (attack anything) während der Belagerung aus – die einzige Strategie, mit der Bots NPCs von
+selbst angreifen; "pvp" sucht nur Spieler. Die Bots kämpften deshalb nur, wenn ein NPC sie zuerst angriff. Jetzt sucht
+jeder Bot in jeder Steuerrunde (2 s) außerhalb eines Kampfs den nächsten feindlichen Belagerungs-NPC (35 m, Sichtlinie;
+Verteidiger -> Belagerungstruppen, Angreifer -> Stadtverteidiger und Stadtanführer) und greift ihn an wie
+AttackAction::Attack (current target, Kampf-Engine, Auto-Angriff). Danach weiter zum Wegpunkt bzw. zurück auf den Posten.
+Keine Gnade (Nutzer): Angreifer-Bots greifen außerdem jeden angreifbaren NPC der belagerten Stadt in 35 m an
+(Wachen, Elite, wer noch auf der Straße steht; keine Kleintiere/Totems, nur in der Stadtzone).
+
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index 5c26df9..9733bde 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -1880,6 +1880,87 @@ static void SwSiegeMoveBot(Player* bot, Waypoint const& wp)
+     mm->MovePoint(0, wp.x, wp.y, wp.z);
+ }
+ 
++// SW (Patch 0009): Ohne "grind" greifen Bots NPCs nicht mehr von selbst an ("pvp" sucht nur Spieler) – sie liefen an
++// den Belagerungstruppen vorbei. Darum: nächsten feindlichen Belagerungs-NPC (35 m, Sichtlinie) suchen und angreifen
++// wie AttackAction::Attack (Ziel setzen, Kampf-Engine, Auto-Angriff).
++struct SwFeindCheck
++{
++    Player* bot;
++    uint32 zone;
++    bool operator()(Creature* c) const
++    {
++        return c && c->IsAlive() && c->GetZoneId() == zone && !c->IsCritter() && !c->IsTotem() &&
++            bot->IsValidAttackTarget(c);
++    }
++};
++
++static Creature* SwSiegeNearestEnemy(Player* bot, SiegeEvent const& event, bool attackerBot)
++{
++    Map* map = bot->GetMap();
++    Creature* best = nullptr;
++    float bestDist = 35.0f;
++    auto pruefeKreatur = [&](Creature* c)
++    {
++        if (!c || !c->IsAlive() || !bot->IsValidAttackTarget(c))
++            return;
++        float const d = bot->GetDistance(c);
++        if (d < bestDist && bot->IsWithinLOSInMap(c))
++        {
++            best = c;
++            bestDist = d;
++        }
++    };
++    auto pruefe = [&](ObjectGuid const& guid)
++    {
++        Creature* c = map->GetCreature(guid);
++        if (!c || !c->IsAlive() || !bot->IsValidAttackTarget(c))
++            return;
++        float const d = bot->GetDistance(c);
++        if (d < bestDist && bot->IsWithinLOSInMap(c))
++        {
++            best = c;
++            bestDist = d;
++        }
++    };
++    if (attackerBot)
++    {
++        for (ObjectGuid const& guid : event.spawnedDefenders)
++            pruefe(guid);
++        if (event.cityLeaderGuid)
++            pruefe(event.cityLeaderGuid);
++        // Keine Gnade (Nutzer): jeder angreifbare NPC der Stadt in Reichweite – Wachen, Elite, wer noch auf der Straße steht
++        if (!best && event.cityId < CITY_MAX)
++        {
++            std::list<Creature*> nah;
++            SwFeindCheck check{ bot, kSwCityZone[event.cityId] };
++            CitySiege::SimpleCreatureListSearcher<SwFeindCheck> searcher(nah, check);
++            Cell::VisitObjects(bot->GetPositionX(), bot->GetPositionY(), map, searcher, 35.0f);
++            for (Creature* c : nah)
++                pruefeKreatur(c);
++        }
++    }
++    else
++        for (ObjectGuid const& guid : event.spawnedCreatures)
++            pruefe(guid);
++    return best;
++}
++
++static bool SwSiegeEngage(Player* bot, SiegeEvent const& event, bool attackerBot)
++{
++    if (bot->IsInCombat() || bot->HasUnitState(UNIT_STATE_CASTING))
++        return false;
++    PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
++    Creature* target = botAI ? SwSiegeNearestEnemy(bot, event, attackerBot) : nullptr;
++    if (!target)
++        return false;
++    botAI->GetAiObjectContext()->GetValue<Unit*>("current target")->Set(target);
++    bot->SetSelection(target->GetGUID());
++    bot->GetMotionMaster()->Clear(false);
++    botAI->ChangeEngine(BOT_STATE_COMBAT);
++    bot->Attack(target, bot->IsWithinMeleeRange(target) || PlayerbotAI::IsMelee(bot));
++    return true;
++}
++
+ // ---------------------------------------------------------------- SW (Patch 0004): Kampfgeschrei
+ // Platzhalter: {STADT} belagerte Stadt, {ANFUEHRER} Stadtanführer, {EIGENE} eigene Fraktion, {FEIND} Gegner
+ static std::vector<std::string> const kSwChatAngriffWarten = {
+@@ -3278,6 +3359,9 @@ void UpdateBotWaypointMovement(SiegeEvent& event)
+         if (!SwSiegeHoldBot(bot))
+             continue;
+ 
++        if (SwSiegeEngage(bot, event, false)) // SW (Patch 0009)
++            continue;
++
+         // SW (Patch 0007): Verteidiger mit Posten halten ihn (nach jedem Kampf zurück)
+         auto postIt = event.defenderPost.find(botGuid);
+         if (postIt != event.defenderPost.end())
+@@ -3312,6 +3396,9 @@ void UpdateBotWaypointMovement(SiegeEvent& event)
+         if (wpIter == event.creatureWaypointProgress.end())
+             continue;
+ 
++        if (SwSiegeEngage(bot, event, true)) // SW (Patch 0009)
++            continue;
++
+         uint32 wp = wpIter->second;
+         while (wp < count && bot->GetDistance(city.waypoints[wp].x, city.waypoints[wp].y, city.waypoints[wp].z) <= 10.0f)
+             ++wp;

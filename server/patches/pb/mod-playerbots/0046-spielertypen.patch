@@ -1,0 +1,563 @@
+SW 0046: Spieler hinter den Bots – Spielertypen, Abgang, Rückkehr-Welle, Recyceln
+
+Entscheidung des Users (20./21.11.2026): Ohne Hochwürfeln (0042) hält ein Kreislauf die Stufenverteilung – frisches Blut
+kommt rein, alte Bots hören auf; hinter den Bots stehen Spieler mit Gewohnheiten wie auf einem echten WoW-Server.
+- Typ je Konto (Tabelle sw_bot_spieler): Gelegenheitsspieler, Stammspieler, Vielspieler, Twinker, Abbrecher.
+  Vorhandene Konten bekommen ihn aus dem bisherigen Verhalten als Rangfolge (meiste Spielzeit pro Tag → Vielspieler,
+  viele gespielte Charaktere → Twinker, …) nach den Anteilen Playerbots.Sw.Spieler.Anteil.* (40/30/8/7); frische Konten
+  gewürfelt, Abbrecher 15 % der neuen Konten.
+- Einloggen: Chance nach Typ und Tageszeit (Gelegenheitsspieler abends, Vielspieler auch nachts, Wochenende mehr);
+  wie viele online sind, bestimmt weiter der Tagesablauf. Sitzung und Pause nach Typ (SwRetire::Sitzung/Pause).
+- Abgang (täglich): Abbrecher nach 1–3 Wochen, sonst Playerbots.Sw.Spieler.Abgang.* Promille pro Woche. Inaktive
+  loggen nie mehr ein, zählen nicht zur Verteilung und liefern keine Neulinge; die Charaktere bleiben.
+- Rückkehr-Welle: einmal je Erweiterungswechsel (Playerbots.Sw.Spieler.Wechsel = SW_PHASE_SEIT) kommen
+  Playerbots.Sw.Spieler.Rueckkehr (30) % der Inaktiven auf der alten Höchststufe zurück, Vielspieler zuerst.
+- Recyceln (beim Start, RandomPlayerbotFactory): Konten, seit .Recyceln.Tage (56) inaktiv, alle Charaktere unter
+  .Recyceln.Stunden (10) h, keine Gilde, keine Geschichte bei pbc/ollama → Charaktere gelöscht, frische Charaktere,
+  neuer Spieler. Höchstens .Recyceln.Max (5) Konten je Start.
+- Mit Retire.NieHoeher legt die Fabrik auf frischen Konten keine Todesritter an (nur 0043, Konto mit Charakter ab 55).
+
+diff --git a/src/Bot/Factory/RandomPlayerbotFactory.cpp b/src/Bot/Factory/RandomPlayerbotFactory.cpp
+index b5c2ef3..fa86b8d 100644
+--- a/src/Bot/Factory/RandomPlayerbotFactory.cpp
++++ b/src/Bot/Factory/RandomPlayerbotFactory.cpp
+@@ -484,6 +484,59 @@ uint32 RandomPlayerbotFactory::CalculateTotalAccountCount()
+     return calculatedTotal;
+ }
+ 
++// SW 0046: Recyceln (siehe CreateRandomBots). Nur Konten, die seit Playerbots.Sw.Spieler.Recyceln.Tage inaktiv sind,
++// deren Charaktere alle unter .Stunden Spielzeit liegen, in keiner Gilde sind und keine Geschichte bei pbc/ollama haben.
++// Höchstens .Max Konten je Start. Bots mit Geschichte bleiben für immer „ehemalige Spieler“.
++void RandomPlayerbotFactory::SwSpielerRecyceln()
++{
++    if (!sConfigMgr->GetOption<bool>("Playerbots.Sw.Spieler.Enable", false))
++        return;
++    uint32 const tage = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Spieler.Recyceln.Tage", 56);
++    uint32 const stunden = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Spieler.Recyceln.Stunden", 10);
++    uint32 const maxKonten = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Spieler.Recyceln.Max", 5);
++    if (!tage || !maxKonten)
++        return;
++    QueryResult t = CharacterDatabase.Query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() "
++                                            "AND table_name = 'sw_bot_spieler'");
++    if (!t || !t->Fetch()[0].Get<uint64>())
++        return;
++    std::string geschichte;
++    if (QueryResult h = CharacterDatabase.Query(
++            "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN "
++            "('mod_pbc_chronicle','mod_pbc_memories','mod_pbc_relationships','mod_ollama_chat_memories',"
++            "'mod_ollama_chat_relationships','mod_ollama_chat_history')"))
++        do
++            geschichte += " OR c.guid IN (SELECT bot_guid FROM `" + h->Fetch()[0].Get<std::string>() + "`)";
++        while (h->NextRow());
++    // Konten, bei denen JEDER Charakter die Bedingungen erfüllt
++    QueryResult r = CharacterDatabase.Query(
++        "SELECT s.account FROM sw_bot_spieler s WHERE s.aktiv = 0 AND s.inaktiv_seit > 0 "
++        "AND s.inaktiv_seit < UNIX_TIMESTAMP() - {} "
++        "AND NOT EXISTS (SELECT 1 FROM characters c WHERE c.account = s.account AND (c.totaltime >= {} "
++        "OR c.guid IN (SELECT guid FROM guild_member){})) LIMIT {}",
++        tage * DAY, stunden * HOUR, geschichte, maxKonten);
++    if (!r)
++        return;
++    uint32 konten = 0, chars = 0;
++    do
++    {
++        uint32 const acc = r->Fetch()[0].Get<uint32>();
++        if (QueryResult c = CharacterDatabase.Query("SELECT guid FROM characters WHERE account = {}", acc))
++            do
++            {
++                Player::DeleteFromDB(c->Fetch()[0].Get<uint32>(), acc, true, true);
++                ++chars;
++            } while (c->NextRow());
++        CharacterDatabase.DirectExecute("DELETE FROM sw_bot_spieler WHERE account = {}", acc);
++        CharacterDatabase.DirectExecute("DELETE FROM sw_bot_abgeschaltet WHERE account = {}", acc);
++        ++konten;
++    } while (r->NextRow());
++    LOG_INFO("playerbots", "SW Spieler: {} lange inaktive Konten ohne Geschichte recycelt ({} Charaktere gelöscht) – "
++             "sie bekommen frische Charaktere und einen neuen Spieler", konten, chars);
++    while (CharacterDatabase.QueueSize())
++        std::this_thread::sleep_for(std::chrono::milliseconds(200));
++}
++
+ // SW 0043: Todesritter auf alten Konten (siehe CreateRandomBots)
+ uint32 RandomPlayerbotFactory::SwTodesritterAnlegen(std::vector<WorldSession*>& sessions)
+ {
+@@ -810,6 +863,10 @@ void RandomPlayerbotFactory::CreateRandomBots()
+         LOG_INFO("playerbots", ">> {} Accounts loaded into database in {} ms", account_creation, GetMSTimeDiffToNow(timer));
+     }
+ 
++    // SW 0046: lange inaktive Spieler ohne Geschichte werden recycelt – ihre Charaktere werden gelöscht, das Konto bekommt
++    // unten frische Charaktere (Stufe 1) und beim Laden einen neuen Spielertyp: frisches Blut statt toter Konten
++    SwSpielerRecyceln();
++
+     LOG_INFO("playerbots", "Creating random bot characters...");
+     uint32 totalRandomBotChars = 0;
+     std::vector<std::pair<Player*, uint32>> playerBots;
+@@ -886,6 +943,10 @@ void RandomPlayerbotFactory::CreateRandomBots()
+             if ((1 << (cls - 1)) & sWorld->getIntConfig(CONFIG_CHARACTER_CREATING_DISABLED_CLASSMASK))
+                 continue;
+ 
++            // SW 0046: nichts geschenkt – Todesritter nur auf Konten mit einem Charakter ab 55 (0043), nicht auf frischen
++            if (cls == CLASS_DEATH_KNIGHT && sConfigMgr->GetOption<bool>("Playerbots.Sw.Retire.NieHoeher", false))
++                continue;
++
+             Player* playerBot = factory.CreateRandomBot(session, cls, nameCache);
+             if (!playerBot)
+             {
+diff --git a/src/Bot/Factory/RandomPlayerbotFactory.h b/src/Bot/Factory/RandomPlayerbotFactory.h
+index bca950c..cd5ecef 100644
+--- a/src/Bot/Factory/RandomPlayerbotFactory.h
++++ b/src/Bot/Factory/RandomPlayerbotFactory.h
+@@ -58,6 +58,7 @@ public:
+     static uint32 CalculateTotalAccountCount();
+     static uint32 CalculateAvailableCharsPerAccount();
+     static uint32 SwTodesritterAnlegen(std::vector<WorldSession*>& sessions);  // SW 0043
++    static void SwSpielerRecyceln();                                            // SW 0046
+     static void LoadLocalizedNameColumns();
+     static std::string GetGuildNameSelector(std::string const& column);
+     static std::string GetArenaTeamNameSelector(std::string const& column);
+diff --git a/src/Bot/SwRetire.cpp b/src/Bot/SwRetire.cpp
+index 287e881..b639f16 100644
+--- a/src/Bot/SwRetire.cpp
++++ b/src/Bot/SwRetire.cpp
+@@ -126,6 +126,108 @@ namespace
+     std::atomic<uint32> zRueckwurf{0};
+     std::atomic<uint32> zGesperrt{0};
+ 
++    // ---- SW 0046: Spieler hinter den Bots (Typ je Konto) ----
++    enum SpielerTyp : uint8
++    {
++        TYP_GELEGENHEIT = 1,  // 2–4 Abende pro Woche, kurze Sitzungen
++        TYP_STAMM = 2,        // fast täglich, 1–3 h
++        TYP_VIEL = 3,         // täglich, oft nachts, lange Sitzungen
++        TYP_TWINK = 4,        // wie Stammspieler, viele Charaktere
++        TYP_ABBRECHER = 5     // die ersten 1–3 Wochen viel, dann nie wieder
++    };
++    struct Spieler
++    {
++        uint8 typ = TYP_STAMM;
++        bool aktiv = true;
++        uint32 seit = 0;
++        uint32 aufhoeren = 0;    // Abbrecher: Unix-Zeit, ab der er aufhört
++        uint32 inaktivSeit = 0;
++    };
++    struct SpielerConfig
++    {
++        bool enable = false;
++        uint32 anteil[6] = {0, 40, 30, 8, 7, 0};  // je Typ (Abbrecher getrennt: abbrecher % der neuen Konten)
++        uint32 abbrecher = 15;
++        uint32 abgangProWoche[6] = {0, 30, 15, 10, 10, 0};  // Promille je Woche
++        uint32 rueckkehr = 30;   // % der Inaktiven auf der alten Höchststufe, die beim Wechsel zurückkommen
++        uint32 wechsel = 0;      // SW_PHASE_SEIT (sw) – Rückkehr-Welle einmal je Wechsel
++    };
++    SpielerConfig scfg;
++    std::unordered_map<uint32, Spieler> spieler;  // je Konto (unter retireLock)
++
++    char const* TypName(uint8 t)
++    {
++        switch (t)
++        {
++            case TYP_GELEGENHEIT: return "Gelegenheitsspieler";
++            case TYP_STAMM: return "Stammspieler";
++            case TYP_VIEL: return "Vielspieler";
++            case TYP_TWINK: return "Twinker";
++            case TYP_ABBRECHER: return "Abbrecher";
++            default: return "?";
++        }
++    }
++
++    // Prozent-Chance, dass ein Spieler dieses Typs zu dieser Stunde einloggt (der Tagesablauf bestimmt, wie viele online sind)
++    uint32 StundenChance(uint8 typ, int h, bool wochenende)
++    {
++        bool const abend = h >= 17 && h <= 23, tag = h >= 8 && h < 17, nacht = h < 8;
++        switch (typ)
++        {
++            case TYP_GELEGENHEIT: return abend ? 100 : (tag ? (wochenende ? 60 : 25) : 5);
++            case TYP_VIEL: return nacht ? 70 : 100;
++            case TYP_ABBRECHER: return nacht ? (h < 2 ? 80 : 30) : 100;
++            default: return abend ? 100 : (tag ? (wochenende ? 80 : 50) : 15);  // Stammspieler, Twinker
++        }
++    }
++    uint32 SitzungProzent(uint8 typ)
++    {
++        switch (typ)
++        {
++            case TYP_GELEGENHEIT: return 50;
++            case TYP_VIEL: return 200;
++            case TYP_ABBRECHER: return 150;
++            default: return 100;
++        }
++    }
++    uint32 PauseProzent(uint8 typ)
++    {
++        switch (typ)
++        {
++            case TYP_GELEGENHEIT: return 250;
++            case TYP_VIEL: return 40;
++            case TYP_TWINK: return 80;
++            case TYP_ABBRECHER: return 60;
++            default: return 100;
++        }
++    }
++    uint8 TypWuerfeln(bool neu)
++    {
++        if (neu && urand(1, 100) <= scfg.abbrecher)
++            return TYP_ABBRECHER;
++        uint32 summe = 0;
++        for (int t = TYP_GELEGENHEIT; t <= TYP_TWINK; ++t)
++            summe += scfg.anteil[t];
++        if (!summe)
++            return TYP_STAMM;
++        uint32 r = urand(1, summe);
++        for (int t = TYP_GELEGENHEIT; t <= TYP_TWINK; ++t)
++        {
++            if (r <= scfg.anteil[t])
++                return uint8(t);
++            r -= scfg.anteil[t];
++        }
++        return TYP_STAMM;
++    }
++    // Aufrufer hält retireLock (geteilt reicht)
++    bool KontoInaktivLocked(uint32 account)
++    {
++        if (!scfg.enable)
++            return false;
++        auto it = spieler.find(account);
++        return it != spieler.end() && !it->second.aktiv;
++    }
++
+     char const* PREFIX = "|cffc0a060Ruhestand:|r ";
+ 
+     void LoadConfig()
+@@ -142,6 +244,18 @@ namespace
+         cfg.neulingMaxLevel = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.MaxLevel", 0);
+         cfg.neulingEnable = sConfigMgr->GetOption<bool>("Playerbots.Sw.Neuling.Enable", false);
+         cfg.nieHoeher = sConfigMgr->GetOption<bool>("Playerbots.Sw.Retire.NieHoeher", false);
++        scfg.enable = sConfigMgr->GetOption<bool>("Playerbots.Sw.Spieler.Enable", false);
++        scfg.anteil[TYP_GELEGENHEIT] = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Spieler.Anteil.Gelegenheit", 40);
++        scfg.anteil[TYP_STAMM] = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Spieler.Anteil.Stamm", 30);
++        scfg.anteil[TYP_VIEL] = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Spieler.Anteil.Viel", 8);
++        scfg.anteil[TYP_TWINK] = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Spieler.Anteil.Twinker", 7);
++        scfg.abbrecher = std::min<uint32>(100, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Spieler.Anteil.Abbrecher", 15));
++        scfg.abgangProWoche[TYP_GELEGENHEIT] = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Spieler.Abgang.Gelegenheit", 30);
++        scfg.abgangProWoche[TYP_STAMM] = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Spieler.Abgang.Stamm", 15);
++        scfg.abgangProWoche[TYP_VIEL] = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Spieler.Abgang.Viel", 10);
++        scfg.abgangProWoche[TYP_TWINK] = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Spieler.Abgang.Twinker", 10);
++        scfg.rueckkehr = std::min<uint32>(100, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Spieler.Rueckkehr", 30));
++        scfg.wechsel = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Spieler.Wechsel", 0);
+         cfg.neulingStartZoneUpTo = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.StartZoneUpTo", 5);
+         cfg.neulingMaxPerDay = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.MaxPerDay", 60);
+         cfg.neulingPendingTimeout =
+@@ -428,9 +542,103 @@ namespace
+         if (QueryResult r = CharacterDatabase.Query("SELECT COUNT(*) FROM sw_bot_neuling WHERE seit >= {}", mitternacht))
+             hn = uint32(r->Fetch()[0].Get<uint64>());
+ 
++        // SW 0046: Spielertyp je Konto – vorhandene aus sw_bot_spieler, fehlende aus dem bisherigen Verhalten ableiten
++        // (Spielzeit pro Tag, gespielte Charaktere) bzw. bei frischen Konten würfeln (mit Abbrecher-Anteil)
++        std::unordered_map<uint32, Spieler> neuSpieler;
++        if (scfg.enable && !accounts.empty())
++        {
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS `sw_bot_spieler` (`account` INT UNSIGNED NOT NULL, `typ` TINYINT UNSIGNED NOT NULL, "
++                "`aktiv` TINYINT UNSIGNED NOT NULL DEFAULT 1, `seit` INT UNSIGNED NOT NULL, `aufhoeren` INT UNSIGNED NOT NULL DEFAULT 0, "
++                "`inaktiv_seit` INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (`account`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 "
++                "COMMENT='SW 0046: Spieler hinter den Bot-Konten (1 Gelegenheit, 2 Stamm, 3 Viel, 4 Twinker, 5 Abbrecher)'");
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS `sw_bot_spieler_stand` (`k` VARCHAR(32) NOT NULL, `v` VARCHAR(32) NOT NULL DEFAULT '', "
++                "PRIMARY KEY (`k`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
++            if (QueryResult r = CharacterDatabase.Query("SELECT account, typ, aktiv, seit, aufhoeren, inaktiv_seit FROM sw_bot_spieler"))
++                do
++                {
++                    Field* f = r->Fetch();
++                    Spieler s;
++                    s.typ = f[1].Get<uint8>();
++                    s.aktiv = f[2].Get<uint8>() != 0;
++                    s.seit = f[3].Get<uint32>();
++                    s.aufhoeren = f[4].Get<uint32>();
++                    s.inaktivSeit = f[5].Get<uint32>();
++                    neuSpieler[f[0].Get<uint32>()] = s;
++                } while (r->NextRow());
++            std::ostringstream fehlend;
++            uint32 nf = 0;
++            for (uint32 acc : accounts)
++                if (!neuSpieler.count(acc))
++                    fehlend << (nf++ ? "," : "") << acc;
++            if (nf)
++            {
++                uint32 const jetzt = Now();
++                uint32 zaehl[6] = {0, 0, 0, 0, 0, 0};
++                // Bots spielen viel mehr als Menschen – darum keine festen Stundengrenzen, sondern eine Rangfolge: die meistspielenden
++                // Anteil.Viel % werden Vielspieler, von den übrigen mit ≥ 4 gespielten Charakteren Anteil.Twinker % Twinker, dann
++                // Anteil.Stamm % Stammspieler, der Rest Gelegenheitsspieler. Frische Konten (kaum Spielzeit) werden gewürfelt.
++                struct Verhalten { uint32 account; double stundenProTag; uint64 chars; };
++                std::vector<Verhalten> gespielt;
++                auto eintragen = [&](uint32 acc, uint8 typ) {
++                    Spieler s;
++                    s.seit = jetzt;
++                    s.typ = typ;
++                    if (s.typ == TYP_ABBRECHER)
++                        s.aufhoeren = jetzt + urand(7, 21) * DAY;
++                    ++zaehl[s.typ];
++                    neuSpieler[acc] = s;
++                    CharacterDatabase.Execute(
++                        "REPLACE INTO sw_bot_spieler (account, typ, aktiv, seit, aufhoeren, inaktiv_seit) VALUES ({}, {}, 1, {}, {}, 0)",
++                        acc, uint32(s.typ), s.seit, s.aufhoeren);
++                };
++                if (QueryResult r = CharacterDatabase.Query(
++                        "SELECT account, CAST(SUM(totaltime) AS UNSIGNED), CAST(SUM(totaltime >= 3600) AS UNSIGNED), "
++                        "CAST(UNIX_TIMESTAMP(MIN(creation_date)) AS UNSIGNED) FROM characters WHERE account IN ({}) GROUP BY account",
++                        fehlend.str()))
++                    do
++                    {
++                        Field* f = r->Fetch();
++                        uint64 const sekunden = f[1].Get<uint64>(), chars = f[2].Get<uint64>(), erstellt = f[3].Get<uint64>();
++                        if (sekunden < cfg.freshMaxPlayed)
++                            eintragen(f[0].Get<uint32>(), TypWuerfeln(true));
++                        else
++                        {
++                            double const tage = std::max(1.0, double(jetzt - std::min<uint64>(erstellt, jetzt)) / DAY);
++                            gespielt.push_back({f[0].Get<uint32>(), double(sekunden) / HOUR / tage, chars});
++                        }
++                    } while (r->NextRow());
++                std::sort(gespielt.begin(), gespielt.end(),
++                          [](Verhalten const& a, Verhalten const& b) { return a.stundenProTag > b.stundenProTag; });
++                uint32 summe = 0;
++                for (int t = TYP_GELEGENHEIT; t <= TYP_TWINK; ++t)
++                    summe += scfg.anteil[t];
++                summe = std::max<uint32>(1, summe);
++                size_t const n = gespielt.size();
++                size_t const nViel = n * scfg.anteil[TYP_VIEL] / summe, nTwink = n * scfg.anteil[TYP_TWINK] / summe,
++                             nStamm = n * scfg.anteil[TYP_STAMM] / summe;
++                size_t viel = 0, twink = 0, stamm = 0;
++                for (Verhalten const& v : gespielt)
++                {
++                    uint8 typ = TYP_GELEGENHEIT;
++                    if (viel < nViel)
++                        typ = TYP_VIEL, ++viel;
++                    else if (twink < nTwink && v.chars >= 4)
++                        typ = TYP_TWINK, ++twink;
++                    else if (stamm < nStamm)
++                        typ = TYP_STAMM, ++stamm;
++                    eintragen(v.account, typ);
++                }
++                LOG_INFO("playerbots", "Spieler: {} Konten neu eingeordnet – {} Gelegenheitsspieler, {} Stammspieler, {} Vielspieler, "
++                         "{} Twinker, {} Abbrecher", nf, zaehl[1], zaehl[2], zaehl[3], zaehl[4], zaehl[5]);
++            }
++        }
++
+         size_t poolSize, ruheSize;
+         {
+             std::unique_lock<std::shared_mutex> guard(retireLock);
++            spieler = std::move(neuSpieler);
+             pool = std::move(neu);
+             ruhe = std::move(neuRuhe);
+             neulinge = std::move(neuNeulinge);
+@@ -813,6 +1021,8 @@ namespace SwRetire
+                 continue;
+             if (dkOff && pc.cls == CLASS_DEATH_KNIGHT)
+                 continue;  // loggt nie ein
++            if (KontoInaktivLocked(pc.account))
++                continue;  // SW 0046: hat aufgehört – zählt nicht zur Verteilung
+             auto n = neulinge.find(guid);
+             if (n != neulinge.end() && !n->second.platziert)
+             {
+@@ -1044,7 +1254,7 @@ namespace SwRetire
+         std::shared_lock<std::shared_mutex> guard(retireLock);
+         out.reserve(out.size() + pool.size());
+         for (auto const& [guid, pc] : pool)
+-            if (acc.count(pc.account))
++            if (acc.count(pc.account) && !KontoInaktivLocked(pc.account))  // SW 0046: wer aufgehört hat, loggt nie ein
+                 out.push_back({guid, pc.account, pc.race, pc.cls});
+         return true;
+     }
+@@ -1080,7 +1290,7 @@ namespace SwRetire
+         {
+             TeamId const team = t == 0 ? TEAM_ALLIANCE : TEAM_HORDE;
+             for (auto const& [guid, pc] : pool)
+-                if (pc.team == team && IsVorratLocked(guid, pc) &&
++                if (pc.team == team && IsVorratLocked(guid, pc) && !KontoInaktivLocked(pc.account) &&
+                     !(sPlayerbotAIConfig.DisableDeathKnightLogin && pc.cls == CLASS_DEATH_KNIGHT))
+                     vorrat[t].push_back(guid);
+             std::shuffle(vorrat[t].begin(), vorrat[t].end(), rng);
+@@ -1228,6 +1438,7 @@ namespace SwRetire
+ 
+     uint32 Sitzung(uint32 guid, uint32 seconds)
+     {
++        seconds = SpielerFaktor(guid, seconds, true);  // SW 0046
+         if (!IsRetired(guid))
+             return seconds;
+         return std::max<uint32>(600, uint32(uint64(seconds) * cfg.sessionFactor / 100));
+@@ -1235,11 +1446,131 @@ namespace SwRetire
+ 
+     uint32 Pause(uint32 guid, uint32 seconds)
+     {
++        seconds = SpielerFaktor(guid, seconds, false);  // SW 0046
+         if (!IsRetired(guid))
+             return seconds;
+         return uint32(std::min<uint64>(uint64(seconds) * cfg.restFactor / 100, 14 * DAY));
+     }
+ 
++    // ---- SW 0046: Spielertypen ----
++    bool SpielerEnabled() { return Enabled() && scfg.enable; }
++
++    uint32 SpielerFaktor(uint32 guid, uint32 seconds, bool sitzung)
++    {
++        if (!SpielerEnabled())
++            return seconds;
++        std::shared_lock<std::shared_mutex> guard(retireLock);
++        auto p = pool.find(guid);
++        if (p == pool.end())
++            return seconds;
++        auto s = spieler.find(p->second.account);
++        if (s == spieler.end())
++            return seconds;
++        uint32 const pct = sitzung ? SitzungProzent(s->second.typ) : PauseProzent(s->second.typ);
++        return uint32(std::min<uint64>(std::max<uint64>(600, uint64(seconds) * pct / 100), 14 * DAY));
++    }
++
++    bool SpielerDarfEinloggen(uint32 account)
++    {
++        if (!SpielerEnabled())
++            return true;
++        uint8 typ;
++        {
++            std::shared_lock<std::shared_mutex> guard(retireLock);
++            auto s = spieler.find(account);
++            if (s == spieler.end())
++                return true;
++            if (!s->second.aktiv)
++                return false;
++            typ = s->second.typ;
++        }
++        time_t const t = time(nullptr);
++        tm lokal{};
++        localtime_r(&t, &lokal);
++        bool const wochenende = lokal.tm_wday == 0 || lokal.tm_wday == 6;
++        return roll_chance_i(int32(StundenChance(typ, lokal.tm_hour, wochenende)));
++    }
++
++    void SpielerTakt()
++    {
++        if (!SpielerEnabled())
++            return;
++        static uint32 naechster = 0;
++        uint32 const jetzt = Now();
++        if (jetzt < naechster)
++            return;
++        naechster = jetzt + 10 * MINUTE;
++
++        // Abgang: einmal am Tag (Abbrecher zu ihrem Termin, sonst eine kleine Chance je Typ)
++        static uint32 letzterTag = 0;
++        uint32 const heute = Heute();
++        std::vector<uint32> aufgehoert;
++        if (letzterTag != heute)
++        {
++            bool const ersterLauf = letzterTag == 0;
++            letzterTag = heute;
++            std::unique_lock<std::shared_mutex> guard(retireLock);
++            for (auto& [acc, s] : spieler)
++            {
++                if (!s.aktiv)
++                    continue;
++                bool weg = s.typ == TYP_ABBRECHER ? (s.aufhoeren && jetzt >= s.aufhoeren)
++                                                  : (!ersterLauf && urand(1, 7000) <= scfg.abgangProWoche[s.typ]);
++                if (weg)
++                {
++                    s.aktiv = false;
++                    s.inaktivSeit = jetzt;
++                    aufgehoert.push_back(acc);
++                }
++            }
++        }
++        for (uint32 acc : aufgehoert)
++            CharacterDatabase.Execute("UPDATE sw_bot_spieler SET aktiv = 0, inaktiv_seit = {} WHERE account = {}", jetzt, acc);
++        if (!aufgehoert.empty())
++            LOG_INFO("playerbots", "Spieler: {} Konten haben aufgehört (loggen nie mehr ein).", aufgehoert.size());
++
++        // Rückkehr-Welle: einmal je Erweiterungswechsel (Playerbots.Sw.Spieler.Wechsel = SW_PHASE_SEIT)
++        if (!scfg.wechsel || !scfg.rueckkehr)
++            return;
++        static bool geprueft = false;
++        if (geprueft)
++            return;
++        geprueft = true;
++        if (QueryResult r = CharacterDatabase.Query("SELECT v FROM sw_bot_spieler_stand WHERE k = 'rueckkehr'"))
++            if (r->Fetch()[0].Get<std::string>() == std::to_string(scfg.wechsel))
++                return;
++        uint32 const cap = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
++        uint32 const alteGrenze = cap > 70 ? 70 : (cap > 60 ? 60 : 0);
++        std::vector<std::pair<int, uint32>> kandidaten;  // (Vorrang, Konto)
++        {
++            std::unique_lock<std::shared_mutex> guard(retireLock);
++            std::unordered_map<uint32, uint8> hoechste;
++            for (auto const& [guid, pc] : pool)
++                hoechste[pc.account] = std::max(hoechste[pc.account], pc.level);
++            for (auto const& [acc, s] : spieler)
++                if (!s.aktiv && alteGrenze && hoechste[acc] >= alteGrenze)
++                    kandidaten.push_back({s.typ == TYP_VIEL ? 0 : (s.typ == TYP_STAMM ? 1 : 2), acc});
++            std::shuffle(kandidaten.begin(), kandidaten.end(), std::mt19937(std::random_device{}()));
++            std::stable_sort(kandidaten.begin(), kandidaten.end(),
++                             [](auto const& a, auto const& b) { return a.first < b.first; });
++            kandidaten.resize((kandidaten.size() * scfg.rueckkehr + 99) / 100);
++            for (auto const& [vorrang, acc] : kandidaten)
++            {
++                Spieler& s = spieler[acc];
++                s.aktiv = true;
++                s.inaktivSeit = 0;
++                if (s.typ == TYP_ABBRECHER)
++                    s.typ = TYP_GELEGENHEIT;
++            }
++        }
++        for (auto const& [vorrang, acc] : kandidaten)
++            CharacterDatabase.Execute(
++                "UPDATE sw_bot_spieler SET aktiv = 1, inaktiv_seit = 0, typ = IF(typ = 5, 1, typ) WHERE account = {}", acc);
++        CharacterDatabase.Execute("REPLACE INTO sw_bot_spieler_stand (k, v) VALUES ('rueckkehr', '{}')", scfg.wechsel);
++        LOG_INFO("playerbots", "Spieler: Rückkehr-Welle zum neuen Zeitalter – {} ehemalige Spieler (ab Stufe {}) kommen zurück.",
++                 kandidaten.size(), alteGrenze);
++    }
++
+     uint32 StadtChance(Player* bot)
+     {
+         if (!bot || !IsRetired(bot->GetGUID().GetCounter()))
+diff --git a/src/Bot/SwRetire.h b/src/Bot/SwRetire.h
+index 8ec98f8..c647dc6 100644
+--- a/src/Bot/SwRetire.h
++++ b/src/Bot/SwRetire.h
+@@ -46,6 +46,14 @@ namespace SwRetire
+     // Info-Log, wenn ein Rückwurf gesperrt wurde
+     void LogGesperrt(Player* bot, char const* quelle);
+ 
++    // ---- 0046 Spieler hinter den Bots ----
++    // Playerbots.Sw.Spieler.Enable: Typ je Konto (Gelegenheits-, Stamm-, Vielspieler, Twinker, Abbrecher, Tabelle
++    // sw_bot_spieler). Bestimmt, wann ein Konto einloggt, wie lange es spielt und pausiert, und wann es aufhört.
++    bool SpielerEnabled();
++    bool SpielerDarfEinloggen(uint32 account);           // inaktiv → nie; sonst Chance nach Typ und Tageszeit
++    uint32 SpielerFaktor(uint32 guid, uint32 seconds, bool sitzung);
++    void SpielerTakt();                                   // Welt-Thread: Abgang (täglich), Rückkehr-Welle (je Wechsel)
++
+     // ---- 0042 Nichts geschenkt ----
+     // Playerbots.Sw.Retire.NieHoeher: kein Weg setzt einen Bot auf eine höhere Stufe (Stufenverteilung, SkipBotLevel,
+     // RandomizeFirst). Stufen entstehen nur durch Spielen; neue Charaktere bleiben auf ihrer Startstufe (1, Todesritter 55).
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index e690881..4edf769 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -422,6 +422,8 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
+ 
+     // SW 0021: Vorhut vor dem Dunklen Portal nach dem Start einloggen (sie geht dann selbst hindurch)
+     SwPortal::VorhutTakt();
++    // SW 0046: Spieler hören auf, kommen zum neuen Zeitalter zurück
++    SwRetire::SpielerTakt();
+ 
+     /*if (sPlayerbotAIConfig.enablePrototypePerformanceDiff)
+     {
+@@ -1042,6 +1044,10 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
+             if (SwRetire::IsVorrat(charInfo.guid))
+                 return false;
+ 
++            // SW 0046: der Spieler hinter dem Konto – hat aufgehört, oder spielt zu dieser Tageszeit selten
++            if (!SwRetire::SpielerDarfEinloggen(charInfo.accountId))
++                return false;
++
+             // SW 0030: Ruheständler loggen seltener ein (Login-Chance; höchstens MaxOnlinePct der Ziel-Botzahl)
+             bool swRuhen = false;
+             if (!SwRetire::RuhestaendlerDarfEinloggen(charInfo.guid, swRetiredOnline, swTarget, swRuhen))

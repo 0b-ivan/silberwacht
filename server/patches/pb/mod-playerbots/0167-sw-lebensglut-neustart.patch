@@ -1,0 +1,204 @@
+Silberwacht SW-727: Lebensglut-Zustände überleben einen Weltneustart (Tagwerk, Nickerchen, Gasthauszimmer, Haft, Stundenverlauf)
+
+Befund (Nachttest 11./12.12., Helfer-Bericht nachttest-20261211/helfer/lebensglut.md): Bei jedem Weltstart begann das
+Tagwerk neu (jeder glutlose Bot zählte als „tagwerk_beginn“, das alte Tagwerk wurde nie beendet gezählt), die
+Nickerchen-Frist war weg, bezahlte Zimmer wurden nach einem nächtlichen Neustart ein zweites Mal bezahlt, Häftlinge
+saßen dort, wo sie einloggten (die Haftzeit arrest_bis stand schon in sw_lg_kopfgeld, die Zelle nur im Speicher), und
+der erste Takt überschrieb den Stundenwert der Website-Kurve mit den wenigen gerade eingeloggten Bots.
+Entscheidung des Users 12.12.: speichern.
+
+Lösung:
+- SwLebensglut: sw_lg_zustand bekommt im_tagwerk, tagwerk_art, tagwerk_seit, nickerchen_ab (ALTER einmalig, MySQL 8
+  ohne ADD COLUMN IF NOT EXISTS); Laden setzt das Tagwerk fort (nächste Tagwerk-Mahlzeit frühestens in 5 min);
+  g_verlaufStunde beim ersten Takt aus MAX(stunde) – die laufende Stunde wird nicht überschrieben.
+- SwGasthaus (0147): neue Tabelle sw_lg_zimmer (guid, bis), REPLACE beim Bezahlen (asynchron), Laden beim ersten Takt
+  (Welt-Thread), Abgelaufenes gelöscht. Werkzustand-Register: Klasse spiel.
+- SwKriminalitaet: Haftzeit läuft, aber kein Zelleneintrag (nach Neustart) → nächste Zelle, sofort hinein
+  (Zähler haft_nach_neustart); mit Krimi.Abfuehren = 0 unverändert.
+Bewusst nur im Speicher (verfällt in Minuten): Tatvorsatz, laufender Gasthausbesuch, Wirtshausduell, Eskorte.
+
+diff --git a/src/Ai/World/Rpg/SwGasthaus.cpp b/src/Ai/World/Rpg/SwGasthaus.cpp
+index bec5dacc..0133087a 100644
+--- a/src/Ai/World/Rpg/SwGasthaus.cpp
++++ b/src/Ai/World/Rpg/SwGasthaus.cpp
+@@ -5,6 +5,7 @@
+ #include "SwGasthaus.h"
+ 
+ #include "CellImpl.h"
++#include "DatabaseEnv.h"
+ #include "GameTime.h"
+ #include "GridNotifiers.h"
+ #include "GridNotifiersImpl.h"
+@@ -121,6 +122,24 @@ namespace
+     std::unordered_map<uint32, uint32> g_abend;      // Low-GUID → Abend, an dem entschieden wurde
+     std::unordered_map<uint32, uint32> g_zimmerBis;  // Low-GUID → Zimmer bezahlt bis
+     uint32 g_naechsterTakt = 0;
++    bool g_zimmerGeladen = false;  // SW-727: nur Welt-Thread
++
++    // SW-727: Bezahlte Zimmer überleben einen Weltneustart (Tabelle sw_lg_zimmer). Vorher nur im Speicher – nach einem
++    // nächtlichen Neustart zahlte der Bot dasselbe Zimmer ein zweites Mal. Einmal beim ersten Takt (Welt-Thread).
++    void ZimmerLaden()
++    {
++        g_zimmerGeladen = true;
++        CharacterDatabase.DirectExecute("CREATE TABLE IF NOT EXISTS sw_lg_zimmer (guid INT UNSIGNED NOT NULL PRIMARY KEY, "
++                                        "bis INT UNSIGNED NOT NULL) ENGINE=InnoDB");
++        CharacterDatabase.DirectExecute("DELETE FROM sw_lg_zimmer WHERE bis < UNIX_TIMESTAMP()");
++        std::lock_guard<std::mutex> lock(g_mx);
++        if (QueryResult r = CharacterDatabase.Query("SELECT guid, bis FROM sw_lg_zimmer"))
++            do
++            {
++                Field* f = r->Fetch();
++                g_zimmerBis[f[0].Get<uint32>()] = f[1].Get<uint32>();
++            } while (r->NextRow());
++    }
+ 
+     void Stat(char const* art, uint32 n, uint64 kupfer) { SwLebensglut::Zaehle(art, n, kupfer); }
+ 
+@@ -461,6 +480,8 @@ namespace
+         if (now < g_naechsterTakt)
+             return;
+         g_naechsterTakt = now + 5;
++        if (!g_zimmerGeladen)
++            ZimmerLaden();
+         bool const nachtzeit = Stunde() >= U("ZimmerAbStunde", 22) || Stunde() < U("BisStunde", 6);
+         std::vector<Player*> nachtruhe;
+         {
+@@ -610,6 +631,9 @@ namespace SwGasthaus
+             std::lock_guard<std::mutex> lock(g_mx);
+             g_zimmerBis[bot->GetGUID().GetCounter()] = Morgen();
+         }
++        // SW-727: asynchron (Map-Thread), REPLACE hält je Bot eine Zeile
++        CharacterDatabase.Execute("REPLACE INTO sw_lg_zimmer (guid, bis) VALUES ({}, {})", bot->GetGUID().GetCounter(),
++                                  Morgen());
+         SwBotAuction::Statistik("zimmer", 1, preis);
+         Stat("zimmer_nacht", 1, preis);
+         if (urand(0, 99) < 30)
+diff --git a/src/Ai/World/Rpg/SwKriminalitaet.cpp b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+index 698c41b1..f2a720f7 100644
+--- a/src/Ai/World/Rpg/SwKriminalitaet.cpp
++++ b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+@@ -922,6 +922,23 @@ namespace
+                         // 0115 (SW-426): zwei Wachen führen den Dieb in Ketten Richtung Zelle; nach Krimi.AbfuehrMinuten
+                         // bringt ihn ein Gefangenentransport hinein (auch über Kartengrenzen)
+                         auto hf = g_haft.find(guid);
++                        // SW-727: Die Haftzeit (arrest_bis) steht in sw_lg_kopfgeld, die Zelle nur im Speicher – nach einem
++                        // Weltneustart saß der Häftling dort, wo er einloggte. Jetzt kommt er gleich wieder in seine Zelle.
++                        if (hf == g_haft.end() && U("Krimi.Abfuehren", 1))
++                        {
++                            uint32 const zi = NaechsteZelle(bot);
++                            hf = g_haft.emplace(guid, Haft{zi, now, true, {}, false, 0.0f, 0.0f, 0.0f}).first;
++                            Zelle const& z = kZellen[zi];
++                            if (bot->GetMapId() != z.map || bot->GetExactDist2d(z.x, z.y) > 8.0f)
++                            {
++                                if (bot->GetMapId() == z.map)
++                                    bot->NearTeleportTo(z.x, z.y, z.z, bot->GetOrientation());
++                                else
++                                    bot->TeleportTo(z.map, z.x, z.y, z.z, bot->GetOrientation());
++                                SwLebensglut::Zaehle("haft_nach_neustart", 1, 0);
++                                continue;
++                            }
++                        }
+                         if (hf != g_haft.end() && !hf->second.da)
+                         {
+                             Haft& h = hf->second;
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index 0d99d17c..caae8844 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -188,6 +188,14 @@ namespace
+             "CREATE TABLE IF NOT EXISTS sw_lg_pfand (id INT UNSIGNED NOT NULL AUTO_INCREMENT, guid INT UNSIGNED NOT NULL, "
+             "entry INT UNSIGNED NOT NULL, anzahl INT UNSIGNED NOT NULL, betrag BIGINT UNSIGNED NOT NULL, "
+             "seit INT UNSIGNED NOT NULL, bis INT UNSIGNED NOT NULL, PRIMARY KEY (id), KEY guid (guid)) ENGINE=InnoDB");
++        // SW-727: Tagwerk und Nickerchen-Frist überleben einen Weltneustart (vorher nur im Speicher – nach jedem Start galt
++        // jeder glutlose Bot als neu im Tagwerk, das alte Tagwerk wurde nie beendet gezählt)
++        if (!CharacterDatabase.Query("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND "
++                                     "TABLE_NAME = 'sw_lg_zustand' AND COLUMN_NAME = 'tagwerk_art'"))
++            CharacterDatabase.DirectExecute(
++                "ALTER TABLE sw_lg_zustand ADD COLUMN im_tagwerk TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++                "ADD COLUMN tagwerk_art TINYINT UNSIGNED NOT NULL DEFAULT 0, ADD COLUMN tagwerk_seit INT UNSIGNED NOT NULL "
++                "DEFAULT 0, ADD COLUMN nickerchen_ab INT UNSIGNED NOT NULL DEFAULT 0");
+         g_pbcGedaechtnis = bool(CharacterDatabase.Query(
+             "SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mod_pbc_memories'"));
+     }
+@@ -201,7 +209,8 @@ namespace
+         std::lock_guard<std::mutex> lock(g_mx);
+         if (QueryResult r = CharacterDatabase.Query(
+                 "SELECT guid, glut, lage, mahlzeiten, letzte_mahlzeit, letzter_schlaf, schlaf_ort, pleite_seit, "
+-                "landstreicher_seit, abgelegt, tagwerk, zone FROM sw_lg_zustand"))
++                "landstreicher_seit, abgelegt, tagwerk, zone, im_tagwerk, tagwerk_art, tagwerk_seit, nickerchen_ab "
++                "FROM sw_lg_zustand"))
+             do
+             {
+                 Field* f = r->Fetch();
+@@ -219,6 +228,13 @@ namespace
+                 z.wLage = z.lage;
+                 z.wTagwerk = f[10].Get<std::string>();
+                 z.wZone = f[11].Get<uint32>();
++                // SW-727: laufendes Tagwerk fortsetzen (die nächste Mahlzeit im Tagwerk nicht sofort)
++                z.imTagwerk = f[12].Get<uint8>() != 0;
++                z.tagwerkArt = f[13].Get<uint8>();
++                z.tagwerkSeit = f[14].Get<uint32>();
++                z.nickerchenAb = f[15].Get<uint32>();
++                if (z.imTagwerk)
++                    z.tagwerkMahlzeitAb = Now() + 5 * MINUTE;
+             } while (r->NextRow());
+         LOG_INFO("playerbots", "SW Lebensglut: {} Zustände geladen.", g_z.size());
+     }
+@@ -1115,7 +1131,8 @@ namespace
+               << SwBotAuction::Schuld(bot) << ",'" << Esc(z.tagwerk) << "'," << z.zone << "," << bot->GetMapId() << ","
+               << bot->GetPositionX() << "," << bot->GetPositionY() << "," << uint32(z.mahlzeiten) << "," << z.letzteMahlzeit
+               << "," << z.letzterSchlaf << "," << uint32(z.schlafOrt) << "," << z.pleiteSeit << "," << z.landstreicherSeit
+-              << "," << (z.abgelegt ? 1 : 0) << "," << now << ")";
++              << "," << (z.abgelegt ? 1 : 0) << "," << now << "," << (z.imTagwerk ? 1 : 0) << "," << uint32(z.tagwerkArt)
++              << "," << z.tagwerkSeit << "," << z.nickerchenAb << ")";
+             zeilen.push_back(q.str());
+         }
+         if (z.goldTag != Heute())
+@@ -1140,7 +1157,8 @@ namespace
+         };
+         inStuecken(zeilen,
+                    "REPLACE INTO sw_lg_zustand (guid, glut, lage, gold, schuld, tagwerk, zone, map, x, y, mahlzeiten, "
+-                   "letzte_mahlzeit, letzter_schlaf, schlaf_ort, pleite_seit, landstreicher_seit, abgelegt, ts) VALUES ",
++                   "letzte_mahlzeit, letzter_schlaf, schlaf_ort, pleite_seit, landstreicher_seit, abgelegt, ts, im_tagwerk, "
++                   "tagwerk_art, tagwerk_seit, nickerchen_ab) VALUES ",
+                    "");
+         inStuecken(gold, "REPLACE INTO sw_lg_gold (guid, tag, gold) VALUES ", "");
+         std::vector<std::string> ev;
+@@ -1231,6 +1249,7 @@ namespace
+ 
+     uint32 g_naechsterTakt = 0;
+     uint32 g_verlaufStunde = 0;
++    bool g_verlaufGeladen = false;  // SW-727: nur Welt-Thread
+     uint32 g_aufraeumen = 0;
+ 
+     void Takt()
+@@ -1240,6 +1259,14 @@ namespace
+             return;
+         g_naechsterTakt = now + std::max<uint32>(10, U("TaktSekunden", 60));
+         Laden();
++        // SW-727: zuletzt geschriebene Stunde aus der Tabelle – sonst überschrieb der erste Takt nach einem Weltneustart
++        // die laufende Stunde mit den wenigen Bots, die gerade eingeloggt waren (Website-Kurve)
++        if (!g_verlaufGeladen)
++        {
++            g_verlaufGeladen = true;
++            if (QueryResult r = CharacterDatabase.Query("SELECT CAST(IFNULL(MAX(stunde), 0) AS UNSIGNED) FROM sw_lg_verlauf"))
++                g_verlaufStunde = uint32(r->Fetch()[0].Get<uint64>());
++        }
+         std::vector<std::string> zeilen, gold;
+         uint32 online = 0, bettler = 0;
+         uint32 l[7] = {0, 0, 0, 0, 0, 0, 0};  // 0106: Lagen der Bots im Spiel (vorher alle bekannten)
+diff --git a/src/Ai/World/Rpg/SwLebensglut.h b/src/Ai/World/Rpg/SwLebensglut.h
+index 73f3b853..53211890 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.h
++++ b/src/Ai/World/Rpg/SwLebensglut.h
+@@ -28,6 +28,10 @@
+  * Alles Rechnen läuft im Welt-Thread (WorldScript::OnUpdate, alle Lebensglut.TaktSekunden), zeitlich getrennt von den
+  * Map-Threads; die Spieler-Haken (Kill, Quest, Tod, Mahlzeit) zählen nur unter einem Mutex mit. Fern ruhende Bots
+  * (0094, AllowActivity aus) bekommen nur den Grundverbrauch je Takt, kein Verhalten.
++ * Neustart (SW-727): sw_lg_zustand hält auch das laufende Tagwerk (im_tagwerk, tagwerk_art, tagwerk_seit) und die
++ * Nickerchen-Frist; bezahlte Gasthauszimmer stehen in sw_lg_zimmer (0147); Häftlinge mit laufender Haftzeit
++ * (sw_lg_kopfgeld.arrest_bis) kommen nach dem Start wieder in ihre Zelle. Nur im Speicher (verfällt in Minuten):
++ * Tatvorsatz, laufender Gasthausbesuch, Wirtshausduell, Eskorte.
+  * Daten für die Website (acore_characters): sw_lg_zustand, sw_lg_ereignis, sw_lg_tag, sw_lg_verlauf, sw_lg_gold,
+  * sw_lg_pfand. Erinnerungen für den Bot-Chat (Spenden echter Spieler, Gang auf die Straße und zurück) gehen nach
+  * mod_pbc_memories, wenn es die Tabelle gibt (Lebensglut.Gedaechtnis). Schalter: Playerbots.BotAuction.Lebensglut.* bzw. sw_bot_einstellung „Lebensglut.*“;

@@ -1,0 +1,1051 @@
+Silberwacht SW-631: Trunksucht der Zufallsbots – gefährdet, Trinker, Penner in der Stadt, Endstadium wie Ruhestand (Schalter trunksucht)
+
+Neu SwTrunksucht.{h,cpp} (Beschreibung im Kopf), Tabelle acore_characters.sw_bot_sucht, Konsole .trunksucht.
+- Einstieg 1×/Tag: Lage pleite oder schlechter + anfälliges Gemüt (Seelenfaden); Deckel und Chance je Heimatstadt aus
+  dem Elend: Anteil armer Bots der Stadt × Marktlage der Fraktion (sw_boerse_meldung 24 Std.) × Belagerung (48 Std.).
+- gefährdet (72 Std., 2 Trinkabende) → Trinker (96 Std., 3 Abende, in eigener Hauptstadt) → Penner (168 Std.) →
+  Endstadium: sw_bot_abgeschaltet grund 'trunk', SwRetire::Abschalten (aus dem Pool, Neulinge füllen nach), Abmelden.
+- Trocken (selten, 1×/Tag): Spende eines echten Spielers, Gilde, Priester in der Nähe; Entzug 72 Std. (Glut ≤ 60,
+  kein Alkohol), danach 14 Tage geschützt. Gefährdete fangen sich bei Lage Auskommen oder besser.
+Haken (alle wirkungslos, solange der Schalter für den Bot nicht gilt):
+- Gasthaus 0147: Süchtige gehen abends öfter/immer, brauchen nur einen Krug Geld, trinken schneller nach, Rausch einen
+  Krug früher; Krug zählt als Trinkabend; im Entzug kein Krug.
+- RPG: Penner kein Jagen/Questen/Sammeln/PvP – Gasthaus, sonst Stadtleben ohne Wurf (sitzen 80 %, kein Handwerk);
+  Trinker zieht es in die Stadt (Trinker.StadtProzent 50).
+- AllowActive: Penner nur aktiv, wenn ein echter Spieler in der Nähe ist.
+- Lebensglut: Penner in Lumpen, Penner betteln immer, Spende → Hilfe.
+- Login: Endstadium loggt nie mehr ein. RandomPlayerbotMgr::SwAbmelden (Sitzung sofort beenden).
+- Penner pöbeln echte Spieler in 8 m an (PoebelnMinuten 10, PoebelnProzent 30, jeder Spieler höchstens 1×/Tag).
+Chronik sw_lg_ereignis: trunk_gefaehrdet, trunk_trinker, trunk_penner, trunk_ende, trunk_entzug, trunk_trocken,
+trunk_gefangen (gleichnamige Zähler) + Bot-Gedächtnis. Einstellungen Playerbots.BotAuction.Trunksucht.* (Vorgaben im Code).
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 0e20d99..ca41d84 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -10,6 +10,7 @@
+ #include "SwSchiff.h"
+ #include "SwQuestGedraenge.h"
+ #include "SwGasthaus.h"
++#include "SwTrunksucht.h"
+ #include "SwLebensglut.h"
+ #include "SwPlatz.h"
+ #include "SwWille.h"
+@@ -359,10 +360,14 @@ namespace
+         // SW 0066: Herstellen/Arbeiten an Ort und Stelle nur, wenn dort niemand zu dicht steht
+         // SW 0102 (SW-394): im Tagwerk stellt der Handwerker öfter her, der Gesellige rastet öfter bei anderen
+         uint8 const tagwerk = SwLebensglut::TagwerkArt(bot);
+-        int32 const craftChance = tagwerk == SwLebensglut::TAGWERK_HANDWERK
++        // SW-631: Penner stellen nichts her und sitzen meist herum
++        bool const penner = SwTrunksucht::Penner(bot);
++        int32 const craftChance = penner ? 0
++                                  : tagwerk == SwLebensglut::TAGWERK_HANDWERK
+                                       ? int32(SwLebensglut::TagwerkWert("CraftChance", 60))
+                                       : sConfigMgr->GetOption<int32>("Playerbots.CityLife.CraftChance", 20);
+-        int32 const restChance = tagwerk == SwLebensglut::TAGWERK_GESELLIG
++        int32 const restChance = penner ? 80
++                                 : tagwerk == SwLebensglut::TAGWERK_GESELLIG
+                                      ? int32(SwLebensglut::TagwerkWert("RestChance", 60))
+                                      : sConfigMgr->GetOption<int32>("Playerbots.CityLife.RestChance", 25);
+         if (SwPlatz::HierFrei(bot) && roll_chance_i(craftChance))
+@@ -422,8 +427,9 @@ namespace
+             return false;
+         // SW 0030: Ruheständler zieht es öfter in die Stadt (Playerbots.Sw.Retire.CityChance)
+         if (!anreise && !tagwerk &&
+-            !roll_chance_i(std::max<int32>(sConfigMgr->GetOption<int32>("Playerbots.CityLife.Chance", 20),
+-                                           int32(SwRetire::StadtChance(bot)))))
++            !roll_chance_i(std::max<int32>({sConfigMgr->GetOption<int32>("Playerbots.CityLife.Chance", 20),
++                                            int32(SwRetire::StadtChance(bot)),
++                                            int32(SwTrunksucht::StadtChance(bot))})))  // SW-631: Trinker zieht es in die Stadt
+             return false;
+         if (!bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported() || bot->IsRooted() ||
+             bot->GetGroup() || bot->InBattleground() || bot->InArena() || bot->InBattlegroundQueue() ||
+@@ -578,6 +584,26 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+     if (info.GetStatus() != RPG_REST)
+         CityLifeClearWork(bot);
+     NewRpgStatus status = info.GetStatus();
++    // SW-631: Penner leben in der Stadt – kein Jagen, Questen, Sammeln oder PvP; abends ins Gasthaus, sonst Stadtleben
++    if (SwTrunksucht::Penner(bot))
++    {
++        if (status == RPG_GO_GRIND || status == RPG_WANDER_RANDOM || status == RPG_DO_QUEST ||
++            status == RPG_OUTDOOR_PVP || status == RPG_DO_GATHER)
++        {
++            info.ChangeToIdle();
++            return true;
++        }
++        if (status == RPG_IDLE)
++        {
++            if (SwGasthaus::Start(bot, botAI, info))
++                return true;
++            if (CityLifeTryStart(bot, botAI, info, true))
++                return true;
++            if (!SwPlatz::Rasten(bot, info))
++                info.ChangeToRest();
++            return true;
++        }
++    }
+     switch (status)
+     {
+         case RPG_IDLE:
+diff --git a/src/Ai/World/Rpg/SwGasthaus.cpp b/src/Ai/World/Rpg/SwGasthaus.cpp
+index f2cda20..bec5dac 100644
+--- a/src/Ai/World/Rpg/SwGasthaus.cpp
++++ b/src/Ai/World/Rpg/SwGasthaus.cpp
+@@ -14,6 +14,7 @@
+ #include "SwSeelenfaden.h"
+ #include "SwSeelenfadenIntern.h"
+ #include "SwStadtgespraech.h"
++#include "SwTrunksucht.h"
+ #include "NewRpgInfo.h"
+ #include "ObjectAccessor.h"
+ #include "Player.h"
+@@ -169,16 +170,23 @@ namespace
+ 
+     void Krug(Player* bot, Besuch& b, uint32 now)
+     {
+-        b.krugAb = now + urand(10, 20) * MINUTE;
++        // SW-631: Süchtige trinken schneller nach und auch ohne Rücklagen; im Entzug gar nicht
++        uint8 const durst = SwTrunksucht::Durst(bot);
++        b.krugAb = now + (durst >= 2 ? urand(5, 10) : urand(10, 20)) * MINUTE;
+         uint64 const preis = uint64(bot->GetLevel()) * U("KrugKupferProStufe", 8);
+-        if (SwLebensglut::LageVon(bot) > SwLebensglut::LAGE_KNAPP || bot->GetMoney() < preis * 2 ||
++        if (SwTrunksucht::KeinAlkohol(bot))
++            return;
++        if ((!durst && (SwLebensglut::LageVon(bot) > SwLebensglut::LAGE_KNAPP || bot->GetMoney() < preis * 2)) ||
+             !Zahlen(bot, preis))
+             return;
+         SwBotAuction::Statistik("gasthaus_krug", 1, preis);
++        SwTrunksucht::Krug(bot);
+         bot->HandleEmoteCommand(EMOTE_ONESHOT_EAT_NO_SHEATHE);
+         // Rausch baut sich im Spiel schnell ab (1 Punkt je 9 s) – je Krug ab dem dritten neu setzen, damit man es sieht
+-        if (++b.kruege >= 3)
+-            bot->SetDrunkValue(uint8(std::max<uint32>(bot->GetDrunkValue(), std::min<uint32>(100, 40 + 20 * (b.kruege - 3)))));
++        // SW-631: Süchtige zeigen den Rausch einen Krug früher (ohne Sucht unverändert ab dem dritten)
++        uint32 const ab = durst >= 2 ? 2 : 3;
++        if (++b.kruege >= ab)
++            bot->SetDrunkValue(uint8(std::max<uint32>(bot->GetDrunkValue(), std::min<uint32>(100, 40 + 20 * (b.kruege - ab)))));
+         if (urand(0, 99) < 35)
+             SwStadtgespraech::Sagen(bot, b.kruege >= 3
+                                               ? Eins({"Noch einen! ...hicks.", "Wirt! Der Krug ist schon wieder leer.",
+@@ -632,11 +640,14 @@ namespace SwGasthaus
+             entschieden = Abend();
+         }
+         uint8 const lage = SwLebensglut::LageVon(bot);
+-        if (nacht ? lage > SwLebensglut::LAGE_AUSKOMMEN : lage > SwLebensglut::LAGE_KNAPP)
++        // SW-631: abends zieht es Süchtige ins Gasthaus, egal wie es um sie steht (gefährdet oft, Trinker/Penner immer)
++        uint8 const durst = nacht ? 0 : SwTrunksucht::Durst(bot);
++        if (!durst && (nacht ? lage > SwLebensglut::LAGE_AUSKOMMEN : lage > SwLebensglut::LAGE_KNAPP))
+             return false;
+-        if (urand(0, 99) >= (nacht ? U("NachtProzent", 60) : U("AbendProzent", 35)))
++        if (urand(0, 99) >= (nacht ? U("NachtProzent", 60) : durst >= 2 ? 100u : durst ? 70u : U("AbendProzent", 35)))
+             return false;
+-        uint64 const brauchtGeld = nacht ? Zimmerpreis(bot) : uint64(bot->GetLevel()) * U("KrugKupferProStufe", 8) * 3;
++        uint64 const brauchtGeld = nacht ? Zimmerpreis(bot)
++                                         : uint64(bot->GetLevel()) * U("KrugKupferProStufe", 8) * (durst ? 1 : 3);
+         if (bot->GetMoney() < brauchtGeld && !HatZimmer(bot))
+             return false;
+         uint32 map = 0;
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index ce969da..0d99d17 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "SwLebensglut.h"
++#include "SwTrunksucht.h"
+ #include "SwGasthaus.h"
+ #include "SwLebensglutSpieler.h"
+ 
+@@ -994,7 +995,8 @@ namespace
+         if (neu < SwLebensglut::LAGE_LANDSTREICHER && z.abgelegt)
+             Anziehen(bot, z);
+         z.lage = neu;
+-        Aussehen(bot, AussehenSoll(z.lage));  // 0106 (SW-407)
++        // 0106 (SW-407); SW-631: Penner gehen in Lumpen wie Landstreicher
++        Aussehen(bot, AussehenSoll(SwTrunksucht::Penner(bot) ? uint8(SwLebensglut::LAGE_LANDSTREICHER) : z.lage));
+         TagwerkZustand(z, now);
+ 
+         // Verhalten (nur aktive Bots, nicht im Kampf, nicht in Instanzen, ohne echten Meister)
+@@ -1004,7 +1006,7 @@ namespace
+         {
+             if (z.imTagwerk)
+                 TagwerkTakt(bot, botAI, z, now);
+-            if (z.lage >= SwLebensglut::LAGE_PLEITE)
++            if (z.lage >= SwLebensglut::LAGE_PLEITE || SwTrunksucht::Penner(bot))  // SW-631: Penner betteln immer
+                 Betteln(bot, botAI, z);
+             if (z.lage == SwLebensglut::LAGE_VERSCHULDET)
+                 Inkasso(bot, z);
+@@ -1751,6 +1753,7 @@ namespace SwLebensglut
+         if (!Betrifft(bot) || !spender || !kupfer)
+             return;
+         Stat("spende_echt", 1, kupfer);
++        SwTrunksucht::Hilfe(bot);  // SW-631: Spende hilft, vom Krug zu lassen
+         SwBotAuction::Statistik("almosen", 1, kupfer);
+         Ereignis(bot, "spende", kupfer, spender, "bekam " + Geld(kupfer) + " von " + spender->GetName());
+         Erinnerung(bot, "Als du in Not warst und um Almosen batest, legte dir " + spender->GetName() + " " + Geld(kupfer) +
+diff --git a/src/Ai/World/Rpg/SwTrunksucht.cpp b/src/Ai/World/Rpg/SwTrunksucht.cpp
+new file mode 100644
+index 0000000..8265012
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwTrunksucht.cpp
+@@ -0,0 +1,682 @@
++/*
++ * Silberwacht SW-631: Trunksucht der Zufallsbots – Beschreibung im Kopf von SwTrunksucht.h
++ */
++
++#include "SwTrunksucht.h"
++
++#include "Chat.h"
++#include "CommandScript.h"
++#include "DBCStores.h"
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "Guild.h"
++#include "GuildMgr.h"
++#include "SwBotAuction.h"
++#include "SwLebensglut.h"
++#include "SwRetire.h"
++#include "SwSeelenfaden.h"
++#include "SwSeelenfadenIntern.h"
++#include "SwStadtgespraech.h"
++#include "Log.h"
++#include "ObjectAccessor.h"
++#include "ObjectMgr.h"
++#include "Player.h"
++#include "Playerbots.h"
++#include "Random.h"
++#include "RandomPlayerbotMgr.h"
++#include "ScriptMgr.h"
++#include "SwSchalter.h"
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <initializer_list>
++#include <iterator>
++#include <mutex>
++#include <shared_mutex>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++using namespace Acore::ChatCommands;
++
++namespace
++{
++    constexpr char const* NAME = "trunksucht";
++    constexpr uint8 STAEDTE = 8;  // wie mod-city-siege: 0 Sturmwind … 7 Silbermond
++    char const* const STADT[STAEDTE] = {"Sturmwind", "Eisenschmiede", "Darnassus", "Die Exodar",
++                                        "Orgrimmar", "Unterstadt",    "Donnerfels", "Silbermond"};
++
++    uint32 U(char const* key, uint32 def)
++    {
++        return SwBotAuction::Einstellung((std::string("Trunksucht.") + key).c_str(), def);
++    }
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++    uint32 Tag() { return (Now() - 12 * HOUR) / DAY; }  // ein Tag reicht von Mittag bis Mittag (wie Gasthaus-Abend)
++
++    std::string Eins(std::initializer_list<char const*> l)
++    {
++        auto it = l.begin();
++        std::advance(it, urand(0, uint32(l.size()) - 1));
++        return *it;
++    }
++
++    // Heimatstadt nach Rasse (Nummern wie mod-city-siege)
++    uint8 Heimat(uint8 rasse)
++    {
++        switch (rasse)
++        {
++            case RACE_HUMAN: return 0;
++            case RACE_DWARF: case RACE_GNOME: return 1;
++            case RACE_NIGHTELF: return 2;
++            case RACE_DRAENEI: return 3;
++            case RACE_ORC: case RACE_TROLL: return 4;
++            case RACE_UNDEAD_PLAYER: return 5;
++            case RACE_TAUREN: return 6;
++            case RACE_BLOODELF: return 7;
++            default: return 0;
++        }
++    }
++
++    bool EigeneHauptstadt(Player* bot)
++    {
++        AreaTableEntry const* zone = sAreaTableStore.LookupEntry(bot->GetZoneId());
++        if (!zone || !(zone->flags & AREA_FLAG_CAPITAL))
++            return false;
++        // team: 2 = Allianz, 4 = Horde (wie NewRpgAction IsOwnCapital)
++        return !(zone->team == 4 && bot->GetTeamId() == TEAM_ALLIANCE) &&
++               !(zone->team == 2 && bot->GetTeamId() == TEAM_HORDE);
++    }
++
++    struct Sucht
++    {
++        uint8 stufe = SwTrunksucht::FREI;
++        uint32 seit = 0;          // Beginn der aktuellen Stufe
++        uint8 abende = 0;         // Trinkabende in dieser Stufe
++        uint32 letzterAbend = 0;  // Tag des letzten gezählten Trinkabends
++        uint32 trockenSeit = 0;   // zuletzt trocken geworden (Schutz)
++        uint8 heimat = 0;
++        bool hilfe = false;       // Spende eines echten Spielers seit dem letzten Wurf
++        bool gilt = false;        // Schalter gilt für diesen Bot (zuletzt im Takt)
++        uint32 trockenTag = 0;    // zuletzt auf trocken gewürfelt
++        uint32 poebelnAb = 0;
++    };
++
++    std::shared_mutex g_tmx;                  // Blatt-Sperre: unter ihr wird nichts anderes aufgerufen
++    std::unordered_map<uint32, Sucht> g_s;    // Low-GUID → Sucht (auch offline, aus sw_bot_sucht)
++    std::unordered_map<uint32, uint32> g_geprueft;  // Low-GUID → Tag der letzten Einstiegs-Prüfung (nur Welt-Thread)
++    std::unordered_map<uint32, uint32> g_gepoebelt; // echter Spieler → Tag (nur Welt-Thread)
++    std::atomic<bool> g_an{false};
++    std::atomic<uint32> g_penner{0};
++    uint32 g_naechsterTakt = 0;
++    uint32 g_elendAb = 0;
++    bool g_geladen = false;
++
++    // Elend je Heimatstadt (Welt-Thread)
++    std::array<float, STAEDTE> g_elend{};
++    std::array<uint32, STAEDTE> g_deckel{};
++    std::array<uint32, STAEDTE> g_neuHeute{};
++    uint32 g_neuTag = 0;
++
++    void Schreiben(uint32 guid, Sucht const& s)
++    {
++        CharacterDatabase.Execute(
++            "REPLACE INTO sw_bot_sucht (guid, stufe, seit, abende, letzter_abend, trocken_seit, heimat, ts) VALUES "
++            "({}, {}, {}, {}, {}, {}, {}, UNIX_TIMESTAMP())",
++            guid, uint32(s.stufe), s.seit, uint32(s.abende), s.letzterAbend, s.trockenSeit, uint32(s.heimat));
++    }
++
++    void Laden()
++    {
++        g_geladen = true;
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_bot_sucht (guid INT UNSIGNED NOT NULL PRIMARY KEY, "
++            "stufe TINYINT UNSIGNED NOT NULL DEFAULT 0, seit INT UNSIGNED NOT NULL DEFAULT 0, "
++            "abende TINYINT UNSIGNED NOT NULL DEFAULT 0, letzter_abend INT UNSIGNED NOT NULL DEFAULT 0, "
++            "trocken_seit INT UNSIGNED NOT NULL DEFAULT 0, heimat TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++            "ts INT UNSIGNED NOT NULL DEFAULT 0, KEY stufe (stufe)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 "
++            "COMMENT='SW-631 Trunksucht der Zufallsbots (0 frei 1 gefaehrdet 2 Trinker 3 Penner 4 Endstadium 5 Entzug)'");
++        uint32 penner = 0;
++        std::unique_lock<std::shared_mutex> lock(g_tmx);
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT guid, stufe, seit, abende, letzter_abend, trocken_seit, heimat FROM sw_bot_sucht"))
++            do
++            {
++                Field* f = r->Fetch();
++                Sucht s;
++                s.stufe = f[1].Get<uint8>();
++                s.seit = f[2].Get<uint32>();
++                s.abende = f[3].Get<uint8>();
++                s.letzterAbend = f[4].Get<uint32>();
++                s.trockenSeit = f[5].Get<uint32>();
++                s.heimat = std::min<uint8>(f[6].Get<uint8>(), STAEDTE - 1);
++                if (s.stufe == SwTrunksucht::PENNER)
++                    ++penner;
++                g_s[f[0].Get<uint32>()] = s;
++            } while (r->NextRow());
++        g_penner = penner;
++        LOG_INFO("playerbots", "[SW Trunksucht] {} Einträge geladen ({} Penner).", g_s.size(), penner);
++    }
++
++    // Elend je Heimatstadt aus Lebenslagen, Marktlage und Belagerung (Welt-Thread, stündlich)
++    void ElendBerechnen(uint32 now)
++    {
++        g_elendAb = now + HOUR;
++        std::array<uint32, STAEDTE> bots{}, arme{}, suechtig{};
++        for (auto const& [guid, bot] : sRandomPlayerbotMgr.GetAllBots())
++        {
++            if (!bot || !bot->IsInWorld() || !sRandomPlayerbotMgr.IsRandomBot(bot) || !SwLebensglut::Betrifft(bot))
++                continue;
++            uint8 const h = Heimat(bot->getRace());
++            ++bots[h];
++            if (SwLebensglut::LageVon(bot) >= SwLebensglut::LAGE_PLEITE)
++                ++arme[h];
++        }
++        {
++            std::shared_lock<std::shared_mutex> lock(g_tmx);
++            for (auto const& [guid, s] : g_s)
++                if (s.stufe >= SwTrunksucht::GEFAEHRDET && s.stufe <= SwTrunksucht::PENNER)
++                    ++suechtig[s.heimat];
++        }
++        // Marktlage je Fraktion (Auktionshaus 2 Allianz, 6 Horde) in Hundertsteln
++        int32 markt[2] = {0, 0};
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT haus, art, COUNT(*) FROM sw_boerse_meldung WHERE zeit > UNIX_TIMESTAMP() - 86400 "
++                "AND haus IN (2, 6) GROUP BY haus, art"))
++            do
++            {
++                Field* f = r->Fetch();
++                int32 const i = f[0].Get<uint8>() == 6 ? 1 : 0;
++                std::string const art = f[1].Get<std::string>();
++                int32 const n = int32(f[2].Get<uint64>());
++                markt[i] += n * (art == "panik"                             ? int32(U("Markt.Panik", 25))
++                                 : art == "krieg" || art == "nachwehen"    ? int32(U("Markt.Krieg", 15))
++                                 : art == "erholung"                       ? -int32(U("Markt.Erholung", 15))
++                                                                           : 0);
++            } while (r->NextRow());
++        // Belagerung der Stadt in den letzten 48 Std.
++        std::array<float, STAEDTE> bel;
++        bel.fill(1.0f);
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT city, outcome FROM sw_livemap_siege_history WHERE ended > UNIX_TIMESTAMP() - 172800"))
++            do
++            {
++                Field* f = r->Fetch();
++                uint8 const c = f[0].Get<uint8>();
++                if (c < STAEDTE)
++                    bel[c] = f[1].Get<std::string>() == "gefallen" ? U("Belagerung.GefallenProzent", 150) / 100.0f
++                                                                   : U("Belagerung.GehaltenProzent", 90) / 100.0f;
++            } while (r->NextRow());
++
++        uint32 const proArm = U("ProArmProzent", 25);
++        float const min = U("AnteilMinPromille", 5) / 1000.0f, max = U("AnteilMaxPromille", 60) / 1000.0f;
++        std::string log;
++        for (uint8 h = 0; h < STAEDTE; ++h)
++        {
++            int32 const m = std::clamp(markt[h >= 4 ? 1 : 0], -50, 100);
++            float const arm = bots[h] ? float(arme[h]) / float(bots[h]) : 0.0f;
++            g_elend[h] = arm * (1.0f + m / 100.0f) * bel[h];
++            float const anteil = std::clamp(g_elend[h] * proArm / 100.0f, min, max);
++            g_deckel[h] = uint32(anteil * float(std::max<uint32>(bots[h], 20)) + 0.5f);
++            log += std::string(h ? ", " : "") + STADT[h] + " " + std::to_string(int32(g_elend[h] * 100)) + " % → " +
++                   std::to_string(suechtig[h]) + "/" + std::to_string(g_deckel[h]);
++        }
++        LOG_INFO("playerbots", "[SW Trunksucht] Elend je Stadt (Süchtige/Deckel): {}", log);
++    }
++
++    void Chronik(Player* bot, char const* art, std::string const& text, char const* zahl)
++    {
++        SwLebensglut::Chronik(bot, art, 0, nullptr, text);
++        SwLebensglut::Zaehle(zahl, 1, 0);
++    }
++
++    void StufeSetzen(uint32 guid, Sucht& s, uint8 stufe, uint32 now)
++    {
++        if (s.stufe == SwTrunksucht::PENNER && stufe != SwTrunksucht::PENNER && g_penner)
++            --g_penner;
++        if (stufe == SwTrunksucht::PENNER && s.stufe != SwTrunksucht::PENNER)
++            ++g_penner;
++        s.stufe = stufe;
++        s.seit = now;
++        s.abende = 0;
++        Schreiben(guid, s);
++    }
++
++    // Endstadium: abschalten, aus dem Pool, ausloggen (Welt-Thread)
++    void Ende(Player* bot, uint32 guid)
++    {
++        CharacterDatabase.Execute(
++            "REPLACE INTO sw_bot_abgeschaltet (guid, account, grund, seit, ersatz) VALUES ({}, {}, 'trunk', "
++            "UNIX_TIMESTAMP(), 0)",
++            guid, bot->GetSession() ? bot->GetSession()->GetAccountId() : 0);
++        SwRetire::Abschalten(guid);
++        Chronik(bot, "trunk_ende",
++                "ist in " + std::string(STADT[Heimat(bot->getRace())]) + " nicht mehr gesehen worden – der Krug hat gewonnen",
++                "trunk_ende");
++        LOG_INFO("playerbots", "[SW Trunksucht] {} im Endstadium – loggt nie mehr ein (Platz für einen Neuling).",
++                 bot->GetName());
++        sRandomPlayerbotMgr.SwAbmelden(guid);
++    }
++
++    // Einstieg prüfen (Welt-Thread, einmal je Tag und Bot)
++    void Einstieg(Player* bot, uint32 guid, uint32 now, uint32 tag)
++    {
++        uint32& geprueft = g_geprueft[guid];
++        if (geprueft == tag)
++            return;
++        geprueft = tag;
++        uint8 const h = Heimat(bot->getRace());
++        uint32 trocken = 0;
++        uint32 suechtigHier = 0;
++        {
++            std::shared_lock<std::shared_mutex> lock(g_tmx);
++            auto it = g_s.find(guid);
++            if (it != g_s.end())
++                trocken = it->second.trockenSeit;
++            for (auto const& [g, s] : g_s)
++                if (s.heimat == h && s.stufe >= SwTrunksucht::GEFAEHRDET && s.stufe <= SwTrunksucht::PENNER)
++                    ++suechtigHier;
++        }
++        if (trocken && now < trocken + U("SchutzTage", 14) * DAY)
++            return;
++        if (g_neuTag != tag)
++        {
++            g_neuTag = tag;
++            g_neuHeute.fill(0);
++        }
++        if (suechtigHier >= g_deckel[h] || g_neuHeute[h] >= U("NeuJeStadtTag", 5))
++            return;
++        if (SwLebensglut::LageVon(bot) < SwLebensglut::LAGE_PLEITE)
++            return;
++        float faktor = 1.0f;
++        SwSeelenfaden::Regeln::Wesen w;
++        SwSeelenfaden::Regeln::Gemuet g;
++        if (SwSeelenfaden::An() && SwSeelenfaden::Betrifft(bot) &&
++            SwSeelenfaden::Intern::SeeleVon(guid, w, g))
++        {
++            float const grenze = -float(U("LauneUnter", 2));
++            if (g.laune > grenze && g.zuversicht > grenze)
++                return;  // nicht anfällig
++            faktor *= w.fleiss >= 2 ? 0.5f : 1.0f;
++            faktor *= w.gesellig >= 2 ? 1.3f : 1.0f;
++        }
++        else
++            faktor = 0.5f;  // ohne Seelenfaden nur die Armut
++        float const chance =
++            std::clamp(g_elend[h] * float(U("ChanceFaktor", 150)), 2.0f, float(U("ChanceMax", 40))) * faktor;
++        if (frand(0.0f, 100.0f) >= chance)
++            return;
++        ++g_neuHeute[h];
++        Sucht neu;
++        {
++            std::unique_lock<std::shared_mutex> lock(g_tmx);
++            Sucht& s = g_s[guid];
++            s.heimat = h;
++            s.gilt = true;
++            StufeSetzen(guid, s, SwTrunksucht::GEFAEHRDET, now);
++            neu = s;
++        }
++        Chronik(bot, "trunk_gefaehrdet", "greift abends immer öfter zum Krug", "trunk_gefaehrdet");
++        SwLebensglut::Erinnern(bot, "Ich trinke in letzter Zeit zu viel. Das Geld reicht ja ohnehin nicht.", 2);
++    }
++
++    // Trocken werden (einmal je Tag gewürfelt, Stufe 1–3)
++    bool TrockenWurf(Player* bot, Sucht const& s)
++    {
++        float chance = float(U("TrockenPromille", 40)) / 10.0f;
++        chance *= s.stufe == SwTrunksucht::GEFAEHRDET ? 1.5f : s.stufe == SwTrunksucht::TRINKER ? 0.75f : 0.4f;
++        if (s.hilfe)
++            chance += float(U("Trocken.SpendeProzent", 10));
++        if (bot->GetGuildId())
++            chance += float(U("Trocken.GildeProzent", 2));
++        // ein Priester in der Nähe (Rufweite)
++        for (auto const& [g, p] : sRandomPlayerbotMgr.GetAllBots())
++            if (p && p != bot && p->IsInWorld() && p->getClass() == CLASS_PRIEST && p->GetMapId() == bot->GetMapId() &&
++                p->GetExactDist2d(bot) < 30.0f)
++            {
++                chance += float(U("Trocken.PriesterProzent", 5));
++                break;
++            }
++        return frand(0.0f, 100.0f) < chance;
++    }
++
++    // Penner pöbeln echte Spieler in der Nähe an (jeder höchstens 1×/Tag)
++    // (Welt-Thread, nicht unter g_tmx)
++    void Poebeln(Player* bot, uint32 guid, uint32 now, uint32 tag)
++    {
++        {
++            std::unique_lock<std::shared_mutex> lock(g_tmx);
++            auto it = g_s.find(guid);
++            if (it == g_s.end() || now < it->second.poebelnAb)
++                return;
++            it->second.poebelnAb = now + U("PoebelnMinuten", 10) * MINUTE;
++        }
++        if (urand(0, 99) >= U("PoebelnProzent", 30))
++            return;
++        for (Player* p : sRandomPlayerbotMgr.GetPlayers())
++        {
++            if (!p || !p->IsInWorld() || p->IsGameMaster() || p->GetMapId() != bot->GetMapId() ||
++                p->GetExactDist2d(bot) > 8.0f)
++                continue;
++            uint32& t = g_gepoebelt[p->GetGUID().GetCounter()];
++            if (t == tag)
++                continue;
++            t = tag;
++            bot->SetFacingToObject(p);
++            bot->HandleEmoteCommand(urand(0, 1) ? EMOTE_ONESHOT_RUDE : EMOTE_ONESHOT_POINT);
++            SwStadtgespraech::Sagen(
++                bot, Eins({"Wasss glotzt du so? ...hicks.", "Hey, du da! Haste mal 'n Silberling?",
++                           "Früher war ich mal wer, weissu?", "Geh mir aus der Sonne, Abenteurer!",
++                           "Du hältst dich wohl für was Besseres, was?", "Noch einen Krug, dann erzähl ich dir alles..."}));
++            SwLebensglut::Zaehle("trunk_poebeln", 1, 0);
++            return;
++        }
++    }
++
++    // Stufen weiterführen (Welt-Thread)
++    void Schritt(Player* bot, uint32 guid, uint32 now, uint32 tag)
++    {
++        Sucht s;
++        {
++            std::shared_lock<std::shared_mutex> lock(g_tmx);
++            auto it = g_s.find(guid);
++            if (it == g_s.end())
++                return;
++            s = it->second;
++        }
++        uint8 neu = s.stufe;
++        char const* art = nullptr;
++        std::string text;
++        uint32 const dauer = now > s.seit ? now - s.seit : 0;
++        bool trockenGewuerfelt = false;
++        if (s.stufe >= SwTrunksucht::GEFAEHRDET && s.stufe <= SwTrunksucht::PENNER && s.trockenTag != tag)
++        {
++            trockenGewuerfelt = true;
++            if (TrockenWurf(bot, s))
++            {
++                neu = SwTrunksucht::ENTZUG;
++                art = "trunk_entzug";
++                text = s.hilfe ? "will nach einer Spende vom Krug lassen" : "will vom Krug lassen";
++            }
++        }
++        if (neu == s.stufe)
++            switch (s.stufe)
++            {
++                case SwTrunksucht::GEFAEHRDET:
++                    if (dauer >= U("GefaehrdetStunden", 72) * HOUR && s.abende >= U("GefaehrdetAbende", 2))
++                    {
++                        neu = SwTrunksucht::TRINKER;
++                        art = "trunk_trinker";
++                        text = "ist dem Krug verfallen";
++                    }
++                    else if (SwLebensglut::LageVon(bot) <= SwLebensglut::LAGE_AUSKOMMEN)
++                    {
++                        neu = SwTrunksucht::FREI;
++                        art = "trunk_gefangen";
++                        text = "hat sich gefangen und trinkt wieder maßvoll";
++                    }
++                    break;
++                case SwTrunksucht::TRINKER:
++                    if (dauer >= U("TrinkerStunden", 96) * HOUR && s.abende >= U("TrinkerAbende", 3) &&
++                        EigeneHauptstadt(bot))
++                    {
++                        neu = SwTrunksucht::PENNER;
++                        art = "trunk_penner";
++                        text = "lebt jetzt auf den Straßen von " + std::string(STADT[s.heimat]) +
++                               " und vertrinkt jedes Almosen";
++                    }
++                    break;
++                case SwTrunksucht::PENNER:
++                    if (dauer >= U("PennerStunden", 168) * HOUR)
++                        neu = SwTrunksucht::ENDSTADIUM;
++                    break;
++                case SwTrunksucht::ENTZUG:
++                    if (dauer >= U("EntzugStunden", 72) * HOUR)
++                    {
++                        neu = SwTrunksucht::FREI;
++                        art = "trunk_trocken";
++                        text = "ist trocken";
++                    }
++                    else
++                    {
++                        float const glut = SwLebensglut::GlutVon(bot);
++                        float const deckel = float(U("EntzugGlutMax", 60));
++                        if (glut > deckel)
++                            SwLebensglut::GlutAendern(bot, deckel - glut);
++                    }
++                    break;
++                default:
++                    break;
++            }
++        {
++            std::unique_lock<std::shared_mutex> lock(g_tmx);
++            auto it = g_s.find(guid);
++            if (it == g_s.end())
++                return;
++            Sucht& w = it->second;
++            if (trockenGewuerfelt)
++            {
++                w.trockenTag = tag;
++                w.hilfe = false;
++            }
++            if (neu != w.stufe)
++            {
++                if (neu == SwTrunksucht::FREI && w.stufe == SwTrunksucht::ENTZUG)
++                    w.trockenSeit = now;
++                StufeSetzen(guid, w, neu, now);
++            }
++        }
++        if (neu == SwTrunksucht::PENNER)
++            Poebeln(bot, guid, now, tag);
++        if (art)
++        {
++            Chronik(bot, art, text, art);
++            if (neu == SwTrunksucht::ENTZUG)
++                SwLebensglut::Erinnern(bot, "Ich will nicht mehr trinken. Es wird schwer, aber ich will es.", 3);
++            else if (neu == SwTrunksucht::PENNER)
++                SwLebensglut::Erinnern(bot, "Ich habe alles vertrunken. Jetzt schlafe ich auf der Straße.", 3);
++            else if (neu == SwTrunksucht::FREI && s.stufe == SwTrunksucht::ENTZUG)
++                SwLebensglut::Erinnern(bot, "Ich bin trocken. Kein Krug mehr.", 3);
++        }
++        if (neu == SwTrunksucht::ENDSTADIUM)
++            Ende(bot, guid);
++    }
++
++    void Takt()
++    {
++        uint32 const now = Now();
++        if (now < g_naechsterTakt)
++            return;
++        g_naechsterTakt = now + std::max<uint32>(10, U("TaktSekunden", 60));
++        bool const an = !SwSchalter::Notbremse() && SwSchalter::StufeVon(NAME) != SwSchalter::Stufe::Aus &&
++                        SwLebensglut::An();
++        g_an = an;
++        if (!an)
++            return;
++        if (!g_geladen)
++            Laden();
++        if (now >= g_elendAb)
++            ElendBerechnen(now);
++        uint32 const tag = Tag();
++        for (auto const& [og, bot] : sRandomPlayerbotMgr.GetAllBots())
++        {
++            if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported() || !sRandomPlayerbotMgr.IsRandomBot(bot) ||
++                !SwLebensglut::Betrifft(bot))
++                continue;
++            uint32 const guid = og.GetCounter();
++            bool const gilt = SwSchalter::Gilt(NAME, bot);
++            uint8 stufe = SwTrunksucht::FREI;
++            {
++                std::unique_lock<std::shared_mutex> lock(g_tmx);
++                auto it = g_s.find(guid);
++                if (it != g_s.end())
++                {
++                    it->second.gilt = gilt;
++                    stufe = it->second.stufe;
++                }
++            }
++            if (!gilt)
++                continue;
++            if (stufe == SwTrunksucht::ENDSTADIUM)
++            {
++                sRandomPlayerbotMgr.SwAbmelden(guid);  // dürfte gar nicht mehr online sein
++                continue;
++            }
++            if (stufe == SwTrunksucht::FREI)
++                Einstieg(bot, guid, now, tag);
++            else
++                Schritt(bot, guid, now, tag);
++        }
++    }
++
++    Player* Finden(std::string const& name)
++    {
++        std::string n = name;
++        if (!normalizePlayerName(n))
++            return nullptr;
++        return ObjectAccessor::FindPlayerByName(n, false);
++    }
++
++    bool HandleTrunksucht(ChatHandler* handler, Optional<std::string> name, Optional<std::string> was,
++                          Optional<uint32> wert)
++    {
++        if (!name || *name == "status")
++        {
++            uint32 n[6] = {0, 0, 0, 0, 0, 0};
++            {
++                std::shared_lock<std::shared_mutex> lock(g_tmx);
++                for (auto const& [g, s] : g_s)
++                    if (s.stufe < 6)
++                        ++n[s.stufe];
++            }
++            handler->PSendSysMessage("[SW Trunksucht] {}: gefährdet {}, Trinker {}, Penner {}, Endstadium {}, Entzug {}",
++                                     g_an ? "an" : "aus", n[1], n[2], n[3], n[4], n[5]);
++            for (uint8 h = 0; h < STAEDTE; ++h)
++                handler->PSendSysMessage("[SW Trunksucht] {}: Elend {} %, Deckel {}", STADT[h],
++                                         int32(g_elend[h] * 100), g_deckel[h]);
++            return true;
++        }
++        Player* bot = Finden(*name);
++        if (!bot || !GET_PLAYERBOT_AI(bot))
++        {
++            handler->PSendSysMessage("[SW Trunksucht] {} ist kein Bot im Spiel.", *name);
++            return true;
++        }
++        uint32 const guid = bot->GetGUID().GetCounter();
++        if (was && *was == "stufe" && wert && *wert <= SwTrunksucht::ENTZUG)
++        {
++            {
++                std::unique_lock<std::shared_mutex> lock(g_tmx);
++                Sucht& s = g_s[guid];
++                s.heimat = Heimat(bot->getRace());
++                StufeSetzen(guid, s, uint8(*wert), Now());
++            }
++            if (*wert == SwTrunksucht::ENDSTADIUM)
++                Ende(bot, guid);
++        }
++        else if (was && *was == "hilfe")
++            SwTrunksucht::Hilfe(bot);
++        Sucht s;
++        {
++            std::shared_lock<std::shared_mutex> lock(g_tmx);
++            auto it = g_s.find(guid);
++            if (it != g_s.end())
++                s = it->second;
++        }
++        handler->PSendSysMessage("[SW Trunksucht] {}: Stufe {} seit {} min, Trinkabende {}, Heimat {}, Hilfe {}, Schalter {}",
++                                 bot->GetName(), uint32(s.stufe), s.seit ? (Now() - s.seit) / MINUTE : 0,
++                                 uint32(s.abende), STADT[s.heimat], s.hilfe ? "ja" : "nein",
++                                 SwSchalter::Gilt(NAME, bot) ? "gilt" : "gilt nicht");
++        return true;
++    }
++
++    class TrunksuchtWorldScript : public WorldScript
++    {
++    public:
++        TrunksuchtWorldScript() : WorldScript("SwTrunksuchtWorldScript", {WORLDHOOK_ON_UPDATE}) {}
++        void OnUpdate(uint32 /*diff*/) override { Takt(); }
++    };
++
++    class TrunksuchtCommandScript : public CommandScript
++    {
++    public:
++        TrunksuchtCommandScript() : CommandScript("SwTrunksuchtCommandScript") {}
++        ChatCommandTable GetCommands() const override
++        {
++            static ChatCommandTable commandTable = {
++                {"trunksucht", HandleTrunksucht, SEC_ADMINISTRATOR, Console::Yes},
++            };
++            return commandTable;
++        }
++    };
++
++    // Abfrage für die Haken: Stufe, wenn der Schalter für den Bot gilt
++    uint8 StufeVon(Player* bot)
++    {
++        if (!g_an || !bot)
++            return SwTrunksucht::FREI;
++        std::shared_lock<std::shared_mutex> lock(g_tmx);
++        auto it = g_s.find(bot->GetGUID().GetCounter());
++        return it != g_s.end() && it->second.gilt ? it->second.stufe : uint8(SwTrunksucht::FREI);
++    }
++}
++
++namespace SwTrunksucht
++{
++    bool Penner(Player* bot) { return g_penner && StufeVon(bot) == PENNER; }
++
++    uint8 Durst(Player* bot)
++    {
++        uint8 const s = StufeVon(bot);
++        return s == GEFAEHRDET ? 1 : (s == TRINKER || s == PENNER) ? 2 : 0;
++    }
++
++    bool KeinAlkohol(Player* bot) { return StufeVon(bot) == ENTZUG; }
++
++    uint32 StadtChance(Player* bot)
++    {
++        uint8 const s = StufeVon(bot);
++        return s == TRINKER ? U("Trinker.StadtProzent", 50) : s == PENNER ? 100 : 0;
++    }
++
++    bool Endstadium(uint32 guid)
++    {
++        if (!g_geladen)
++            return false;
++        std::shared_lock<std::shared_mutex> lock(g_tmx);
++        auto it = g_s.find(guid);
++        return it != g_s.end() && it->second.stufe == ENDSTADIUM;
++    }
++
++    void Krug(Player* bot)
++    {
++        if (!g_an || !bot)
++            return;
++        uint32 const tag = Tag();
++        std::unique_lock<std::shared_mutex> lock(g_tmx);
++        auto it = g_s.find(bot->GetGUID().GetCounter());
++        if (it == g_s.end() || !it->second.gilt || it->second.stufe < GEFAEHRDET || it->second.stufe > PENNER ||
++            it->second.letzterAbend == tag)
++            return;
++        it->second.letzterAbend = tag;
++        if (it->second.abende < 250)
++            ++it->second.abende;
++        Schreiben(it->first, it->second);
++    }
++
++    void Hilfe(Player* bot)
++    {
++        if (!g_an || !bot)
++            return;
++        std::unique_lock<std::shared_mutex> lock(g_tmx);
++        auto it = g_s.find(bot->GetGUID().GetCounter());
++        if (it != g_s.end() && it->second.stufe >= GEFAEHRDET && it->second.stufe <= PENNER)
++            it->second.hilfe = true;
++    }
++
++    void AddScripts()
++    {
++        new TrunksuchtWorldScript();
++        new TrunksuchtCommandScript();
++    }
++}
+diff --git a/src/Ai/World/Rpg/SwTrunksucht.h b/src/Ai/World/Rpg/SwTrunksucht.h
+new file mode 100644
+index 0000000..2665d69
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwTrunksucht.h
+@@ -0,0 +1,61 @@
++/*
++ * Silberwacht SW-631: Trunksucht der Zufallsbots (Schalter „trunksucht“, docs/schalter.md; beta = fester Bot-Anteil)
++ *
++ * Stufen: 0 frei · 1 gefährdet · 2 Trinker · 3 Penner · 4 Endstadium · 5 Entzug
++ * - Einstieg (einmal je Tag und Bot): Lebenslage pleite oder schlechter, anfälliges Gemüt (Seelenfaden: Laune oder
++ *   Zuversicht niedrig; fleißig schützt, gesellig gefährdet). Wie viele es höchstens werden und wie leicht es geht,
++ *   hängt am Elend der Heimatstadt (Hauptstadt der Rasse): Anteil armer Bots dieser Stadt, Marktlage der Fraktion
++ *   (Panik, Krieg, Nachwehen, Erholung in den letzten 24 Std.) und eine Belagerung der Stadt in den letzten 48 Std.
++ * - gefährdet → Trinker → Penner nach Trunksucht.*Stunden UND genug Trinkabenden (Krüge im Gasthaus, 0147, bezahlt).
++ *   Penner wird nur, wer gerade in einer eigenen Hauptstadt ist. Gefährdete fangen sich, wenn Lage und Laune gut werden.
++ * - Penner: bleibt in der Stadt (Stadtleben ohne Wurf, kein Questen/Jagen/Sammeln/PvP), sitzt viel, bettelt, pöbelt
++ *   echte Spieler an (jeder höchstens 1×/Tag), trinkt abends im Gasthaus, geht in Lumpen. Weniger KI: aktiv nur, wenn
++ *   ein echter Spieler in der Nähe ist.
++ * - Endstadium: loggt aus und nie mehr ein (sw_bot_abgeschaltet, grund 'trunk'; der Charakter bleibt erhalten), fällt
++ *   aus dem Pool – Neulinge füllen nach (0029, SW-618). Auch bei Schalter aus bleibt das so.
++ * - Trocken (selten, einmal je Tag gewürfelt): höher nach einer Spende eines echten Spielers, mit Gilde oder einem
++ *   Priester in der Nähe. Danach Entzug (Glut gedeckelt, kein Alkohol), dann frei und eine Weile geschützt.
++ * Spuren: Chronik sw_lg_ereignis (trunk_*), Gedächtnis, Zähler; Tabelle acore_characters.sw_bot_sucht.
++ * Konsole: .trunksucht [status | <Name> [stufe <0-5> | hilfe]]
++ *
++ * Thread: Takt im Welt-Thread; Abfragen (Penner, Durst …) aus jedem Thread, eigene Blatt-Sperre (ruft nichts anderes).
++ */
++
++#ifndef SW_TRUNKSUCHT_H
++#define SW_TRUNKSUCHT_H
++
++#include "Define.h"
++
++class Player;
++
++namespace SwTrunksucht
++{
++    enum Stufe : uint8
++    {
++        FREI = 0,
++        GEFAEHRDET = 1,
++        TRINKER = 2,
++        PENNER = 3,
++        ENDSTADIUM = 4,
++        ENTZUG = 5
++    };
++
++    // Penner (Schalter gilt für den Bot): bleibt in der Stadt, wenig KI
++    bool Penner(Player* bot);
++    // 0 = kein Durst, 1 = gefährdet, 2 = Trinker/Penner (Gasthaus: öfter hin, mehr Krüge, auch ohne Rücklagen)
++    uint8 Durst(Player* bot);
++    // im Entzug: kein Alkohol
++    bool KeinAlkohol(Player* bot);
++    // Stadtleben: so viel Prozent zieht es den Bot in die Stadt (0 = wie immer)
++    uint32 StadtChance(Player* bot);
++    // Endstadium: loggt nie mehr ein (unabhängig vom Schalter)
++    bool Endstadium(uint32 guid);
++    // Gasthaus (0147): Krug getrunken und bezahlt
++    void Krug(Player* bot);
++    // echter Spieler hat gespendet (Map-Thread) – höhere Chance, trocken zu werden
++    void Hilfe(Player* bot);
++
++    void AddScripts();
++}
++
++#endif
+diff --git a/src/Bot/SwRetire.cpp b/src/Bot/SwRetire.cpp
+index 879eae1..9c01772 100644
+--- a/src/Bot/SwRetire.cpp
++++ b/src/Bot/SwRetire.cpp
+@@ -1259,6 +1259,12 @@ namespace SwRetire
+         return true;
+     }
+ 
++    void Abschalten(uint32 guid)
++    {
++        std::unique_lock<std::shared_mutex> guard(retireLock);
++        pool.erase(guid);
++    }
++
+     std::vector<LoginChar> NeulingeAuswaehlen(uint32 max)
+     {
+         std::vector<LoginChar> out;
+diff --git a/src/Bot/SwRetire.h b/src/Bot/SwRetire.h
+index 0f6908f..62285ed 100644
+--- a/src/Bot/SwRetire.h
++++ b/src/Bot/SwRetire.h
+@@ -98,6 +98,9 @@ namespace SwRetire
+     bool IsVorrat(uint32 guid);
+     // Alle Typ-1-Charaktere der Konten (aus dem Speicher statt einer DB-Abfrage je Konto). false = Pool nicht geladen.
+     bool LoginListe(std::vector<uint32> const& accounts, std::vector<LoginChar>& out);
++    // SW-631: Charakter (Low-GUID) aus dem Pool nehmen – loggt nicht mehr ein, zählt nicht mehr zur Stufenverteilung
++    // (sw_bot_abgeschaltet schreibt der Aufrufer; beim nächsten Start lädt der Pool ihn ohnehin nicht mehr)
++    void Abschalten(uint32 guid);
+     // Neulinge mit Bedarf, die jetzt einloggen sollen (offene Vormerkungen zuerst, dann neu aus dem Vorrat), höchstens max
+     std::vector<LoginChar> NeulingeAuswaehlen(uint32 max);
+     // RandomizeFirst: Stufe für einen vorgemerkten Neuling. keinTeleport = im Startgebiet bleiben (StartZoneUpTo).
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index 2e500c3..39e2762 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -56,6 +56,7 @@
+ #include "SpellAuraEffects.h"
+ #include "SpellInfo.h"
+ #include "Transport.h"
++#include "SwTrunksucht.h"
+ #include "SwElevator.h"
+ #include "SwSchiff.h"
+ #include "SwBotAuction.h"
+@@ -4907,6 +4908,10 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
+     if (bot->InBattlegroundQueue())
+         return true;
+ 
++    // SW-631: Penner sparen KI – aktiv nur, wenn ein echter Spieler in der Nähe ist (sonst sitzen sie still)
++    if (SwTrunksucht::Penner(bot))
++        return HasPlayerNearby();
++
+     // bot is in a guild that contains a real player
+     if (sPlayerbotAIConfig.BotActiveAloneForceWhenInGuild)
+     {
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 0cb84d3..2dce27f 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -13,6 +13,7 @@ namespace SwPortal { bool WantsOnline(uint32 guid); }
+ #include "SwBotBuddy.h"
+ #include "SwGuildAdmin.h"
+ #include "SwRetire.h"
++#include "SwTrunksucht.h"
+ #include "PlayerbotsDatabase.h"
+ #include "AiFactory.h"
+ #include "Battleground.h"
+@@ -1137,6 +1138,10 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
+             if (SwRetire::IsVorrat(charInfo.guid))
+                 return false;
+ 
++            // SW-631: Trunksucht im Endstadium – loggt nie mehr ein
++            if (SwTrunksucht::Endstadium(charInfo.guid))
++                return false;
++
+             // SW 0046: der Spieler hinter dem Konto – hat aufgehört, oder spielt zu dieser Tageszeit selten
+             if (!SwRetire::SpielerDarfEinloggen(charInfo.accountId))
+                 return false;
+diff --git a/src/Bot/RandomPlayerbotMgr.h b/src/Bot/RandomPlayerbotMgr.h
+index bb5fc48..49b21b2 100644
+--- a/src/Bot/RandomPlayerbotMgr.h
++++ b/src/Bot/RandomPlayerbotMgr.h
+@@ -133,6 +133,8 @@ public:
+     uint32 activeBots = 0;
+     static bool HandlePlayerbotConsoleCommand(ChatHandler* handler, char const* args);
+     bool IsRandomBot(Player* bot);
++    // SW-631: Sitzung sofort beenden (der nächste Bot-Takt loggt aus, wie am Sitzungsende)
++    void SwAbmelden(uint32 bot) { SetEventValue(bot, "add", 0, 0); }
+     bool IsRandomBot(ObjectGuid::LowType bot);
+     bool IsAddclassBot(Player* bot);
+     bool IsAddclassBot(ObjectGuid::LowType bot);
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index d16ed1e..b09287f 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -10,6 +10,7 @@
+ #include "SwLebensglutSpieler.h"
+ #include "SwBotHandel.h"
+ #include "SwGasthaus.h"
++#include "SwTrunksucht.h"
+ #include "SwKriminalitaet.h"
+ #include "SwStadtgespraech.h"
+ #include "SwBotWaechter.h"
+@@ -685,6 +686,7 @@ void AddPlayerbotsScripts()
+     SwStadtgespraech::AddScripts();     // SW 0105 (SW-397)
+     SwKriminalitaet::AddScripts();      // SW 0107 (SW-399)
+     SwGasthaus::AddScripts();           // SW 0147 (SW-549)
++    SwTrunksucht::AddScripts();          // SW-631 Trunksucht (Schalter trunksucht)
+     SwBotWaechter::AddScripts();  // SW 0101 (SW-404)
+     SwSchwerkraft::AddScripts();  // SW 0122 (SW-404)
+     new PlayerbotsMiscScript();

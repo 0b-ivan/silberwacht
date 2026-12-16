@@ -1,0 +1,109 @@
+Silberwacht SW-743: Hinweis auf gelöschte Charaktere im Warenkorb deutsch (Werkzustand/Stunde null löschen Charaktere, der gemerkte Warenkorb zeigte „Character … doesn't exist!“)
+diff -ru a/src/Hooks/WooCommerce/CharChange.php b/src/Hooks/WooCommerce/CharChange.php
+--- a/src/Hooks/WooCommerce/CharChange.php	2026-11-04 03:50:06
++++ b/src/Hooks/WooCommerce/CharChange.php	2026-12-12 11:45:23
+@@ -244,7 +244,7 @@
+ 
+             $charName = $char
+             ? (self::isDeletedSKU($cart_item['acore_item_sku']) ? $char->getDeletedName() : $char->getName())
+-            : "The character <$charId> doesn't exist!";
++            : "Charakter <$charId> gibt es nicht mehr";
+ 
+             $custom_items[] = array("name" => 'Character', "value" => $charName);
+         }
+diff -ru a/src/Hooks/WooCommerce/CharTransfer.php b/src/Hooks/WooCommerce/CharTransfer.php
+--- a/src/Hooks/WooCommerce/CharTransfer.php	2026-11-04 03:50:06
++++ b/src/Hooks/WooCommerce/CharTransfer.php	2026-12-12 11:45:23
+@@ -77,7 +77,7 @@
+ 
+             $char = $charRepo->findOneByGuid($charId);
+ 
+-            $charName = $char ? $char->getName() : "The character <$charId> does not exist!";
++            $charName = $char ? $char->getName() : "Charakter <$charId> gibt es nicht mehr";
+ 
+             $custom_items[] = array("name" => 'Character', "value" => $charName);
+             $custom_items[] = array("name" => 'Destination Account', "value" => $acc);
+diff -ru a/src/Hooks/WooCommerce/GuildChange.php b/src/Hooks/WooCommerce/GuildChange.php
+--- a/src/Hooks/WooCommerce/GuildChange.php	2026-11-21 15:22:20
++++ b/src/Hooks/WooCommerce/GuildChange.php	2026-12-12 11:45:23
+@@ -85,7 +85,7 @@
+ 
+             $char = $charRepo->findOneByGuid($charId);
+ 
+-            $charName = $char ? $char->getName() : "The character <$charId> does not exist!";
++            $charName = $char ? $char->getName() : "Charakter <$charId> gibt es nicht mehr";
+ 
+             $custom_items[] = array("name" => 'Character', "value" => $charName);
+             $custom_items[] = array("name" => 'New Guild Name', "value" => $guildNewName);
+diff -ru a/src/Hooks/WooCommerce/ItemRestoration.php b/src/Hooks/WooCommerce/ItemRestoration.php
+--- a/src/Hooks/WooCommerce/ItemRestoration.php	2026-11-21 15:22:20
++++ b/src/Hooks/WooCommerce/ItemRestoration.php	2026-12-12 11:45:23
+@@ -83,7 +83,7 @@
+ 
+             $char = $charRepo->findOneByGuid($charId);
+ 
+-            $charName = $char ? $char->getName() : "The character <$charId> does not exist!";
++            $charName = $char ? $char->getName() : "Charakter <$charId> gibt es nicht mehr";
+ 
+             $custom_items[] = array("name" => 'Character', "value" => $charName);
+             $custom_items[] = array("name" => 'ItemId', "value" => $itemId);
+diff -ru a/src/Hooks/WooCommerce/ItemSend.php b/src/Hooks/WooCommerce/ItemSend.php
+--- a/src/Hooks/WooCommerce/ItemSend.php	2026-12-12 09:43:22
++++ b/src/Hooks/WooCommerce/ItemSend.php	2026-12-12 11:45:23
+@@ -140,7 +140,7 @@
+ 
+             $char = $charRepo->findOneByGuid($charId);
+ 
+-            $charName = $char ? $char->getName() : "Character <$charId> doesn't exist!";
++            $charName = $char ? $char->getName() : "Charakter <$charId> gibt es nicht mehr";
+ 
+             $custom_items[] = array("name" => 'Character', "value" => $charName);
+             $custom_items[] = array("name" => 'Item', "value" => $sku->itemId);
+diff -ru a/src/Hooks/WooCommerce/NameUnlock.php b/src/Hooks/WooCommerce/NameUnlock.php
+--- a/src/Hooks/WooCommerce/NameUnlock.php	2026-11-21 15:22:20
++++ b/src/Hooks/WooCommerce/NameUnlock.php	2026-12-12 11:45:23
+@@ -20,7 +20,7 @@
+ {
+     private static $sku = "name-unlock";
+     private static $errEmptyCharName = "Please enter the character name you would like to unlock.";
+-    private static $errCharDoesNotExist = "This character does not exist.";
++    private static $errCharDoesNotExist = "Diesen Charakter gibt es nicht.";
+     private static $errNameUnavailable = "This name is not eligible for an unlock request.";
+     private static $errTempBanned = "This character is banned temporarily. Please try again at a later date.";
+     private static $errPermaBanned = "This character has been banned permanently. Please contact support to make sure the name is appropriate.";
+diff -ru a/src/Hooks/WooCommerce/Smartstone.php b/src/Hooks/WooCommerce/Smartstone.php
+--- a/src/Hooks/WooCommerce/Smartstone.php	2026-11-04 03:50:06
++++ b/src/Hooks/WooCommerce/Smartstone.php	2026-12-12 11:45:23
+@@ -250,7 +250,7 @@
+ 
+             $charId = $cart_item['acore_char_sel'];
+             $char = $charRepo->findOneByGuid($charId);
+-            $charName = $char ? $char->getName() : "Character <$charId> doesn't exist!";
++            $charName = $char ? $char->getName() : "Charakter <$charId> gibt es nicht mehr";
+ 
+             $custom_items[] = array("name" => 'Character', "value" => $charName);
+             $custom_items[] = array("name" => $label, "value" => $smartstone_id);
+diff -ru a/src/Hooks/WooCommerce/TransmogItemSend.php b/src/Hooks/WooCommerce/TransmogItemSend.php
+--- a/src/Hooks/WooCommerce/TransmogItemSend.php	2026-11-04 03:50:06
++++ b/src/Hooks/WooCommerce/TransmogItemSend.php	2026-12-12 11:45:23
+@@ -101,7 +101,7 @@
+ 
+             $char = $charRepo->findOneByGuid($charId);
+ 
+-            $charName = $char ? $char->getName() : "Character <$charId> doesn't exist!";
++            $charName = $char ? $char->getName() : "Charakter <$charId> gibt es nicht mehr";
+ 
+             $custom_items[] = array("name" => 'Character', "value" => $charName);
+             $custom_items[] = array("name" => 'Item', "value" => $itemId);
+diff -ru a/src/Hooks/WooCommerce/TransmogItemsetSend.php b/src/Hooks/WooCommerce/TransmogItemsetSend.php
+--- a/src/Hooks/WooCommerce/TransmogItemsetSend.php	2026-11-04 03:50:06
++++ b/src/Hooks/WooCommerce/TransmogItemsetSend.php	2026-12-12 11:45:23
+@@ -99,7 +99,7 @@
+ 
+             $char = $charRepo->findOneByGuid($charId);
+ 
+-            $charName = $char ? $char->getName() : "Character <$charId> doesn't exist!";
++            $charName = $char ? $char->getName() : "Charakter <$charId> gibt es nicht mehr";
+ 
+             $custom_items[] = array("name" => 'Character', "value" => $charName);
+             $custom_items[] = array("name" => 'Itemset', "value" => $itemId);

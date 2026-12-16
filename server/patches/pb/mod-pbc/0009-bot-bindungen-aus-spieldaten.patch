@@ -1,0 +1,1114 @@
+diff --git a/conf/playerbots_characters.conf.dist b/conf/playerbots_characters.conf.dist
+index e36befd..9893949 100644
+--- a/conf/playerbots_characters.conf.dist
++++ b/conf/playerbots_characters.conf.dist
+@@ -173,6 +173,62 @@ PBC.LoreChronicleLoreChars = 500
+ #     Default:     (empty)
+ PBC.LoreChronicleConnection =
+ 
++# PBC.BotBonds
++#     Description: Relationships between random bots from game data, without any LLM call.
++#                  Every PBC.BotBonds.IntervalSeconds the online random bots are checked: same
++#                  group, same dungeon/raid, same battleground side, same inn, retirees in the
++#                  same city, questing or standing side by side (same faction, similar level). PvP kills
++#                  between bots of opposite factions count towards rivalry. Points fade without
++#                  contact. Written to mod_pbc_relationships like LLM relationships (rows the
++#                  LLM wrote are never touched); state per pair in mod_pbc_bot_bonds.
++#     Default:     0
++PBC.BotBonds = 0
++
++# PBC.BotBonds.IntervalSeconds
++#     Description: Seconds between two checks (points are scaled, so the pace stays the same).
++#     Default:     300
++PBC.BotBonds.IntervalSeconds = 300
++
++# PBC.BotBonds.MaxPerBot / PBC.BotBonds.MaxRelationshipsPerBot
++#     Description: At most this many relationships from this system per bot; no new one for a
++#                  bot that already has MaxRelationshipsPerBot relationships of any source.
++#     Default:     5 / 12
++PBC.BotBonds.MaxPerBot = 5
++PBC.BotBonds.MaxRelationshipsPerBot = 12
++
++# PBC.BotBonds.MaxNewPerHour
++#     Description: New relationships per hour across all bots (0 = no limit).
++#     Default:     6
++PBC.BotBonds.MaxNewPerHour = 6
++
++# PBC.BotBonds.AcquaintancePoints / FriendPoints / FriendEncounters
++#     Description: Points per 5 minutes: group 4 (raid, other sub-group 1), dungeon 2,
++#                  battleground side by side 1, inn 1, retirees in a city 1, side by side
++#                  outdoors 0.5, next to each other in a city 0.25 (only the two nearest bots
++#                  count; inn/outdoors/city/battleground scaled down by level difference,
++#                  same guild x1.5). Acquaintance at AcquaintancePoints; friendship at
++#                  FriendPoints after FriendEncounters separate encounters (same guild: one less).
++#     Default:     12 / 60 / 3
++PBC.BotBonds.AcquaintancePoints = 12
++PBC.BotBonds.FriendPoints = 60
++PBC.BotBonds.FriendEncounters = 3
++
++# PBC.BotBonds.RivalKills / RivalEncounters
++#     Description: Rivalry (opposite factions only) after this many PvP kills between the two
++#                  (either way, fading) in at least RivalEncounters separate encounters.
++#     Default:     4 / 2
++PBC.BotBonds.RivalKills = 4
++PBC.BotBonds.RivalEncounters = 2
++
++# PBC.BotBonds.EncounterGapMinutes / HalfLifeDays / GraceHours
++#     Description: A contact after EncounterGapMinutes without one is a new encounter. Without
++#                  contact, points halve every HalfLifeDays (rivalry: twice as long) after
++#                  GraceHours; relationships step down and end below half their threshold.
++#     Default:     120 / 7 / 24
++PBC.BotBonds.EncounterGapMinutes = 120
++PBC.BotBonds.HalfLifeDays = 7
++PBC.BotBonds.GraceHours = 24
++
+ 
+ # --------------------------------------------
+ # CHARACTER SETTINGS
+diff --git a/data/sql/characters/updates/migration-20261119-bot-bonds.sql b/data/sql/characters/updates/migration-20261119-bot-bonds.sql
+new file mode 100644
+index 0000000..ffae2df
+--- /dev/null
++++ b/data/sql/characters/updates/migration-20261119-bot-bonds.sql
+@@ -0,0 +1,35 @@
++-- Bot-to-bot relationships from game data (PBC.BotBonds): state per pair of random bots.
++-- The relationship itself is written to mod_pbc_relationships (both directions); text_a / text_b
++-- hold what this system wrote there, so rows rewritten by the LLM are recognised and left alone.
++CREATE TABLE IF NOT EXISTS `mod_pbc_bot_bonds` (
++    `bot_a`         INT UNSIGNED      NOT NULL COMMENT 'Lower character GUID of the pair',
++    `bot_b`         INT UNSIGNED      NOT NULL COMMENT 'Higher character GUID of the pair',
++    `kind`          TINYINT UNSIGNED  NOT NULL DEFAULT 0 COMMENT '0 none (candidate), 1 acquaintance, 2 friend, 3 rival',
++    `cross_faction` TINYINT UNSIGNED  NOT NULL DEFAULT 0 COMMENT '1 = opposite factions (only rivalry)',
++    `score`         FLOAT             NOT NULL DEFAULT 0 COMMENT 'Contact points as of last_contact (fade afterwards)',
++    `rival`         FLOAT             NOT NULL DEFAULT 0 COMMENT 'PvP points as of last_contact',
++    `src_group`     FLOAT             NOT NULL DEFAULT 0 COMMENT 'Points from the same group',
++    `src_instance`  FLOAT             NOT NULL DEFAULT 0 COMMENT 'Points from the same dungeon/raid',
++    `src_bg`        FLOAT             NOT NULL DEFAULT 0 COMMENT 'Points from the same battleground side',
++    `src_inn`       FLOAT             NOT NULL DEFAULT 0 COMMENT 'Points from the same inn',
++    `src_city`      FLOAT             NOT NULL DEFAULT 0 COMMENT 'Points from retirees in the same city',
++    `src_near`      FLOAT             NOT NULL DEFAULT 0 COMMENT 'Points from questing side by side',
++    `src_town`      FLOAT             NOT NULL DEFAULT 0 COMMENT 'Points from meeting in a city (nearest neighbours only)',
++    `encounters`    SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Separate encounters (gap >= EncounterGapMinutes)',
++    `first_contact` INT UNSIGNED      NOT NULL DEFAULT 0,
++    `last_contact`  INT UNSIGNED      NOT NULL DEFAULT 0,
++    `kills_ab`      SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'PvP kills of bot_a on bot_b',
++    `kills_ba`      SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'PvP kills of bot_b on bot_a',
++    `place`         VARCHAR(80)       NOT NULL DEFAULT '' COMMENT 'Where they last met',
++    `inst`          VARCHAR(120)      NOT NULL DEFAULT '' COMMENT 'Last dungeon/battleground (phrased)',
++    `guild`         VARCHAR(48)       NOT NULL DEFAULT '' COMMENT 'Shared guild at the last contact',
++    `grund`         VARCHAR(255)      NOT NULL DEFAULT '' COMMENT 'Short German reason (third person) for the website',
++    `text_a`        TEXT              NULL COMMENT 'Note written for bot_a about bot_b',
++    `text_b`        TEXT              NULL COMMENT 'Note written for bot_b about bot_a',
++    `text_at`       INT UNSIGNED      NOT NULL DEFAULT 0,
++    `updated_at`    DATETIME          NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
++    PRIMARY KEY (`bot_a`, `bot_b`),
++    INDEX `idx_bot_b` (`bot_b`),
++    INDEX `idx_kind` (`kind`)
++) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
++  COMMENT='Bot-to-bot relationships from game data (PBC.BotBonds, no LLM)';
+diff --git a/src/core/pbc_main.cpp b/src/core/pbc_main.cpp
+index d73e185..3f6f359 100644
+--- a/src/core/pbc_main.cpp
++++ b/src/core/pbc_main.cpp
+@@ -5,6 +5,7 @@
+ #include "pbc_player_scripts.h"
+ #include "pbc_group_scripts.h"
+ #include "pbc_quest_scripts.h"
++#include "pbc_bot_bonds.h"
+ 
+ void Addmod_pbcScripts()
+ {
+@@ -17,6 +18,7 @@ void Addmod_pbcScripts()
+     new PBC_AllGameObjectQuestScript();
+     new PBC_AllItemQuestScript();
+     new PBC_CommandScript();
++    PBC_AddBotBondsScripts();
+ }
+ 
+ // Compatibility wrapper for checkouts that still live in the old
+diff --git a/src/core/pbc_world.cpp b/src/core/pbc_world.cpp
+index 946f2f8..0933fa6 100644
+--- a/src/core/pbc_world.cpp
++++ b/src/core/pbc_world.cpp
+@@ -12,6 +12,7 @@
+ #include "pbc_wmo_areas.h"
+ #include "pbc_log.h"
+ #include "pbc_lore_chronicle.h"
++#include "pbc_bot_bonds.h"
+ #include "ObjectAccessor.h"
+ #include "Player.h"
+ #include "Group.h"
+@@ -39,6 +40,7 @@ void PBC_WorldScript::OnStartup()
+     PBC_LoadChronicleFromDB();
+     PBC_LoadHistoryFromDB();
+     PBC_LoadRelationshipsFromDB();
++    PBC_BotBondsLoad();   // bot-to-bot relationships from game data (PBC.BotBonds)
+ 
+     // Clean orphaned messages (those with zero owners — can result from
+     // condensation between the ownership delete and the orphan cleanup,
+@@ -78,6 +80,9 @@ void PBC_WorldScript::OnStartup()
+ 
+ void PBC_WorldScript::OnShutdown()
+ {
++    if (g_PBC_Enable)
++        PBC_BotBondsSave();
++
+     if (PBC_HttpServerIsRunning())
+     {
+         PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Stopping HTTP server...");
+@@ -102,6 +107,9 @@ void PBC_WorldScript::OnUpdate(uint32_t diff)
+     }
+     s_tickTimer = 100; // 100 ms gate
+ 
++    // Bot-to-bot relationships from game data, no LLM (own wall-clock interval inside)
++    PBC_BotBondsTick();
++
+     // 0. Poll party state every 1 second
+     {
+         static time_t s_lastPartyPoll = 0;
+diff --git a/src/events/pbc_bot_bonds.cpp b/src/events/pbc_bot_bonds.cpp
+new file mode 100644
+index 0000000..5f8ec1b
+--- /dev/null
++++ b/src/events/pbc_bot_bonds.cpp
+@@ -0,0 +1,903 @@
++// Bot-to-bot relationships from game data, without any LLM call (see pbc_bot_bonds.h).
++//
++// Texts are German on purpose (this realm runs deDE); they are worded so that the
++// website's classifiers (Freund / Rivale / flüchtig bekannt, docker/cms/features)
++// read them as intended: "Freund"/"Freundin" for friends, "Rivalen" for rivals and
++// none of those words (nor "Gesellschaft", "teilen", "Mitglied", ...) for
++// acquaintances. Guild names stay out of these texts for the same reason.
++
++#include "pbc_bot_bonds.h"
++#include "pbc_config.h"
++#include "pbc_database.h"
++#include "pbc_bot_helpers.h"
++#include "pbc_utils.h"
++#include "pbc_log.h"
++
++#include "CharacterCache.h"
++#include "Config.h"
++#include "DatabaseEnv.h"
++#include "DBCStores.h"
++#include "Group.h"
++#include "Guild.h"
++#include "GuildMgr.h"
++#include "Map.h"
++#include "ObjectAccessor.h"
++#include "Player.h"
++#include "ScriptMgr.h"
++#include "WorldSession.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cmath>
++#include <ctime>
++#include <deque>
++#include <mutex>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
++
++namespace
++{
++    // ------------------------------------------------------------------ config
++    struct Config
++    {
++        bool     enable          = false;
++        uint32   interval        = 300;   // seconds between two looks at the world
++        uint32   maxPerBot       = 5;     // relationships from this system per bot
++        uint32   maxRelsPerBot   = 12;    // no new one if the bot already has this many (any source)
++        uint32   maxNewPerHour   = 6;     // new relationships per hour, all bots together
++        float    halfLifeDays    = 7.0f;  // points halve after this long without contact
++        float    graceHours      = 24.0f; // no fading during the first hours after a contact
++        float    acquaintance    = 12.0f; // points for "flüchtig bekannt"
++        float    friend_         = 60.0f; // points for "Freund"
++        uint32   friendEncounters = 3;    // separate encounters needed for a friendship (same guild: one less)
++        float    rivalKills      = 4.0f;  // (fading) PvP kills between the two for a rivalry
++        uint32   rivalEncounters = 2;     // separate encounters needed for a rivalry
++        uint32   encounterGapMin = 120;   // a contact after this long without one is a new encounter
++    } sCfg;
++
++    enum Kind : uint8 { KIND_NONE = 0, KIND_ACQ = 1, KIND_FRIEND = 2, KIND_RIVAL = 3 };
++    enum Source : uint8 { SRC_GROUP, SRC_INSTANCE, SRC_BG, SRC_INN, SRC_CITY, SRC_NEAR, SRC_TOWN, SRC_COUNT };
++
++    constexpr float  SCORE_CAP        = 250.0f;
++    constexpr float  RIVAL_CAP        = 40.0f;
++    constexpr uint32 TEXT_REFRESH_SEC = 12 * 3600;
++    constexpr uint32 META_REFRESH_SEC = 1800;
++    constexpr uint32 PRUNE_AFTER_SEC  = 2 * 86400;
++
++    struct Bond
++    {
++        uint8       kind       = KIND_NONE;
++        bool        cross      = false;     // opposite factions (only rivalry possible)
++        float       score      = 0.0f;      // as of lastContact
++        float       rival      = 0.0f;      // as of lastContact
++        float       src[SRC_COUNT] = {};    // points per source (never fade, only for the reason)
++        uint16      encounters = 0;
++        uint32      firstContact = 0;
++        uint32      lastContact  = 0;
++        uint16      killsAB = 0;            // a killed b
++        uint16      killsBA = 0;            // b killed a
++        std::string place;                  // where they last met (zone or sub-zone)
++        std::string inst;                   // last dungeon / battleground, already phrased ("in der Instanz „…“")
++        std::string guild;                  // guild name when they shared one at the last contact
++        std::string textA, textB;           // what this system wrote for a about b / b about a
++        uint32      textAt = 0;
++        bool        dirty = false;
++        bool        persisted = false;
++    };
++
++    std::unordered_map<uint64, Bond> sBonds;
++    std::unordered_set<uint32>       sRandomAccounts;
++    std::unordered_set<uint32>       sRetired;
++    std::deque<uint32>               sNewTimes;   // new relationships during the last hour
++    time_t                           sNextTick = 0;
++    time_t                           sNextMeta = 0;
++    std::atomic<bool>                sReady{false};
++
++    // PvP kills arrive from map threads.
++    struct Kill { uint32 killer, killed, mapId, zoneId; };
++    std::mutex        sKillLock;
++    std::vector<Kill> sKills;
++
++    uint64 Key(uint32 a, uint32 b) { return (uint64(std::min(a, b)) << 32) | std::max(a, b); }
++    uint32 KeyA(uint64 k) { return uint32(k >> 32); }
++    uint32 KeyB(uint64 k) { return uint32(k & 0xFFFFFFFFu); }
++
++    float Fade(float v, uint32 last, time_t now, float halfLifeDays)
++    {
++        if (v <= 0.0f || !last)
++            return v;
++        double idle = double(now) - double(last) - double(sCfg.graceHours) * 3600.0;
++        if (idle <= 0.0)
++            return v;
++        return float(v * std::pow(0.5, idle / (double(halfLifeDays) * 86400.0)));
++    }
++    float Score(Bond const& b, time_t now) { return Fade(b.score, b.lastContact, now, sCfg.halfLifeDays); }
++    float Rival(Bond const& b, time_t now) { return Fade(b.rival, b.lastContact, now, sCfg.halfLifeDays * 2.0f); }
++
++    std::string AreaName(uint32 id)
++    {
++        AreaTableEntry const* e = id ? sAreaTableStore.LookupEntry(id) : nullptr;
++        return e ? std::string(PBC_DbcString(e->area_name)) : std::string();
++    }
++
++    std::string InstancePhrase(uint32 mapId)
++    {
++        MapEntry const* m = sMapStore.LookupEntry(mapId);
++        if (!m)
++            return {};
++        std::string name(PBC_DbcString(m->name));
++        if (name.empty())
++            return {};
++        if (m->IsBattleground())  return "auf dem Schlachtfeld „" + name + "“";
++        if (m->IsBattleArena())   return "in der Arena „" + name + "“";
++        if (m->IsRaid())          return "im Schlachtzug „" + name + "“";
++        if (m->IsDungeon())       return "in der Instanz „" + name + "“";
++        return {};
++    }
++
++    std::string CharName(uint32 guid)
++    {
++        CharacterCacheEntry const* e = sCharacterCache->GetCharacterCacheByGuid(ObjectGuid::Create<HighGuid::Player>(guid));
++        return e ? e->Name : std::string();
++    }
++    bool CharFemale(uint32 guid)
++    {
++        CharacterCacheEntry const* e = sCharacterCache->GetCharacterCacheByGuid(ObjectGuid::Create<HighGuid::Player>(guid));
++        return e && e->Sex == GENDER_FEMALE;
++    }
++    std::string CharFaction(uint32 guid)
++    {
++        CharacterCacheEntry const* e = sCharacterCache->GetCharacterCacheByGuid(ObjectGuid::Create<HighGuid::Player>(guid));
++        if (!e)
++            return {};
++        return Player::TeamIdForRace(e->Race) == TEAM_HORDE ? "Horde" : "Allianz";
++    }
++
++    // ------------------------------------------------------------------ texts
++    // Main source (and a second one with at least 40 % of its points).
++    std::vector<uint8> Sources(Bond const& b)
++    {
++        uint8 best = SRC_COUNT;
++        for (uint8 s = 0; s < SRC_COUNT; ++s)
++            if (b.src[s] > 0.0f && (best == SRC_COUNT || b.src[s] > b.src[best]))
++                best = s;
++        std::vector<uint8> out;
++        if (best == SRC_COUNT)
++            return out;
++        out.push_back(best);
++        uint8 second = SRC_COUNT;
++        for (uint8 s = 0; s < SRC_COUNT; ++s)
++            if (s != best && b.src[s] >= b.src[best] * 0.4f && (second == SRC_COUNT || b.src[s] > b.src[second]))
++                second = s;
++        if (second != SRC_COUNT)
++            out.push_back(second);
++        return out;
++    }
++
++    // One reason clause. du = second person for the bot's own note, else third person for the website.
++    std::string Clause(Bond const& b, uint8 s, bool du)
++    {
++        switch (s)
++        {
++            case SRC_GROUP:    return du ? "ihr wart zusammen in einer Gruppe unterwegs" : "Zusammen in einer Gruppe unterwegs";
++            case SRC_INSTANCE: return b.inst.empty() ? (du ? "ihr wart gemeinsam in einer Instanz" : "Gemeinsam in einer Instanz")
++                                                     : (du ? "ihr wart gemeinsam " + b.inst : "Gemeinsam " + b.inst);
++            case SRC_BG:       return du ? "ihr habt " + (b.inst.empty() ? std::string("auf dem Schlachtfeld") : b.inst) + " Seite an Seite gekämpft"
++                                         : "Seite an Seite " + (b.inst.empty() ? std::string("auf dem Schlachtfeld") : b.inst) + " gekämpft";
++            case SRC_INN:      return du ? "ihr sitzt oft zur selben Zeit im Gasthaus" : "Oft zur selben Zeit im Gasthaus";
++            case SRC_CITY:     return du ? "ihr verbringt beide euren Ruhestand in der Stadt" : "Beide im Ruhestand in der Stadt";
++            case SRC_NEAR:     return du ? "ihr lauft euch immer wieder über den Weg" : "Laufen sich immer wieder über den Weg";
++            case SRC_TOWN:     return du ? "ihr trefft euch oft in der Stadt" : "Treffen sich oft in der Stadt";
++        }
++        return {};
++    }
++
++    std::string Reason(Bond const& b, bool du)
++    {
++        std::string r;
++        if (b.kind == KIND_RIVAL || (b.cross && b.rival > 0.0f))
++        {
++            uint32 total = uint32(b.killsAB) + b.killsBA;
++            std::string where = !b.place.empty() ? "in " + b.place : b.inst;
++            if (du)
++            {
++                r = "ihr seid euch im Kampf " + std::to_string(total) + "-mal begegnet";
++                if (!where.empty())
++                    r += ", zuletzt " + where;
++            }
++            else
++            {
++                r = std::to_string(total) + "-mal im Kampf aufeinandergetroffen";
++                if (!where.empty())
++                    r += ", zuletzt " + where;
++            }
++            return r;
++        }
++
++        std::vector<uint8> src = Sources(b);
++        for (size_t i = 0; i < src.size(); ++i)
++        {
++            std::string c = Clause(b, src[i], du);
++            if (i == 0)
++                r = c;
++            else
++            {
++                if (!du && !c.empty() && src[i] != SRC_BG)   // "Seite an Seite" keeps its capital
++                    c[0] = char(std::tolower(static_cast<unsigned char>(c[0])));
++                r += " und " + (du && c.rfind("ihr ", 0) == 0 ? c.substr(4) : c);
++            }
++        }
++        if (r.empty())
++            r = du ? "ihr seid euch schon begegnet" : "Schon begegnet";
++        if (b.encounters >= 2)
++            r += du ? ", schon " + std::to_string(b.encounters) + "-mal" : " (" + std::to_string(b.encounters) + "-mal)";
++        if (!b.place.empty())
++            r += ", zuletzt in " + b.place;
++        else if (!b.inst.empty() && src.size() && src[0] != SRC_INSTANCE && src[0] != SRC_BG)
++            r += ", zuletzt " + b.inst;
++        if (!b.guild.empty())
++            r += du ? ", und ihr gehört beide zur selben Gilde" : "; beide in der Gilde <" + b.guild + ">";
++        return r;
++    }
++
++    // Note of 'owner' about 'other' (Du = owner).
++    std::string NoteText(Bond const& b, uint8 kind, uint32 owner, uint32 other, uint32 a)
++    {
++        std::string name = CharName(other);
++        if (name.empty())
++            return {};
++        bool female = CharFemale(other);
++        std::string why = Reason(b, true);
++        switch (kind)
++        {
++            case KIND_ACQ:
++                return name + " kennst du flüchtig: " + why + ".";
++            case KIND_FRIEND:
++                return name + " ist " + (female ? "eine Freundin" : "ein Freund") + " von dir: " + why + ". Auf "
++                    + (female ? "sie" : "ihn") + " ist Verlass.";
++            case KIND_RIVAL:
++            {
++                uint32 won  = owner == a ? b.killsAB : b.killsBA;
++                uint32 lost = owner == a ? b.killsBA : b.killsAB;
++                std::string fac = CharFaction(other);
++                return name + (fac.empty() ? std::string() : " von der " + fac) + " siehst du als Rivalen: " + why + "; "
++                    + std::to_string(won) + "-mal hast du gesiegt, " + std::to_string(lost) + "-mal " + (female ? "sie" : "er") + ".";
++            }
++        }
++        return {};
++    }
++
++    std::string WebReason(Bond const& b, uint64 key)
++    {
++        if (b.kind == KIND_NONE)
++            return {};
++        std::string r = Reason(b, false);
++        if (b.kind == KIND_RIVAL)
++            r += " (" + CharName(KeyA(key)) + " siegte " + std::to_string(b.killsAB) + "-mal, "
++                + CharName(KeyB(key)) + " " + std::to_string(b.killsBA) + "-mal)";
++        return r;
++    }
++
++    // ------------------------------------------------------------------ pbc relationship rows
++    size_t RelCount(uint32 owner)
++    {
++        std::lock_guard<std::mutex> lock(g_PBC_RelationshipsMutex);
++        auto it = g_PBC_Relationships.find(owner);
++        return it == g_PBC_Relationships.end() ? 0 : it->second.size();
++    }
++
++    // Writes (or with an empty text removes) owner's note about target, but only a row this
++    // system wrote itself: once anything else changed it, 'mine' is cleared and the row stays.
++    void WriteNote(uint32 owner, std::string const& target, std::string& mine, std::string const& text)
++    {
++        if (target.empty())
++            return;
++        std::lock_guard<std::mutex> lock(g_PBC_RelationshipsMutex);
++        auto& rels = g_PBC_Relationships[owner];
++        auto it = rels.find(target);
++        if (it != rels.end() && it->second.text != mine)
++        {
++            mine.clear();   // written by the LLM (or by hand): not ours any more
++            return;
++        }
++        if (text.empty())
++        {
++            if (it != rels.end())
++            {
++                rels.erase(it);
++                DB_DeleteRelationship(owner, target);
++            }
++            mine.clear();
++            return;
++        }
++        if (it != rels.end() && it->second.text == text)
++            return;
++        PBC_RelationshipEntry& e = rels[target];
++        e.text = text;
++        e.updatedAt = PBC_FormatDateTime(std::time(nullptr));
++        DB_UpsertRelationship(owner, target, text);
++        mine = text;
++    }
++
++    void WriteNotes(uint64 key, Bond& b, uint8 kind, time_t now)
++    {
++        uint32 a = KeyA(key), c = KeyB(key);
++        std::string nameA = CharName(a), nameB = CharName(c);
++        std::string ta = kind ? NoteText(b, kind, a, c, a) : std::string();
++        std::string tb = kind ? NoteText(b, kind, c, a, a) : std::string();
++        // A row that is not ours (LLM-written) is left alone; on first write 'mine' is empty and
++        // an existing foreign row therefore wins.
++        WriteNote(a, nameB, b.textA, ta);
++        WriteNote(c, nameA, b.textB, tb);
++        b.textAt = uint32(now);
++        b.dirty = true;
++    }
++
++    // ------------------------------------------------------------------ state
++    void LoadMeta()
++    {
++        sRandomAccounts.clear();
++        if (QueryResult r = LoginDatabase.Query("SELECT id FROM account WHERE username LIKE 'RNDBOT%'"))
++            do sRandomAccounts.insert((*r)[0].Get<uint32>()); while (r->NextRow());
++
++        sRetired.clear();
++        if (QueryResult t = CharacterDatabase.Query(
++                "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'sw_bot_ruhestand'"))
++            if (QueryResult r = CharacterDatabase.Query("SELECT guid FROM sw_bot_ruhestand WHERE aktiv = 1"))
++                do sRetired.insert((*r)[0].Get<uint32>()); while (r->NextRow());
++    }
++
++    void Persist(bool sync)
++    {
++        std::vector<std::string> rows;
++        std::vector<uint64> gone;
++        for (auto& [key, b] : sBonds)
++        {
++            if (!b.dirty)
++                continue;
++            b.dirty = false;
++            bool keep = b.kind != KIND_NONE || b.score >= 2.0f || b.rival >= 1.0f;
++            if (!keep)
++            {
++                if (b.persisted)
++                    gone.push_back(key);
++                b.persisted = false;
++                continue;
++            }
++            std::string place = b.place, inst = b.inst, guild = b.guild, ta = b.textA, tb = b.textB, why = WebReason(b, key);
++            CharacterDatabase.EscapeString(place);
++            CharacterDatabase.EscapeString(inst);
++            CharacterDatabase.EscapeString(guild);
++            CharacterDatabase.EscapeString(ta);
++            CharacterDatabase.EscapeString(tb);
++            CharacterDatabase.EscapeString(why);
++            rows.push_back(Acore::StringFormat(
++                "({},{},{},{},{:.3f},{:.3f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{},{},{},'{}','{}','{}','{}','{}','{}',{})",
++                KeyA(key), KeyB(key), b.kind, b.cross ? 1 : 0, b.score, b.rival,
++                b.src[SRC_GROUP], b.src[SRC_INSTANCE], b.src[SRC_BG], b.src[SRC_INN], b.src[SRC_CITY], b.src[SRC_NEAR], b.src[SRC_TOWN],
++                b.encounters, b.firstContact, b.lastContact, b.killsAB, b.killsBA,
++                place, inst, guild, why, ta, tb, b.textAt));
++            b.persisted = true;
++        }
++
++        auto run = [sync](std::string const& sql)
++        {
++            if (sync)
++                CharacterDatabase.DirectExecute(sql);
++            else
++                CharacterDatabase.Execute(sql);
++        };
++        for (size_t i = 0; i < rows.size(); i += 100)
++        {
++            std::string sql = "REPLACE INTO mod_pbc_bot_bonds (bot_a, bot_b, kind, cross_faction, score, rival, "
++                "src_group, src_instance, src_bg, src_inn, src_city, src_near, src_town, encounters, first_contact, last_contact, "
++                "kills_ab, kills_ba, place, inst, guild, grund, text_a, text_b, text_at) VALUES ";
++            for (size_t j = i; j < rows.size() && j < i + 100; ++j)
++                sql += (j > i ? "," : "") + rows[j];
++            run(sql);
++        }
++        for (uint64 key : gone)
++            run(Acore::StringFormat("DELETE FROM mod_pbc_bot_bonds WHERE bot_a = {} AND bot_b = {}", KeyA(key), KeyB(key)));
++    }
++
++    // ------------------------------------------------------------------ contacts
++    struct BotInfo
++    {
++        Player* p;
++        uint32  guid;
++        uint32  map, instance, zone, area;
++        uint8   level;
++        TeamId  team;      // original faction
++        TeamId  bgTeam;
++        uint32  group;
++        uint8   subGroup;
++        bool    raid;
++        uint32  guild;
++        bool    inn, city, retired;
++        MapEntry const* mapEntry;
++    };
++
++    struct Contact
++    {
++        uint8       src;
++        float       points;
++        std::string place;
++        std::string inst;
++        std::string guild;
++        bool        cross;
++    };
++
++    float LevelFactor(uint8 l1, uint8 l2)
++    {
++        int d = std::abs(int(l1) - int(l2));
++        if (d <= 3)  return 1.0f;
++        if (d <= 6)  return 0.6f;
++        if (d <= 10) return 0.3f;
++        return 0.1f;
++    }
++
++    void Touch(Bond& b, time_t now)
++    {
++        // bring the points up to date before adding, then count a new encounter if needed
++        b.score = Score(b, now);
++        b.rival = Rival(b, now);
++        if (!b.encounters || uint32(now) - b.lastContact >= sCfg.encounterGapMin * 60)
++            b.encounters = uint16(std::min<uint32>(b.encounters + 1, 60000));
++        if (!b.firstContact)
++            b.firstContact = uint32(now);
++        b.lastContact = uint32(now);
++        b.dirty = true;
++    }
++
++    void CollectContacts(std::vector<BotInfo> const& bots, std::unordered_map<uint64, Contact>& out)
++    {
++        float const tickScale = float(sCfg.interval) / 300.0f;  // points are per 5 minutes
++        auto offer = [&](BotInfo const& x, BotInfo const& y, uint8 src, float pts, std::string place, std::string inst)
++        {
++            bool sameGuild = x.guild && x.guild == y.guild;
++            if (sameGuild)
++                pts *= 1.5f;
++            pts *= tickScale;
++            uint64 k = Key(x.guid, y.guid);
++            auto it = out.find(k);
++            if (it != out.end() && it->second.points >= pts)
++                return;
++            std::string guild;
++            if (sameGuild)
++                if (Guild* g = sGuildMgr->GetGuildById(x.guild))
++                    guild = g->GetName();
++            out[k] = Contact{ src, pts, std::move(place), std::move(inst), std::move(guild), false };
++        };
++
++        // Buckets: same map instance and zone.
++        std::unordered_map<uint64, std::vector<size_t>> buckets;
++        for (size_t i = 0; i < bots.size(); ++i)
++            buckets[(uint64(bots[i].map) << 48) ^ (uint64(bots[i].instance) << 16) ^ bots[i].zone].push_back(i);
++
++        std::unordered_set<uint64> grouped;
++        for (auto const& [bk, idx] : buckets)
++        {
++            // ambient candidates per bot (nearest two only, so a crowd never links everyone)
++            std::unordered_map<size_t, std::vector<std::pair<float, size_t>>> near;
++
++            for (size_t ii = 0; ii < idx.size(); ++ii)
++                for (size_t jj = ii + 1; jj < idx.size(); ++jj)
++                {
++                    BotInfo const& x = bots[idx[ii]];
++                    BotInfo const& y = bots[idx[jj]];
++                    float dist = x.p->GetExactDist(y.p);
++                    bool sameFaction = x.team == y.team;
++
++                    // 1. same group, close together
++                    if (x.group && x.group == y.group && dist <= 100.0f)
++                    {
++                        float pts = (x.raid && x.subGroup != y.subGroup) ? 1.0f : 4.0f;
++                        uint8 src = SRC_GROUP;
++                        std::string inst;
++                        if (x.mapEntry && x.mapEntry->IsDungeon())
++                            inst = InstancePhrase(x.map);
++                        else if (x.mapEntry && x.mapEntry->IsBattlegroundOrArena())
++                        {
++                            // the battleground raid is assigned, not chosen: counts like fighting side by side
++                            if (dist > 30.0f)
++                            {
++                                grouped.insert(Key(x.guid, y.guid));
++                                continue;
++                            }
++                            inst = InstancePhrase(x.map), src = SRC_BG;
++                            pts = (x.subGroup == y.subGroup ? 1.0f : 0.5f) * LevelFactor(x.level, y.level);
++                        }
++                        offer(x, y, src, pts, inst.empty() ? AreaName(x.zone) : std::string(), inst);
++                        grouped.insert(Key(x.guid, y.guid));
++                        continue;
++                    }
++
++                    // 2. dungeon / raid without a shared group
++                    if (x.mapEntry && x.mapEntry->IsDungeon())
++                    {
++                        if (sameFaction)
++                            offer(x, y, SRC_INSTANCE, 2.0f, std::string(), InstancePhrase(x.map));
++                        continue;
++                    }
++
++                    // 3. battleground: same side, fighting close together
++                    if (x.mapEntry && x.mapEntry->IsBattlegroundOrArena())
++                    {
++                        if (x.bgTeam == y.bgTeam && dist <= 30.0f)
++                            offer(x, y, SRC_BG, 1.0f * LevelFactor(x.level, y.level), std::string(), InstancePhrase(x.map));
++                        continue;
++                    }
++
++                    // 4. ambient: same faction, close by
++                    if (!sameFaction)
++                        continue;
++                    bool retirees = x.retired && y.retired && x.city && y.city;
++                    if (dist > (retirees ? 40.0f : 20.0f))
++                        continue;
++                    near[idx[ii]].emplace_back(dist, idx[jj]);
++                    near[idx[jj]].emplace_back(dist, idx[ii]);
++                }
++
++            for (auto& [i, list] : near)
++            {
++                std::sort(list.begin(), list.end());
++                if (list.size() > 2)
++                    list.resize(2);
++            }
++            for (auto& [i, list] : near)
++                for (auto const& [dist, j] : list)
++                {
++                    if (i > j)
++                    {
++                        // count a pair once, and only when both have it among their nearest two
++                        continue;
++                    }
++                    auto oit = near.find(j);
++                    size_t self = i;
++                    bool mutual = oit != near.end() && std::any_of(oit->second.begin(), oit->second.end(),
++                        [self](auto const& e) { return e.second == self; });
++                    if (!mutual)
++                        continue;
++                    BotInfo const& x = bots[i];
++                    BotInfo const& y = bots[j];
++                    if (grouped.count(Key(x.guid, y.guid)))
++                        continue;
++                    float lf = LevelFactor(x.level, y.level);
++                    if (x.inn && y.inn && x.area == y.area)
++                        offer(x, y, SRC_INN, 1.0f * lf, AreaName(x.area), std::string());
++                    else if (x.retired && y.retired && x.city && y.city)
++                        offer(x, y, SRC_CITY, 1.0f, AreaName(x.zone), std::string());
++                    else if (!x.city && !y.city)
++                        offer(x, y, SRC_NEAR, 0.5f * lf, AreaName(x.zone), std::string());
++                    else if (x.city && y.city && dist <= 10.0f)
++                        offer(x, y, SRC_TOWN, 0.25f * lf, AreaName(x.zone), std::string());
++                    // only the nearest two count, so a crowd at the bank never links everyone
++                }
++        }
++    }
++
++    uint8 Target(Bond const& b, time_t now)
++    {
++        if (b.cross)
++        {
++            float r = Rival(b, now);
++            if (r >= sCfg.rivalKills && b.encounters >= sCfg.rivalEncounters)
++                return KIND_RIVAL;
++            if (b.kind == KIND_RIVAL && r >= sCfg.rivalKills * 0.4f)
++                return KIND_RIVAL;
++            return KIND_NONE;
++        }
++        float s = Score(b, now);
++        uint32 needEnc = b.guild.empty() ? sCfg.friendEncounters : std::max<uint32>(2, sCfg.friendEncounters - 1);
++        if (s >= sCfg.friend_ && b.encounters >= needEnc)
++            return KIND_FRIEND;
++        if (b.kind == KIND_FRIEND && s >= sCfg.friend_ * 0.6f)
++            return KIND_FRIEND;
++        if (s >= sCfg.acquaintance)
++            return KIND_ACQ;
++        if (b.kind != KIND_NONE && s >= sCfg.acquaintance * 0.5f)
++            return KIND_ACQ;
++        return KIND_NONE;
++    }
++
++    char const* KindName(uint8 k)
++    {
++        switch (k)
++        {
++            case KIND_ACQ:    return "flüchtig bekannt";
++            case KIND_FRIEND: return "Freunde";
++            case KIND_RIVAL:  return "Rivalen";
++        }
++        return "keine Beziehung";
++    }
++
++    class PBC_BotBondsPlayerScript : public PlayerScript
++    {
++    public:
++        PBC_BotBondsPlayerScript() : PlayerScript("PBC_BotBondsPlayerScript", { PLAYERHOOK_ON_PVP_KILL }) {}
++
++        void OnPlayerPVPKill(Player* killer, Player* killed) override
++        {
++            if (!sReady || !killer || !killed || killer == killed)
++                return;
++            if (!PBC_IsBot(killer) || !PBC_IsBot(killed))
++                return;
++            if (killer->GetTeamId(true) == killed->GetTeamId(true))
++                return;   // duels / same faction: no rivalry from this
++            std::lock_guard<std::mutex> lock(sKillLock);
++            if (sKills.size() < 5000)
++                sKills.push_back({ killer->GetGUID().GetCounter(), killed->GetGUID().GetCounter(), killer->GetMapId(), killer->GetZoneId() });
++        }
++    };
++}
++
++// ---------------------------------------------------------------------------
++void PBC_AddBotBondsScripts()
++{
++    new PBC_BotBondsPlayerScript();
++}
++
++void PBC_BotBondsLoad()
++{
++    sCfg.enable           = sConfigMgr->GetOption<bool>("PBC.BotBonds", false);
++    sCfg.interval         = std::max<uint32>(30, sConfigMgr->GetOption<uint32>("PBC.BotBonds.IntervalSeconds", 300));
++    sCfg.maxPerBot        = sConfigMgr->GetOption<uint32>("PBC.BotBonds.MaxPerBot", 5);
++    sCfg.maxRelsPerBot    = sConfigMgr->GetOption<uint32>("PBC.BotBonds.MaxRelationshipsPerBot", 12);
++    sCfg.maxNewPerHour    = sConfigMgr->GetOption<uint32>("PBC.BotBonds.MaxNewPerHour", 6);
++    sCfg.halfLifeDays     = std::max(0.5f, sConfigMgr->GetOption<float>("PBC.BotBonds.HalfLifeDays", 7.0f));
++    sCfg.graceHours       = std::max(0.0f, sConfigMgr->GetOption<float>("PBC.BotBonds.GraceHours", 24.0f));
++    sCfg.acquaintance     = std::max(1.0f, sConfigMgr->GetOption<float>("PBC.BotBonds.AcquaintancePoints", 12.0f));
++    sCfg.friend_          = std::max(sCfg.acquaintance, sConfigMgr->GetOption<float>("PBC.BotBonds.FriendPoints", 60.0f));
++    sCfg.friendEncounters = std::max<uint32>(1, sConfigMgr->GetOption<uint32>("PBC.BotBonds.FriendEncounters", 3));
++    sCfg.rivalKills       = std::max(1.0f, sConfigMgr->GetOption<float>("PBC.BotBonds.RivalKills", 4.0f));
++    sCfg.rivalEncounters  = std::max<uint32>(1, sConfigMgr->GetOption<uint32>("PBC.BotBonds.RivalEncounters", 2));
++    sCfg.encounterGapMin  = std::max<uint32>(5, sConfigMgr->GetOption<uint32>("PBC.BotBonds.EncounterGapMinutes", 120));
++
++    sBonds.clear();
++    sReady = false;
++    if (!sCfg.enable)
++    {
++        PBC_Log(PBC_LogLevel::PBC_DEFAULT, "BotBonds: off (PBC.BotBonds = 0).");
++        return;
++    }
++    if (!CharacterDatabase.Query("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'mod_pbc_bot_bonds'"))
++    {
++        PBC_Log(PBC_LogLevel::PBC_ERROR, "BotBonds: table mod_pbc_bot_bonds is missing (data/sql/characters/updates), feature off.");
++        return;
++    }
++
++    if (QueryResult r = CharacterDatabase.Query(
++            "SELECT bot_a, bot_b, kind, cross_faction, score, rival, src_group, src_instance, src_bg, src_inn, src_city, src_near, src_town, "
++            "encounters, first_contact, last_contact, kills_ab, kills_ba, place, inst, guild, text_a, text_b, text_at FROM mod_pbc_bot_bonds"))
++    {
++        do
++        {
++            Field* f = r->Fetch();
++            Bond b;
++            uint32 a = f[0].Get<uint32>(), c = f[1].Get<uint32>();
++            b.kind  = f[2].Get<uint8>();
++            b.cross = f[3].Get<uint8>() != 0;
++            b.score = f[4].Get<float>();
++            b.rival = f[5].Get<float>();
++            for (uint8 s = 0; s < SRC_COUNT; ++s)
++                b.src[s] = f[6 + s].Get<float>();
++            size_t n = 6 + SRC_COUNT;
++            b.encounters   = f[n + 0].Get<uint16>();
++            b.firstContact = f[n + 1].Get<uint32>();
++            b.lastContact  = f[n + 2].Get<uint32>();
++            b.killsAB      = f[n + 3].Get<uint16>();
++            b.killsBA      = f[n + 4].Get<uint16>();
++            b.place        = f[n + 5].Get<std::string>();
++            b.inst         = f[n + 6].Get<std::string>();
++            b.guild        = f[n + 7].Get<std::string>();
++            b.textA        = f[n + 8].Get<std::string>();
++            b.textB        = f[n + 9].Get<std::string>();
++            b.textAt       = f[n + 10].Get<uint32>();
++            b.persisted    = true;
++            sBonds[Key(a, c)] = std::move(b);
++        } while (r->NextRow());
++    }
++
++    LoadMeta();
++    time_t now = std::time(nullptr);
++    sNextMeta = now + META_REFRESH_SEC;
++    sNextTick = now + 60;   // first look a minute after startup
++    sReady = true;
++
++    // relationships written during the last hour still count against MaxNewPerHour after a restart
++    sNewTimes.clear();
++    size_t active = 0;
++    for (auto const& [k, b] : sBonds)
++        if (b.kind != KIND_NONE)
++        {
++            ++active;
++            if (b.textAt && uint32(now) - b.textAt < 3600)
++                sNewTimes.push_back(b.textAt);
++        }
++    std::sort(sNewTimes.begin(), sNewTimes.end());
++    PBC_Log(PBC_LogLevel::PBC_DEFAULT, "BotBonds: {} pairs loaded ({} with a relationship), {} random-bot accounts, {} retirees, every {} s.",
++             sBonds.size(), active, sRandomAccounts.size(), sRetired.size(), sCfg.interval);
++}
++
++void PBC_BotBondsSave()
++{
++    if (sReady)
++        Persist(true);
++}
++
++void PBC_BotBondsTick()
++{
++    if (!sReady)
++        return;
++    time_t const now = std::time(nullptr);
++    if (now < sNextTick)
++        return;
++    sNextTick = now + sCfg.interval;
++
++    if (now >= sNextMeta)
++    {
++        LoadMeta();
++        sNextMeta = now + META_REFRESH_SEC;
++    }
++
++    // 1. Who is online, and where
++    std::vector<BotInfo> bots;
++    for (auto const& [guid, p] : ObjectAccessor::GetPlayers())
++    {
++        if (!p || !p->IsInWorld() || !PBC_IsBot(p) || p->IsBeingTeleported() || p->IsInFlight() || !p->IsAlive())
++            continue;
++        if (!sRandomAccounts.count(p->GetSession()->GetAccountId()))
++            continue;
++        Map* map = p->GetMap();
++        if (!map)
++            continue;
++        BotInfo bi;
++        bi.p        = p;
++        bi.guid     = p->GetGUID().GetCounter();
++        bi.map      = p->GetMapId();
++        bi.instance = p->GetInstanceId();
++        bi.zone     = p->GetZoneId();
++        bi.area     = p->GetAreaId();
++        bi.level    = p->GetLevel();
++        bi.team     = p->GetTeamId(true);
++        bi.bgTeam   = p->GetBgTeamId();
++        Group* g    = p->GetGroup();
++        bi.group    = g ? g->GetGUID().GetCounter() : 0;
++        bi.subGroup = g ? g->GetMemberGroup(p->GetGUID()) : 0;
++        bi.raid     = g && g->isRaidGroup();
++        bi.guild    = p->GetGuildId();
++        bi.inn      = p->HasRestFlag(REST_FLAG_IN_TAVERN);
++        bi.city     = p->HasRestFlag(REST_FLAG_IN_CITY);
++        bi.retired  = sRetired.count(bi.guid) != 0;
++        bi.mapEntry = map->GetEntry();
++        bots.push_back(bi);
++    }
++
++    // 2. Contacts of this tick
++    std::unordered_map<uint64, Contact> contacts;
++    CollectContacts(bots, contacts);
++    for (auto& [key, c] : contacts)
++    {
++        Bond& b = sBonds[key];
++        Touch(b, now);
++        b.score = std::min(SCORE_CAP, b.score + c.points);
++        b.src[c.src] += c.points;
++        b.place = c.place;            // empty while they meet inside an instance
++        if (!c.inst.empty())
++            b.inst = c.inst;          // the last instance / battleground is kept for the reason
++        b.guild = c.guild;
++    }
++
++    // 3. PvP kills between bots of opposite factions
++    std::vector<Kill> kills;
++    {
++        std::lock_guard<std::mutex> lock(sKillLock);
++        kills.swap(sKills);
++    }
++    for (Kill const& k : kills)
++    {
++        if (k.killer == k.killed)
++            continue;
++        uint64 key = Key(k.killer, k.killed);
++        Bond& b = sBonds[key];
++        Touch(b, now);
++        b.cross = true;
++        b.rival = std::min(RIVAL_CAP, b.rival + 1.0f);
++        if (k.killer == KeyA(key))
++            b.killsAB = uint16(std::min<uint32>(b.killsAB + 1u, 60000u));
++        else
++            b.killsBA = uint16(std::min<uint32>(b.killsBA + 1u, 60000u));
++        std::string inst = InstancePhrase(k.mapId);
++        if (!inst.empty())
++            b.inst = inst;
++        b.place = inst.empty() ? AreaName(k.zoneId) : std::string();
++    }
++
++    // 4. Decide: new, changed, faded relationships
++    while (!sNewTimes.empty() && uint32(now) - sNewTimes.front() >= 3600)
++        sNewTimes.pop_front();
++
++    std::unordered_map<uint32, uint32> perBot;
++    for (auto const& [key, b] : sBonds)
++        if (b.kind != KIND_NONE)
++        {
++            ++perBot[KeyA(key)];
++            ++perBot[KeyB(key)];
++        }
++
++    std::vector<std::pair<float, uint64>> fresh;   // candidates for a new relationship, strongest first
++    std::vector<uint64> prune;
++    uint32 changed = 0, created = 0, ended = 0;
++    for (auto& [key, b] : sBonds)
++    {
++        uint8 t = Target(b, now);
++        if (b.kind == KIND_NONE)
++        {
++            if (t != KIND_NONE)
++                fresh.emplace_back(b.cross ? Rival(b, now) * 10.0f : Score(b, now), key);
++            else if (Score(b, now) < 1.0f && Rival(b, now) < 0.5f && uint32(now) - b.lastContact > PRUNE_AFTER_SEC)
++                prune.push_back(key);
++            continue;
++        }
++        if (t != b.kind)
++        {
++            PBC_Log(PBC_LogLevel::PBC_DEFAULT, "BotBonds: {} und {}: {} -> {} (Punkte {:.1f}, Rivalität {:.1f}, Begegnungen {})",
++                     CharName(KeyA(key)), CharName(KeyB(key)), KindName(b.kind), KindName(t), Score(b, now), Rival(b, now), b.encounters);
++            if (t == KIND_NONE)
++            {
++                --perBot[KeyA(key)];
++                --perBot[KeyB(key)];
++                ++ended;
++            }
++            b.kind = t;
++            WriteNotes(key, b, t, now);
++            ++changed;
++        }
++        else if (uint32(now) - b.textAt >= TEXT_REFRESH_SEC && b.lastContact > b.textAt)
++            WriteNotes(key, b, b.kind, now);   // newer reason (place, count), at most twice a day
++    }
++
++    std::sort(fresh.begin(), fresh.end(), [](auto const& x, auto const& y) { return x.first > y.first; });
++    for (auto const& [pts, key] : fresh)
++    {
++        if (sCfg.maxNewPerHour && sNewTimes.size() >= sCfg.maxNewPerHour)
++            break;
++        uint32 a = KeyA(key), c = KeyB(key);
++        if (perBot[a] >= sCfg.maxPerBot || perBot[c] >= sCfg.maxPerBot)
++            continue;
++        if (RelCount(a) >= sCfg.maxRelsPerBot || RelCount(c) >= sCfg.maxRelsPerBot)
++            continue;
++        if (CharName(a).empty() || CharName(c).empty())
++            continue;
++        Bond& b = sBonds[key];
++        uint8 t = Target(b, now);
++        b.kind = t;
++        WriteNotes(key, b, t, now);
++        ++perBot[a];
++        ++perBot[c];
++        sNewTimes.push_back(uint32(now));
++        ++created;
++        PBC_Log(PBC_LogLevel::PBC_DEFAULT, "BotBonds: {} und {} sind jetzt {} (Punkte {:.1f}, Rivalität {:.1f}, Begegnungen {}): {}",
++                 CharName(a), CharName(c), KindName(t), Score(b, now), Rival(b, now), b.encounters, WebReason(b, key));
++    }
++
++    for (uint64 key : prune)
++    {
++        auto it = sBonds.find(key);
++        if (it == sBonds.end())
++            continue;
++        if (it->second.persisted)
++            CharacterDatabase.Execute(Acore::StringFormat("DELETE FROM mod_pbc_bot_bonds WHERE bot_a = {} AND bot_b = {}", KeyA(key), KeyB(key)));
++        sBonds.erase(it);
++    }
++
++    Persist(false);
++
++    static uint32 sTicks = 0;
++    ++sTicks;
++    bool loud = sTicks <= 3 || sTicks % std::max<uint32>(1, 3600 / sCfg.interval) == 0 || created || changed;
++    PBC_Log(loud ? PBC_LogLevel::PBC_DEFAULT : PBC_LogLevel::PBC_DEBUG,
++             "BotBonds: {} bots online, {} contacts, {} kills, {} pairs; new {}, changed {}, ended {}, pruned {}",
++             bots.size(), contacts.size(), kills.size(), sBonds.size(), created, changed, ended, prune.size());
++}
+diff --git a/src/events/pbc_bot_bonds.h b/src/events/pbc_bot_bonds.h
+new file mode 100644
+index 0000000..4b676ab
+--- /dev/null
++++ b/src/events/pbc_bot_bonds.h
+@@ -0,0 +1,31 @@
++#ifndef MOD_PBC_BOT_BONDS_H
++#define MOD_PBC_BOT_BONDS_H
++
++// ---------------------------------------------------------------------------
++// Bot-to-bot relationships from game data, without any LLM call (PBC.BotBonds).
++//
++// Every PBC.BotBonds.IntervalSeconds the world thread looks at the online random
++// bots and notes who spent time together: same group, same dungeon/raid, same
++// side of a battleground, the same inn, retirees in the same city, questing side
++// by side. PvP kills between bots of opposite factions count towards rivalry.
++// Points add up per pair, fade without contact and turn into an acquaintance,
++// later a friendship (several separate encounters) or a rivalry. The result is
++// written to mod_pbc_relationships (and the in-memory cache) like an LLM-written
++// relationship, with a short German reason built from the data. Rows written by
++// anything else (LLM relationship updates) are never touched. The per-pair state
++// lives in mod_pbc_bot_bonds.
++// ---------------------------------------------------------------------------
++
++// World thread, OnStartup after PBC_LoadRelationshipsFromDB.
++void PBC_BotBondsLoad();
++
++// World thread, from PBC_WorldScript::OnUpdate (gated by wall clock inside).
++void PBC_BotBondsTick();
++
++// World thread, OnShutdown: write pending state synchronously.
++void PBC_BotBondsSave();
++
++// Registers the PvP-kill listener (from Addmod_pbcScripts).
++void PBC_AddBotBondsScripts();
++
++#endif

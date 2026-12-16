@@ -1,0 +1,222 @@
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index d9fb451..4a86e5f 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -88,10 +88,13 @@ namespace
+     // SW 0038: Essen, Kredit und Gasthaus (Food.*, Kredit.*, Inn.*) lassen sich in der Verwaltung (Seite „Bot-Wirtschaft“)
+     // einstellen. Die Werte stehen in acore_characters.sw_bot_einstellung (schluessel ohne „Playerbots.BotAuction.“, wert)
+     // und gehen der Konfigurationsdatei vor; höchstens einmal je Minute nachgelesen, ohne Neustart oder .reload config.
+-    std::mutex g_einstMx;
++    // SW SW-446: Nachlesen ohne Sperre – vorher lief die DB-Abfrage unter g_einstMx, und alle Kartenthreads, die in
++    // dieser Zeit eine Einstellung brauchten, standen. Jetzt lädt genau ein Thread (Vergleichen-und-Tauschen auf dem
++    // Stand), getauscht wird kurz unter der Schreibsperre, gelesen mit geteilter Sperre.
++    std::shared_mutex g_einstMx;
+     std::unordered_map<std::string, std::string> g_einst;
+-    uint32 g_einstStand = 0;
+-    bool g_einstTabelle = false;
++    std::atomic<uint32> g_einstStand{0};
++    bool g_einstTabelle = false;  // nur vom gerade ladenden Thread benutzt
+ 
+     bool DbEinstellung(std::string const& key, std::string& out)
+     {
+@@ -102,10 +105,9 @@ namespace
+             return false;
+         uint32 const jetzt = uint32(GameTime::GetGameTime().count());
+         {
+-            std::unique_lock<std::mutex> lock(g_einstMx, std::try_to_lock);
+-            if (lock.owns_lock() && jetzt >= g_einstStand + 60)
++            uint32 stand = g_einstStand.load(std::memory_order_relaxed);
++            if (jetzt >= stand + 60 && g_einstStand.compare_exchange_strong(stand, jetzt))
+             {
+-                g_einstStand = jetzt;
+                 if (!g_einstTabelle)
+                 {
+                     CharacterDatabase.DirectExecute("CREATE TABLE IF NOT EXISTS sw_bot_einstellung (schluessel VARCHAR(80) NOT NULL PRIMARY KEY, "
+@@ -118,10 +120,11 @@ namespace
+                     do
+                         neu[(*r)[0].Get<std::string>()] = (*r)[1].Get<std::string>();
+                     while (r->NextRow());
++                std::unique_lock<std::shared_mutex> lock(g_einstMx);
+                 g_einst.swap(neu);
+             }
+         }
+-        std::lock_guard<std::mutex> lock(g_einstMx);
++        std::shared_lock<std::shared_mutex> lock(g_einstMx);
+         auto it = g_einst.find(key);
+         if (it == g_einst.end())
+             return false;
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index 8077893..2e500c3 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -5065,19 +5065,22 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
+ bool PlayerbotAI::AllowActivity(ActivityType activityType, bool checkNow)
+ {
+     const int activityIndex = static_cast<int>(activityType);
++    // SW SW-446: Taktzeit statt getMSTime() – AllowActivity fragen alle Bots viele Male je Takt (~2,5 % Welt-CPU nur
++    // für die Uhr). GameMSTime hat dieselbe Basis wie getMSTime und wird einmal je Welttakt gesetzt.
++    uint32 const now = uint32(GameTime::GetGameTimeMS().count());
+ 
+     if (!allowActiveCheckTimer[activityIndex])
+-        allowActiveCheckTimer[activityIndex] = getMSTime();
++        allowActiveCheckTimer[activityIndex] = now;
+ 
+     // 4500ms base + 0–499ms per-bot offset = 4500–4999ms, capping at just under 5 seconds
+     uint32 offset = bot->GetGUID().GetCounter() % 500;
+ 
+-    if (!checkNow && getMSTime() < (allowActiveCheckTimer[activityIndex] + 4500 + offset))
++    if (!checkNow && now < (allowActiveCheckTimer[activityIndex] + 4500 + offset))
+         return allowActive[activityIndex];
+ 
+     const bool allowed = AllowActive(activityType);
+     allowActive[activityIndex] = allowed;
+-    allowActiveCheckTimer[activityIndex] = getMSTime();
++    allowActiveCheckTimer[activityIndex] = now;
+ 
+     return allowed;
+ }
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index b2c99f2..586cb18 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -3509,6 +3509,7 @@ void RandomPlayerbotMgr::OnPlayerLogout(Player* player)
+         }
+     }
+ 
++    std::lock_guard<std::mutex> lock(playersMx);  // SW SW-446
+     std::vector<Player*>::iterator i = std::find(players.begin(), players.end(), player);
+     if (i != players.end())
+         players.erase(i);
+@@ -3635,7 +3636,10 @@ void RandomPlayerbotMgr::OnPlayerLogin(Player* player)
+     }
+     else
+     {
+-        players.push_back(player);
++        {
++            std::lock_guard<std::mutex> lock(playersMx);  // SW SW-446
++            players.push_back(player);
++        }
+         LOG_DEBUG("playerbots", "Including non-random bot player {} into random bot update", player->GetName().c_str());
+     }
+ }
+@@ -3648,6 +3652,7 @@ void RandomPlayerbotMgr::OnPlayerLoginError(uint32 bot)
+ 
+ Player* RandomPlayerbotMgr::GetRandomPlayer()
+ {
++    std::lock_guard<std::mutex> lock(playersMx);  // SW SW-446
+     if (players.empty())
+         return nullptr;
+ 
+diff --git a/src/Bot/RandomPlayerbotMgr.h b/src/Bot/RandomPlayerbotMgr.h
+index 26ca48b..bb5fc48 100644
+--- a/src/Bot/RandomPlayerbotMgr.h
++++ b/src/Bot/RandomPlayerbotMgr.h
+@@ -149,7 +149,8 @@ public:
+     void OnPlayerLogin(Player* player);
+     void OnPlayerLoginError(uint32 bot);
+     Player* GetRandomPlayer();
+-    std::vector<Player*> GetPlayers() { return players; };
++    // SW SW-446: Kartenthreads kopieren die Liste (GrindTarget 0049 u. a.), der Weltthread ändert sie bei An-/Abmeldung
++    std::vector<Player*> GetPlayers() { std::lock_guard<std::mutex> lock(playersMx); return players; };
+     PlayerBotMap GetAllBots() { return playerBots; };
+     void InitArenaTeams();
+     void PrintStats();
+@@ -284,6 +285,7 @@ private:
+     std::vector<WorldLocation> GetPlayerZoneTeleportLocations(std::vector<WorldLocation> const& locs, Player* bot);
+     typedef void (RandomPlayerbotMgr::*ConsoleCommandHandler)(Player*);
+     std::vector<Player*> players;
++    std::mutex playersMx;  // SW SW-446: schützt players beim Ändern und beim Kopieren aus anderen Threads
+ 
+     // std::map<uint32, std::vector<WorldLocation>> rpgLocsCache;
+     std::map<uint32, std::map<uint32, std::vector<WorldLocation>>> rpgLocsCacheLevel;
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 26bbc32..9030da8 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -13,6 +13,7 @@
+ #include <cmath>
+ #include <fstream>
+ #include <mutex>
++#include <shared_mutex>
+ #include <functional>
+ #include <queue>
+ #include <unordered_set>
+@@ -591,19 +592,21 @@ namespace
+         BORD_BEREIT,   // an der Einstiegsfläche, bereit zum Aussteigen
+     };
+     char const* const BORD_NAME[] = {"aus", "Einstieg", "geht zum Platz", "am Platz", "geht zum Ausstieg", "bereit"};
+-    std::mutex gMutex;
++    // SW-446: Lese-Schreib-Sperre – Unterwegs() fragen Hunderte Bots je Takt aus allen Kartenthreads (nur lesend);
++    // mit std::mutex blockierten sie sich gegenseitig (~2 200 Blockaden/s zusammen mit Nemesis). Schreiben ist selten.
++    std::shared_mutex gMutex;
+     std::unordered_map<uint32, Reise> gReisen;
+ 
+     Reise* Finde(uint32 guid)
+     {
+-        std::lock_guard<std::mutex> lock(gMutex);
++        std::shared_lock<std::shared_mutex> lock(gMutex);  // SW-446: nur lesen
+         auto it = gReisen.find(guid);
+         return it == gReisen.end() ? nullptr : &it->second;  // Elemente bleiben beim Einfügen anderer an ihrem Platz
+     }
+ 
+     void Loeschen(uint32 guid)
+     {
+-        std::lock_guard<std::mutex> lock(gMutex);
++        std::unique_lock<std::shared_mutex> lock(gMutex);
+         gReisen.erase(guid);
+     }
+ 
+@@ -2859,7 +2862,7 @@ namespace
+         Setze(r, drin ? P_ZUM_PLATZ : P_LAUF);
+         uint32 const guid = bot->GetGUID().GetCounter();
+         {
+-            std::lock_guard<std::mutex> lock(gMutex);
++            std::unique_lock<std::shared_mutex> lock(gMutex);
+             if (gReisen.count(guid))
+                 return false;
+             gReisen[guid] = std::move(r);
+@@ -2960,7 +2963,7 @@ namespace
+     {
+         std::vector<bool> belegt(b.nPlaetze, false);
+         {
+-            std::lock_guard<std::mutex> lock(gMutex);
++            std::shared_lock<std::shared_mutex> lock(gMutex);  // SW-446: nur lesen
+             for (auto const& [guid, o] : gReisen)
+                 if (&o != &r && o.phase == P_FAHREN && o.bordTransport == r.bordTransport && o.platz >= 0 &&
+                     o.platz < b.nPlaetze && (o.bord == BORD_HIN || o.bord == BORD_PLATZ))
+@@ -3160,7 +3163,7 @@ namespace SwSchiff
+ 
+     bool Unterwegs(uint32 guid)
+     {
+-        std::lock_guard<std::mutex> lock(gMutex);
++        std::shared_lock<std::shared_mutex> lock(gMutex);  // SW-446: nur lesen
+         return gReisen.count(guid) != 0;
+     }
+ 
+@@ -3265,7 +3268,7 @@ namespace SwSchiff
+         uint32 const guid = bot->GetGUID().GetCounter();
+         std::string const plan = Beschreibung(r);
+         {
+-            std::lock_guard<std::mutex> lock(gMutex);
++            std::unique_lock<std::shared_mutex> lock(gMutex);
+             gReisen[guid] = std::move(r);
+         }
+         // online bleibt er über SwPortal::WantsOnline (SwKeepOnline ist nicht für die Karten-Threads gedacht)
+@@ -3332,7 +3335,7 @@ namespace SwSchiff
+         uint32 const soll = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Bahn.Besucher", 3);
+         uint32 am[2] = {0, 0};
+         {
+-            std::lock_guard<std::mutex> lock(gMutex);
++            std::shared_lock<std::shared_mutex> lock(gMutex);  // SW-446: nur lesen
+             for (auto const& [guid, r] : gReisen)
+                 if (r.idx < r.legs.size() && r.legs[r.idx].art == BAHN && r.legs[r.idx].route >= 0 && r.legs[r.idx].route < 2)
+                     ++am[r.legs[r.idx].route];
+@@ -3697,7 +3700,7 @@ namespace SwSchiff
+         {
+             std::vector<std::pair<uint32, std::string>> zeilen;
+             {
+-                std::lock_guard<std::mutex> lock(gMutex);
++                std::shared_lock<std::shared_mutex> lock(gMutex);  // SW-446: nur lesen
+                 for (auto const& [guid, r] : gReisen)
+                     zeilen.emplace_back(guid, std::string(PHASE_NAME[r.phase]) + " seit " +
+                                                   std::to_string(GetMSTimeDiffToNow(r.phaseMs) / 1000) + " s, " + r.grund + ": " +

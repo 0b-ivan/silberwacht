@@ -1,0 +1,32 @@
+# German Unity Core 1.0.1 – exakte Quellstände für den macOS-Build
+#
+# Ermittelt aus dem Windows-Build (worldserver.exe, gebaut 05.11.2025):
+#  - Core-Revision aus dem Versions-String im Binary
+#  - Modul-Liste aus den eingebetteten Quellpfaden / Script-Namen
+#  - Modul-Commits: letzter Commit vor dem 05.11.2025; die mitgelieferten
+#    configs/modules/*.conf.dist sind bei allen 18 Modulen mit Config
+#    byte-identisch zur jeweiligen Repo-Version (md5 verifiziert).
+#
+# Format: <typ> <name> <git-url> <commit>   (volle 40-stellige SHA – nötig für Shallow-Fetch)
+
+core   azerothcore                     https://github.com/trickerer/AzerothCore-wotlk-with-NPCBots.git  6884736e5823e532b62ebe1e1a310eba09d8793c
+
+module mod-ale                         https://github.com/azerothcore/mod-ale.git                        bf5d1ee0c5591d945e4dfc4b09ac342e35abedea
+module mod-aoe-loot                    https://github.com/azerothcore/mod-aoe-loot.git                   f187f9c4cb192ccf56da6cb4733605487dc5ec84
+module mod-bg-item-reward              https://github.com/azerothcore/mod-bg-item-reward.git             45d918bde9e27252b3ff50e429967b2d69dc8127
+module mod-breaking-news-override      https://github.com/azerothcore/mod-breaking-news-override.git     925a85d9e8193cf58c11f4a27f6f3b2435bd7c43
+module mod-ghost-speed                 https://github.com/sogladev/mod-ghost-speed.git                   ed526955b20f8fc28bdab79715fe1221b43346e1
+module mod-grownup                     https://github.com/webluke/mod-grownup.git                        e1a5ef357bb658935a164484dd00002e4e1890d9
+module mod-guildfunds                  https://github.com/noisiver/mod-guildfunds.git                    f69bff1cfa4048a61bff9b53ce5054506005052a
+module mod-hard-modes                  https://github.com/Conan1996-2/mod-hard-modes.git                 3d2b7d7ca014e2e67e7d6c0bf6619d072aaf0242
+module mod-mount-requirements          https://github.com/zeb139/mod-mount-requirements.git              426791fb7f788bda324821ee8aa20d4c8723f55b
+module mod-mythic-plus                 https://github.com/silviu20092/mod-mythic-plus.git                c58dd598f937dbcdc282014281a45b4d7f2df7ce
+module mod-npc-services                https://github.com/azerothcore/mod-npc-services.git               14e13af963919fbe21f460af097d565a82ced58c
+module mod-peacekeeper                 https://github.com/trembon/mod-peacekeeper.git                    3cfc084f1a4d197543aca6a76ac6901fbd587f93
+module mod-profession-experience       https://github.com/Tereneckla/mod-profession-experience.git       875637901e6e7dfe3f6730e79fbf79fcb44336bb
+module mod-pvp-titles                  https://github.com/azerothcore/mod-pvp-titles.git                 2c7c16a4ff504cb43d60919552581833d7efcb05
+module mod-quick-respawn               https://github.com/hallgaeuer/mod-quick-respawn.git               051cf1ae53cc65252df49f09824ff25ac850627b
+module mod-reward-played-time-improved https://github.com/freekode/mod-reward-played-time-improved.git   e92f618edd533a7d231e7d3e8e5f031f1c3e678e
+module mod-sell-items                  https://github.com/silviu20092/mod-sell-items.git                 f0c639728610dbdff4e39e4330dc88e66dc89f11
+module mod-transmog                    https://github.com/azerothcore/mod-transmog.git                   949cdfb0b989628064d36d95b0948f8b19ec702f
+module mod-war-effort                  https://github.com/azerothcore/mod-war-effort.git                 64cff5ea6ed2e50af2a8303a531270a776c8934c

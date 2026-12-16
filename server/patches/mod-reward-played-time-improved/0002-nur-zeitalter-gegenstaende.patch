@@ -1,0 +1,53 @@
+mod-reward-played-time-improved: Belohnung nur aus Gegenständen des aktuellen Zeitalters.
+RequiredLevel <= MaxPlayerLevel, ohne Stufenanforderung ItemLevel <= MaxPlayerLevel + 6 (wie AHBot.lua).
+Arbeitsbrett SW-4: Stufe-10-Bots und Spieler bekamen Abyssrune (Stufe 80), Fischfest und Runentränke.
+
+diff --git a/src/RewardPlayedTime.cpp b/src/RewardPlayedTime.cpp
+index a2272d7..793cbc3 100644
+--- a/src/RewardPlayedTime.cpp
++++ b/src/RewardPlayedTime.cpp
+@@ -6,6 +6,8 @@
+ #include "Player.h"
+ #include "Config.h"
+ #include "Chat.h"
++#include "ObjectMgr.h"
++#include "World.h"
+ 
+ bool modRptiEnabled;
+ bool modRptiAnnounce;
+@@ -95,7 +97,8 @@ public:
+         }
+ 
+         uint32 rewardItemId = RollReward();
+-        SendRewardToPlayer(player, rewardItemId, 1);
++        if (rewardItemId) // SW: 0 = im aktuellen Zeitalter passt nichts aus der Liste
++            SendRewardToPlayer(player, rewardItemId, 1);
+ 
+         player_timer->second = 0; // reset timer
+     }
+@@ -109,10 +112,23 @@ public:
+         modRptiTimers.erase(player->GetGUID());
+     }
+ 
++    // SW (Silberwacht): nur Gegenstände, die es im aktuellen Zeitalter schon gibt – die Höchststufe (MaxPlayerLevel) folgt der
++    // Phase. Stufenanforderung höchstens Höchststufe, ohne Stufenanforderung höchstens Gegenstandsstufe Höchststufe + 6 (dieselbe
++    // Regel wie das Handelskontor, lua_scripts/AHBot.lua). Vorher bekamen Stufe-10-Charaktere Abyssrune, Fischfest und Runentränke.
+     uint32 RollReward()
+     {
+-        int32 roll = urand(0, modRptiItems.size() - 1);
+-        return modRptiItems[roll];
++        uint32 const cap = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
++        std::vector<uint32> pool;
++        pool.reserve(modRptiItems.size());
++        for (uint32 itemId : modRptiItems)
++        {
++            ItemTemplate const* t = sObjectMgr->GetItemTemplate(itemId);
++            if (t && (t->RequiredLevel ? t->RequiredLevel <= cap : t->ItemLevel <= cap + 6))
++                pool.push_back(itemId);
++        }
++        if (pool.empty())
++            return 0;
++        return pool[urand(0, pool.size() - 1)];
+     }
+ 
+     void SendRewardToPlayer(Player* receiver, uint32 itemId, uint32 count)

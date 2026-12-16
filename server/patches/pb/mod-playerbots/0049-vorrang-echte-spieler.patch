@@ -1,0 +1,93 @@
+diff --git a/src/Ai/Base/Value/GrindTargetValue.cpp b/src/Ai/Base/Value/GrindTargetValue.cpp
+--- a/src/Ai/Base/Value/GrindTargetValue.cpp
++++ b/src/Ai/Base/Value/GrindTargetValue.cpp
+@@ -5,6 +5,11 @@
+  */
+ 
+ #include "GrindTargetValue.h"
++#include "Config.h"
++#include "LootMgr.h"
++#include "ObjectMgr.h"
++#include "QuestDef.h"
++#include "RandomPlayerbotMgr.h"
+ #include "NewRpgInfo.h"
+ #include "Playerbots.h"
+ #include "ReputationMgr.h"
+@@ -28,6 +33,67 @@
+     return target;
+ }
+ 
++// SW 0049: Vorrang für echte Spieler. Braucht ein echter Spieler in der Nähe einen freien Mob für eine offene
++// Quest (Kill-Ziel oder Questbeute), fassen Bots diesen Mob nicht als Erste an. Ausgenommen: Bots dieses Spielers
++// und seiner Gruppe. Playerbots.Sw.Vorrang.Enable (1), .Radius (40 m um den Mob).
++namespace
++{
++    bool SwSpielerBrauchtKreatur(Player* player, Creature const* creature)
++    {
++        CreatureTemplate const* tmpl = creature->GetCreatureTemplate();
++        QuestStatusMap const& stand = player->getQuestStatusMap();
++        for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
++        {
++            uint32 const questId = player->GetQuestSlotQuestId(slot);
++            if (!questId)
++                continue;
++            auto const it = stand.find(questId);
++            if (it == stand.end() || it->second.Status != QUEST_STATUS_INCOMPLETE)
++                continue;
++            Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
++            if (!quest)
++                continue;
++            for (uint8 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
++            {
++                int32 const ziel = quest->RequiredNpcOrGo[i];
++                if (ziel <= 0 || it->second.CreatureOrGOCount[i] >= quest->RequiredNpcOrGoCount[i])
++                    continue;
++                if (uint32(ziel) == tmpl->Entry || uint32(ziel) == tmpl->KillCredit[0] || uint32(ziel) == tmpl->KillCredit[1])
++                    return true;
++            }
++        }
++        return tmpl->lootid && LootTemplates_Creature.HaveQuestLootForPlayer(tmpl->lootid, player);
++    }
++
++    bool SwEchterSpielerHatVorrang(Player* bot, PlayerbotAI* botAI, Unit* unit)
++    {
++        Creature* creature = unit->ToCreature();
++        if (!creature || creature->hasLootRecipient() || creature->IsInCombat())
++            return false;  // schon vergeben oder im Kampf – das regelt der Schutz vor Kill-Diebstahl
++        if (bot->InBattleground() || bot->GetMap()->Instanceable())
++            return false;
++        if (!sConfigMgr->GetOption<bool>("Playerbots.Sw.Vorrang.Enable", true, false))
++            return false;
++        std::vector<Player*> const echte = RandomPlayerbotMgr::instance().GetPlayers();
++        if (echte.empty())
++            return false;
++        float const radius = sConfigMgr->GetOption<float>("Playerbots.Sw.Vorrang.Radius", 40.0f, false);
++        for (Player* spieler : echte)
++        {
++            if (!spieler || spieler == bot || !IsRealPlayer(spieler) || !spieler->IsInWorld() ||
++                spieler->FindMap() != creature->FindMap() || !spieler->IsAlive() || spieler->IsGameMaster())
++                continue;
++            if (botAI->GetMaster() == spieler || (bot->GetGroup() && bot->GetGroup() == spieler->GetGroup()))
++                continue;  // eigene Begleiter helfen ihrem Spieler
++            if (!spieler->IsWithinDist(creature, radius))
++                continue;
++            if (SwSpielerBrauchtKreatur(spieler, creature))
++                return true;
++        }
++        return false;
++    }
++}
++
+ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
+ {
+     Group* group = bot->GetGroup();
+@@ -64,6 +130,9 @@
+         if (!unit->IsInWorld() || unit->IsDuringRemoveFromWorld())
+             continue;
+ 
++        if (SwEchterSpielerHatVorrang(bot, botAI, unit))  // SW 0049: den Mob braucht ein echter Spieler nebenan
++            continue;
++
+         if (unit->ToCreature() && !unit->ToCreature()->GetCreatureTemplate()->lootid &&
+             bot->GetReactionTo(unit) >= REP_NEUTRAL)
+             continue;

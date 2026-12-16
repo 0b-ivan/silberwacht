@@ -1,0 +1,182 @@
+diff -ru a/packages/client/components/modal/modals/ServerInfo.tsx b/packages/client/components/modal/modals/ServerInfo.tsx
+--- a/packages/client/components/modal/modals/ServerInfo.tsx
++++ b/packages/client/components/modal/modals/ServerInfo.tsx
+@@ -27,7 +27,8 @@
+       onClose={props.onClose}
+       title={props.server.name}
+       actions={[
+-        ...(canOpenSettings()
++        // Silberwacht (SW-822): kein „Einstellungen“ – die Halle wird in der Verwaltung eingestellt
++        ...(false && canOpenSettings()
+           ? [
+               {
+                 text: <Trans>Settings</Trans>,
+diff -ru a/packages/client/components/modal/modals/ReportContent.tsx b/packages/client/components/modal/modals/ReportContent.tsx
+--- a/packages/client/components/modal/modals/ReportContent.tsx
++++ b/packages/client/components/modal/modals/ReportContent.tsx
+@@ -1,5 +1,5 @@
+ import { createFormControl, createFormGroup } from "solid-forms";
+-import { For, Match, Switch } from "solid-js";
++import { For, Match, Show, Switch, createSignal } from "solid-js";
+ 
+ import { Trans, useLingui } from "@lingui/solid/macro";
+ import { API, Message as MessageI, Server, User } from "stoat.js";
+@@ -85,6 +85,17 @@
+     detail: createFormControl(""),
+   });
+ 
++  // Silberwacht (SW-822): Meldungen gehen aufs Arbeitsbrett der Spielleitung, mit optionalem Screenshot
++  const [bild, setBild] = createSignal<File | null>(null);
++  const [fertig, setFertig] = createSignal("");
++  function bildEinfuegen(e: ClipboardEvent) {
++    const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
++    if (f) {
++      e.preventDefault();
++      setBild(f);
++    }
++  }
++
+   const reasons =
+     // eslint-disable-next-line solid/reactivity
+     props.target instanceof User ? USER_REPORT_REASONS : CONTENT_REPORT_REASONS;
+@@ -98,29 +109,39 @@
+         throw new Error("NoReasonProvided");
+       }
+ 
+-      await props.client.api.post("/safety/report", {
+-        content:
+-          props.target instanceof User
+-            ? {
+-                type: "User",
+-                id: props.target.id,
+-                report_reason: category as API.UserReportReason,
+-                message_id: props.contextMessage?.id,
+-              }
+-            : props.target instanceof Server
+-              ? {
+-                  type: "Server",
+-                  id: props.target.id,
+-                  report_reason: category as API.ContentReportReason,
+-                }
+-              : {
+-                  type: "Message",
+-                  id: props.target.id,
+-                  report_reason: category as API.ContentReportReason,
+-                },
+-        additional_context: detail,
++      const fd = new FormData();
++      const ziel = props.target;
++      if (ziel instanceof User) {
++        fd.set("art", "nutzer");
++        fd.set("name", ziel.displayName ?? ziel.username);
++        if (props.contextMessage) fd.set("inhalt", props.contextMessage.content ?? "");
++      } else if (ziel instanceof Server) {
++        fd.set("art", "halle");
++        fd.set("name", ziel.name);
++      } else {
++        const m = ziel as MessageI;
++        fd.set("art", "nachricht");
++        fd.set("name", m.masquerade?.name ?? m.author?.displayName ?? m.username ?? "");
++        fd.set("inhalt", m.content ?? "");
++        fd.set("kanal", m.channel?.name ?? "");
++      }
++      fd.set("ziel", ziel.id);
++      fd.set("grund", category ? strings[category as keyof typeof strings] : "");
++      fd.set("text", detail);
++      fd.set("link", location.href);
++      const b = bild();
++      if (b) fd.set("bild", b, b.name || "screenshot.png");
++      const r = await fetch(`${location.origin}/wp-json/sw/v1/schankraum-melden`, {
++        method: "POST",
++        body: fd,
++        credentials: "same-origin",
+       });
+-      props.onClose();
++      const j = await r.json().catch(() => null);
++      if (!r.ok || !j?.ok) throw new Error(j?.message ?? `Meldung fehlgeschlagen (${r.status})`);
++      setFertig(
++        `Danke! Deine Meldung liegt als ${j.nr} bei der Spielleitung` +
++          (j.bild && j.bild !== "ok" ? ` – der Screenshot ging nicht mit (${j.bild}).` : "."),
++      );
+     } catch (error) {
+       showError(error);
+     }
+@@ -145,7 +166,7 @@
+           </Match>
+         </Switch>
+       }
+-      actions={[
++      actions={fertig() ? [{ text: "Schließen" }] : [
+         { text: <Trans>Cancel</Trans> },
+         {
+           text: <Trans>Report</Trans>,
+@@ -158,7 +179,10 @@
+       ]}
+       isDisabled={group.isPending}
+     >
+-      <form onSubmit={submit}>
++      <Show when={fertig()}>
++        <p>{fertig()}</p>
++      </Show>
++      <form onSubmit={submit} onPaste={bildEinfuegen} style={{ display: fertig() ? "none" : undefined }}>
+         <Column>
+           <div class={contentContainer()}>
+             {props.target instanceof User ? (
+@@ -198,12 +222,57 @@
+             control={group.controls.detail}
+             label={t`Give us some detail`}
+           />
++
++          {/* SW-822: Screenshot – auswählen oder mit Strg/⌘+V einfügen */}
++          <label class={bildFeld()}>
++            <span>
++              {bild() ? `Screenshot: ${bild()!.name || "eingefügtes Bild"}` : "Screenshot anhängen (optional) – auswählen oder mit Strg/⌘+V einfügen"}
++            </span>
++            <input
++              type="file"
++              accept="image/png,image/jpeg,image/webp,image/gif"
++              onChange={(e) => setBild(e.currentTarget.files?.[0] ?? null)}
++            />
++          </label>
++          <Show when={bild()}>
++            <button type="button" class={bildWeg()} onClick={() => setBild(null)}>
++              Screenshot entfernen
++            </button>
++          </Show>
+         </Column>
+       </form>
+     </Dialog>
+   );
+ }
+ 
++const bildFeld = cva({
++  base: {
++    display: "flex",
++    flexDirection: "column",
++    gap: "6px",
++    padding: "10px 12px",
++    borderRadius: "8px",
++    border: "1px dashed currentColor",
++    opacity: 0.85,
++    cursor: "pointer",
++    fontSize: "0.9em",
++    "& input": { display: "none" },
++  },
++});
++
++const bildWeg = cva({
++  base: {
++    alignSelf: "flex-start",
++    background: "none",
++    border: 0,
++    color: "inherit",
++    textDecoration: "underline",
++    cursor: "pointer",
++    fontSize: "0.85em",
++    opacity: 0.8,
++  },
++});
++
+ const contentContainer = cva({
+   base: {
+     maxWidth: "100%",

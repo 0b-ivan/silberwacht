@@ -1,0 +1,25 @@
+From 38c71a6639bd84d1e3ec781e80b819b8d3364199 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sat, 5 Dec 2026 15:45:46 +0100
+Subject: [PATCH] SW 0120 Lebensglut: Feuer an der Figur nur lodernd (SW-414)
+
+---
+ src/Ai/World/Rpg/SwLebensglut.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index 5440de2..044f0dd 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -1425,7 +1425,7 @@ namespace SwLebensglut
+             return;
+         // verborgene, unbegrenzte Optik-Auren ohne Kanal (Kanal-Auren wie 34398/34223 hält und speichert der Kern nicht)
+         // Größe kommt aus dem Client-Archiv patch-deDE-t.MPQ (client/patches/glutfeuer): ohne es sind beide Effekte groß
+-        uint32 const brennend = U("Feuer.ZauberBrennend", 45416);  // Feet of Flame, verkleinert: warmer Schein an den Füßen
++        uint32 const brennend = U("Feuer.ZauberBrennend", 0);      // 0120: aus – Feuer nur lodernd (früher 45416 Feet of Flame)
+         uint32 const lodernd = U("Feuer.ZauberLodernd", 43184);    // Headless Horseman Burning Base, verkleinert: kleine Flammen
+         uint32 soll = 0;
+         if (B("Feuer.Enable", true) && p->IsAlive() && (B("Feuer.Bots", true) || !sRandomPlayerbotMgr.IsRandomBot(p)))
+-- 
+2.56.0
+

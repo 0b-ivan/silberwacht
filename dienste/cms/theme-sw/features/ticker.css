@@ -1,0 +1,73 @@
+/* Silberwacht – Live-Ticker & Belagerungs-Countdown (features/ticker.php) */
+#sw-tk {
+	background: var(--wp--preset--color--accent-5, var(--wp--preset--color--accent-5));
+	border-bottom: 1px solid rgba(205, 191, 164, .18);
+	font-size: .9rem; line-height: 1.45; color: var(--wp--preset--color--contrast, #F1E6CF);
+}
+#sw-tk a { color: inherit; text-decoration: none; }
+#sw-tk a:hover, #sw-tk a:focus-visible { text-decoration: underline; }
+.sw-tk-badge {
+	display: inline-block; margin-right: .35rem; padding: 0 .45rem; border-radius: 3px; font-size: .72rem; font-weight: 700;
+	text-transform: uppercase; letter-spacing: .07em; vertical-align: 1px;
+	border: 1px solid var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1));
+}
+.sw-tk-badge a { color: inherit; }
+.sw-tk-badge.is-alarm { background: var(--wp--preset--color--accent-2, #8F1D14); border-color: #e74c3c; color: #fff; }
+.sw-tk-where { color: var(--wp--preset--color--accent-4, #CDBFA4); opacity: .8; }
+
+.sw-tk-track { display: flex; align-items: stretch; min-width: 0; }
+.sw-tk-head {
+	flex: none; display: flex; align-items: center; padding: 0 .7rem; font-family: var(--wp--preset--font-family--vollkorn, serif);
+	font-weight: 700; color: var(--wp--preset--color--base, var(--wp--preset--color--base)); background: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1));
+	text-transform: uppercase; letter-spacing: .06em; font-size: .78rem;
+}
+.sw-tk-viewport { flex: 1; min-width: 0; overflow: hidden; position: relative;
+	-webkit-mask-image: linear-gradient(90deg, transparent 0, #000 2rem, #000 calc(100% - 2rem), transparent 100%);
+	mask-image: linear-gradient(90deg, transparent 0, #000 2rem, #000 calc(100% - 2rem), transparent 100%); }
+.sw-tk-roll { display: flex; width: max-content; animation: sw-tk-roll var(--sw-tk-dur, 90s) linear infinite; }
+.sw-tk-viewport:hover .sw-tk-roll, .sw-tk-viewport:focus-within .sw-tk-roll { animation-play-state: paused; }
+.sw-tk-list { display: flex; flex: none; margin: 0; padding: 0; list-style: none; }
+.sw-tk-item { flex: none; white-space: nowrap; padding: .38rem 1.4rem .38rem 0; }
+.sw-tk-item::after { content: '·'; margin-left: 1.4rem; opacity: .4; }
+.sw-tk-ico { color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); margin: 0 .35rem 0 .2rem; }
+.t-defeat .sw-tk-ico, .t-pvp .sw-tk-ico, .t-duel .sw-tk-ico { color: #e06a5c; }
+.sw-tk-time { font-variant-numeric: tabular-nums; opacity: .6; font-size: .85em; margin-right: .25rem; }
+.sw-tk-who { font-weight: 600; }
+@keyframes sw-tk-roll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+@media (max-width: 600px) {
+	#sw-tk { font-size: .84rem; }
+		.sw-tk-head { padding: 0 .5rem; }
+}
+
+/* Weniger Bewegung: kein Lauftext, sondern eine kurze Liste */
+@media (prefers-reduced-motion: reduce) {
+	.sw-tk-viewport { -webkit-mask-image: none; mask-image: none; }
+	.sw-tk-roll { animation: none; width: auto; display: block; }
+	.sw-tk-dup, .sw-tk-list + .sw-tk-list { display: none; }
+	.sw-tk-list { display: block; padding: .3rem .75rem; }
+	.sw-tk-item { white-space: normal; padding: .15rem 0; }
+	.sw-tk-item::after { content: none; }
+	.sw-tk-item:nth-child(n+6) { display: none; }
+	.sw-tk-head { align-items: flex-start; padding-top: .5rem; }
+}
+
+/* Eine schmale Zeile ganz oben (seit 2026-11-08): Stadtwache als Eintrag im Lauftext, Alarm steht vorne fest */
+#sw-tk { font-size: .84rem; line-height: 1.35; }
+.sw-tk-item { padding: .28rem 1.2rem .28rem 0; }
+.sw-tk-item::after { margin-left: 1.2rem; }
+.t-wache .sw-tk-ico { color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); }
+.t-wache strong { color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); }
+.sw-tk-fix:empty { display: none; }
+.sw-tk-fix { flex: none; display: flex; align-items: center; max-width: 55%; padding: 0 .7rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+	background: rgba(var(--sw-blut-rgb), .35); border-right: 1px solid rgba(231, 76, 60, .45); }
+.sw-tk-alarm { overflow: hidden; text-overflow: ellipsis; }
+.sw-tk-alarm a { color: #fff; }
+@media (max-width: 600px) { #sw-tk { font-size: .8rem; } .sw-tk-fix { max-width: 62%; padding: 0 .5rem; } }
+
+/* Börse im Lauftext */
+.sw-tk-up { color: #5fbf6a; font-weight: 600; }
+.sw-tk-down { color: #e0645a; font-weight: 600; }
+.sw-tk-flat { opacity: .7; }
+.sw-tk-r { color: #e0645a; }
+.sw-tk-p { color: #6f9ee8; }

@@ -1,0 +1,183 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Fri, 27 Nov 2026 07:58:59 +0100
+Subject: [PATCH] Spieler hinter dem Bot: Spieler-Block in den Antworten
+ (SW-79)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Silberwacht SW-76/79 (User 27.11.2026): Hinter jedem Bot-Konto steht ein Spieler mit eigener
+Karte, Stimmung, Zielen und eigenem Gedächtnis (Datenbank sw_spieler, gefüllt von der Website).
+OllamaChat.Spieler.Enable hängt an jede Antwort an einen Spieler einen kurzen Block, ausgewählt
+von der Datenbankfunktion sw_spieler.spieler_block (dieselbe wie mod-pbc 0013 und die Website):
+wer er ist und wie er redet (Rollenspieler in der Rolle, sonst meist als Spieler/OOC), Main und
+Twinks, Stimmung, Ziele, die passenden eigenen Erinnerungen und was er über den echten Spieler
+weiß, der ihn anspricht. Konto und Gegenüber auf dem Welt-Thread (Wissen_Frage), Abfrage im Worker
+des Dispatchers. Schalter OllamaChat.Spieler.* (Standard aus).
+---
+ conf/mod_ollama_chat.conf.dist   | 14 ++++++++
+ src/mod-ollama-chat_dispatch.cpp |  3 ++
+ src/mod-ollama-chat_wissen.cpp   | 60 +++++++++++++++++++++++++++++++-
+ src/mod-ollama-chat_wissen.h     |  8 +++++
+ 4 files changed, 84 insertions(+), 1 deletion(-)
+
+diff --git a/conf/mod_ollama_chat.conf.dist b/conf/mod_ollama_chat.conf.dist
+index 56cf439..b320949 100644
+--- a/conf/mod_ollama_chat.conf.dist
++++ b/conf/mod_ollama_chat.conf.dist
+@@ -1556,6 +1556,20 @@ OllamaChat.Wissen.EntryChars = 300
+ OllamaChat.Wissen.Relationships = 1
+ 
+ #    OllamaChat.Wissen.Log
++
++# OllamaChat.Spieler.Enable
++#     Description: Silberwacht SW-79. The player behind the bot account (database sw_spieler): appends a short
++#                  block (who he is and how he talks, main and alts, mood, goals, own memories that fit the
++#                  message, what he knows about a real player who talks to him) to replies. Chosen by the
++#                  database function sw_spieler.spieler_block – the same as mod-pbc and the website.
++#     Default:     0
++OllamaChat.Spieler.Enable = 0
++
++# OllamaChat.Spieler.Datenbank / .Treffer / .Zeichen / .Log
++OllamaChat.Spieler.Datenbank = "sw_spieler"
++OllamaChat.Spieler.Treffer = 4
++OllamaChat.Spieler.Zeichen = 1400
++OllamaChat.Spieler.Log = 0
+ #        Log every lookup (words, hits, discarded entries, milliseconds).
+ #        Default: 0
+ OllamaChat.Wissen.Log = 0
+diff --git a/src/mod-ollama-chat_dispatch.cpp b/src/mod-ollama-chat_dispatch.cpp
+index f1a7b25..f085b3a 100644
+--- a/src/mod-ollama-chat_dispatch.cpp
++++ b/src/mod-ollama-chat_dispatch.cpp
+@@ -222,6 +222,9 @@ namespace
+         std::string prompt = task.request.prompt;
+         if (task.request.wissen.enabled)
+             prompt += Wissen_Block(task.request.wissen);
++        // SW-79: the player behind the bot (also when the knowledge lookup is off)
++        if (task.request.wissen.spielerKonto)
++            prompt += Spieler_Block(task.request.wissen);
+ 
+         OllamaApiResult api = QueryOllama(prompt, task.request.kind);
+ 
+diff --git a/src/mod-ollama-chat_wissen.cpp b/src/mod-ollama-chat_wissen.cpp
+index 1780c7c..bd8a6c9 100644
+--- a/src/mod-ollama-chat_wissen.cpp
++++ b/src/mod-ollama-chat_wissen.cpp
+@@ -14,8 +14,10 @@
+ #include "Player.h"
+ #include "QuestDef.h"
+ #include "World.h"
++#include "WorldSession.h"
+ 
+ #include <algorithm>
++#include <cctype>
+ #include <chrono>
+ #include <cstring>
+ #include <set>
+@@ -240,8 +242,28 @@ namespace
+     };
+ }
+ 
++namespace
++{
++    // SW-79
++    bool        g_SpielerEnable  = false;
++    std::string g_SpielerDb      = "sw_spieler";
++    uint32_t    g_SpielerTreffer = 4;
++    uint32_t    g_SpielerZeichen = 1400;
++    bool        g_SpielerLog     = false;
++}
++
+ void Wissen_LoadConfig()
+ {
++    g_SpielerEnable  = sConfigMgr->GetOption<bool>("OllamaChat.Spieler.Enable", false);
++    g_SpielerDb      = sConfigMgr->GetOption<std::string>("OllamaChat.Spieler.Datenbank", "sw_spieler");
++    g_SpielerDb.erase(std::remove_if(g_SpielerDb.begin(), g_SpielerDb.end(), [](char c) { return !std::isalnum(static_cast<unsigned char>(c)) && c != '_'; }), g_SpielerDb.end());
++    if (g_SpielerDb.empty())
++        g_SpielerDb = "sw_spieler";
++    g_SpielerTreffer = sConfigMgr->GetOption<uint32_t>("OllamaChat.Spieler.Treffer", 4);
++    g_SpielerZeichen = sConfigMgr->GetOption<uint32_t>("OllamaChat.Spieler.Zeichen", 1400);
++    g_SpielerLog     = sConfigMgr->GetOption<bool>("OllamaChat.Spieler.Log", false);
++    if (g_SpielerEnable)
++        LOG_INFO("module.ollamachat", "[Ollama Chat] Spieler (SW-79): Spieler-Block an ({}.spieler_block).", g_SpielerDb);
+     g_WissenEnable        = sConfigMgr->GetOption<bool>("OllamaChat.Wissen.Enable", false);
+     g_WissenState         = sConfigMgr->GetOption<int32_t>("OllamaChat.Wissen.State", -1);
+     g_WissenMaxEntries    = sConfigMgr->GetOption<uint32_t>("OllamaChat.Wissen.MaxEntries", 3);
+@@ -261,7 +283,17 @@ bool Wissen_Enabled()
+ WissenFrage Wissen_Frage(Player* bot, Player* other, const std::string& message)
+ {
+     WissenFrage f;
+-    if (!g_WissenEnable || !bot)
++    if (!bot)
++        return f;
++    // SW-79: the player behind the bot account, and who talks to him
++    if (g_SpielerEnable && bot->GetSession())
++    {
++        f.spielerKonto = bot->GetSession()->GetAccountId();
++        f.partnerGuid  = (other && other != bot) ? other->GetGUID().GetCounter() : 0;
++        f.botGuid      = bot->GetGUID().GetCounter();
++        f.message      = message;
++    }
++    if (!g_WissenEnable)
+         return f;
+     f.enabled  = true;
+     f.zone     = bot->GetZoneId();
+@@ -450,3 +482,29 @@ std::string Wissen_Block(const WissenFrage& fr, std::string* summary)
+     }
+     return out;
+ }
++
++bool Spieler_Enabled() { return g_SpielerEnable; }
++
++std::string Spieler_Block(const WissenFrage& fr, std::string* summary)
++{
++    if (!g_SpielerEnable || !fr.spielerKonto)
++        return std::string();
++    auto t0 = std::chrono::steady_clock::now();
++    std::string q;
++    for (const std::string& w : Suchwoerter(fr.message))
++        if (w.rfind("kz", 0) != 0)      // Kürzel gibt es nur in sw_wissen
++            q += (q.empty() ? "" : " ") + w + "*";
++    CharacterDatabase.EscapeString(q);
++    std::string block;
++    if (QueryResult r = CharacterDatabase.Query(fmt::format("SELECT {}.spieler_block({}, {}, {}, '{}', {}, {})",
++            g_SpielerDb, fr.spielerKonto, fr.partnerGuid, fr.botGuid, q, g_SpielerTreffer, g_SpielerZeichen)))
++        block = r->Fetch()[0].Get<std::string>();
++    double ms = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count() / 1000.0;
++    std::string zeile = fmt::format("Konto {} Gegenüber {} | Wörter: {} | {} | {:.1f} ms", fr.spielerKonto, fr.partnerGuid,
++        q.empty() ? std::string("–") : q, block.empty() ? std::string("kein Spieler") : fmt::format("Block {} Zeichen", block.size()), ms);
++    if (summary)
++        *summary = zeile;
++    if (g_SpielerLog)
++        LOG_INFO("module.ollamachat", "[Ollama Chat] Spieler: Bot {} '{}' → {}", fr.botGuid, fr.message, zeile);
++    return block.empty() ? block : "\n" + block + "\n";
++}
+diff --git a/src/mod-ollama-chat_wissen.h b/src/mod-ollama-chat_wissen.h
+index ec57bc2..141fca6 100644
+--- a/src/mod-ollama-chat_wissen.h
++++ b/src/mod-ollama-chat_wissen.h
+@@ -29,6 +29,9 @@ struct WissenFrage
+     uint64_t              botGuid  = 0;
+     std::string           otherName;      // Gegenüber, für die Beziehung
+     std::string           message;
++    // SW-79: Spieler hinter dem Bot (sw_spieler) – Konto des Bots, Gegenüber (guid); 0 = aus
++    uint32_t              spielerKonto = 0;
++    uint64_t              partnerGuid  = 0;
+ };
+ 
+ void Wissen_LoadConfig();
+@@ -41,4 +44,9 @@ WissenFrage Wissen_Frage(Player* bot, Player* other, const std::string& message)
+ // summary (optional) gets one line for the log: words, hits, discarded, milliseconds.
+ std::string Wissen_Block(const WissenFrage& frage, std::string* summary = nullptr);
+ 
++// SW-79: the player behind the bot (database function sw_spieler.spieler_block, same as mod-pbc and the
++// website). Any thread except the world thread. Empty if OllamaChat.Spieler.Enable is off or no player.
++bool Spieler_Enabled();
++std::string Spieler_Block(const WissenFrage& frage, std::string* summary = nullptr);
++
+ #endif // MOD_OLLAMA_CHAT_WISSEN_H
+-- 
+2.56.0
+

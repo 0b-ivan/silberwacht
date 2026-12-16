@@ -1,0 +1,109 @@
+SW (17.11.2026): Rufe passend zur Phase (Nutzer: "die Texte passen sonst nicht").
+
+Bisher galt die ganze Vorwarnung (10 min) als "Heer vor den Toren": Wachen riefen "Ein Heer steht vor der Stadt",
+verschwindende Händler "die Stadt wird belagert", obwohl das Heer noch unterwegs war. Jetzt vier Phasen:
+Anmarsch (Vorwarnung, mehr als 5 min), Lager (letzte 5 min, Alarmglocken aus Belagerungsalarm.lua),
+Ansprache (Heer an den Toren) und Kampf - je eigene Wachen-Rufe, eigenes Geschwätz der Verteidiger-Bots
+und eigene Rückzugs-Sprüche der Händler in der Vorwarnung.
+
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -675,6 +675,11 @@
+     "Ich verriegle meinen Laden, bis das vorbei ist!", "Schnell, rein ins Haus!", "Kein Handel mehr heute, die Stadt wird belagert!",
+     "Ich verstecke mich im Keller...", "Kommt wieder, wenn die Belagerung vorbei ist!", "Türen zu, Fenster zu!",
+     "Bei allen Göttern, ich muss hier weg!", "Die Kinder! Wo sind die Kinder?", "Ich bin kein Kämpfer, ich bin weg!" };
++// SW (Patch 0012): in der Vorwarnung ist das Heer noch unterwegs - niemand ist "belagert", man bringt sich in Sicherheit
++static std::vector<std::string> const kSwRueckzugVorwarnung = {
++    "Ich pack meine Ware ein, bevor sie hier sind!", "Ich schließ den Laden ab und geh nach Hause.", "Kommt wieder, wenn die Gefahr vorüber ist!",
++    "Läden zu, Türen verriegeln, bevor es losgeht!", "Ich hol meine Familie und dann nichts wie weg.", "Ich bin kein Kämpfer. Ich verriegle meine Tür.",
++    "Ein ganzes Heer, sagen die Späher... ich bleib nicht hier.", "Heute wird nichts mehr verkauft. Tut mir leid!" };
+ 
+ static bool SwSiegeIsCivilian(Creature* c)
+ {
+@@ -691,13 +696,33 @@
+     return c->HasNpcFlag(NPCFlags(service)) || t->type == CREATURE_TYPE_HUMANOID;
+ }
+ 
++// SW (Patch 0012): Rufe passend zur Phase - Anmarsch (Späher melden das Heer), Lager (Heer vor der Stadt, Glocken läuten),
++// Ansprache (Heer an den Toren, Angriff steht bevor), Kampf
++static std::vector<std::string> const kSwWacheAnmarsch = {
++    "Späher melden ein Heer der {FEIND}! Verteidiger, auf die Posten!", "Bürger, bringt euch in Sicherheit, solange noch Zeit ist!",
++    "Händler, schließt eure Läden! Die {FEIND} ist im Anmarsch!", "Wer nicht kämpfen kann, verlässt {STADT}!",
++    "Schafft die Vorräte von der Straße!", "Verstärkt die Tore, sie sind auf dem Marsch!", "Boten zu allen Posten: Die {FEIND} kommt!" };
++static std::vector<std::string> const kSwWacheLager = {
++    "Hört ihr die Glocken? Das Heer der {FEIND} lagert vor {STADT}!", "Alle Mann auf die Mauern!", "Bürger, in die Häuser! Sofort!",
++    "Schließt die Tore!", "Bogenschützen, Stellung beziehen!", "Wer eine Waffe tragen kann, zu mir!", "Es bleibt nicht mehr viel Zeit!" };
+ static std::vector<std::string> const kSwWacheVorher = {
+-    "Zu den Waffen! Ein Heer der {FEIND} steht vor {STADT}!", "Alle Mann auf die Mauern!", "Bürger, in die Häuser! Sofort!",
+-    "Schließt die Tore! Die {FEIND} kommt!", "Bogenschützen, Stellung beziehen!", "Wer eine Waffe tragen kann, zu mir!" };
++    "Zu den Waffen! Das Heer der {FEIND} steht vor den Toren!", "Gleich greifen sie an! Haltet euch bereit!", "Bogenschützen, spannt die Bögen!",
++    "Keiner rührt sich, bis sie kommen!", "Schilde hoch! Gleich geht es los!", "Für {STADT}! Lasst sie nur kommen!" };
+ static std::vector<std::string> const kSwWacheKampf = {
+     "Haltet die Linie! Für {STADT}!", "Die {FEIND} ist durchgebrochen!", "Keiner weicht zurück!", "Schützt den Thronsaal!",
+     "Verstärkung zum Tor!", "Sie kommen von der Brücke!", "Für {STADT}! Drängt sie zurück!", "Heiler! Wir brauchen Heiler!",
+     "Bildet eine Mauer aus Schilden!", "Kein Fußbreit für die {FEIND}!" };
++
++// SW (Patch 0012): 0 Anmarsch (Vorwarnung, > 5 min), 1 Lager (Vorwarnung, letzte 5 min), 2 Ansprache, 3 Kampf
++static uint32 SwSiegePhase(SiegeEvent const& event)
++{
++    if (event.warning)
++    {
++        uint32 const now = time(nullptr);
++        return (event.endTime > now + 300) ? 0 : 1;
++    }
++    return event.cinematicPhase ? 2 : 3;
++}
+ 
+ static void SwSiegeCitySweep(SiegeEvent& event)
+ {
+@@ -738,7 +763,8 @@
+     for (uint32 i = 0; i < rufe && !wachen.empty(); ++i)
+     {
+         Creature* w = wachen[urand(0, wachen.size() - 1)];
+-        auto const& pool = event.cinematicPhase ? kSwWacheVorher : kSwWacheKampf;
++        uint32 const phase = SwSiegePhase(event); // SW (Patch 0012)
++        auto const& pool = phase == 0 ? kSwWacheAnmarsch : phase == 1 ? kSwWacheLager : phase == 2 ? kSwWacheVorher : kSwWacheKampf;
+         std::string text = pool[urand(0, pool.size() - 1)];
+         for (size_t pos = text.find("{STADT}"); pos != std::string::npos; pos = text.find("{STADT}", pos))
+             text.replace(pos, 7, DisplayCityName(city.name));
+@@ -766,7 +792,10 @@
+         }
+         due = 0;
+         if (urand(0, 99) < 20)
+-            c->Say(kSwRueckzug[urand(0, kSwRueckzug.size() - 1)], LANG_UNIVERSAL);
++        {
++            auto const& rz = event.warning ? kSwRueckzugVorwarnung : kSwRueckzug; // SW (Patch 0012)
++            c->Say(rz[urand(0, rz.size() - 1)], LANG_UNIVERSAL);
++        }
+         c->DespawnOrUnsummon(3000ms, Seconds(rest + 120));
+         event.withdrawnNpcs.push_back(guid);
+     }
+@@ -2357,6 +2386,16 @@
+     "Ich hab mein Gold im Bankfach... hoffentlich hält die Bank.", "Ruhig bleiben. Wir haben {STADT} schon oft gehalten.",
+     "Heiler, sammelt euch beim Thron!", "Die {FEIND} wird sich an unseren Mauern die Zähne ausbeißen!",
+     "Kann jemand meinen Platz im Auktionshaus freihalten?", "Für {STADT}! Niemand kommt hier durch!" };
++// SW (Patch 0012): Verteidiger in der Vorwarnung - erst Anmarsch (Heer noch unterwegs), dann Lager (Glocken läuten)
++static std::vector<std::string> const kSwChatVerteidigungAnmarsch = {
++    "Späher sagen, es ist ein ganzes Heer!", "Wie viel Zeit bleibt uns noch?", "Ich hol mir schnell noch Tränke.",
++    "Wer hat noch Verbände übrig?", "Ruhig bleiben. Wir haben {STADT} schon oft gehalten.", "Auf die Posten, bevor sie da sind!",
++    "Ich hab mein Gold im Bankfach... hoffentlich hält die Bank.", "Kann jemand meinen Platz im Auktionshaus freihalten?",
++    "Die {FEIND} kommt wirklich? Heute?", "Schärft eure Waffen, viel Zeit bleibt nicht.", "Ich sag noch schnell meiner Familie Bescheid." };
++static std::vector<std::string> const kSwChatVerteidigungLager = {
++    "Die Glocken... jetzt wird es ernst.", "Man sieht schon ihre Lagerfeuer!", "Habt ihr das gehört? Das ganze Heer ist da!",
++    "Alle Mann auf Position!", "Schützt {ANFUEHRER}, egal was passiert!", "Bogenschützen, auf die Mauern!",
++    "Heiler, sammelt euch beim Thron!", "Die {FEIND} wird sich an unseren Mauern die Zähne ausbeißen!", "Für {STADT}! Niemand kommt hier durch!" };
+ static std::vector<std::string> const kSwChatAngriffKampf = {
+     "Für die {EIGENE}!", "{STADT} wird brennen!", "Reißt die Tore ein!", "Vorwärts, zum Thronsaal!", "Holt euch {ANFUEHRER}!",
+     "Keine Gnade!", "Ihre Wachen fallen wie die Fliegen!", "Heute gehört {STADT} uns!", "Heiler! Ich brauche Heilung!",
+@@ -2429,8 +2468,9 @@
+         Player* bot = SwSiegeRandomBot(attacker ? event.attackerBots : event.defenderBots);
+         if (!bot)
+             continue;
+-        auto const& pool = event.cinematicPhase
+-            ? (attacker ? kSwChatAngriffWarten : kSwChatVerteidigungWarten)
++        uint32 const phase = SwSiegePhase(event); // SW (Patch 0012)
++        auto const& pool = phase == 0 ? kSwChatVerteidigungAnmarsch : phase == 1 ? kSwChatVerteidigungLager
++            : event.cinematicPhase ? (attacker ? kSwChatAngriffWarten : kSwChatVerteidigungWarten)
+             : (attacker ? kSwChatAngriffKampf : kSwChatVerteidigungKampf);
+         // SW (Patch 0006): mehr Schreien (300 m statt 25 m), damit man die Belagerung in der ganzen Stadt hört
+         // SW (Patch 0008): Nutzer "Schreie überladen den Chat" -> meist Sagen (25 m), selten Schreien

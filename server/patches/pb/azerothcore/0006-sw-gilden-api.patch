@@ -1,0 +1,146 @@
+diff --git a/src/server/game/Guilds/Guild.cpp b/src/server/game/Guilds/Guild.cpp
+--- a/src/server/game/Guilds/Guild.cpp	2026-11-16 16:45:09
++++ b/src/server/game/Guilds/Guild.cpp	2026-11-16 16:57:30
+@@ -2615,7 +2615,7 @@
+ inline int32 Guild::_GetMemberRemainingSlots(Member const& member, uint8 tabId) const
+ {
+     uint8 rankId = member.GetRankId();
+-    if (rankId == GR_GUILDMASTER)
++    if (rankId == GR_GUILDMASTER || (m_swTrusted && member.GetGUID() == m_swTrusted))
+         return static_cast<int32>(GUILD_WITHDRAW_SLOT_UNLIMITED);
+     if ((_GetRankBankTabRights(rankId, tabId) & GUILD_BANK_RIGHT_VIEW_TAB) != 0)
+     {
+@@ -2629,7 +2629,7 @@
+ inline int32 Guild::_GetMemberRemainingMoney(Member const& member) const
+ {
+     uint8 rankId = member.GetRankId();
+-    if (rankId == GR_GUILDMASTER)
++    if (rankId == GR_GUILDMASTER || (m_swTrusted && member.GetGUID() == m_swTrusted))
+         return static_cast<int32>(GUILD_WITHDRAW_MONEY_UNLIMITED);
+ 
+     if ((_GetRankRights(rankId) & (GR_RIGHT_WITHDRAW_REPAIR | GR_RIGHT_WITHDRAW_GOLD)) != 0)
+@@ -2659,10 +2659,89 @@
+         // Leader always has full rights
+         if (member->IsRank(GR_GUILDMASTER) || m_leaderGuid == guid)
+             return true;
++        if (m_swTrusted && guid == m_swTrusted)  // SW: Schatzmeister im Auftrag
++            return true;
+         return (_GetRankBankTabRights(member->GetRankId(), tabId) & rights) == rights;
+     }
+     return false;
+ }
++
++// ---------------------------------------------------------------- SW Gildenverwaltung (siehe Guild.h)
++bool Guild::SwSetLeader(ObjectGuid guid)
++{
++    Member* pNew = GetMember(guid);
++    if (!pNew || guid == m_leaderGuid)
++        return false;
++    ObjectGuid const oldGuid = m_leaderGuid;
++    Member* pOld = GetMember(oldGuid);
++    _SetLeaderGUID(*pNew);
++    if (pOld)
++        pOld->ChangeRank(GR_OFFICER);
++    _BroadcastEvent(GE_LEADER_CHANGED, ObjectGuid::Empty, pOld ? std::string_view(pOld->GetName()) : std::string_view(""), pNew->GetName());
++    return true;
++}
++
++bool Guild::SwAddRank(std::string_view name, uint32 rights)
++{
++    uint8 const size = _GetRanksSize();
++    if (size >= GUILD_RANKS_MAX_COUNT)
++        return false;
++    if (!_CreateRank(name, rights & GR_RIGHT_ALL))
++        return false;
++    _BroadcastEvent(GE_RANK_UPDATED, ObjectGuid::Empty, std::to_string(size), name, std::to_string(m_ranks.size()));
++    return true;
++}
++
++bool Guild::SwRemoveLowestRank()
++{
++    uint8 const rankId = _GetLowestRankId();
++    if (_GetRanksSize() <= GUILD_RANKS_MIN_COUNT)
++        return false;
++    for (auto const& [low, member] : m_members)
++        if (member.GetRankId() == rankId)
++            return false;  // erst die Mitglieder umstufen
++    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_GUILD_BANK_RIGHTS_FOR_RANK);
++    stmt->SetData(0, m_id);
++    stmt->SetData(1, rankId);
++    CharacterDatabase.Execute(stmt);
++    stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_GUILD_LOWEST_RANK);
++    stmt->SetData(0, m_id);
++    stmt->SetData(1, rankId);
++    CharacterDatabase.Execute(stmt);
++    m_ranks.erase(m_ranks.begin() + rankId, m_ranks.end());
++    _BroadcastEvent(GE_RANK_DELETED, ObjectGuid::Empty, std::to_string(m_ranks.size()));
++    return true;
++}
++
++void Guild::SwSetRankBankTab(uint8 rankId, uint8 tabId, int8 rights, int32 slotsPerDay)
++{
++    if (rankId == GR_GUILDMASTER || tabId >= _GetPurchasedTabsSize())
++        return;
++    _SetRankBankTabRightsAndSlots(rankId, GuildBankRightsAndSlots(tabId, rights, slotsPerDay));
++}
++
++bool Guild::SwCreateBankTab()
++{
++    if (_GetPurchasedTabsSize() >= GUILD_BANK_MAX_TABS)
++        return false;
++    _CreateNewBankTab();
++    _BroadcastEvent(GE_BANK_TAB_PURCHASED);
++    return true;
++}
++
++void Guild::SwSetBankTabInfo(uint8 tabId, std::string_view name, std::string_view icon)
++{
++    BankTab* tab = GetBankTab(tabId);
++    if (!tab)
++        return;
++    tab->SetInfo(name, icon);
++    _BroadcastEvent(GE_BANK_TAB_UPDATED, ObjectGuid::Empty, std::to_string(tabId), tab->GetName(), tab->GetIcon());
++}
++
++Item* Guild::SwBankItem(uint8 tabId, uint8 slotId) const { return _GetItem(tabId, slotId); }
++int8 Guild::SwRankBankTabRights(uint8 rankId, uint8 tabId) const { return _GetRankBankTabRights(rankId, tabId); }
++int32 Guild::SwRankBankTabSlots(uint8 rankId, uint8 tabId) const { return _GetRankBankTabSlotsPerDay(rankId, tabId); }
++int32 Guild::SwRankMoneyPerDay(uint8 rankId) const { return _GetRankBankMoneyPerDay(rankId); }
+ 
+ bool Guild::HasRankRight(Player* player, uint32 right) const
+ {
+diff --git a/src/server/game/Guilds/Guild.h b/src/server/game/Guilds/Guild.h
+--- a/src/server/game/Guilds/Guild.h	2026-11-16 16:45:09
++++ b/src/server/game/Guilds/Guild.h	2026-11-16 16:57:30
+@@ -792,6 +792,23 @@
+     uint32 GetRankRights(uint8 rankId) const;
+     bool MemberHasTabRights(ObjectGuid guid, uint8 tabId, uint32 rights) const;
+ 
++    // SW Gildenverwaltung (Website, Schatzmeister – mod-playerbots 0020). Nur im World-Thread aufrufen.
++    // SwTrust: für diesen Charakter Lagerrechte und Tageslimits überspringen (Aufträge prüft die Gildenverwaltung
++    // selbst gegen die Rechte des Auftraggebers); leere GUID hebt es wieder auf.
++    void SwTrust(ObjectGuid guid) { m_swTrusted = guid; }
++    bool SwSetLeader(ObjectGuid guid);
++    bool SwAddRank(std::string_view name, uint32 rights);
++    bool SwRemoveLowestRank();
++    void SwSetRankBankTab(uint8 rankId, uint8 tabId, int8 rights, int32 slotsPerDay);
++    bool SwCreateBankTab();
++    void SwSetBankTabInfo(uint8 tabId, std::string_view name, std::string_view icon);
++    uint8 SwRanksCount() const { return _GetRanksSize(); }
++    uint8 SwBankTabsCount() const { return _GetPurchasedTabsSize(); }
++    Item* SwBankItem(uint8 tabId, uint8 slotId) const;
++    int8 SwRankBankTabRights(uint8 rankId, uint8 tabId) const;
++    int32 SwRankBankTabSlots(uint8 rankId, uint8 tabId) const;
++    int32 SwRankMoneyPerDay(uint8 rankId) const;
++
+ protected:
+     uint32 m_id;
+     std::string m_name;
+@@ -811,6 +828,7 @@
+     // These are actually ordered lists. The first element is the oldest entry.
+     LogHolder<EventLogEntry> m_eventLog;
+     std::array<LogHolder<BankEventLogEntry>, GUILD_BANK_MAX_TABS + 1> m_bankEventLog = {};
++    ObjectGuid m_swTrusted;  // SW: siehe SwTrust
+ 
+ private:
+     inline uint8 _GetRanksSize() const { return uint8(m_ranks.size()); }

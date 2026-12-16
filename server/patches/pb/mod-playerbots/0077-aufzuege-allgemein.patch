@@ -1,0 +1,432 @@
+SW 0077: Aufzüge allgemein – Sengende Schlucht, Kriegshymnenfeste, Sturmsäule, Telredor, Coldarra, Gerüstwagen (SW-102)
+
+SwElevator kannte nur Aufzüge mit Boden am Objektpunkt, festen Kabinen und Kanten im Wegenetz. Jetzt:
+- Höhenversatz je Aufzug (deck: Kabinenboden über dem Objektpunkt; Wikinger-Aufzüge im Heulenden Fjord 99,8 yd).
+- Schräge Kabinen (Kriegshymnenfeste, Telredor: bis 19 yd seitlich): Find() über den Aufstellungspunkt, Einsteigen,
+  Mitfahren und Aussteigen an der echten Kabinenlage.
+- Ebenengrenze je Gruppe (splitZ), außerhalb des Gebiets nach Höhe; Wartezeit mindestens ein Takt, Fahrzeit bis Takt.
+- Navi: Aufzüge ohne passende Kante im Wegenetz bekommen eigene Knoten an den Warteplätzen (unten ↔ oben, 25 s);
+  ab Gruppe 4 nur Kanten unterste ↔ oberste Ebene (Gerüstwagen halten dazwischen).
+- 14 neue Aufzüge, Warteplätze per Detour gemessen. Außer der Sengenden Schlucht alle „ungeprüft“ (Scherbenwelt,
+  Nordend) – erst mit Playerbots.Elevator.Ungeprueft = 1, bis sie im Spiel getestet sind.
+Nicht dabei: Wikinger-Aufzüge und Baelgun (Heulender Fjord), Shattrath – untere Stationen nicht im Navmesh bzw. Ebenen
+unklar, brauchen eine Messung im Spiel.
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index 190ddf8..55b2f32 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -1833,14 +1833,15 @@ bool NewRpgBaseAction::TryElevator(WorldPosition const& dest, bool& result)
+                 return false;
+             for (uint32 i = 0; i < Count(); ++i)
+             {
+-                if (Get(i).goEntry != t->GetEntry() ||
+-                    t->GetExactDist2d(Get(i).center.x, Get(i).center.y) > 5.0f)
++                if (!Active(i) || Get(i).goEntry != t->GetEntry() ||
++                    std::hypot(t->GetStationaryX() - Get(i).center.x, t->GetStationaryY() - Get(i).center.y) > 5.0f)
+                     continue;
+                 float lowZ, highZ;
+-                if (!Levels(t->ToStaticTransport(), lowZ, highZ))
++                if (!Levels(t->ToStaticTransport(), lowZ, highZ, Get(i).deck))
+                     return false;
+                 info.elevIdx = i;
+-                info.elevUp = std::fabs(t->GetPositionZ() - lowZ) < std::fabs(t->GetPositionZ() - highZ);
++                float const platZ = t->GetPositionZ() + Get(i).deck;
++                info.elevUp = std::fabs(platZ - lowZ) < std::fabs(platZ - highZ);
+                 info.elevTries = 0;
+                 info.elevLastTick = now;
+                 setState(RIDE);
+@@ -1877,7 +1878,7 @@ bool NewRpgBaseAction::TryElevator(WorldPosition const& dest, bool& result)
+             float bestD = FLT_MAX;
+             for (uint32 i = 0; i < Count(); ++i)
+             {
+-                if (Get(i).group != g)
++                if (Get(i).group != g || !Active(i))
+                     continue;
+                 float const d = (Get(i).lowStand - ref).length();
+                 if (d < bestD)
+diff --git a/src/Mgr/Travel/SwElevator.cpp b/src/Mgr/Travel/SwElevator.cpp
+index a967f38..a5c684c 100644
+--- a/src/Mgr/Travel/SwElevator.cpp
++++ b/src/Mgr/Travel/SwElevator.cpp
+@@ -52,6 +52,23 @@ SwElevatorDef const kElevators[] = {
+     // Freiwindposten: oben Tafelberg z 89, unten Talboden z -40; oben zum Gasthaus hin (Südwest) hinaus.
+     {"Freiwindposten 1", 3, 11898, {-5399.2f, -2504.6f, 0.0f}, {-5403.2f, -2497.7f, -43.07f}, {-5405.6f, -2498.2f, 89.43f}, 4.8f},
+     {"Freiwindposten 2", 3, 11899, {-5382.5f, -2489.4f, 0.0f}, {-5376.1f, -2483.0f, -43.79f}, {-5388.9f, -2483.0f, 89.43f}, 4.8f},
++    // SW 0077 – Warteplätze per Detour (mmaps) gemessen: auf dem Navmesh, kurzer Weg zum nächsten Wegenetz-Knoten der
++    // Ebene. Mitte = Aufstellungspunkt des Objekts; schräge Kabinen findet Find() darüber, eingestiegen wird an der
++    // echten Lage. Gruppen ab 4 sind „ungeprüft“ (Scherbenwelt, Nordend), außer der Sengenden Schlucht.
++    {"Sengende Schlucht Kessel 1", 4, 149045, {-6904.8f, -1206.8f, 0.0f}, {-6904.8f, -1214.5f, 178.67f}, {-6895.7f, -1205.2f, 240.38f}, 4.7f, 0.0f},
++    {"Sengende Schlucht Kessel 2", 5, 149046, {-6900.4f, -1339.3f, 0.0f}, {-6900.4f, -1331.6f, 213.08f}, {-6892.4f, -1334.7f, 240.54f}, 4.7f, 0.0f},
++    {"Kriegshymnenfeste", 6, 188521, {2892.2f, 6236.3f, 0.0f}, {2860.9f, 6231.8f, 104.25f}, {2905.3f, 6238.6f, 208.91f}, 8.8f, 0.0f},
++    {"Coldarra Ost", 7, 188514, {4106.0f, 6760.2f, 0.0f}, {4096.5f, 6760.2f, 193.64f}, {4113.1f, 6764.2f, 249.18f}, 5.0f, 0.0f},
++    {"Coldarra Nord", 8, 188514, {3978.4f, 7266.5f, 0.0f}, {3979.8f, 7258.6f, 200.51f}, {3986.3f, 7267.9f, 255.88f}, 5.0f, 0.0f},
++    {"Coldarra West", 9, 188514, {3562.3f, 6928.0f, 0.0f}, {3570.5f, 6923.2f, 196.01f}, {3557.0f, 6934.2f, 251.19f}, 5.0f, 0.0f},
++    {"Telredor", 10, 183177, {285.7f, 5918.2f, 0.0f}, {283.1f, 5933.0f, 26.80f}, {273.9f, 5947.1f, 149.81f}, 12.0f, 0.0f},
++    {"Sturmsäule", 11, 184330, {4208.7f, 3111.2f, 0.0f}, {4219.7f, 3120.5f, 184.67f}, {4197.5f, 3104.8f, 336.00f}, 9.9f, 0.0f},
++    {"Todesschmiede 1", 12, 149045, {-3297.1f, 1898.1f, 0.0f}, {-3295.0f, 1903.9f, 104.52f}, {-3296.0f, 1905.7f, 169.36f}, 4.7f, 0.0f},
++    {"Todesschmiede 2", 13, 149046, {-3207.3f, 1995.8f, 0.0f}, {-3212.2f, 1989.9f, 141.09f}, {-3215.0f, 1995.8f, 168.29f}, 4.7f, 0.0f},
++    {"Narvirs Wiege 1", 14, 149045, {8123.2f, -383.7f, 0.0f}, {8115.2f, -388.3f, 966.58f}, {8123.2f, -376.0f, 1028.26f}, 4.7f, 0.0f},
++    {"Narvirs Wiege 2", 15, 149045, {8119.4f, -242.7f, 0.0f}, {8110.2f, -242.7f, 863.64f}, {8119.4f, -250.4f, 926.51f}, 4.7f, 0.0f},
++    {"Narvirs Wiege 3", 16, 149046, {8210.8f, -284.0f, 0.0f}, {8205.9f, -289.9f, 1000.47f}, {8203.1f, -284.0f, 1028.35f}, 4.7f, 0.0f},
++    {"Narvirs Wiege 4", 17, 149046, {8026.7f, -337.7f, 0.0f}, {8031.6f, -331.8f, 898.87f}, {8034.4f, -337.9f, 925.97f}, 4.7f, 0.0f},
+ };
+ 
+ struct GroupArea
+@@ -59,13 +76,31 @@ struct GroupArea
+     uint32 mapId;
+     float minX, maxX, minY, maxY;
+     bool outsideLow;  // außerhalb des Gebiets = untere Ebene
++    float splitZ = 0.0f;        // SW 0077: darunter untere Ebene (ab Gruppe 2)
++    bool ungeprueft = false;    // SW 0077: nur mit Playerbots.Elevator.Ungeprueft = 1
++    bool outsideByZ = false;    // SW 0077: außerhalb nach Höhe (splitZ) statt fest
+ };
+ GroupArea const kGroups[] = {
+     {0, 1150.0f, 2000.0f, -250.0f, 750.0f, false},   // 0 = Unterstadt (unten) / Ruinen, Tirisfal (oben)
+     {1, -1700.0f, -700.0f, -500.0f, 600.0f, true},   // 1 = Donnerfels: Mulgore (unten) / Plateaus (oben)
+-    {1, -4760.0f, -4560.0f, -1950.0f, -1700.0f, false},  // 2 = Großer Aufzug: Tausend Nadeln (unten) / Brachland (oben)
+-    {1, -5560.0f, -5330.0f, -2600.0f, -2330.0f, true},   // 3 = Freiwindposten: Talboden (unten) / Tafelberg (oben)
++    {1, -4760.0f, -4560.0f, -1950.0f, -1700.0f, false, 20.0f},  // 2 = Großer Aufzug: Tausend Nadeln (unten) / Brachland (oben)
++    {1, -5560.0f, -5330.0f, -2600.0f, -2330.0f, true, 20.0f},   // 3 = Freiwindposten: Talboden (unten) / Tafelberg (oben)
++    {0, -6944.8f, -6855.7f, -1254.5f, -1165.2f, false, 209.2f, false, true},  // 4 = Sengende Schlucht Kessel 1
++    {0, -6940.4f, -6852.4f, -1379.3f, -1291.6f, false, 225.9f, false, true},  // 5 = Sengende Schlucht Kessel 2
++    {571, 2820.9f, 2945.3f, 6191.8f, 6278.6f, false, 157.2f, true, true},  // 6 = Kriegshymnenfeste
++    {571, 4056.5f, 4153.1f, 6720.2f, 6804.2f, false, 221.0f, true, true},  // 7 = Coldarra Ost
++    {571, 3938.4f, 4026.3f, 7218.6f, 7307.9f, false, 227.7f, true, true},  // 8 = Coldarra Nord
++    {571, 3517.0f, 3610.5f, 6883.2f, 6974.2f, false, 223.0f, true, true},  // 9 = Coldarra West
++    {530, 233.9f, 325.7f, 5878.2f, 5987.1f, false, 87.8f, true, true},  // 10 = Telredor
++    {530, 4157.5f, 4259.7f, 3064.8f, 3160.5f, false, 259.6f, true, true},  // 11 = Sturmsäule
++    {530, -3337.1f, -3255.0f, 1858.1f, 1945.7f, false, 137.2f, true, true},  // 12 = Todesschmiede 1
++    {530, -3255.0f, -3167.3f, 1949.9f, 2035.8f, false, 154.0f, true, true},  // 13 = Todesschmiede 2
++    {571, 8075.2f, 8163.2f, -428.3f, -336.0f, false, 997.0f, true, true},  // 14 = Narvirs Wiege 1
++    {571, 8070.2f, 8159.4f, -290.4f, -202.7f, false, 895.2f, true, true},  // 15 = Narvirs Wiege 2
++    {571, 8163.1f, 8250.8f, -329.9f, -244.0f, false, 1013.4f, true, true},  // 16 = Narvirs Wiege 3
++    {571, 7986.7f, 8074.4f, -377.9f, -291.8f, false, 911.8f, true, true},  // 17 = Narvirs Wiege 4
+ };
++constexpr uint32 kGroupCount = sizeof(kGroups) / sizeof(kGroups[0]);
+ 
+ constexpr uint32 kUndercityZone = 1497;
+ }  // namespace
+@@ -76,12 +111,25 @@ bool Enabled() { return sConfigMgr->GetOption<bool>("Playerbots.Elevator.Enable"
+ bool LogEnabled() { return sConfigMgr->GetOption<bool>("Playerbots.Elevator.Log", false); }
+ uint32 Count() { return sizeof(kElevators) / sizeof(kElevators[0]); }
+ SwElevatorDef const& Get(uint32 idx) { return kElevators[idx]; }
++bool Ungeprueft() { return sConfigMgr->GetOption<bool>("Playerbots.Elevator.Ungeprueft", false); }
++bool Active(uint32 idx)
++{
++    uint32 const g = kElevators[idx].group;
++    return g < kGroupCount && (!kGroups[g].ungeprueft || Ungeprueft());
++}
++uint32 MapOf(uint32 idx)
++{
++    uint32 const g = kElevators[idx].group;
++    return g < kGroupCount ? kGroups[g].mapId : 0;
++}
+ 
+ int32 GroupAt(uint32 mapId, float x, float y)
+ {
+     for (uint32 i = 0; i < sizeof(kGroups) / sizeof(kGroups[0]); ++i)
+     {
+         GroupArea const& g = kGroups[i];
++        if (g.ungeprueft && !Ungeprueft())
++            continue;
+         if (g.mapId == mapId && x >= g.minX && x <= g.maxX && y >= g.minY && y <= g.maxY)
+             return int32(i);
+     }
+@@ -98,8 +146,9 @@ bool IsLow(Player* bot, uint32 group, float x, float y, float z)
+     }
+     if (group == 1)
+         return z < 100.0f;  // Plateaus ab ~125, Boden von Mulgore und untere Stationen darunter
+-    if (group == 2 || group == 3)
+-        return z < 20.0f;   // oben 85–90, Talboden -40 bis -60
++    // ab Gruppe 2 (Tausend Nadeln: oben 85–90, Talboden -40 bis -60; SW 0077 alle weiteren): Grenze splitZ
++    if (group >= 2 && group < kGroupCount)
++        return z < kGroups[group].splitZ;
+     return false;
+ }
+ 
+@@ -111,6 +160,8 @@ bool OutsideLow(uint32 group, float x, float /*y*/, float z)
+     // (Hügel der Klingenhauer liegt oben auf Brachland-Höhe, z ~83)
+     if (group == 2)
+         return x < -4700.0f && z < 40.0f;
++    if (kGroups[group].outsideByZ)
++        return z < kGroups[group].splitZ;
+     return kGroups[group].outsideLow;
+ }
+ 
+@@ -124,7 +175,8 @@ StaticTransport* Find(Player* bot, SwElevatorDef const& def)
+     {
+         if (!t || !t->IsInWorld() || !t->IsStaticTransport() || t->GetEntry() != def.goEntry)
+             continue;
+-        if (t->GetExactDist2d(def.center.x, def.center.y) > 5.0f || !t->InSamePhase(bot))
++        if (std::hypot(t->GetStationaryX() - def.center.x, t->GetStationaryY() - def.center.y) > 5.0f ||
++            !t->InSamePhase(bot))
+             continue;
+         return t->ToStaticTransport();
+     }
+@@ -160,7 +212,7 @@ TransportAnimation const* Anim(StaticTransport* st)
+ }
+ }  // namespace
+ 
+-bool Levels(StaticTransport* st, float& lowZ, float& highZ)
++bool Levels(StaticTransport* st, float& lowZ, float& highZ, float deck)
+ {
+     TransportAnimation const* anim = Anim(st);
+     if (!anim)
+@@ -173,17 +225,23 @@ bool Levels(StaticTransport* st, float& lowZ, float& highZ)
+     }
+     if (hi - lo < 5.0f)
+         return false;
+-    lowZ = st->GetStationaryZ() + lo;
+-    highZ = st->GetStationaryZ() + hi;
++    lowZ = st->GetStationaryZ() + lo + deck;
++    highZ = st->GetStationaryZ() + hi + deck;
+     return true;
+ }
+ 
+-uint32 RemainingAt(StaticTransport* st, float levelZ)
++uint32 Period(StaticTransport* st)
++{
++    TransportAnimation const* anim = Anim(st);
++    return anim ? anim->TotalTime : 0;
++}
++
++uint32 RemainingAt(StaticTransport* st, float levelZ, float deck)
+ {
+     TransportAnimation const* anim = Anim(st);
+     if (!anim)
+         return 0;
+-    float const base = st->GetStationaryZ();
++    float const base = st->GetStationaryZ() + deck;
+     uint32 const period = anim->TotalTime;
+     uint32 const now = st->GetPathProgress() % period;
+     if (std::fabs(base + OffsetZ(anim, now) - levelZ) > 0.25f)
+@@ -195,12 +253,17 @@ uint32 RemainingAt(StaticTransport* st, float levelZ)
+ }
+ 
+ G3D::Vector3 BoardPoint(Player* bot, SwElevatorDef const& def, float z)
++{
++    return BoardPoint(bot, def, z, def.center.x, def.center.y);
++}
++
++G3D::Vector3 BoardPoint(Player* bot, SwElevatorDef const& def, float z, float cx, float cy)
+ {
+     // fester Platz je Bot im Kreis um die Mitte (bis 45 % der halben Plattformbreite)
+     uint32 const h = bot->GetGUID().GetCounter() * 2654435761u;
+     float const a = float(h % 360) * float(M_PI) / 180.0f;
+     float const r = 0.5f + float((h >> 9) % 100) / 100.0f * std::max(0.0f, def.half * 0.45f - 0.5f);
+-    return G3D::Vector3(def.center.x + r * std::cos(a), def.center.y + r * std::sin(a), z + 0.1f);
++    return G3D::Vector3(cx + r * std::cos(a), cy + r * std::sin(a), z + 0.1f);
+ }
+ 
+ G3D::Vector3 StandPoint(Player* bot, SwElevatorDef const& def, bool low)
+@@ -317,7 +380,7 @@ bool Step(Player* bot, PlayerbotAI* botAI)
+     SwElevatorDef const& def = Get(info.elevIdx);
+     StaticTransport* st = Find(bot, def);
+     float lowZ = 0.0f, highZ = 0.0f;
+-    if (!st || !Levels(st, lowZ, highZ))
++    if (!st || !Levels(st, lowZ, highZ, def.deck))
+     {
+         log("findet den Aufzug nicht – gibt auf");
+         Rescue(bot, botAI);
+@@ -325,10 +388,13 @@ bool Step(Player* bot, PlayerbotAI* botAI)
+     }
+     float const fromZ = info.elevUp ? lowZ : highZ;
+     float const toZ = info.elevUp ? highZ : lowZ;
+-    float const platZ = st->GetPositionZ();
++    float const platZ = st->GetPositionZ() + def.deck;
++    // SW 0077: echte Kabinenmitte (bei schrägen Aufzügen wandert sie mit der Fahrt)
++    float const cx = st->GetPositionX(), cy = st->GetPositionY();
++    uint32 const period = Period(st);
+     G3D::Vector3 const stand = StandPoint(bot, def, info.elevUp);
+-    G3D::Vector3 const board = BoardPoint(bot, def, fromZ);
+-    bool const onPlatform = bot->GetExactDist2d(def.center.x, def.center.y) < def.half - 0.7f &&
++    G3D::Vector3 const board = BoardPoint(bot, def, fromZ, cx, cy);
++    bool const onPlatform = bot->GetExactDist2d(cx, cy) < def.half - 0.7f &&
+                             std::fabs(bot->GetPositionZ() - platZ) < 2.5f;
+     auto retry = [&](char const* why)
+     {
+@@ -348,7 +414,9 @@ bool Step(Player* bot, PlayerbotAI* botAI)
+     {
+         case WAIT:
+         {
+-            uint32 const maxWait = sConfigMgr->GetOption<uint32>("Playerbots.Elevator.MaxWaitSeconds", 40);
++            // SW 0077: mindestens ein ganzer Takt + 10 s (Gerüstwagen 50 s)
++            uint32 const maxWait = std::max<uint32>(sConfigMgr->GetOption<uint32>("Playerbots.Elevator.MaxWaitSeconds", 40),
++                                                    period / IN_MILLISECONDS + 10);
+             if (GetMSTimeDiffToNow(info.elevStateTs) > maxWait * IN_MILLISECONDS)
+             {
+                 log("wartet zu lange – gibt auf");
+@@ -358,7 +426,7 @@ bool Step(Player* bot, PlayerbotAI* botAI)
+             float const speed = std::max(1.0f, bot->GetSpeed(MOVE_RUN));
+             uint32 const needMs =
+                 uint32(bot->GetExactDist(board.x, board.y, board.z) / speed * IN_MILLISECONDS) + 1000;
+-            uint32 const remaining = RemainingAt(st, fromZ);
++            uint32 const remaining = RemainingAt(st, fromZ, def.deck);
+             // Diagnose alle 5 s je Bot (thread_local: Karten laufen parallel; kein Feld in NewRpgInfo.h,
+             // das würde fast alle Playerbots-Dateien neu übersetzen)
+             thread_local std::unordered_map<uint64, uint32> lastDiag;
+@@ -383,7 +451,7 @@ bool Step(Player* bot, PlayerbotAI* botAI)
+                                         return true;
+                 }
+                 // vor der Tür stehen und zur Plattform schauen
+-                Position const mid(def.center.x, def.center.y, bot->GetPositionZ());
++                Position const mid(cx, cy, bot->GetPositionZ());
+                 if (!bot->HasInArc(float(M_PI) / 5.0f, &mid))
+                     bot->SetFacingTo(bot->GetAngle(&mid));
+             }
+@@ -409,7 +477,7 @@ bool Step(Player* bot, PlayerbotAI* botAI)
+                 if (LogEnabled())
+                     LOG_INFO("playerbots",
+                              "[SW Aufzug] {} verpasst: Abstand zur Mitte {:.1f} (Kabine ±{:.1f}), z {:.1f}, Plattform z {:.1f}",
+-                             bot->GetName(), bot->GetExactDist2d(def.center.x, def.center.y), def.half,
++                             bot->GetName(), bot->GetExactDist2d(cx, cy), def.half,
+                              bot->GetPositionZ(), platZ);
+                 return retry("hat den Aufzug verpasst");
+             }
+@@ -430,7 +498,7 @@ bool Step(Player* bot, PlayerbotAI* botAI)
+                 }
+                 st->AddPassenger(bot, true);
+             }
+-            if (GetMSTimeDiffToNow(info.elevStateTs) > 30 * IN_MILLISECONDS)
++            if (GetMSTimeDiffToNow(info.elevStateTs) > std::max<uint32>(30 * IN_MILLISECONDS, period + 5 * IN_MILLISECONDS))
+             {
+                 log("fährt zu lange");
+                 Rescue(bot, botAI);
+@@ -455,11 +523,11 @@ bool Step(Player* bot, PlayerbotAI* botAI)
+             if (!arrived && since < 8 * IN_MILLISECONDS)
+             {
+                 // Aussteigen unterbrochen und noch über dem Schacht: noch einmal anstoßen
+-                if (!moving && bot->GetExactDist2d(def.center.x, def.center.y) < def.half + 0.3f)
++                if (!moving && bot->GetExactDist2d(cx, cy) < def.half + 0.3f)
+                     movePoint(out);
+                                 return true;
+             }
+-            if (!arrived && bot->GetExactDist2d(def.center.x, def.center.y) < def.half + 0.3f)
++            if (!arrived && bot->GetExactDist2d(cx, cy) < def.half + 0.3f)
+             {
+                 log("kommt nicht von der Plattform");
+                 Rescue(bot, botAI);
+diff --git a/src/Mgr/Travel/SwElevator.h b/src/Mgr/Travel/SwElevator.h
+index d8f6176..329b1b8 100644
+--- a/src/Mgr/Travel/SwElevator.h
++++ b/src/Mgr/Travel/SwElevator.h
+@@ -23,6 +23,9 @@ struct SwElevatorDef
+     G3D::Vector3 lowStand;   // Warteplatz vor der unteren Tür (auf dem Navmesh)
+     G3D::Vector3 highStand;  // Warteplatz vor der oberen Tür (auf dem Navmesh)
+     float half;              // halbe Plattformbreite (yd, GameObjectDisplayInfo)
++    // SW 0077: Kabinenboden über dem Objektpunkt (Wikinger-Aufzüge im Heulenden Fjord: 99,8 yd – das Modell hängt
++    // mit Seilen und Rollen 190 yd unter dem Ursprung); 0 = Boden am Ursprung (Unterstadt, Mesa, Gerüstwagen)
++    float deck = 0.0f;
+ };
+ 
+ namespace SwElevator
+@@ -40,6 +43,11 @@ bool Enabled();
+ bool LogEnabled();
+ uint32 Count();
+ SwElevatorDef const& Get(uint32 idx);
++// SW 0077: Aufzug nutzbar? Aufzüge in Gebieten, die noch nicht im Spiel geprüft sind (Scherbenwelt, Nordend), erst mit
++// Playerbots.Elevator.Ungeprueft = 1
++bool Active(uint32 idx);
++// Karte der Gruppe des Aufzugs
++uint32 MapOf(uint32 idx);
+ 
+ // Gruppe, deren Gebiet die Position enthält; -1 = keine
+ int32 GroupAt(uint32 mapId, float x, float y);
+@@ -52,11 +60,15 @@ bool OutsideLow(uint32 group, float x, float y, float z);
+ StaticTransport* Find(Player* bot, SwElevatorDef const& def);
+ // Ebenen aus dem Fahrplan (TransportAnimation): stationäre Höhe + kleinste/größte Z-Verschiebung.
+ // false, wenn der Aufzug keinen festen Takt hat (Pausenzeit) – dann nutzen Bots ihn nicht.
+-bool Levels(StaticTransport* st, float& lowZ, float& highZ);
+-// ms, bis die Plattform die Ebene levelZ verlässt (0 = gerade nicht dort)
+-uint32 RemainingAt(StaticTransport* st, float levelZ);
++bool Levels(StaticTransport* st, float& lowZ, float& highZ, float deck = 0.0f);
++// ms, bis die Plattform die Ebene levelZ verlässt (0 = gerade nicht dort); deck wie in SwElevatorDef
++uint32 RemainingAt(StaticTransport* st, float levelZ, float deck = 0.0f);
++// Takt des Aufzugs in ms (0 = keiner)
++uint32 Period(StaticTransport* st);
+ // Standplatz des Bots auf der Plattform / am Warteplatz (je Bot leicht versetzt, damit sie nicht ineinander stehen)
+ G3D::Vector3 BoardPoint(Player* bot, SwElevatorDef const& def, float z);
++// SW 0077: um die echte Kabinenmitte (schräge Aufzüge: Kriegshymnenfeste, Telredor fahren bis 19 yd seitlich)
++G3D::Vector3 BoardPoint(Player* bot, SwElevatorDef const& def, float z, float cx, float cy);
+ G3D::Vector3 StandPoint(Player* bot, SwElevatorDef const& def, bool low);
+ // Bot hängt in einem Aufzugszustand fest, ohne dass MoveFarTo ihn noch weiterführt (Status gewechselt,
+ // Kampf …): von der Plattform holen und an den nächsten Warteplatz setzen. Aus PlayerbotAI (Transport-Prüfung).
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 73d5b1f..bf8093f 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -1197,11 +1197,26 @@ namespace
+             } while (res->NextRow());
+         }
+         // Aufzüge, die SwElevator kennt (Unterstadt, Donnerfels, Großer Aufzug, Freiwindposten): als Fußweg mit Wartezeit
+-        auto aufzug = [](uint32 entry)
++        // SW 0077: nur nutzbare Aufzüge, und nach Lage (gleiche Objektnummer an mehreren Stellen: Mesa, Gerüstwagen);
++        // Aufzüge ohne Kante im Wegenetz bekommen unten eigene Knoten
++        std::vector<bool> aufzugImNetz(SwElevator::Count(), false);
++        auto aufzug = [&aufzugImNetz](uint32 entry, NKnoten const& a, NKnoten const& b)
+         {
+             for (uint32 i = 0; i < SwElevator::Count(); ++i)
+-                if (SwElevator::Get(i).goEntry == entry)
+-                    return true;
++            {
++                SwElevatorDef const& d = SwElevator::Get(i);
++                if (d.goEntry != entry || !SwElevator::Active(i) || SwElevator::MapOf(i) != a.map ||
++                    std::hypot(a.x - d.center.x, a.y - d.center.y) > 40.0f)
++                    continue;
++                // ab Gruppe 4 nur Kanten unterste ↔ oberste Ebene (Gerüstwagen halten dazwischen; ein Knoten auf einem
++                // Zwischenhalt wäre zu Fuß nicht erreichbar)
++                auto anEnde = [&d](float z)
++                { return std::fabs(z - d.lowStand.z) < 10.0f || std::fabs(z - d.highStand.z) < 10.0f; };
++                if (d.group >= 4 && (!anEnde(a.z) || !anEnde(b.z) || std::fabs(a.z - b.z) < 10.0f))
++                    return false;
++                aufzugImNetz[i] = true;
++                return true;
++            }
+             return false;
+         };
+         uint32 kanten = 0;
+@@ -1234,7 +1249,7 @@ namespace
+                     e.wacheA = f[9].Get<uint8>();
+                     e.wacheH = f[10].Get<uint8>();
+                 }
+-                else if (typ == uint8(TravelNodePathType::transport) && aufzug(uint32(f[3].Get<uint64>())))
++                else if (typ == uint8(TravelNodePathType::transport) && aufzug(uint32(f[3].Get<uint64>()), a, b))
+                 {
+                     e.dist = gerade;
+                     e.fix = 25.0f;
+@@ -1528,6 +1543,34 @@ namespace
+             e.fraktion = F_ALLI;
+             gA[ke].push_back(e);
+         }
++        // SW 0077: Aufzüge ohne Kante im Wegenetz (Heulender Fjord, Shattrath, Sturmsäule …): Warteplatz unten ↔ oben
++        uint32 aufzugKanten = 0;
++        for (uint32 i = 0; i < SwElevator::Count(); ++i)
++        {
++            if (aufzugImNetz[i] || !SwElevator::Active(i))
++                continue;
++            SwElevatorDef const& d = SwElevator::Get(i);
++            uint32 const m = SwElevator::MapOf(i);
++            NKnoten lo{m, d.lowStand.x, d.lowStand.y, d.lowStand.z, LandAm(m, d.lowStand.x, d.lowStand.y, d.lowStand.z), N_PORTAL};
++            NKnoten hi{m, d.highStand.x, d.highStand.y, d.highStand.z, LandAm(m, d.highStand.x, d.highStand.y, d.highStand.z),
++                       N_PORTAL};
++            if (lo.land == L_KEINS || hi.land == L_KEINS)
++                continue;
++            uint32 const kl = NeuerKnoten(lo), kh = NeuerKnoten(hi);
++            AnsNetz(kl);
++            AnsNetz(kh);
++            NKante e{};
++            e.art = E_GEHEN;
++            e.dist = std::hypot(d.highStand.x - d.lowStand.x, d.highStand.y - d.lowStand.y);
++            e.fix = 25.0f;
++            e.nach = kh;
++            gA[kl].push_back(e);
++            e.nach = kl;
++            gA[kh].push_back(e);
++            ++aufzugKanten;
++        }
++        if (aufzugKanten)
++            LOG_INFO("playerbots", "[SW Navi] Aufzüge: {} eigene Kanten (ohne Wegenetz)", aufzugKanten);
+         LOG_INFO("playerbots", "[SW Navi] Netz: {} Knoten ({} Wegenetz, {} Flugmeister), {} Fußwege ({} mit Gefahr neu bestimmt), {} Brücken, {} Flüge, {} Linien – {} ms",
+                  gK.size(), netz, gFM.size(), kanten, gefahrKanten, bruecken, fluege, ROUTEN_N, GetMSTimeDiffToNow(t0));
+         LOG_INFO("playerbots", "[SW Navi] Straßen: {} Knoten, {} Kanten ({:.0f} km), {} Anschlüsse ans Wegenetz", strKnoten, strKanten,

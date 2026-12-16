@@ -1,0 +1,48 @@
+diff -ru a/packages/client/components/modal/index.tsx b/packages/client/components/modal/index.tsx
+--- a/packages/client/components/modal/index.tsx
++++ b/packages/client/components/modal/index.tsx
+@@ -36,6 +36,21 @@
+ /**
+  * Global modal controller for layering and displaying one or more modal to the user
+  */
++/** Silberwacht (SW-810): Einstellungen der Halle öffnen die Verwaltung statt des Chat-Dialogs */
++const SW_VERWALTUNG = new Set([
++  "create_category", "create_channel", "create_role", "create_invite", "create_webhook", "delete_channel",
++  "delete_category", "delete_role", "edit_category", "channel_toggle_mature", "delete_server", "transfer_ownership",
++]);
++function swNachVerwaltung(props: Modals): boolean {
++  const art = props.type as string;
++  if (art === "settings" ? (props as { config: string }).config === "user" : !SW_VERWALTUNG.has(art)) return false;
++  // eslint-disable-next-line @typescript-eslint/no-explicit-any
++  const p = props as any;
++  const kanal = p.channel?.id ?? (p.config === "channel" ? p.context?.id : undefined);
++  window.open(`${location.origin}/verwaltung/schankraum-halle${kanal ? `#kanal=${kanal}` : ""}`, "sw-verwaltung");
++  return true;
++}
++
+ export class ModalController {
+   modals: ActiveModal[];
+   setModals: SetStoreFunction<ActiveModal[]>;
+@@ -55,6 +70,9 @@
+    * @param props Modal parameters
+    */
+   openModal = (props: Modals) => {
++    // Silberwacht (SW-810): Halle, Kanäle, Rollen, Rechte, Einladungen und Bannliste pflegt die Spielleitung zentral in
++    // der Verwaltung. Die Nutzereinstellungen bleiben im Chat.
++    if (swNachVerwaltung(props)) return;
+     //Unique ID from clock that can't run backwards
+     const id = performance.now().toString();
+     this.setModals((modals) => [
+diff -ru a/packages/client/src/interface/navigation/channels/ServerSidebar.tsx b/packages/client/src/interface/navigation/channels/ServerSidebar.tsx
+--- a/packages/client/src/interface/navigation/channels/ServerSidebar.tsx
++++ b/packages/client/src/interface/navigation/channels/ServerSidebar.tsx
+@@ -174,7 +174,8 @@
+     }
+   });
+ 
+-  const noOrdering = () => !props.server.havePermission("ManageChannel");
++  // Silberwacht (SW-810): Reihenfolge der Kanäle nur noch in der Verwaltung
++  const noOrdering = () => true;
+ 
+   const [list, setList] = createSignal<HTMLDivElement>();
+ 

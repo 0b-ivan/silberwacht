@@ -1,0 +1,299 @@
+diff -ru a/packages/client/components/app/interface/settings/user/profile/UserProfileEditor.tsx b/packages/client/components/app/interface/settings/user/profile/UserProfileEditor.tsx
+--- a/packages/client/components/app/interface/settings/user/profile/UserProfileEditor.tsx
++++ b/packages/client/components/app/interface/settings/user/profile/UserProfileEditor.tsx
+@@ -21,6 +21,7 @@
+ import { useModals } from "@revolt/modal";
+ import { cropProcess } from "@revolt/modal/modals/CropProcess";
+ import { useSettingsNavigation } from "../../Settings";
++import { SwBildwahl } from "./SwBildwahl";
+ 
+ type AttachedControl<T> = {
+   name: string;
+@@ -185,6 +186,36 @@
+ 
+   const submit = Form2.useSubmitHandler(editGroup, onSubmit, onReset);
+ 
++  // SW-830: Bild aus Galerie/Bildarchiv oder hochgeladen ins Formular legen (wie Form2.FileInput, mit Größenprüfung)
++  function bildSetzen(art: "avatar" | "banner", files: File[] | null) {
++    if (!files?.length) return;
++    const c = art === "avatar" ? editGroup.controls.avatar : editGroup.controls.banner;
++    const max = instance.limits().file_upload_size_limits[art === "avatar" ? "avatars" : "backgrounds"];
++    if (max && files[0].size > max) {
++      c.setErrors({ error: new Error(`Das Bild ist zu groß (höchstens ${Math.round(max / 1e5) / 10} MB).`) });
++      c.markTouched(true);
++      return;
++    }
++    c.setErrors(null);
++    c.setValue(null);
++    c.setValue(files);
++    c.markDirty(true);
++  }
++  const avatarZuschnitt = cropProcess({
++    ratio: 1,
++    ratioLabel: t`Square`,
++    openModal,
++    allowModeToggle: false,
++    dialogTitle: t`Crop Avatar`,
++    circularMask: true,
++  });
++  const bannerZuschnitt = cropProcess({
++    ratio: 232 / 100,
++    ratioLabel: t`Banner`,
++    openModal,
++    dialogTitle: t`Crop Banner`,
++  });
++
+   return (
+     <form onSubmit={submit}>
+       <Column>
+@@ -203,6 +234,16 @@
+             circularMask: true,
+           })}
+         />
++        <Show when={!props.user.bot}>
++          <SwBildwahl
++            art="avatar"
++            setzen={(f, galerie) =>
++              galerie
++                ? bildSetzen("avatar", f)
++                : avatarZuschnitt(f, (r) => bildSetzen("avatar", r), undefined)
++            }
++          />
++        </Show>
+         <Form2.FileInput
+           control={editGroup.controls.banner}
+           accept="image/*"
+@@ -218,6 +259,12 @@
+             dialogTitle: t`Crop Banner`,
+           })}
+         />
++        <Show when={!props.user.bot}>
++          <SwBildwahl
++            art="banner"
++            setzen={(f) => bannerZuschnitt(f, (r) => bildSetzen("banner", r), undefined)}
++          />
++        </Show>
+         <Form2.TextField
+           minlength={2}
+           maxlength={32}
+diff -ruN a/packages/client/components/app/interface/settings/user/profile/SwBildwahl.tsx b/packages/client/components/app/interface/settings/user/profile/SwBildwahl.tsx
+--- /dev/null
++++ b/packages/client/components/app/interface/settings/user/profile/SwBildwahl.tsx
+@@ -0,0 +1,217 @@
++/**
++ * Silberwacht (SW-830): Avatar und Banner im Chat-Profil – hochladen oder aus der Website wählen.
++ *  - Avatar: gemalte Avatare der Galerie (SW-768, /mein-profilbild/); die Wahl gilt auch für die Website.
++ *  - Banner: Bilder aus dem Bildarchiv (/bildarchiv/), danach zuschneiden wie beim Hochladen.
++ * Das gewählte Bild wird als Datei in das Formular gelegt, „Speichern“ lädt es wie ein eigenes Bild hoch.
++ * Daten: GET sw/v1/schankraum-bildwahl (features/profilbild.php), Wahl merken: POST derselbe Weg {avatar}.
++ */
++import { For, Show, createMemo, createSignal } from "solid-js";
++import { Portal } from "solid-js/web";
++
++type Avatar = { k: string; name: string; gruppe: string; url: string };
++type Banner = { t: string; k: string; g: string; breit: boolean; s: string[] };
++type Daten = { avatare: Avatar[]; wahl: string; banner: Banner[]; nonce: string };
++
++const API = () => `${location.origin}/wp-json/sw/v1/schankraum-bildwahl`;
++let daten: Promise<Daten> | null = null;
++function holen(): Promise<Daten> {
++  daten ??= fetch(API(), { credentials: "same-origin" }).then(async (r) => {
++    if (!r.ok) throw new Error(`Fehler ${r.status}`);
++    return r.json();
++  });
++  daten.catch(() => (daten = null));
++  return daten;
++}
++
++async function alsDatei(url: string, name: string): Promise<File> {
++  const r = await fetch(url, { credentials: "same-origin" });
++  if (!r.ok) throw new Error(`Bild nicht geladen (${r.status})`);
++  const b = await r.blob();
++  const endung = b.type === "image/png" ? "png" : b.type === "image/webp" ? "webp" : "jpg";
++  return new File([b], `${name}.${endung}`, { type: b.type || "image/jpeg" });
++}
++
++const knopf = {
++  padding: "6px 12px", "border-radius": "999px", cursor: "pointer", "font-size": "13px",
++  border: "1px solid var(--md-sys-color-outline-variant, #5a4a30)",
++  background: "var(--md-sys-color-surface-container-high, #2e251c)", color: "var(--md-sys-color-on-surface, #eee)",
++} as const;
++
++/** Zwei Knöpfe unter Avatar bzw. Banner: „Hochladen …“ und „Aus der Galerie/dem Bildarchiv …“ */
++export function SwBildwahl(props: {
++  art: "avatar" | "banner";
++  /** Datei(en) ins Formular legen; galerie = gemalter Avatar (fertig quadratisch, ohne Zuschneiden) */
++  setzen: (files: File[], galerie?: boolean) => void;
++}) {
++  const [offen, setOffen] = createSignal(false);
++  let datei: HTMLInputElement | undefined;
++  const avatar = () => props.art === "avatar";
++  return (
++    <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap", margin: "-4px 0 6px" }}>
++      <button type="button" style={knopf} onClick={() => datei?.click()}>
++        ⬆ Eigenes Bild hochladen …
++      </button>
++      <button type="button" style={knopf} onClick={() => setOffen(true)}>
++        {avatar() ? "🖼 Aus der Galerie wählen …" : "🖼 Aus dem Bildarchiv wählen …"}
++      </button>
++      <input
++        ref={datei}
++        type="file"
++        accept="image/*"
++        style={{ display: "none" }}
++        onChange={(e) => {
++          const f = [...(e.currentTarget.files ?? [])];
++          e.currentTarget.value = "";
++          if (f.length) props.setzen(f);
++        }}
++      />
++      <Show when={offen()}>
++        <Auswahl art={props.art} schliessen={() => setOffen(false)} setzen={props.setzen} />
++      </Show>
++    </div>
++  );
++}
++
++function Auswahl(props: { art: "avatar" | "banner"; schliessen: () => void; setzen: (files: File[], galerie?: boolean) => void }) {
++  const [d, setD] = createSignal<Daten | null>(null);
++  const [fehler, setFehler] = createSignal("");
++  const [laedt, setLaedt] = createSignal("");
++  const [such, setSuch] = createSignal("");
++  const [alle, setAlle] = createSignal(false);
++  holen().then(setD, (e) => setFehler((e as Error).message));
++
++  const gruppen = createMemo(() => {
++    const g: Record<string, Avatar[]> = {};
++    for (const a of d()?.avatare ?? []) (g[a.gruppe || "Avatare"] ??= []).push(a);
++    return Object.entries(g);
++  });
++  const banner = createMemo(() => {
++    const q = such().trim().toLowerCase();
++    return (d()?.banner ?? [])
++      .filter((b) => alle() || b.breit)
++      .filter((b) => !q || `${b.t} ${b.s.join(" ")}`.toLowerCase().includes(q))
++      .slice(0, 240);
++  });
++
++  async function nimm(url: string, name: string, k?: string) {
++    if (laedt()) return;
++    setLaedt(url);
++    try {
++      const f = await alsDatei(url, name);
++      if (k !== undefined) {
++        // Wahl auch für die Website merken (Profilbild dort und Erstwahl erledigt)
++        fetch(API(), {
++          method: "POST",
++          credentials: "same-origin",
++          headers: { "X-WP-Nonce": d()?.nonce ?? "" },
++          body: new URLSearchParams({ avatar: k }),
++        }).catch(() => {});
++      }
++      props.schliessen();
++      props.setzen([f], k !== undefined);
++    } catch (e) {
++      setFehler((e as Error).message);
++    } finally {
++      setLaedt("");
++    }
++  }
++
++  const avatar = () => props.art === "avatar";
++  return (
++    <Portal>
++      <div
++        role="dialog"
++        aria-modal="true"
++        aria-label={avatar() ? "Avatar aus der Galerie wählen" : "Banner aus dem Bildarchiv wählen"}
++        onClick={(e) => e.target === e.currentTarget && props.schliessen()}
++        onKeyDown={(e) => e.key === "Escape" && props.schliessen()}
++        style={{ position: "fixed", inset: 0, "z-index": 200, background: "rgba(0,0,0,.6)", display: "grid", "place-items": "center", padding: "16px" }}
++      >
++        <div
++          style={{
++            width: "min(860px, 100%)", "max-height": "min(86vh, 900px)", display: "flex", "flex-direction": "column",
++            background: "var(--md-sys-color-surface-container, #1d1812)", color: "var(--md-sys-color-on-surface, #eee)",
++            border: "1px solid var(--md-sys-color-outline-variant, #5a4a30)", "border-radius": "16px", overflow: "hidden",
++          }}
++        >
++          <div style={{ display: "flex", "align-items": "center", gap: "12px", padding: "14px 18px", "border-bottom": "1px solid var(--md-sys-color-outline-variant, #5a4a30)", "flex-wrap": "wrap" }}>
++            <b style={{ "font-size": "18px", flex: 1 }}>{avatar() ? "Avatar aus der Galerie" : "Banner aus dem Bildarchiv"}</b>
++            <Show when={!avatar()}>
++              <input
++                type="search"
++                placeholder="Suchen (Ort, Figur, Volk …)"
++                value={such()}
++                onInput={(e) => setSuch(e.currentTarget.value)}
++                style={{ padding: "6px 10px", "border-radius": "8px", border: "1px solid var(--md-sys-color-outline, #7a6540)", background: "var(--md-sys-color-surface-container-highest, #2e251c)", color: "inherit", width: "220px" }}
++              />
++              <label style={{ "font-size": "13px", display: "flex", gap: "4px", "align-items": "center" }}>
++                <input type="checkbox" checked={alle()} onChange={(e) => setAlle(e.currentTarget.checked)} /> auch Hochformat
++              </label>
++            </Show>
++            <button type="button" aria-label="Schließen" onClick={() => props.schliessen()} style={{ ...knopf, padding: "4px 10px" }}>✕</button>
++          </div>
++          <div style={{ overflow: "auto", padding: "14px 18px" }}>
++            <Show when={fehler()}>
++              <p style={{ color: "var(--md-sys-color-error, #f88)" }}>{fehler()}</p>
++            </Show>
++            <Show when={!d() && !fehler()}>
++              <p style={{ opacity: 0.7 }}>Lädt …</p>
++            </Show>
++            <Show when={d() && avatar()}>
++              <For each={gruppen()}>
++                {([name, liste]) => (
++                  <>
++                    <h4 style={{ margin: "4px 0 8px" }}>{name}</h4>
++                    <div style={{ display: "grid", "grid-template-columns": "repeat(auto-fill, minmax(92px, 1fr))", gap: "10px", "margin-bottom": "16px" }}>
++                      <For each={liste}>
++                        {(a) => (
++                          <button
++                            type="button"
++                            title={a.name}
++                            onClick={() => nimm(a.url, a.k, a.k)}
++                            style={{ background: "none", border: 0, padding: 0, cursor: "pointer", color: "inherit", opacity: laedt() && laedt() !== a.url ? 0.5 : 1 }}
++                          >
++                            <img
++                              src={a.url}
++                              alt=""
++                              loading="lazy"
++                              style={{
++                                width: "100%", "aspect-ratio": "1", "border-radius": "50%", "object-fit": "cover",
++                                border: `2px solid ${d()!.wahl === a.k ? "var(--md-sys-color-primary, #e2b04a)" : "transparent"}`,
++                              }}
++                            />
++                            <div style={{ "font-size": "12px", opacity: 0.85, "margin-top": "4px" }}>{a.name}</div>
++                          </button>
++                        )}
++                      </For>
++                    </div>
++                  </>
++                )}
++              </For>
++            </Show>
++            <Show when={d() && !avatar()}>
++              <Show when={banner().length === 0}>
++                <p style={{ opacity: 0.7 }}>Nichts gefunden.</p>
++              </Show>
++              <div style={{ display: "grid", "grid-template-columns": "repeat(auto-fill, minmax(190px, 1fr))", gap: "10px" }}>
++                <For each={banner()}>
++                  {(b) => (
++                    <button
++                      type="button"
++                      title={b.t}
++                      onClick={() => nimm(b.g, "banner")}
++                      style={{ background: "none", border: 0, padding: 0, cursor: "pointer", color: "inherit", "text-align": "left", opacity: laedt() && laedt() !== b.g ? 0.5 : 1 }}
++                    >
++                      <img src={b.k} alt="" loading="lazy" style={{ width: "100%", "aspect-ratio": "232/100", "object-fit": "cover", "border-radius": "8px", display: "block" }} />
++                      <div style={{ "font-size": "12px", opacity: 0.8, "margin-top": "3px", "white-space": "nowrap", overflow: "hidden", "text-overflow": "ellipsis" }}>{b.t}</div>
++                    </button>
++                  )}
++                </For>
++              </div>
++            </Show>
++          </div>
++        </div>
++      </div>
++    </Portal>
++  );
++}

@@ -1,0 +1,372 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Fri, 27 Nov 2026 07:57:38 +0100
+Subject: [PATCH] Spieler hinter dem Bot im Chat: Spieler-Block aus sw_spieler
+ (SW-79)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Silberwacht SW-76/79 (User 27.11.2026): Hinter jedem Bot-Konto steht ein Spieler mit eigener
+Karte, Stimmung, Zielen und eigenem Gedächtnis über alle seine Charaktere (Datenbank sw_spieler,
+gefüllt von der Website, docker/cms/features/spieler*.php).
+
+PBC.Spieler.Enable setzt vor [CURRENT EVENT] einen kurzen Block, ausgewählt von der
+Datenbankfunktion sw_spieler.spieler_block (dieselbe für pbc, mod-ollama-chat und Website):
+- wer er ist und wie er redet: Rollenspieler in der Rolle, sonst meist als Spieler (OOC);
+- Main und Twinks, Stimmung, Ziele;
+- die zur Nachricht passenden eigenen Erinnerungen (auch die seiner anderen Charaktere,
+  also Spielerwissen), gleiche Wortstämme wie das Nachschlagen (PBC_Wissen_Suchausdruck);
+- was er über einen echten Spieler weiß, der ihn anspricht – über alle dessen Charaktere.
+Konto beim Snapshot (Welt-Thread), Abfrage beim Bau des Prompts (Ereignis-Thread).
+Test: .chars spieler <bot> [@<gegenüber>] <text>. Schalter PBC.Spieler.* (Standard aus).
+---
+ conf/playerbots_characters.conf.dist | 18 +++++++
+ src/character/pbc_character.cpp      |  9 ++++
+ src/character/pbc_spieler.cpp        | 70 ++++++++++++++++++++++++++++
+ src/character/pbc_spieler.h          | 29 ++++++++++++
+ src/character/pbc_wissen.cpp         | 10 ++++
+ src/character/pbc_wissen.h           |  4 ++
+ src/core/pbc_commands.cpp            | 52 +++++++++++++++++++++
+ src/core/pbc_config.cpp              |  2 +
+ src/core/pbc_config.h                |  5 ++
+ src/events/pbc_event_processor.cpp   |  3 ++
+ 10 files changed, 202 insertions(+)
+ create mode 100644 src/character/pbc_spieler.cpp
+ create mode 100644 src/character/pbc_spieler.h
+
+diff --git a/conf/playerbots_characters.conf.dist b/conf/playerbots_characters.conf.dist
+index a90445c..7b7a52a 100644
+--- a/conf/playerbots_characters.conf.dist
++++ b/conf/playerbots_characters.conf.dist
+@@ -227,6 +227,24 @@ PBC.Wissen.MemoryHits = 8
+ #     Default:     0
+ PBC.Wissen.Log = 0
+ 
++# PBC.Spieler.Enable
++#     Description: Silberwacht SW-79. The player behind the bot account (database sw_spieler, filled
++#                  by the website): before [CURRENT EVENT] a short block with who he is and how he
++#                  talks (role players in character, others mostly as players/OOC), main and alts,
++#                  mood, goals, his own memories that fit the message (also those of his other
++#                  characters) and what he knows about a real player he talks to (over all of that
++#                  player's characters). Chosen by the database function sw_spieler.spieler_block.
++#     Default:     0
++PBC.Spieler.Enable = 0
++
++# PBC.Spieler.Datenbank / PBC.Spieler.Treffer / PBC.Spieler.Zeichen / PBC.Spieler.Log
++#     Description: database of the players, own memories per message, length of the block (characters),
++#                  log every block (words, tokens, milliseconds). Test: .chars spieler <bot> [@<who>] <text>
++PBC.Spieler.Datenbank = "sw_spieler"
++PBC.Spieler.Treffer = 4
++PBC.Spieler.Zeichen = 1400
++PBC.Spieler.Log = 0
++
+ # PBC.BotBonds
+ #     Description: Relationships between random bots from game data, without any LLM call.
+ #                  Every PBC.BotBonds.IntervalSeconds the online random bots are checked: same
+diff --git a/src/character/pbc_character.cpp b/src/character/pbc_character.cpp
+index de98c88..3da0604 100644
+--- a/src/character/pbc_character.cpp
++++ b/src/character/pbc_character.cpp
+@@ -10,6 +10,8 @@
+ #include "pbc_equipment_helpers.h"
+ #include "pbc_log.h"
+ #include "pbc_wissen.h"
++#include "pbc_spieler.h"
++#include "WorldSession.h"
+ #include "DatabaseEnv.h"
+ #include "Player.h"
+ #include "ObjectAccessor.h"
+@@ -811,6 +813,9 @@ PBC_CharacterSnapshot PBC_SnapshotCharacter(Player* bot)
+     snap.charObjGuid  = bot->GetGUID();
+     snap.charGuidRaw  = bot->GetGUID().GetCounter();
+     snap.charName     = bot->GetName();
++    // SW-79: the player behind the bot account (sw_spieler)
++    if (PBC_Spieler_Enabled() && bot->GetSession())
++        snap.spielerKonto = bot->GetSession()->GetAccountId();
+ 
+     // Pre-render the character card and context once here so the event thread
+     // never needs to call into game data.
+@@ -1000,6 +1005,10 @@ std::string PBC_BuildUserPromptFromSnapshot(const PBC_CharacterSnapshot& snap,
+ 
+     PBC_CleanUnknownTokens(out);
+ 
++    // SW-79: the player behind the bot – who he is, how he talks, what he knows (before the knowledge block)
++    if (PBC_Spieler_Enabled())
++        wissen.block = PBC_Spieler_Block(snap) + wissen.block;
++
+     // SW-18: the knowledge block goes right before the current event
+     if (!wissen.block.empty())
+     {
+diff --git a/src/character/pbc_spieler.cpp b/src/character/pbc_spieler.cpp
+new file mode 100644
+index 0000000..bdd4c14
+--- /dev/null
++++ b/src/character/pbc_spieler.cpp
+@@ -0,0 +1,70 @@
++// Silberwacht SW-79: Spieler-Block. See pbc_spieler.h.
++
++#include "pbc_spieler.h"
++#include "pbc_config.h"
++#include "pbc_llm.h"
++#include "pbc_log.h"
++#include "pbc_wissen.h"
++
++#include "Config.h"
++#include "DatabaseEnv.h"
++
++#include <cctype>
++#include <chrono>
++#include <fmt/core.h>
++
++namespace
++{
++    bool        g_Enable   = false;
++    std::string g_Db       = "sw_spieler";
++    uint32_t    g_Treffer  = 4;      // own memories that fit the message
++    uint32_t    g_Zeichen  = 1400;   // whole block, characters (~350 tokens at most, usually ~200)
++    bool        g_Log      = false;
++
++    std::string SichererName(const std::string& n)
++    {
++        std::string out;
++        for (char c : n)
++            if (std::isalnum(static_cast<unsigned char>(c)) || c == '_')
++                out += c;
++        return out.empty() ? std::string("sw_spieler") : out;
++    }
++}
++
++void PBC_Spieler_LoadConfig()
++{
++    g_Enable  = sConfigMgr->GetOption<bool>("PBC.Spieler.Enable", false);
++    g_Db      = SichererName(sConfigMgr->GetOption<std::string>("PBC.Spieler.Datenbank", "sw_spieler"));
++    g_Treffer = sConfigMgr->GetOption<uint32_t>("PBC.Spieler.Treffer", 4);
++    g_Zeichen = sConfigMgr->GetOption<uint32_t>("PBC.Spieler.Zeichen", 1400);
++    g_Log     = sConfigMgr->GetOption<bool>("PBC.Spieler.Log", false);
++    if (g_Enable)
++        PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Spieler (SW-79): Spieler-Block an ({}.spieler_block, {} Treffer, bis {} Zeichen)",
++                g_Db, g_Treffer, g_Zeichen);
++}
++
++bool PBC_Spieler_Enabled() { return g_Enable; }
++
++std::string PBC_Spieler_Block(const PBC_CharacterSnapshot& snap, std::string* summary)
++{
++    if (!snap.spielerKonto)
++        return std::string();
++    const auto t0 = std::chrono::steady_clock::now();
++    std::string q = snap.wissenNachricht.empty() ? std::string() : PBC_Wissen_Suchausdruck(snap.wissenNachricht);
++    CharacterDatabase.EscapeString(q);
++    std::string block;
++    if (QueryResult r = CharacterDatabase.Query(fmt::format("SELECT {}.spieler_block({}, {}, {}, '{}', {}, {})",
++            g_Db, snap.spielerKonto, snap.spielerPartner, snap.charGuidRaw, q, g_Treffer, g_Zeichen)))
++        block = r->Fetch()[0].Get<std::string>();
++    const double ms = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count() / 1000.0;
++    std::string zeile = fmt::format("Konto {} Gegenüber {} | Wörter: {} | {} | {:.1f} ms",
++        snap.spielerKonto, snap.spielerPartner, q.empty() ? std::string("–") : q,
++        block.empty() ? std::string("kein Spieler") : fmt::format("Block {} Token", PBC_EstimateTokens(block)), ms);
++    if (summary)
++        *summary = zeile;
++    if (g_Log)
++        PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Spieler: {} '{}' → {}", snap.charName, snap.wissenNachricht, zeile);
++    if (!block.empty() && block.back() != '\n')
++        block += '\n';
++    return block;
++}
+diff --git a/src/character/pbc_spieler.h b/src/character/pbc_spieler.h
+new file mode 100644
+index 0000000..62d6194
+--- /dev/null
++++ b/src/character/pbc_spieler.h
+@@ -0,0 +1,29 @@
++#ifndef MOD_PBC_SPIELER_H
++#define MOD_PBC_SPIELER_H
++
++// Silberwacht SW-79: der Spieler hinter dem Bot (SW-76) im Chat (Flüstern, /s, Gruppe).
++//
++// Hinter jedem Bot-Konto steht ein Spieler mit eigener Karte, Stimmung, Zielen und eigenem
++// Gedächtnis über alle seine Charaktere (Datenbank sw_spieler, gefüllt von der Website:
++// docker/cms/features/spieler*.php). PBC.Spieler.Enable setzt vor [CURRENT EVENT] einen kurzen
++// Block: wer er ist und wie er redet (Rollenspieler in der Rolle, sonst meist als Spieler/OOC),
++// Main und Twinks, Stimmung, Ziele, die zur Nachricht passenden eigenen Erinnerungen (auch die
++// seiner anderen Charaktere = Spielerwissen) und was er über das Gegenüber weiß, wenn das ein
++// echter Spieler ist – über alle dessen Charaktere hinweg.
++//
++// Die Auswahl macht die Datenbankfunktion sw_spieler.spieler_block (eine Stelle für pbc,
++// mod-ollama-chat und Website). Ablauf: Konto beim Snapshot (Welt-Thread), Abfrage beim Bau des
++// Prompts (Ereignis-Thread, nie auf dem Welt-Thread).
++
++#include <string>
++
++struct PBC_CharacterSnapshot;
++
++void PBC_Spieler_LoadConfig();
++bool PBC_Spieler_Enabled();
++
++// Event thread (blocking database query). Empty if off, no player behind the account or on error.
++// summary (optional): one line for the log / .chars spieler.
++std::string PBC_Spieler_Block(const PBC_CharacterSnapshot& snap, std::string* summary = nullptr);
++
++#endif // MOD_PBC_SPIELER_H
+diff --git a/src/character/pbc_wissen.cpp b/src/character/pbc_wissen.cpp
+index 22d42cc..76147a7 100644
+--- a/src/character/pbc_wissen.cpp
++++ b/src/character/pbc_wissen.cpp
+@@ -647,3 +647,13 @@ PBC_WissenErgebnis PBC_Wissen_Auswerten(const PBC_CharacterSnapshot& snap, bool
+         PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Wissen: {} '{}' → {}", snap.charName, snap.wissenNachricht, e.zeile);
+     return e;
+ }
++
++std::string PBC_Wissen_Suchausdruck(const std::string& message)
++{
++    std::vector<std::string> stems;
++    Suchwoerter(message, stems, nullptr);
++    std::string q;
++    for (const std::string& w : stems)
++        q += (q.empty() ? "" : " ") + w + "*";
++    return q;
++}
+diff --git a/src/character/pbc_wissen.h b/src/character/pbc_wissen.h
+index 737ca1c..97114ad 100644
+--- a/src/character/pbc_wissen.h
++++ b/src/character/pbc_wissen.h
+@@ -59,4 +59,8 @@ PBC_WissenErgebnis PBC_Wissen_Auswerten(const PBC_CharacterSnapshot& snap, bool
+ PBC_WissenAuswahl PBC_Wissen_Erinnerungen(uint64_t botGuid, const std::string& message);
+ PBC_WissenAuswahl PBC_Wissen_Chronik(uint64_t botGuid, const std::string& message);
+ 
++// SW-79: the message as a MySQL BOOLEAN MODE expression ("kupfer* erz*"), same stems as the knowledge search;
++// empty if nothing is left after the stop words.
++std::string PBC_Wissen_Suchausdruck(const std::string& message);
++
+ #endif // MOD_PBC_WISSEN_H
+diff --git a/src/core/pbc_commands.cpp b/src/core/pbc_commands.cpp
+index 2e6c580..dff7490 100644
+--- a/src/core/pbc_commands.cpp
++++ b/src/core/pbc_commands.cpp
+@@ -8,6 +8,7 @@
+ #include "pbc_bot_helpers.h"
+ #include "pbc_event_dispatch.h"
+ #include "pbc_wissen.h"
++#include "pbc_spieler.h"
+ #include "Chat.h"
+ #include "Config.h"
+ #include "Player.h"
+@@ -590,6 +591,56 @@ static bool HandleCharsWissen(ChatHandler* handler, std::string_view charNameArg
+     return true;
+ }
+ 
++// ---------------------------------------------------------------------------
++// .chars spieler <char_name> [<gegenueber>] <text>   (Silberwacht SW-79)
++// The player block this character's prompt would get for <text>. With <gegenueber> =
++// name of an online character: as if that one had said it (real player → what the
++// bot player knows about him). Runs the query right here (one-off GM command).
++// ---------------------------------------------------------------------------
++static bool HandleCharsSpieler(ChatHandler* handler, std::string_view charNameArg, Tail text)
++{
++    if (!g_PBC_Enable) { handler->PSendSysMessage("[PBC] Module is disabled."); return false; }
++    Player* target = charNameArg.empty() ? nullptr : ObjectAccessor::FindPlayerByName(std::string(charNameArg));
++    if (!target)
++    {
++        handler->PSendSysMessage("[PBC] Usage: chars spieler <char_name> [@<gegenueber>] <text> (character must be online)");
++        return false;
++    }
++    std::string t(text);
++    uint64_t partner = 0;
++    if (!t.empty() && t[0] == '@')
++    {
++        size_t sp = t.find(' ');
++        std::string pn = t.substr(1, sp == std::string::npos ? std::string::npos : sp - 1);
++        t = sp == std::string::npos ? std::string() : t.substr(sp + 1);
++        if (Player* p = ObjectAccessor::FindPlayerByName(pn))
++            partner = p->GetGUID().GetCounter();
++        else
++            handler->PSendSysMessage("[Spieler] {} ist nicht online – ohne Gegenüber.", pn);
++    }
++    PBC_CharacterSnapshot snap = PBC_SnapshotCharacter(target);
++    if (target->GetSession())
++        snap.spielerKonto = target->GetSession()->GetAccountId();
++    snap.spielerPartner = partner;
++    snap.wissenNachricht = t;
++    std::string zeile;
++    std::string block = PBC_Spieler_Block(snap, &zeile);
++    handler->PSendSysMessage("[Spieler] {}: {}", target->GetName(), zeile);
++    size_t start = 0;
++    while (start < block.size())
++    {
++        size_t end = block.find('\n', start);
++        if (end == std::string::npos)
++            end = block.size();
++        if (end > start)
++            handler->SendSysMessage(block.substr(start, end - start));
++        start = end + 1;
++    }
++    if (!PBC_Spieler_Enabled())
++        handler->PSendSysMessage("[Spieler] PBC.Spieler.Enable = 0 – im Chat wirkt der Block erst, wenn er an ist.");
++    return true;
++}
++
+ // ---------------------------------------------------------------------------
+ // .chars web
+ // ---------------------------------------------------------------------------
+@@ -905,6 +956,7 @@ ChatCommandTable PBC_CommandScript::GetCommands() const
+         { "roll-modifier",            HandleCharsRollModifier,            SEC_PLAYER,    Console::Yes },
+         { "context",                  HandleCharsContext,                 SEC_PLAYER,    Console::Yes },
+         { "wissen",                   HandleCharsWissen,                  SEC_GAMEMASTER, Console::Yes },
++        { "spieler",                  HandleCharsSpieler,                 SEC_GAMEMASTER, Console::Yes },
+         { "connection-test",          HandleCharsConnectionTest,          SEC_GAMEMASTER, Console::Yes },
+         { "web",                      HandleCharsWeb,                     SEC_PLAYER,    Console::No  },
+         { "narrate",                  HandleCharsNarrate,                 SEC_PLAYER,    Console::No  },
+diff --git a/src/core/pbc_config.cpp b/src/core/pbc_config.cpp
+index e366d71..2e4416f 100644
+--- a/src/core/pbc_config.cpp
++++ b/src/core/pbc_config.cpp
+@@ -1,5 +1,6 @@
+ #include "pbc_config.h"
+ #include "pbc_wissen.h"
++#include "pbc_spieler.h"
+ #include "pbc_character.h"
+ #include "pbc_database.h"
+ #include "pbc_llm.h"
+@@ -484,6 +485,7 @@ void PBC_LoadConfig(bool /*isStartup*/)
+     g_PBC_LoreChronicleLoreChars     = sConfigMgr->GetOption<uint32_t>("PBC.LoreChronicleLoreChars", 500);
+     PBC_SetBlockedTerms(sConfigMgr->GetOption<std::string>("PBC.BlockedTerms", ""));
+     PBC_Wissen_LoadConfig();   // SW-18
++    PBC_Spieler_LoadConfig();  // SW-79
+ 
+     {
+         // PBC.Locale: overrides the DBC locale (e.g. enUS DBCs with German client/DB locales)
+diff --git a/src/core/pbc_config.h b/src/core/pbc_config.h
+index 7157dd3..e009e5e 100644
+--- a/src/core/pbc_config.h
++++ b/src/core/pbc_config.h
+@@ -177,6 +177,11 @@ struct PBC_CharacterSnapshot
+     PBC_WissenOrt wissenOrt;
+     bool          chronikNachSuche = false;
+     std::string   wissenNachricht;
++
++    // Silberwacht SW-79 (pbc_spieler.h): account of the bot (world thread) and who started the chat
++    // event (event thread) – for the player block from sw_spieler.
++    uint32_t      spielerKonto   = 0;
++    uint64_t      spielerPartner = 0;
+ };
+ 
+ // Event types
+diff --git a/src/events/pbc_event_processor.cpp b/src/events/pbc_event_processor.cpp
+index 15d1022..e505e40 100644
+--- a/src/events/pbc_event_processor.cpp
++++ b/src/events/pbc_event_processor.cpp
+@@ -638,7 +638,10 @@ void ProcessNormal(PBC_EventItem& ev,
+ 
+         // SW-18: memories and knowledge are chosen for the chat line that started the event
+         if (ev.source.IsChat())
++        {
+             snap.wissenNachricht = ev.source.message;
++            snap.spielerPartner  = ev.source.senderGuid;   // SW-79: who the player talks to
++        }
+ 
+         // Build user prompt from snapshot
+         std::string userPrompt = PBC_BuildUserPromptFromSnapshot(snap, currentEvent);
+-- 
+2.56.0
+

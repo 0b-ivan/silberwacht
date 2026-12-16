@@ -1,0 +1,97 @@
+SW 0092 (SW-203): Anzahl der Bots in der Verwaltung einstellen (ohne Neustart)
+
+Die Schlüssel Bots.Min, Bots.Max und Bots.ActiveAlone in acore_characters.sw_bot_einstellung (Dashboard, Seite
+„Bot-Wirtschaft“) gehen Playerbots.MinRandomBots, .MaxRandomBots und .BotActiveAlone vor. UpdateAIInternal liest sie
+höchstens einmal je Minute; ändern sich Min/Max, wird das Ziel „bot_count“ sofort neu berechnet (mit Tagesablauf:
+MaxRandomBots × Kurve). Absenken: Bots machen nach und nach Feierabend (DailyPopulation.LogoutPerMinute).
+Mehr Bots als Charaktere auf den rndbot-Konten gehen erst nach einem Neustart (neue Konten legt Playerbots nur beim
+Start an). Logzeile „SW 0092 Bot-Zahl: …“.
+
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 825bfaa..75b5bcc 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -27,6 +27,7 @@ namespace SwPortal { bool WantsOnline(uint32 guid); }
+ #include "GridNotifiers.h"
+ #include "GridNotifiersImpl.h"
+ #include "JsonUtils.h"
++#include "StringConvert.h"
+ #include "LFGMgr.h"
+ #include "MapMgr.h"
+ #include "NewRpgInfo.h"
+@@ -411,6 +412,64 @@ void RandomPlayerbotMgr::ApplyDailyPopulation(uint32 target)
+              currentBots.size(), target);
+ }
+ 
++// SW 0092 (SW-203): Anzahl der Bots in der Verwaltung (Dashboard, Seite „Bot-Wirtschaft“) ohne Neustart einstellen.
++// Die Schlüssel Bots.Min, Bots.Max und Bots.ActiveAlone in acore_characters.sw_bot_einstellung gehen
++// Playerbots.MinRandomBots, .MaxRandomBots und .BotActiveAlone aus der Konfigurationsdatei vor; gelesen wird
++// höchstens einmal je Minute. Fehlt ein Schlüssel, gilt wieder der Wert aus der Datei. true = Min/Max geändert.
++static bool SwBotZahlTakt()
++{
++    static bool init = false;
++    static uint32 dateiMin = 0, dateiMax = 0, dateiAlone = 0;
++    static time_t naechste = 0;
++    time_t const now = time(nullptr);
++    if (!init)
++    {
++        init = true;
++        dateiMin = sPlayerbotAIConfig.MinRandomBots;
++        dateiMax = sPlayerbotAIConfig.MaxRandomBots;
++        dateiAlone = sPlayerbotAIConfig.BotActiveAlone;
++        CharacterDatabase.DirectExecute("CREATE TABLE IF NOT EXISTS sw_bot_einstellung (schluessel VARCHAR(80) NOT NULL PRIMARY KEY, "
++                                        "wert VARCHAR(40) NOT NULL, von VARCHAR(40) NOT NULL DEFAULT '', "
++                                        "geaendert TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)");
++    }
++    if (now < naechste)
++        return false;
++    naechste = now + MINUTE;
++
++    uint32 neuMin = dateiMin, neuMax = dateiMax, neuAlone = dateiAlone;
++    if (QueryResult r = CharacterDatabase.Query(
++            "SELECT schluessel, wert FROM sw_bot_einstellung WHERE schluessel IN ('Bots.Min', 'Bots.Max', 'Bots.ActiveAlone')"))
++    {
++        do
++        {
++            std::string const k = (*r)[0].Get<std::string>();
++            Optional<uint32> v = Acore::StringTo<uint32>((*r)[1].Get<std::string>());
++            if (!v)
++                continue;
++            if (k == "Bots.Min")
++                neuMin = *v;
++            else if (k == "Bots.Max")
++                neuMax = *v;
++            else if (k == "Bots.ActiveAlone")
++                neuAlone = std::clamp<uint32>(*v, 0, 100);
++        } while (r->NextRow());
++    }
++    if (neuMin > neuMax)
++        neuMin = neuMax;
++
++    bool const zahl = neuMin != sPlayerbotAIConfig.MinRandomBots || neuMax != sPlayerbotAIConfig.MaxRandomBots;
++    if (!zahl && neuAlone == sPlayerbotAIConfig.BotActiveAlone)
++        return false;
++
++    LOG_INFO("playerbots", "SW 0092 Bot-Zahl: Min {} -> {}, Max {} -> {}, BotActiveAlone {} -> {}",
++             sPlayerbotAIConfig.MinRandomBots, neuMin, sPlayerbotAIConfig.MaxRandomBots, neuMax,
++             sPlayerbotAIConfig.BotActiveAlone, neuAlone);
++    sPlayerbotAIConfig.MinRandomBots = neuMin;
++    sPlayerbotAIConfig.MaxRandomBots = neuMax;
++    sPlayerbotAIConfig.BotActiveAlone = neuAlone;
++    return zahl;
++}
++
+ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
+ {
+     if (totalPmo)
+@@ -443,6 +502,10 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
+         ScaleBotActivity();
+     }*/
+ 
++    // SW 0092: geänderte Min/Max aus der Verwaltung – Ziel sofort neu berechnen
++    if (SwBotZahlTakt())
++        SetEventValue(0, "bot_count", 0, 0);
++
+     uint32 maxAllowedBotCount = GetEventValue(0, "bot_count");
+     if (sPlayerbotAIConfig.DailyPopulationEnabled)
+     {

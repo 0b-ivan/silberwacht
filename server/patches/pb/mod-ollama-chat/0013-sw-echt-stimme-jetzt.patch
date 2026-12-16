@@ -1,0 +1,53 @@
+Silberwacht SW-651: [JETZT]-Block aus dem Jetzt-Blatt (mod-playerbots 0163, Schalter „echt-stimme“)
+
+ProcessChat hängt den [JETZT]-Block (ohne Ort, den hat der Prompt) vor die Lage für Zusagen; Partner = der echte
+Absender (Baumeister). Deliver gibt jede gesendete Zeile an SwJetzt::Gesagt() (Wort → der Wille reist hin).
+Schalter aus: SwJetzt::Aktiv() ist false – alles wie vorher.
+
+diff --git a/src/mod-ollama-chat_dispatch.cpp b/src/mod-ollama-chat_dispatch.cpp
+index e8feede..7d5152e 100644
+--- a/src/mod-ollama-chat_dispatch.cpp
++++ b/src/mod-ollama-chat_dispatch.cpp
+@@ -1,5 +1,6 @@
+ #include "SwVerbindlichkeitHaken.h"
+ #include "SwEchtChat.h"
++#include "SwJetzt.h"
+ #include "mod-ollama-chat_dispatch.h"
+ #include "mod-ollama-chat_api.h"
+ #include "mod-ollama-chat_config.h"
+@@ -593,6 +594,12 @@ namespace
+         // SW-582: erst jetzt, da die Zusage wirklich gesagt ist, gilt sie
+         if (wortSpieler)
+             SwVerbindlichkeitHaken::Uebernehmen(bot, wortSpieler, wortEntscheidung);
++        // SW-651: was der Bot gesagt hat, gilt („bin gleich in IF“ → der Wille reist hin); Schalter aus: nichts
++        if (SwJetzt::Aktiv())
++            SwJetzt::Gesagt(bot,
++                            c.request.targetGuid ? ObjectAccessor::FindConnectedPlayer(ObjectGuid(c.request.targetGuid))
++                                                 : nullptr,
++                            c.text);
+ 
+         // This bot is now in a conversation with whoever it just answered, so
+         // their next line in this scope is a turn in it rather than ambient
+diff --git a/src/mod-ollama-chat_handler.cpp b/src/mod-ollama-chat_handler.cpp
+index 03fd8e7..e99b70f 100644
+--- a/src/mod-ollama-chat_handler.cpp
++++ b/src/mod-ollama-chat_handler.cpp
+@@ -1,5 +1,6 @@
+ ﻿#include "SwVerbindlichkeitHaken.h"
+ #include "SwEchtChat.h"
++#include "SwJetzt.h"
+ #include "Log.h"
+ #include "Language.h"
+ #include "Player.h"
+@@ -1757,6 +1758,11 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
+         if (prompt.empty())
+             continue;
+         // Silberwacht SW-585: Lage für Zusagen (mod-sw-verbindlichkeiten) (Reisezeit, Treffpunkte, Hindernisse) – Bots stehen zu ihrem Wort
++        // Silberwacht SW-651: Jetzt-Blatt (Tun, Zusage, Gesagtes, Gruppe, Laune …) – eine Stimme mit Wille und Hüter.
++        // Ort steht schon im Prompt. Schalter echt-stimme aus: leer.
++        if (SwJetzt::Aktiv())
++            if (std::string const jetzt = SwJetzt::Block(bot, senderIsBot ? nullptr : player, false); !jetzt.empty())
++                prompt += "\n" + jetzt;
+         if (!senderIsBot)
+             prompt += SwVerbindlichkeitHaken::Lage(bot, player, msg, directAddress);
+ 

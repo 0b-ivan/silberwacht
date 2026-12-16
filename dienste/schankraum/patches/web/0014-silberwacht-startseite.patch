@@ -1,0 +1,13 @@
+diff --git a/packages/client/src/interface/Home.tsx b/packages/client/src/interface/Home.tsx
+--- a/packages/client/src/interface/Home.tsx
++++ b/packages/client/src/interface/Home.tsx
+@@ -126,7 +126,8 @@
+         Startseite
+       </Header>
+       <div use:scrollable={{ class: content() }}>
+-        <Column>
++        {/* Silberwacht (SW-742): Anker für das Tavernen-Kopfbild je Zeitalter (kopf-taverne) aus dem CMS-Stylesheet */}
++        <Column class="sw-start">
+           <Wordmark
+             class={css({
+               width: "280px",

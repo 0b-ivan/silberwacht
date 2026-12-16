@@ -1,0 +1,347 @@
+diff --git a/src/Bot/SwRetire.cpp b/src/Bot/SwRetire.cpp
+index 6c3bc99..6d6c50b 100644
+--- a/src/Bot/SwRetire.cpp
++++ b/src/Bot/SwRetire.cpp
+@@ -50,6 +50,8 @@ namespace
+         uint32 maxPerDay = 30;          // höchstens so viele Ruhestände (und Rückkehrer) pro Tag
+         bool returnOnDeficit = true;    // Fehlbestand im Höchststufen-Bereich → Ruheständler kehren zurück
+         bool unretireBelowCap = true;   // beim Start: Ruheständler unter der Höchststufe kehren zurück
++        bool neulingStart = false;      // Neuling.Level = start (Stufe 1) statt bereich
++        uint32 neulingMaxLevel = 0;     // 0 = Höchststufe − 1
+     };
+ 
+     struct PoolChar
+@@ -74,12 +76,26 @@ namespace
+         uint8 level = 0;
+     };
+ 
++    struct Stand
++    {
++        uint32 total = 0;
++        int top = -1;
++        int soll = 0;
++        int ist = 0;
++        uint32 ruhestand = 0;
++        uint32 rueckkehr = 0;
++        std::string bereiche;
++    };
++
+     RetireConfig cfg;
+     std::atomic<bool> geladen{false};
+ 
+     std::shared_mutex retireLock;
+     std::unordered_map<uint32, PoolChar> pool;  // alle Charaktere der Typ-1-Konten
+     std::unordered_map<uint32, Ruhe> ruhe;      // aktive Ruheständler
++    Stand stand[2];
++    std::vector<int> bedarf[2];                       // Neulings-Bedarf je Bereich
++    std::vector<std::pair<uint8, uint8>> spannen[2];  // Stufenspanne je Bereich für Neulinge
+ 
+     // Tageszähler (unter retireLock)
+     uint32 tag = 0;
+@@ -99,6 +115,10 @@ namespace
+         cfg.maxPerDay = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Retire.MaxPerDay", 30);
+         cfg.returnOnDeficit = sConfigMgr->GetOption<bool>("Playerbots.Sw.Retire.ReturnOnDeficit", true);
+         cfg.unretireBelowCap = sConfigMgr->GetOption<bool>("Playerbots.Sw.Retire.UnretireBelowCap", true);
++        std::string lvl = sConfigMgr->GetOption<std::string>("Playerbots.Sw.Neuling.Level", "bereich");
++        std::transform(lvl.begin(), lvl.end(), lvl.begin(), [](unsigned char c) { return std::tolower(c); });
++        cfg.neulingStart = lvl == "start";
++        cfg.neulingMaxLevel = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Neuling.MaxLevel", 0);
+     }
+ 
+     ObjectGuid G(uint32 low) { return ObjectGuid::Create<HighGuid::Player>(low); }
+@@ -174,6 +194,14 @@ namespace
+             Esc(text.substr(0, 80)), value);
+     }
+ 
++    // Geschützt vor dem Ruhestand: Begleiter, Schatzmeister, Wölfe der Börse, ExcludeNames
++    bool Geschuetzt(uint32 guid, std::string const& name)
++    {
++        if (SwBotBuddy::IsBound(guid) || SwGuildAdmin::IsTreasurer(guid) || SwBotAuction::IsWolfCharacter(G(guid)))
++            return true;
++        auto const& ex = sPlayerbotAIConfig.LevelBracketsExcludeNames;
++        return std::find(ex.begin(), ex.end(), name) != ex.end();
++    }
+ 
+     // Ruhestand antreten. false = nicht im Pool / schon im Ruhestand.
+     bool InRuhestand(uint32 guid, std::string const& grund)
+@@ -452,6 +480,10 @@ namespace
+                                  PREFIX, ruhe.size(), online, heuteRuhestand, heuteRueckkehr, cfg.maxPerDay);
+         handler->PSendSysMessage("  Pool {} Charaktere, Rückwürfe seit Start: {} erlaubt, {} gesperrt (Bots mit Geschichte).",
+                                  pool.size(), zRueckwurf.load(), zGesperrt.load());
++        for (int t = 0; t < 2; ++t)
++            if (stand[t].total)
++                handler->PSendSysMessage("  {}: {} im Zensus, Höchststufen-Bereich {}/{} (Soll); {}", TeamName(TeamId(t)),
++                                         stand[t].total, stand[t].ist, stand[t].soll, stand[t].bereiche);
+         handler->SendSysMessage("  Befehle: .ruhestand liste | neulinge | setzen <Bot> | zurueck <Bot>");
+         return true;
+     }
+@@ -546,6 +578,17 @@ namespace
+             CharacterDatabase.Execute("DELETE FROM sw_bot_ruhestand WHERE guid = {}", low);
+         }
+     };
++
++    uint8 NeulingMaxLevel()
++    {
++        uint32 const cap = Cap();
++        uint32 m = cap > 1 ? cap - 1 : 1;
++        if (cfg.neulingMaxLevel)
++            m = std::min(m, cfg.neulingMaxLevel);
++        return uint8(std::max<uint32>(m, 1));
++    }
++
++    uint8 StartLevel() { return uint8(std::max<uint32>(1, sPlayerbotAIConfig.RandomBotMinLevel)); }
+ }
+ 
+ namespace SwRetire
+@@ -595,6 +638,170 @@ namespace SwRetire
+                  bot->GetGUID().GetCounter(), uint32(bot->GetLevel()), bot->GetTotalPlayedTime() / HOUR,
+                  IsRetired(bot->GetGUID().GetCounter()) ? ", im Ruhestand" : "", quelle);
+     }
++
++    uint32 Zensus(TeamId team, uint8 numRanges, std::function<int(uint8)> const& rangeOf, std::vector<int>& counts)
++    {
++        counts.assign(numRanges, 0);
++        if (!Enabled())
++            return 0;
++        bool const dkOff = sPlayerbotAIConfig.DisableDeathKnightLogin;
++        uint32 total = 0;
++        std::unique_lock<std::shared_mutex> guard(retireLock);
++        for (auto const& [guid, pc] : pool)
++        {
++            if (pc.team != team || ruhe.count(guid))
++                continue;
++            if (dkOff && pc.cls == CLASS_DEATH_KNIGHT)
++                continue;  // loggt nie ein
++            ++total;
++            int r = rangeOf(pc.level);
++            if (r >= 0 && r < numRanges)
++                ++counts[r];
++        }
++        stand[team == TEAM_ALLIANCE ? 0 : 1] = Stand();
++        stand[team == TEAM_ALLIANCE ? 0 : 1].total = total;
++        return total;
++    }
++
++    void Hoechststufe(TeamId team, std::vector<LevelBracketConfig> const& ranges, uint8 numRanges, uint8 maxLevel,
++                      std::vector<int>& counts, uint32& total)
++    {
++        if (!Enabled() || !total)
++            return;
++        int top = -1;
++        for (uint8 i = 0; i < numRanges && i < ranges.size(); ++i)
++            if (ranges[i].Pct > 0 && ranges[i].Lower <= maxLevel && maxLevel <= ranges[i].Upper)
++                top = i;
++        Stand& st = stand[team == TEAM_ALLIANCE ? 0 : 1];
++        st.top = top;
++        if (top < 0)
++            return;  // z. B. erste Woche nach einem Wechsel: keine Bereiche bis zur neuen Höchststufe
++
++        uint8 const lo = std::max<uint8>(ranges[top].Lower, maxLevel), hi = ranges[top].Upper;
++        int const desired = int(std::round(ranges[top].Pct / 100.0 * total));
++        int const tol = int(std::ceil(cfg.tolerance / 100.0 * total));
++        int const surplus = counts[top] - desired;
++        st.soll = desired;
++        st.ist = counts[top];
++
++        if (surplus > tol)
++        {
++            uint32 frei;
++            {
++                std::unique_lock<std::shared_mutex> guard(retireLock);
++                TagPruefenLocked();
++                frei = cfg.maxPerDay > heuteRuhestand ? cfg.maxPerDay - heuteRuhestand : 0;
++            }
++            uint32 n = std::min<uint32>(uint32(surplus - tol), frei);
++            if (!n)
++                return;
++            // Kandidaten: Höchststufe, nicht geschützt, meiste Spielzeit zuerst
++            std::vector<std::pair<uint32, uint32>> kand;  // played, guid
++            {
++                std::shared_lock<std::shared_mutex> guard(retireLock);
++                for (auto const& [guid, pc] : pool)
++                {
++                    if (pc.team != team || pc.level < lo || pc.level > hi || ruhe.count(guid))
++                        continue;
++                    if (Geschuetzt(guid, pc.name))
++                        continue;
++                    uint32 played = pc.played;
++                    if (Player* p = ObjectAccessor::FindConnectedPlayer(G(guid)))
++                        played = p->GetTotalPlayedTime();
++                    kand.emplace_back(played, guid);
++                }
++            }
++            std::sort(kand.rbegin(), kand.rend());
++            std::string const grund = "Überschuss auf Stufe " + std::to_string(maxLevel);
++            for (size_t i = 0; i < kand.size() && st.ruhestand < n; ++i)
++                if (InRuhestand(kand[i].second, grund))
++                {
++                    ++st.ruhestand;
++                    --counts[top];
++                    --total;
++                }
++        }
++        else if (cfg.returnOnDeficit && -surplus > tol)
++        {
++            uint32 frei;
++            {
++                std::unique_lock<std::shared_mutex> guard(retireLock);
++                TagPruefenLocked();
++                frei = cfg.maxPerDay > heuteRueckkehr ? cfg.maxPerDay - heuteRueckkehr : 0;
++            }
++            uint32 n = std::min<uint32>(uint32(-surplus - tol), frei);
++            if (!n)
++                return;
++            std::vector<std::pair<uint32, uint32>> kand;  // seit, guid – am längsten im Ruhestand zuerst
++            {
++                std::shared_lock<std::shared_mutex> guard(retireLock);
++                for (auto const& [guid, r] : ruhe)
++                {
++                    auto p = pool.find(guid);
++                    if (p != pool.end() && p->second.team == team && p->second.level >= lo && p->second.level <= hi)
++                        kand.emplace_back(r.seit, guid);
++                }
++            }
++            std::sort(kand.begin(), kand.end());
++            for (size_t i = 0; i < kand.size() && st.rueckkehr < n; ++i)
++                if (Rueckkehr(kand[i].second, "Fehlbestand auf Stufe " + std::to_string(maxLevel)))
++                {
++                    ++st.rueckkehr;
++                    ++counts[top];
++                    ++total;
++                }
++        }
++    }
++
++    void NeulingBedarf(TeamId team, std::vector<LevelBracketConfig> const& ranges, uint8 numRanges,
++                       std::vector<int> const& counts, uint32 total)
++    {
++        if (!Enabled())
++            return;
++        int const t = team == TEAM_ALLIANCE ? 0 : 1;
++        std::ostringstream text;
++        std::vector<int> b(numRanges, 0);
++        std::vector<std::pair<uint8, uint8>> sp(numRanges, {1, 1});
++        uint8 const maxL = NeulingMaxLevel();
++        uint8 const start = StartLevel();
++        int summe = 0;
++        for (uint8 i = 0; i < numRanges && i < ranges.size() && i < counts.size(); ++i)
++        {
++            int const desired = int(std::round(ranges[i].Pct / 100.0 * total));
++            int fehl = std::max(0, desired - counts[i]);
++            text << (i ? " | " : "") << uint32(ranges[i].Lower) << "–" << uint32(ranges[i].Upper) << ": " << counts[i]
++                 << "/" << desired;
++            sp[i] = {std::max(ranges[i].Lower, start), std::min<uint8>(ranges[i].Upper, maxL)};
++            if (ranges[i].Pct == 0 || ranges[i].Lower > maxL)
++                fehl = 0;  // Neulinge höchstens bis Neuling.MaxLevel (alte Höchststufe − 1)
++            if (cfg.neulingStart && !(ranges[i].Lower <= start && start <= ranges[i].Upper))
++                fehl = 0;  // Level = start: Neulinge beginnen auf Stufe 1, nur der erste Bereich zählt
++            b[i] = fehl;
++            summe += fehl;
++            if (fehl)
++                text << " (+" << fehl << ")";
++        }
++        std::unique_lock<std::shared_mutex> guard(retireLock);
++        bedarf[t] = std::move(b);
++        spannen[t] = std::move(sp);
++        stand[t].bereiche = text.str() + "; Neulings-Bedarf " + std::to_string(summe);
++    }
++
++    void ZensusLog()
++    {
++        if (!Enabled())
++            return;
++        std::shared_lock<std::shared_mutex> guard(retireLock);
++        for (int t = 0; t < 2; ++t)
++        {
++            Stand const& s = stand[t];
++            if (!s.total)
++                continue;
++            LOG_INFO("playerbots", "Ruhestand: Zensus {} {} Bots, Höchststufen-Bereich {}/{} Soll (Toleranz {} Pkt.), "
++                     "{} in den Ruhestand, {} zurück; {}", TeamName(TeamId(t)), s.total, s.ist, s.soll, cfg.tolerance,
++                     s.ruhestand, s.rueckkehr, s.bereiche);
++        }
++    }
+ }
+ 
+ void AddSC_sw_retire()
+diff --git a/src/Bot/SwRetire.h b/src/Bot/SwRetire.h
+index 26cf6fc..b4a67c9 100644
+--- a/src/Bot/SwRetire.h
++++ b/src/Bot/SwRetire.h
+@@ -45,6 +45,19 @@ namespace SwRetire
+     void LogRueckwurf(Player* bot, uint8 von, uint8 nach, char const* quelle);
+     // Info-Log, wenn ein Rückwurf gesperrt wurde
+     void LogGesperrt(Player* bot, char const* quelle);
++
++    // ---- 0028 Stufenverteilung über den ganzen Pool ----
++    // Zählt alle Typ-1-Bots einer Fraktion (ohne Ruheständler, ohne Vorrat, ohne nicht einloggbare Todesritter) je Bereich.
++    // Vorgemerkte Neulinge zählen schon in ihrem Zielbereich. Rückgabe: Gesamtzahl (auch Bots außerhalb aller Bereiche).
++    uint32 Zensus(TeamId team, uint8 numRanges, std::function<int(uint8)> const& rangeOf, std::vector<int>& counts);
++    // Überschuss im Höchststufen-Bereich über Tolerance → Ruhestand (höchstens MaxPerDay, meiste Spielzeit zuerst);
++    // Fehlbestand dort über Tolerance → Ruheständler kehren zurück (ReturnOnDeficit). Passt counts/total an.
++    void Hoechststufe(TeamId team, std::vector<LevelBracketConfig> const& ranges, uint8 numRanges, uint8 maxLevel,
++                      std::vector<int>& counts, uint32& total);
++    // Fehlbestand je Bereich (bis Neuling.MaxLevel) als Neulings-Bedarf merken
++    void NeulingBedarf(TeamId team, std::vector<LevelBracketConfig> const& ranges, uint8 numRanges,
++                       std::vector<int> const& counts, uint32 total);
++    void ZensusLog();
+ }
+ 
+ void AddSC_sw_retire();
+diff --git a/src/Bot/RandomBotLevelMgr.cpp b/src/Bot/RandomBotLevelMgr.cpp
+index d63ff8c..0bef1d3 100644
+--- a/src/Bot/RandomBotLevelMgr.cpp
++++ b/src/Bot/RandomBotLevelMgr.cpp
+@@ -702,6 +702,52 @@ void RandomBotLevelMgr::RunLevelBracketsDistribution()
+                 _allianceRanges[i].Lower, _allianceRanges[i].Upper, _allianceRanges[i].Pct, _hordeRanges[i].Pct);
+     }
+ 
++    // SW 0028: Ruhestand statt Verjüngung. Gezählt wird der ganze Pool (alle Typ-1-Bots ohne Ruheständler, auch offline)
++    // statt der gerade eingeloggten Stichprobe – nachts waren 25–40 Bots online, viele Rückwürfe nur Rauschen. Überschuss
++    // im Höchststufen-Bereich geht in den Ruhestand, verschoben werden nur noch unbeschriebene Bots, der Rest des
++    // Fehlbestands wird Neulings-Bedarf.
++    if (SwRetire::Enabled())
++    {
++        for (TeamId team : {TEAM_ALLIANCE, TEAM_HORDE})
++        {
++            std::vector<LevelBracketConfig> const& ranges = GetFactionRanges(team);
++            std::vector<int> counts;
++            uint32 total = SwRetire::Zensus(team, _numRanges,
++                [this, team](uint8 level) { return GetLevelRangeIndex(level, team); }, counts);
++            if (!total)
++                continue;
++            SwRetire::Hoechststufe(team, ranges, _numRanges, _randomBotMaxLevel, counts, total);
++
++            std::vector<std::vector<Player*>> botsByRange(_numRanges);
++            for (auto const& itr : allPlayers)
++            {
++                Player* player = itr.second;
++                if (!player || !player->IsInWorld() || player->GetTeamId() != team)
++                    continue;
++                if (!sRandomPlayerbotMgr.IsRandomBot(player) || !SwRetire::DarfNeuWuerfeln(player))
++                    continue;
++                if (IsNameInExcludeList(player, sPlayerbotAIConfig.LevelBracketsExcludeNames))
++                    continue;
++                PlayerbotAI* botAI = GET_PLAYERBOT_AI(player);
++                if (sPlayerbotAIConfig.LevelBracketsIgnoreGuildWithRealPlayers && botAI && botAI->IsInRealGuild())
++                    continue;
++                if (sPlayerbotAIConfig.LevelBracketsIgnoreFriendListed && BotInFriendList(player, _socialFriendsList))
++                    continue;
++                if (SwBotBuddy::IsBound(player->GetGUID().GetCounter()))
++                    continue;
++                if (sPlayerbotAIConfig.LevelBracketsIgnoreArenaTeamBots && BotInArenaTeam(player))
++                    continue;
++                int rangeIndex = GetOrFlagPlayerBracket(player);
++                if (rangeIndex >= 0)
++                    botsByRange[rangeIndex].push_back(player);
++            }
++            ProcessFactionDistribution(team, total, counts, botsByRange);
++            SwRetire::NeulingBedarf(team, ranges, _numRanges, counts, total);
++        }
++        SwRetire::ZensusLog();
++        return;
++    }
++
+     uint32 totalAllianceBots = 0;
+     std::vector<int> allianceActualCounts(_numRanges, 0);
+     std::vector<std::vector<Player*>> allianceBotsByRange(_numRanges);

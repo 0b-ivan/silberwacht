@@ -1,0 +1,83 @@
+Silberwacht SW-740: Einladungsbremse für Bot-Gilden hängt an der Gilde – bei „an“ für jeden einladenden Bot, nicht nur für den Schalter-Anteil; offene Bot-Urkunden zählen zur Tagesgrenze
+
+diff --git a/src/Ai/Base/Actions/GuildManagementActions.cpp b/src/Ai/Base/Actions/GuildManagementActions.cpp
+index 02f84bc..bee1707 100644
+--- a/src/Ai/Base/Actions/GuildManagementActions.cpp
++++ b/src/Ai/Base/Actions/GuildManagementActions.cpp
+@@ -179,7 +179,7 @@ bool GuildManageNearbyAction::Execute(Event /*event*/)
+             return false;
+ 
+         // SW-740: Bot-Gilden wachsen langsam – höchstens RandomBotGuildSizeMax, eine Einladung je Abstand
+-        if (SwGilden::Gilt(bot) && !SwGilden::EinladenErlaubt(guild))
++        if (SwGilden::GiltFuerGilde(bot) && !SwGilden::EinladenErlaubt(guild))
+             return found > 0;
+ 
+         if ((guild->GetRankRights(botMember->GetRankId()) & GR_RIGHT_INVITE) == 0)
+@@ -279,7 +279,7 @@ bool GuildManageNearbyAction::Execute(Event /*event*/)
+ 
+         if (botAI->DoSpecificAction("guild invite", Event("guild management", guid), true))
+         {
+-            if (SwGilden::Gilt(bot))
++            if (SwGilden::GiltFuerGilde(bot))
+                 SwGilden::Eingeladen(guild->GetId());
+             if (sPlayerbotAIConfig.InviteChat)
+                 return true;
+diff --git a/src/Mgr/Guild/SwGilden.cpp b/src/Mgr/Guild/SwGilden.cpp
+index 78e3706..d2c3736 100644
+--- a/src/Mgr/Guild/SwGilden.cpp
++++ b/src/Mgr/Guild/SwGilden.cpp
+@@ -133,6 +133,17 @@ namespace
+                     ++anzahl;
+             } while (r->NextRow());
+         }
++        // 0172: offene Gildenurkunden von Bots zählen mit – sonst kaufen nach einem Neustart (Zähler im Speicher leer)
++        // weitere Bots, solange noch keine Gilde gegründet ist
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT c.account FROM petition p JOIN characters c ON c.guid = p.ownerguid WHERE p.type = 9"))
++        {
++            do
++            {
++                if (sPlayerbotAIConfig.IsInRandomAccountList(r->Fetch()[0].Get<uint32>()))
++                    ++anzahl;
++            } while (r->NextRow());
++        }
+         std::lock_guard<std::mutex> lock(g_mx);
+         g_gegruendetDb = anzahl;
+     }
+@@ -142,6 +153,11 @@ namespace SwGilden
+ {
+     bool Gilt(Player const* bot) { return bot && SwSchalter::Gilt(NAME, bot); }
+ 
++    bool GiltFuerGilde(Player const* bot)
++    {
++        return bot && (SwSchalter::StufeVon(NAME) == SwSchalter::Stufe::An || SwSchalter::Gilt(NAME, bot));
++    }
++
+     bool GruendenErlaubt(Player const* bot)
+     {
+         uint32 const now = Now();
+diff --git a/src/Mgr/Guild/SwGilden.h b/src/Mgr/Guild/SwGilden.h
+index 257c07f..8222488 100644
+--- a/src/Mgr/Guild/SwGilden.h
++++ b/src/Mgr/Guild/SwGilden.h
+@@ -7,8 +7,8 @@
+  *
+  *  - Gründen erst ab Stufe Playerbots.Sw.Gilde.MinStufe (Vorgabe 10).
+  *  - Weltweit höchstens Playerbots.Sw.Gilde.ProTag (Vorgabe 3) Urkunden-Käufe in 24 Stunden. Gezählt wird das
+- *    Größere aus den Käufen seit dem Weltstart und den in 24 h gegründeten Bot-Gilden laut Datenbank, damit ein
+- *    Neustart die Grenze nicht aufhebt.
++ *    Größere aus den Käufen seit dem Weltstart und den in 24 h gegründeten Bot-Gilden plus offenen Bot-Urkunden
++ *    laut Datenbank (0172), damit ein Neustart die Grenze nicht aufhebt.
+  *  - Bot-Gilden wachsen langsam: höchstens Playerbots.RandomBotGuildSizeMax Mitglieder (statt 1000) und je Gilde
+  *    eine Einladung alle Playerbots.Sw.Gilde.EinladungMinuten (Vorgabe 60).
+  *  - Nichts geschenkt: Playerbots legte dem Gründer für das Wappen fehlendes Gold bis 10 g dazu. Mit Schalter
+@@ -46,6 +46,9 @@ namespace SwGilden
+     bool GruendenErlaubt(Player const* bot);
+     // Der Bot hat eine Urkunde gekauft: zählt gegen die Tagesgrenze
+     void UrkundeGekauft(Player const* bot);
++    // 0172: Bremse beim Einladen – für jeden einladenden Bot, sobald „gilden“ auf „an“ steht (sonst wie Gilt).
++    // Einladen dürfen auch Mitglieder ohne Schalter-Anteil (Veteranen), die Bremse hängt an der Gilde.
++    bool GiltFuerGilde(Player const* bot);
+     // Darf der Bot jetzt jemanden in seine Gilde einladen? (nur Bot-Gilden: Größe, Abstand)
+     bool EinladenErlaubt(Guild const* guild);
+     // Einladung verschickt: der Abstand für diese Gilde beginnt

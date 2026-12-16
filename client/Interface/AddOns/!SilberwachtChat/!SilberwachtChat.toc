@@ -1,0 +1,6 @@
+## Interface: 30300
+## Title: Silberwacht – Chat
+## Notes: Filterleiste im Chat-Tab „Allgemein“ (wie im Kampflog), Chatfenster ziehen, einklappen und ausblenden (SW-455/456).
+## Author: Silberwacht
+## SavedVariablesPerCharacter: SilberwachtChatDB
+!SilberwachtChat.lua

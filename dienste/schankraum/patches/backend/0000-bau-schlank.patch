@@ -1,0 +1,44 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 654ca19..b3f76eb 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -16,7 +16,8 @@ redis23 = { package = "redis", version = "0.23.3", git = "https://github.com/rev
+ #rocket_authifier = { package = "rocket_authifier", version = "1.0.10", path = "../authifier/crates/rocket_authifier" }
+ 
+ [profile.release]
+-lto = true
++# Silberwacht (SW-700): Thin-LTO – volles LTO braucht beim Linken mehr Speicher, als die Docker-VM am Mac hat
++lto = "thin"
+ 
+ [workspace.dependencies]
+ # Async
+diff --git a/Dockerfile b/Dockerfile
+index c045493..bc959c0 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -7,6 +7,9 @@ ARG TARGETARCH
+ 
+ ARG CARGO_BUILD_JOBS=10
+ ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
++# Silberwacht (SW-700): nur diese Pakete bauen, z. B. "-p revolt-delta" (leer = alle)
++ARG SW_PAKETE=""
++ENV SW_PAKETE=${SW_PAKETE}
+ 
+ # Install build requirements
+ RUN dpkg --add-architecture "${TARGETARCH}"
+diff --git a/scripts/build-image-layer.sh b/scripts/build-image-layer.sh
+index bf022df..6565ac0 100644
+--- a/scripts/build-image-layer.sh
++++ b/scripts/build-image-layer.sh
+@@ -91,9 +91,9 @@ apps() {
+     crates/common/otel/src/lib.rs
+   
+   if [ -z "$TARGETARCH" ]; then
+-    cargo build -j "${CARGO_BUILD_JOBS:-10}" --locked --release
++    cargo build -j "${CARGO_BUILD_JOBS:-10}" --locked --release ${SW_PAKETE} || exit 1  # Silberwacht: Fehler nicht verschlucken
+   else
+-    cargo build -j "${CARGO_BUILD_JOBS:-10}" --locked --release --target "${BUILD_TARGET}"
++    cargo build -j "${CARGO_BUILD_JOBS:-10}" --locked --release --target "${BUILD_TARGET}" ${SW_PAKETE} || exit 1
+     mv target _target && mv _target/"${BUILD_TARGET}" target
+   fi
+ }

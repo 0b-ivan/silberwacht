@@ -1,0 +1,467 @@
+SW 0073: Karawanen – gemeinsam an Bord, keine Einzel-NPCs als Bande, Söldner nach Kasse (SW-41, Epic SW-38)
+
+Befunde aus dem Lauf Kwisobio Orgrimmar → Beutebucht → zurück (Staging 26.11.):
+- Gemeinsames Einsteigen: Söldner und Mitreisende steigen erst ein, wenn ihr Händler selbst einsteigt oder an Bord ist.
+  Wartet der Händler am Kai noch auf andere, warten alle (vorher fuhr Egoren ein Schiff früher allein nach Ratschet).
+- Zum Kai laufen Söldner dem Händler zu Fuß hinterher und planen die Überfahrt erst neben ihm am Warteplatz (15 yd).
+  Wer eine andere Überfahrt plant als der Händler (SwSchiff::NaechsteUeberfahrt), bricht ab und folgt ihm zum Kai –
+  vorher fanden Rurto, Tubuki und Uhlorg in Beutebucht den Weg zum Steg nicht und reisten über Grom'gol allein heim.
+- Räuberbanden nur aus Kreaturen mit mindestens Fernhandel.UeberfallMinSpawns 3 Spawns: benannte Einzel-NPCs
+  (6× Boss Copperplug in Durotar) werden nicht mehr vervielfacht.
+- Söldner nach Kasse: ein Söldner wird nur angeheuert, wenn Anzahlung, Lohnrest, Lohn für den Rückweg und zwei
+  Überfallprämien je Strecke – für ihn und alle bisherigen – in der Kasse des Händlers sind. Vorher kam Kwisobio mit
+  0 g in Beutebucht an: Rückweg ohne Vertrag (Geleit umsonst), Prämie 0c. Nichts wird geschenkt.
+- Werben ohne alte Reise: wer für eine Karawane wirbt (Händler oder Angeheuerter), bricht eine offene Navi-Reise ab
+  (vorher warben Jonel und Chatharion mit offener Stadt-/Teleport-Reise ohne Ende, Nadoris wurde per Notfall-Teleport
+  nach Desolace versetzt und zog von dort allein los). Söldner-Kandidaten dürfen zu Fuß unterwegs sein (Stadtgang),
+  nur nicht am Kai, an Bord oder im Flug.
+- Karawane und Schlachtfeld: wer in einer Karawane ist, verlässt eine ältere Warteschlange und nimmt keine Einladung
+  an (vorher ging Yleasa mitten in Elwynn ins Arathibecken, ihre Söldner Lyllas und Liry blieben stehen).
+- Wieder aufgeschlossen: ein zurückgebliebener oder gefallener Söldner, der lebend wieder beim Händler ist (25 yd), gehört
+  wieder zur Karawane – Prämie, Ruf und Lohnrest (vorher kämpften Lyllas und Liry bei Yleasas Überfall mit: „0 Söldner“).
+- Werberuf gehört: Händler in Rufweite einer werbenden Karawane schließen sich beim nächsten Gang zum Auktionator ohne
+  Pause und Zufall an – nur noch, solange geworben wird, und nie mehr als Testfahrt (vorher fuhr Kognul nach Rangwes Ruf
+  allein los, ohne Stufengrenze für Söldner: Thoggost, Stufe 12).
+- Geflohene Räuber: kämpfen weder Tross noch Räuber (ausgewichen, zurück zum Lager), flieht die Bande – der Überfall
+  ist abgewehrt (vorher wartete die Pflege 300 s und wertete einen ausgewichenen Räuber als Beutezug: Deilu, Ruf −25).
+- Karawanengruppe bleibt: RandomPlayerbotMgr::ProcessBot löst keine Gruppe mehr auf, deren Mitglied in einer Karawane
+  ist (vorher löste Rangwe seine eigene Karawane auf – „remove from group since leader is random bot“).
+- Bande höchstens 3 Stufen über dem Tross: ohne passende Räuber im Fenster −6 … +3 die stärkste schwächere Bande der
+  Gegend (mit mehr Köpfen), gibt es nur stärkere, kein Überfall (vorher 3× Twilight Dark Shaman Stufe 43–44 aus der
+  Sengenden Schlucht gegen Lyllas' Tross Stufe 32 in Dun Morogh).
+- Kein Sprung ans Ziel: Karawanen haben eine eigene Reisegrenze (Playerbots.Sw.Schiff.ReiseMaxKarawane 4 h statt
+  ReiseMax 90 min) und werden danach nie per Notfall-Sprung ans Ziel versetzt, sondern planen neu (vorher landeten
+  Lyllas und Biklemki nach 92 min Fußweg allein in Beutebucht und Gadgetzan, ihre Söldner wurden entlassen).
+- Logtext: ein gewöhnlicher Kampf unterwegs heißt „Kampf mit …“, nicht „Überfall durch …“.
+- Bande aus derselben Zone: der Umkreis Fernhandel.UeberfallRadius zählt nur Räuber in der Zone der Karawane (nur
+  wenn dort keine sind, alle im Umkreis) – vorher kamen Banden über das Gebirge aus der Sengenden Schlucht nach Dun
+  Morogh (Twilight Dark Shaman gegen Lyllas, Shadowforge Surveyor gegen Tinurn).
+
+diff --git a/src/Ai/Base/Actions/BattleGroundJoinAction.cpp b/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
+index 6ac44f9..fffd266 100644
+--- a/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
++++ b/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
+@@ -845,6 +845,17 @@ bool BGStatusAction::Execute(Event event)
+         type = arenaType;
+     }
+ 
++    // SW 0073: unterwegs mit einer Karawane – Warteschlange verlassen, Einladung nicht annehmen
++    if (SwBotAuction::InKarawane(bot) && (statusid == STATUS_WAIT_QUEUE || statusid == STATUS_WAIT_JOIN))
++    {
++        LOG_INFO("playerbots", "[Fernhandel] {} verlässt die Warteschlange ({}) – unterwegs mit einer Karawane",
++                 bot->GetName(), statusid == STATUS_WAIT_JOIN ? "Einladung" : "wartend");
++        WorldPacket packet(CMSG_BATTLEFIELD_PORT, 20);
++        packet << type << unk2 << (uint32)_bgTypeId << unk << uint8(0);
++        bot->GetSession()->QueuePacket(new WorldPacket(packet));
++        return true;
++    }
++
+     switch (_bgTypeId)
+     {
+         case BATTLEGROUND_AV:
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index b2a1433..b1b9860 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -4541,6 +4541,7 @@ namespace
+     std::mutex g_fernMx;
+     std::unordered_map<ObjectGuid::LowType, Karawane> g_fern;
+     std::unordered_set<ObjectGuid::LowType> g_fernErzwingen;  // Test: der nächste Heimatbesuch startet eine Fahrt
++    std::unordered_set<ObjectGuid::LowType> g_fernAnschluss;  // SW 0073: hörte den Werberuf – schließt sich an, solange geworben wird
+ 
+     bool OnCaravanIntern(ObjectGuid::LowType g)
+     {
+@@ -4601,8 +4602,42 @@ namespace
+         return std::max<uint32>(10, ziel > 5 ? ziel - 5 : ziel);
+     }
+ 
++    Player* Spieler(ObjectGuid::LowType g);
+     uint64 SoeldnerLohn(Player* m) { return uint64(Opt<uint32>("Fernhandel.SoeldnerLohnSilber", 5)) * 100 * m->GetLevel(); }
+ 
++    // SW 0073: was ein Söldner den Händler bis nach Hause noch kosten kann – Lohnrest dieser Strecke, ganzer Lohn
++    // für den Rückweg und zwei Überfallprämien je Strecke. Kwisobio (26.11.) kam mit 6,7 g Kasse und 4 Söldnern mit
++    // 0 g in Beutebucht an: Rückweg ohne Vertrag (Geleit umsonst), Prämie 0c.
++    uint64 SoeldnerReserve(Player* m, uint64 lohnRest, bool rueckweg)
++    {
++        uint64 const praemie = uint64(Opt<uint32>("Fernhandel.UeberfallPraemieSilber", 1)) * 100 * m->GetLevel();
++        return lohnRest + (rueckweg ? SoeldnerLohn(m) + 2 * praemie : 0) + 2 * praemie;
++    }
++
++    // Summe der Verpflichtungen gegenüber dem bisherigen Gefolge
++    uint64 KarawaneVerpflichtung(Karawane const& lk)
++    {
++        uint64 summe = 0;
++        for (ObjectGuid::LowType g : lk.gefolge)
++        {
++            Player* m = Spieler(g);
++            uint64 rest = 0;
++            bool soeldner = false;
++            {
++                std::lock_guard<std::mutex> lock(g_fernMx);
++                auto it = g_fern.find(g);
++                if (it != g_fern.end() && it->second.rolle == 1 && !it->second.ausgefallen)
++                {
++                    soeldner = true;
++                    rest = it->second.lohnRest;
++                }
++            }
++            if (soeldner && m)
++                summe += SoeldnerReserve(m, rest, lk.zustand != FERN_ZURUECK && lk.zustand != FERN_AMZIEL);
++        }
++        return summe;
++    }
++
+     // world thread: in die Gruppe des Führers aufnehmen, Anzahlung zahlen, als Söldner (rolle 1) oder Mitreisenden (2) führen
+     bool KarawaneAufnehmen(Player* leader, Karawane& lk, Player* m, uint8 rolle)
+     {
+@@ -4655,9 +4690,17 @@ namespace
+             mk.zustand = lk.zustand == FERN_KEINE ? FERN_HIN : lk.zustand;
+             uint64 const lohn = SoeldnerLohn(m);
+             uint64 const anz = lohn * std::min<uint32>(100, Opt<uint32>("Fernhandel.SoeldnerAnzahlung", 30)) / 100;
+-            if (leader->GetMoney() < lohn)
++            // SW 0073: Anzahlung, Rest, Rückweg und Prämien dieses und aller bisherigen Söldner müssen in der Kasse sein
++            bool const rueck = lk.zustand != FERN_ZURUECK && lk.zustand != FERN_AMZIEL;
++            uint64 const bedarf = anz + SoeldnerReserve(m, lohn - anz, rueck) + KarawaneVerpflichtung(lk);
++            if (leader->GetMoney() < bedarf)
+             {
+                 g->RemoveMember(m->GetGUID());
++                static std::unordered_map<ObjectGuid::LowType, uint32> kasseLog;  // world thread
++                uint32& zuletzt = kasseLog[leader->GetGUID().GetCounter()];
++                if (Now() >= zuletzt + 120 && (zuletzt = Now()))
++                    LOG_INFO("playerbots", "[Fernhandel] {} kann sich keinen weiteren Söldner leisten (Kasse {}c, Bedarf {}c)",
++                             leader->GetName(), leader->GetMoney(), bedarf);
+                 return false;
+             }
+             leader->ModifyMoney(-int32(anz));
+@@ -4773,7 +4816,8 @@ namespace
+                 if (!p || p == leader || !p->IsInWorld() || p->GetMapId() != leader->GetMapId() || p->GetDistance(leader) > radius)
+                     continue;
+                 if (p->GetTeamId() != leader->GetTeamId() || !p->IsAlive() || p->IsInCombat() || p->GetGroup() ||
+-                    p->InBattlegroundQueue() || p->InBattleground() || p->IsInFlight() || SwSchiff::Unterwegs(p) ||
++                    p->InBattlegroundQueue() || p->InBattleground() || p->IsInFlight() || p->GetTransport() ||
++                    (SwSchiff::Unterwegs(p) && (SwSchiff::Faehrt(p) || SwSchiff::SchiffsAbschnitt(p))) ||
+                     p->GetLevel() < minL || !sRandomPlayerbotMgr.IsRandomBot(p) || IsTraderBot(p))
+                     continue;
+                 if (OnCaravanIntern(p->GetGUID().GetCounter()))
+@@ -4813,7 +4857,7 @@ namespace
+             {
+                 auto it = g_fern.find(h);
+                 if (it == g_fern.end() || it->second.zustand == FERN_KEINE)
+-                    g_fernErzwingen.insert(h);
++                    g_fernAnschluss.insert(h);
+             }
+         }
+         for (Kand const& c : kand)
+@@ -5059,6 +5103,17 @@ namespace
+                     aus = it->second.ausgefallen;
+             }
+             Player* m = Spieler(g);
++            if (aus && m && m->IsAlive() && m->GetMapId() == leader->GetMapId() && m->GetExactDist(leader) < 25.0f)
++            {
++                std::lock_guard<std::mutex> lock(g_fernMx);
++                auto it = g_fern.find(g);
++                if (it != g_fern.end() && it->second.ausgefallen && it->second.leiter == leader->GetGUID().GetCounter())
++                {
++                    it->second.ausgefallen = false;
++                    aus = false;
++                    LOG_INFO("playerbots", "[Fernhandel] {} hat wieder zu {} aufgeschlossen", m->GetName(), leader->GetName());
++                }
++            }
+             if (aus || !m || !m->IsAlive() || m->GetMapId() != leader->GetMapId())
+                 continue;
+             float const d = m->GetExactDist(leader);
+@@ -5462,7 +5517,7 @@ namespace
+     struct RaeuberSpawn
+     {
+         uint32 map;
+-        float x, y;
++        float x, y, z;
+         uint32 entry;
+         uint8 minL, maxL;
+         uint32 faction;
+@@ -5518,14 +5573,22 @@ namespace
+     {
+         std::call_once(g_raeuberOnce, []()
+         {
++            // SW 0073: nur Kreaturen mit mindestens Fernhandel.UeberfallMinSpawns 3 Spawns – benannte Einzel-NPCs
++            // (Boss Copperplug, Anführer, Questfiguren) werden sonst zur Bande vervielfacht
++            std::unordered_map<uint32, uint32> spawns;
++            for (auto const& [spawnId, d] : sObjectMgr->GetAllCreatureData())
++                if (d.mapid == 0 || d.mapid == 1)
++                    ++spawns[d.id];
++            uint32 const minSpawns = Opt<uint32>("Fernhandel.UeberfallMinSpawns", 3);
+             for (auto const& [spawnId, d] : sObjectMgr->GetAllCreatureData())
+             {
+                 if (d.mapid != 0 && d.mapid != 1)
+                     continue;
+                 CreatureTemplate const* t = sObjectMgr->GetCreatureTemplate(d.id);
+-                if (!t || t->rank != CREATURE_ELITE_NORMAL || t->npcflag || !RaeuberFraktion(t->faction, t->type))
++                if (!t || t->rank != CREATURE_ELITE_NORMAL || t->npcflag || !RaeuberFraktion(t->faction, t->type) ||
++                    spawns[d.id] < minSpawns)
+                     continue;
+-                g_raeuber.push_back({d.mapid, d.posX, d.posY, t->Entry, t->minlevel, t->maxlevel, t->faction});
++                g_raeuber.push_back({d.mapid, d.posX, d.posY, d.posZ, t->Entry, t->minlevel, t->maxlevel, t->faction});
+             }
+             LOG_INFO("playerbots", "[Fernhandel] Überfälle: {} Räuber-Spawns als Banden der Gegend", g_raeuber.size());
+         });
+@@ -5541,6 +5604,16 @@ namespace
+             if (r.map == bot->GetMapId() && std::fabs(r.x - bot->GetPositionX()) < radius && std::fabs(r.y - bot->GetPositionY()) < radius &&
+                 bot->GetExactDist2d(r.x, r.y) < radius)
+                 nah.push_back(&r);
++        // SW 0073: nur die eigene Zone (nicht über den Berg in die Nachbarzone), sonst der Umkreis
++        {
++            uint32 const zone = bot->GetZoneId();
++            std::vector<RaeuberSpawn const*> hier;
++            for (RaeuberSpawn const* r : nah)
++                if (bot->GetMap()->GetZoneId(PHASEMASK_NORMAL, r->x, r->y, r->z) == zone)
++                    hier.push_back(r);
++            if (!hier.empty())
++                nah.swap(hier);
++        }
+         dichte = uint32(nah.size());
+         if (nah.empty())
+             return 0;
+@@ -5551,16 +5624,15 @@ namespace
+                 passend.push_back(r);
+         if (passend.empty())
+         {
+-            int best = 1000;
++            uint8 best = 0;
+             for (RaeuberSpawn const* r : nah)
+-            {
+-                int const ab = r->maxL < stufe ? stufe - r->maxL : r->minL > stufe ? r->minL - stufe : 0;
+-                if (ab < best)
++                if (r->minL <= stufe + 3 && r->maxL > best)
+                 {
+-                    best = ab;
++                    best = r->maxL;
+                     passend.assign(1, r);
+                 }
+-            }
++            if (passend.empty())
++                return 0;  // nur stärkere Banden in der Gegend: kein Überfall
+         }
+         return passend[urand(0, uint32(passend.size()) - 1)]->entry;
+     }
+@@ -5768,6 +5840,28 @@ namespace
+                     ++weg;  // verschwunden, ohne gefallen zu sein: entkommen
+             }
+             bool const tot = !bot->IsAlive();
++            // SW 0073: kämpft weder der Tross noch ein lebender Räuber (ausgewichen, zurück zum Lager), ist die Bande
++            // geflohen – frühestens 20 s nach dem Auftauchen
++            if (lebend && !tot && !bot->IsInCombat() && now > k.ueberfallSeit + 20)
++            {
++                bool kampf = false;
++                for (ObjectGuid const& r : k.raeuber)
++                    if (Creature* c = ObjectAccessor::GetCreature(*bot, r))
++                        if (c->IsAlive() && (c->IsInCombat() || c->GetDistance(bot) < 30.0f))
++                            kampf = true;
++                if (!kampf)
++                {
++                    for (ObjectGuid const& r : k.raeuber)
++                        if (Creature* c = ObjectAccessor::GetCreature(*bot, r))
++                            if (c->IsAlive())
++                            {
++                                c->DespawnOrUnsummon(2s);
++                                k.raeuberTot.insert(r.GetCounter());  // geflohen, nicht mit Beute entkommen
++                            }
++                    LOG_INFO("playerbots", "[Fernhandel] {}: {} Räuber fliehen", bot->GetName(), lebend);
++                    lebend = 0;
++                }
++            }
+             if (!lebend && !tot)
+                 UeberfallAbschliessen(bot, k, weg == 0);
+             else if ((tot && bot->HasPlayerFlag(PLAYER_FLAGS_GHOST)) || now > k.ueberfallSeit + Opt<uint32>("Fernhandel.UeberfallDauer", 300))
+@@ -5842,6 +5936,21 @@ namespace
+         ObjectGuid::LowType const g = bot->GetGUID().GetCounter();
+         uint32 const now = Now();
+         Karawane k;
++        bool werben = false;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(g);
++            werben = it != g_fern.end() && it->second.zustand == FERN_WERBEN;
++        }
++        if (werben)
++        {
++            if (!bot->GetTransport() && !SwSchiff::Faehrt(bot) && !bot->IsInFlight())
++            {
++                LOG_INFO("playerbots", "[Fernhandel] {} wirbt für eine Karawane – alte Reise abgebrochen", bot->GetName());
++                SwSchiff::ReiseAbbrechen(bot);
++            }
++            return;
++        }
+         {
+             std::lock_guard<std::mutex> lock(g_fernMx);
+             auto it = g_fern.find(g);
+@@ -5958,6 +6067,7 @@ namespace
+         ObjectGuid::LowType const g = bot->GetGUID().GetCounter();
+         uint32 ende = 0;
+         bool test = false;
++        bool hoerer = false;
+         uint32 unterwegs = 0;
+         {
+             std::lock_guard<std::mutex> lock(g_fernMx);
+@@ -5969,12 +6079,15 @@ namespace
+                 ende = it->second.ende;
+             }
+             test = g_fernErzwingen.erase(g) > 0;
++            hoerer = g_fernAnschluss.erase(g) > 0;
+             for (auto const& [o, v] : g_fern)
+                 if (v.zustand != FERN_KEINE && v.team == bot->GetTeamId() && v.rolle == 0)
+                     ++unterwegs;
+         }
+         uint32 const now = Now();
+-        if (!test)
++        // SW 0073: wer den Werberuf hörte, schließt sich ohne Pause und Zufall an – aber nur, solange noch geworben wird
++        bool const anschliessen = hoerer && !test && Opt<bool>("Fernhandel.Anschliessen", true) && KarawaneZumAnschliessen(bot);
++        if (!test && !anschliessen)
+         {
+             if (ende && now < ende + Opt<uint32>("Fernhandel.PauseMinuten", 120) * MINUTE)
+                 return;
+@@ -6679,22 +6792,40 @@ namespace SwBotAuction
+             speichern();
+             return true;
+         }
+-        if (unterwegs && ichSchiff)
++        if (unterwegs && ichSchiff && (bot->GetTransport() || SwSchiff::Faehrt(bot) || !(leaderSchiff && nah && d < 200.0f) ||
++                                       SwSchiff::NaechsteUeberfahrt(bot) == SwSchiff::NaechsteUeberfahrt(leader)))
+         {
+             speichern();  // auf dem Weg zum Kai, am Kai oder an Bord: das Navi führt (gemeinsames Einsteigen, SW 0071)
+             return true;
+         }
+         // SW 0071: geht der Führer zum Schiff oder Zeppelin, plant der Söldner dieselbe Überfahrt (gleicher Kai)
++        // SW 0073: erst neben dem Händler am Warteplatz (bis dahin läuft er ihm zu Fuß hinterher – das Navi fand in
++        // Beutebucht den Weg zum Steg nicht und plante über Grom'gol neu); wer eine andere Überfahrt plant, bricht ab
+         if (leaderReist && leaderSchiff && nah && d < 200.0f)
+         {
+-            if (!unterwegs && now >= k.naechsterVersuch)
++            if (unterwegs && !bot->GetTransport() && !SwSchiff::Faehrt(bot) &&
++                SwSchiff::NaechsteUeberfahrt(bot) != SwSchiff::NaechsteUeberfahrt(leader))
+             {
+-                k.naechsterVersuch = now + 10;
+-                if (SwSchiff::Reisen(bot, map, x, y, zz, "Karawane", true))
+-                    k.eigeneReise = true;
++                LOG_INFO("playerbots", "[Fernhandel] {} plante eine andere Überfahrt als {} – folgt ihm zum Kai", bot->GetName(),
++                         leader->GetName());
++                SwSchiff::ReiseAbbrechen(bot);
++            }
++            else if (unterwegs)
++            {
++                speichern();
++                return true;
++            }
++            else if (d < 15.0f || leader->GetTransport())
++            {
++                if (now >= k.naechsterVersuch)
++                {
++                    k.naechsterVersuch = now + 10;
++                    if (SwSchiff::Reisen(bot, map, x, y, zz, "Karawane", true))
++                        k.eigeneReise = true;
++                }
++                speichern();
++                return true;
+             }
+-            speichern();
+-            return true;
+         }
+         if (unterwegs)
+         {
+@@ -6799,6 +6930,8 @@ namespace SwBotAuction
+                 g_fern[bot->GetGUID().GetCounter()].kaiSeit = now;
+                 k.kaiSeit = now;
+             }
++            if (!SwSchiff::WartetAmKai(bot))
++                return false;  // SW 0073: Abfrage für das Gefolge – der Händler steigt schon ein oder ist an Bord
+             if (now > k.kaiSeit + Opt<uint32>("Fernhandel.KaiWarteSekunden", 180))
+                 return false;
+             for (ObjectGuid::LowType g : k.gefolge)
+@@ -6821,7 +6954,13 @@ namespace SwBotAuction
+         Player* l = Spieler(k.leiter);
+         if (!l || l->GetMapId() != bot->GetMapId() || l->GetExactDist(bot) > 200.0f)
+             return false;
+-        return !SwSchiff::WartetAmKai(l) && !l->GetTransport();
++        // SW 0073: steigt der Händler gerade ein oder ist an Bord, mit ihm; wartet er noch auf andere, warten alle
++        // (vorher stieg ein Söldner ein, sobald der Händler am Kai stand – Beutebucht 26.11.: Egoren fuhr ein Schiff früher)
++        if (l->GetTransport() || SwSchiff::Faehrt(l))
++            return false;
++        if (!SwSchiff::WartetAmKai(l))
++            return true;
++        return KarawaneWartetAmKai(l);
+     }
+ 
+     // SW 0070: Spieler flüstert einem Fernhändler „Söldner“ – Bewerbung für die Karawane
+@@ -6963,7 +7102,7 @@ namespace SwBotAuction
+             {
+                 GespannHalten(bot, k);
+                 if (now >= k.kampfBis)
+-                    LOG_INFO("playerbots", "[Fernhandel] {}: Überfall durch {} – der Tross verteidigt sich", bot->GetName(), feind->GetName());
++                    LOG_INFO("playerbots", "[Fernhandel] {}: Kampf mit {} – der Tross verteidigt sich", bot->GetName(), feind->GetName());
+                 KarawaneVerteidigen(bot, feind);
+                 k.kampfBis = now + 8;
+                 speichern();
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 8d65578..53d4b20 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -2085,7 +2085,8 @@ bool RandomPlayerbotMgr::ProcessBot(Player* bot)
+ 
+     // leave group if leader is rndbot
+     Group* group = bot->GetGroup();
+-    if (group && !group->isLFGGroup() && IsRandomBot(group->GetLeader()))
++    // SW 0073: Karawanen (Händler, Söldner, Mitreisende) sind eine Gruppe mit einem Zufallsbot als Anführer
++    if (group && !group->isLFGGroup() && IsRandomBot(group->GetLeader()) && !SwBotAuction::InKarawane(bot))
+     {
+         botAI->LeaveOrDisbandGroup();
+         LOG_INFO("playerbots", "Bot {} remove from group since leader is random bot.", bot->GetName().c_str());
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index ebe4b35..57b2685 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -2271,6 +2271,17 @@ namespace SwSchiff
+         return r && r->idx < r->legs.size() && r->legs[r->idx].art == SCHIFF && r->phase == P_WARTEN;
+     }
+ 
++    int32 NaechsteUeberfahrt(Player* bot)
++    {
++        Reise* r = bot ? Finde(bot->GetGUID().GetCounter()) : nullptr;
++        if (!r)
++            return -1;
++        for (size_t i = r->idx; i < r->legs.size(); ++i)
++            if (r->legs[i].art == SCHIFF)
++                return int32(r->legs[i].route) * 2 + int32(r->legs[i].seite);
++        return -1;
++    }
++
+     void ReiseAbbrechen(Player* bot)
+     {
+         if (bot && Unterwegs(bot) && !Faehrt(bot))
+@@ -2730,9 +2741,13 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+     Reise& r = *rp;
+ 
+     // zu lange unterwegs (hängt irgendwo): ankommen, als wäre er gereist – nur, wenn kein Spieler zusieht
+-    if (Jetzt() - r.start > ReiseMax() || r.idx >= r.legs.size())
++    // SW 0073: Karawanen gehen im Schritt – eigene Grenze (Playerbots.Sw.Schiff.ReiseMaxKarawane 4 h), und nie
++    // per Sprung ans Ziel (das Gefolge bliebe zurück); nach dem Abbruch plant die Karawane neu auf der Straße
++    bool const karawane = SwBotAuction::InKarawane(bot);
++    uint32 const reiseMax = karawane ? sConfigMgr->GetOption<uint32>("Playerbots.Sw.Schiff.ReiseMaxKarawane", 14400) : ReiseMax();
++    if (Jetzt() - r.start > reiseMax || r.idx >= r.legs.size())
+     {
+-        if (r.idx < r.legs.size() && !botAI->HasPlayerNearby(150.0f))
++        if (r.idx < r.legs.size() && !karawane && !botAI->HasPlayerNearby(150.0f))
+             Springen(bot, r.map, r.x, r.y, r.z);
+         Beenden(bot, botAI, r.idx < r.legs.size() ? "abgebrochen (zu lange)" : "beendet");
+         return true;
+diff --git a/src/Mgr/Travel/SwSchiff.h b/src/Mgr/Travel/SwSchiff.h
+index aac5cc1..e8fd69c 100644
+--- a/src/Mgr/Travel/SwSchiff.h
++++ b/src/Mgr/Travel/SwSchiff.h
+@@ -40,6 +40,8 @@ namespace SwSchiff
+     // SW 0071 Karawane: aktueller Abschnitt ist Schiff/Zeppelin; wartet am Kai; laufende Reise beenden (nicht an Bord)
+     bool SchiffsAbschnitt(Player* bot);
+     bool WartetAmKai(Player* bot);
++    // SW 0073: nächste Überfahrt der laufenden Reise als Route × 2 + Kai-Seite, −1 = keine
++    int32 NaechsteUeberfahrt(Player* bot);
+     void ReiseAbbrechen(Player* bot);
+     // Ziel liegt auf einer anderen Landmasse als der Bot (Zufallsbot ohne echten Spieler in der Gruppe)
+     bool AnderesLand(Player* bot, uint32 mapId, float x, float y, float z);

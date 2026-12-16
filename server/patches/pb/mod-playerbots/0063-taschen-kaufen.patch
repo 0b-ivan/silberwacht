@@ -1,0 +1,301 @@
+SW 0063: Taschen kaufen statt mit jeder Stufe geschenkt
+
+Die Fabrik legte Zufallsbots mit jeder Stufe eine größere Tasche hin (0053) – Schneider und Lederer hatten für Taschen
+keine Abnehmer. Mit Playerbots.BotAuction.Supplies.Enable und Supplies.Bags (Standard an):
+- InitBags schenkt Zufallsbots keine Taschen mehr (leere Tragbare Gruben gehen weiter weg); stattdessen Kauf beim
+  Händler in einen freien Taschenplatz
+- Bei jedem Besuch am Auktionshaus: ist ein Taschenplatz frei oder gibt es im Budget (Supplies.BagSpendPercent, 30 %
+  des Golds) eine größere Tasche als die kleinste angelegte, kauft der Bot die beste – im Auktionshaus, wenn es dort
+  mehr Plätze oder gleich viele billiger gibt, sonst beim Händler (Kleiner brauner Beutel 6 … Riesiger brauner Sack 12)
+- Leere größere Taschen aus dem Rucksack ersetzen die kleinste angelegte (Player::SwapItem räumt den Inhalt um); die
+  alte Tasche bleibt als Ware in der Tasche; Taschen überstehen das Auffrischen
+- Statistik in sw_bot_essen (kauf_tasche, ah_tasche)
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 5d1d73b..1b5e258 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -3245,6 +3245,213 @@ namespace
+         return out;
+     }
+ 
++    // ---------------------------------------------------------------- SW 0063: Taschen kaufen statt geschenkt
++    // Bisher legte die Fabrik Zufallsbots mit jeder Stufe eine größere Tasche hin (0053: Leinentasche bis
++    // Runenstofftasche) – Schneider und Lederer hatten für Taschen keine Abnehmer. Mit Supplies.Enable und
++    // Supplies.Bags kaufen Bots ihre Taschen: beim Händler (Kleiner brauner Beutel 6 Plätze 5 s … Riesiger brauner Sack
++    // 12 Plätze 10 g) oder im Auktionshaus (Woll-, Seiden-, Magiestofftaschen der Schneider), wenn sie dort mehr Plätze
++    // fürs Geld bekommen. Eine neue, größere Tasche ersetzt die kleinste angelegte; der Server räumt den Inhalt dabei um
++    // (Player::SwapItem, Taschentausch). Die alte Tasche bleibt in der Tasche und wird wie andere Ware verkauft.
++    bool BagsOn() { return SuppliesOn() && Opt<bool>("Supplies.Bags", true); }
++
++    bool IsPlainBag(ItemTemplate const* p)
++    {
++        return p && p->Class == ITEM_CLASS_CONTAINER && p->SubClass == ITEM_SUBCLASS_CONTAINER && p->ContainerSlots > 0;
++    }
++
++    // kleinster angelegter Taschenplatz: leerer Platz (0) zuerst, sonst die kleinste gewöhnliche Tasche
++    uint8 SmallestBagSlot(Player* bot, uint32& slots)
++    {
++        uint8 best = NULL_SLOT;
++        slots = 0;
++        for (uint8 s = INVENTORY_SLOT_BAG_START; s < INVENTORY_SLOT_BAG_END; ++s)
++        {
++            Item* it = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, s);
++            if (!it)
++            {
++                slots = 0;
++                return s;
++            }
++            ItemTemplate const* p = it->GetTemplate();
++            if (IsPlainBag(p) && (best == NULL_SLOT || p->ContainerSlots < slots))
++            {
++                best = s;
++                slots = p->ContainerSlots;
++            }
++        }
++        return best;
++    }
++
++    // Leere, größere Taschen aus Rucksack und Taschen anlegen (in einen freien Taschenplatz oder statt der kleinsten)
++    uint32 EquipBetterBags(Player* bot)
++    {
++        uint32 n = 0;
++        for (int round = 0; round < 4; ++round)
++        {
++            uint32 dstSlots = 0;
++            uint8 const dstSlot = SmallestBagSlot(bot, dstSlots);
++            if (dstSlot == NULL_SLOT)
++                break;
++            Item* best = nullptr;
++            uint16 bestPos = 0;
++            auto consider = [&](Item* it, uint8 bag, uint8 slot)
++            {
++                if (!it || bag == dstSlot || !IsPlainBag(it->GetTemplate()))
++                    return;
++                Bag* b = it->ToBag();
++                if (!b || !b->IsEmpty() || it->GetTemplate()->ContainerSlots <= dstSlots || AbovePhase(it->GetTemplate()))
++                    return;
++                if (!best || it->GetTemplate()->ContainerSlots > best->GetTemplate()->ContainerSlots)
++                {
++                    best = it;
++                    bestPos = uint16((uint16(bag) << 8) | slot);
++                }
++            };
++            for (uint8 s = INVENTORY_SLOT_ITEM_START; s < INVENTORY_SLOT_ITEM_END; ++s)
++                consider(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, s), INVENTORY_SLOT_BAG_0, s);
++            for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
++                if (Bag* bag = bot->GetBagByPos(b))
++                    for (uint32 s = 0; s < bag->GetBagSize(); ++s)
++                        consider(bag->GetItemByPos(uint8(s)), b, uint8(s));
++            if (!best)
++                break;
++            ObjectGuid const g = best->GetGUID();
++            bot->SwapItem(bestPos, uint16((uint16(INVENTORY_SLOT_BAG_0) << 8) | dstSlot));
++            Item* now = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, dstSlot);
++            if (!now || now->GetGUID() != g)
++                break;  // ging nicht (Inhalt passt nicht hinein o. Ä.)
++            ++n;
++        }
++        return n;
++    }
++
++    struct BagWare
++    {
++        uint32 entry;
++        uint32 slots;
++        uint32 price;
++    };
++    std::once_flag g_bagOnce;
++    std::vector<BagWare> g_vendorBags;
++
++    std::vector<BagWare> const& VendorBags()
++    {
++        std::call_once(g_bagOnce, []()
++        {
++            for (auto const& kv : *sObjectMgr->GetItemTemplateStore())
++            {
++                ItemTemplate const* p = sObjectMgr->GetItemTemplate(kv.first);
++                if (!IsPlainBag(p) || p->Bonding == BIND_WHEN_PICKED_UP || p->Area || p->Map || p->RequiredSkill)
++                    continue;
++                if (uint32 const vb = VendorBuyPrice(kv.first))
++                    g_vendorBags.push_back({kv.first, p->ContainerSlots, vb});
++            }
++        });
++        return g_vendorBags;
++    }
++
++    // beste Händlertasche mit mehr als minSlots Plätzen im Budget (meiste Plätze, dann billigste)
++    BagWare const* BestVendorBag(uint32 minSlots, uint64 budget)
++    {
++        BagWare const* best = nullptr;
++        for (BagWare const& w : VendorBags())
++        {
++            ItemTemplate const* p = sObjectMgr->GetItemTemplate(w.entry);
++            if (w.slots <= minSlots || w.price > budget || !p || AbovePhase(p))
++                continue;
++            if (!best || w.slots > best->slots || (w.slots == best->slots && w.price < best->price))
++                best = &w;
++        }
++        return best;
++    }
++
++    uint64 BagBudget(Player* bot) { return uint64(bot->GetMoney()) * Opt<uint32>("Supplies.BagSpendPercent", 30) / 100; }
++
++    bool HasWaitingBag(Player* bot, uint32 minSlots)
++    {
++        return BagCount(bot, [&](ItemTemplate const* p) { return IsPlainBag(p) && p->ContainerSlots > minSlots; }) > 0;
++    }
++
++    // beim Händler: Tasche kaufen, wenn ein Platz frei ist oder eine größere ins Budget passt; dann anlegen
++    uint32 RestockBagsNow(Player* bot, char const* anlass)
++    {
++        EquipBetterBags(bot);
++        uint32 cur = 0;
++        if (SmallestBagSlot(bot, cur) == NULL_SLOT || HasWaitingBag(bot, cur))
++            return 0;
++        BagWare const* w = BestVendorBag(cur, BagBudget(bot));
++        if (!w)
++            return 0;
++        ItemPosCountVec dest;
++        if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, w->entry, 1) != EQUIP_ERR_OK || !bot->StoreNewItem(dest, w->entry, true))
++            return 0;
++        bot->ModifyMoney(-int32(std::min<uint64>(w->price, bot->GetMoney())));
++        FoodStat("kauf_tasche", 1, w->price);
++        if (Verbose())
++            if (ItemTemplate const* p = sObjectMgr->GetItemTemplate(w->entry))
++                LOG_INFO("playerbots", "SW Tasche: {} ({}) kauft {} ({} Plätze) für {}c ({})", bot->GetName(), bot->GetLevel(), p->Name1,
++                         w->slots, w->price, anlass);
++        EquipBetterBags(bot);
++        return 1;
++    }
++
++    // im Auktionshaus: größere Tasche, wenn sie mehr Plätze bringt als die beste bezahlbare Händlertasche oder
++    // gleich viele billiger. Kommt per Post, angelegt wird beim nächsten Besuch.
++    void ShopBag(Player* bot, Creature* auctioneer, AuctionHouseObject* house, VisitResult& r)
++    {
++        if (!BagsOn())
++            return;
++        EquipBetterBags(bot);
++        uint32 cur = 0;
++        if (SmallestBagSlot(bot, cur) == NULL_SLOT || HasWaitingBag(bot, cur))
++            return;
++        uint64 const budget = BagBudget(bot);
++        BagWare const* v = BestVendorBag(cur, budget);
++        ObjectGuid const me = bot->GetGUID();
++        uint32 const account = bot->GetSession()->GetAccountId();
++        AuctionEntry const* pick = nullptr;
++        uint32 pickSlots = 0;
++        for (auto const& [id, a] : house->GetAuctions())
++        {
++            if (!a || !a->buyout || a->buyout > budget || a->itemCount != 1 || a->owner == me || (a->bidder && IsRealPlayerGuid(a->bidder)))
++                continue;
++            ItemTemplate const* p = sObjectMgr->GetItemTemplate(a->item_template);
++            if (!IsPlainBag(p) || p->ContainerSlots <= cur || AbovePhase(p) || bot->CanUseItem(p) != EQUIP_ERR_OK)
++                continue;
++            if (v && (p->ContainerSlots < v->slots || (p->ContainerSlots == v->slots && a->buyout >= v->price)))
++                continue;  // beim Händler gleich gut oder besser
++            if (!pick || p->ContainerSlots > pickSlots || (p->ContainerSlots == pickSlots && a->buyout < pick->buyout))
++            {
++                pick = a;
++                pickSlots = p->ContainerSlots;
++            }
++        }
++        if (!pick)
++        {
++            RestockBagsNow(bot, "stadt");
++            return;
++        }
++        if (sCharacterCache->GetCharacterAccountIdByGuid(pick->owner) == account)
++            return;
++        uint32 const aid = pick->Id;
++        uint32 const price = pick->buyout;
++        ItemTemplate const* p = sObjectMgr->GetItemTemplate(pick->item_template);
++        uint32 const before = bot->GetMoney();
++        WorldPacket packet(CMSG_AUCTION_PLACE_BID, 8 + 4 + 4);
++        packet << auctioneer->GetGUID() << aid << price;
++        bot->GetSession()->HandleAuctionPlaceBid(packet);
++        uint32 const after = bot->GetMoney();
++        if (after >= before)
++            return;
++        r.spent += before - after;
++        ++r.bought;
++        RecordTrade(r.house, p, before - after);
++        FoodStat("ah_tasche", 1, before - after);
++        if (Verbose() && p)
++            r.notes.push_back(std::string("Tasche: kauft ") + p->Name1 + " (" + std::to_string(pickSlots) + " Plätze) für " +
++                              std::to_string(before - after) + "c");
++    }
++
+     void CraftForMarket(Player* bot, Creature* auctioneer, AuctionHouseObject* house, Market const& market, VisitResult& r)
+     {
+         if (!Opt<bool>("Craft.Enable", true) || IsTraderBot(bot))
+@@ -3909,6 +4116,7 @@ namespace
+                 }
+                 if (SuppliesOn())
+                     RestockAmmoNow(bot, "stadt");  // SW 0059
++                ShopBag(bot, auctioneer, house, r);  // SW 0063
+                 CraftForMarket(bot, auctioneer, house, market, r);
+             }
+             if (wolf)
+@@ -4100,6 +4308,13 @@ namespace SwBotAuction
+     // SW 0059 Vorräte statt Geschenke
+     bool SuppliesNeeds() { return SuppliesOn(); }
+ 
++    bool BagsNeeds() { return BagsOn(); }  // SW 0063
++
++    uint32 RestockBags(Player* bot, char const* anlass)
++    {
++        return bot && BagsOn() && sRandomPlayerbotMgr.IsRandomBot(bot) ? RestockBagsNow(bot, anlass) : 0;
++    }
++
+     uint32 RestockAmmo(Player* bot, char const* anlass)
+     {
+         return bot && SuppliesOn() && sRandomPlayerbotMgr.IsRandomBot(bot) ? RestockAmmoNow(bot, anlass) : 0;
+@@ -4180,8 +4395,8 @@ namespace SwBotAuction
+         // SW 0059: gekaufte Tränke und Munition ebenso
+         if (bot && item && SuppliesOn() && sRandomPlayerbotMgr.IsRandomBot(bot))
+             if (ItemTemplate const* p = item->GetTemplate())
+-                if (PotionKind(p) || IsBandage(p) || p->Class == ITEM_CLASS_PROJECTILE)
+-                    return true;
++                if (PotionKind(p) || IsBandage(p) || p->Class == ITEM_CLASS_PROJECTILE || (BagsOn() && IsPlainBag(p)))
++                    return true;  // SW 0063: auch gekaufte Taschen, die noch angelegt werden
+         if (!bot || !item || !Opt<bool>("Refresh.KeepTradeGoods", true) || !sRandomPlayerbotMgr.IsRandomBot(bot))
+             return false;
+         if (kept >= Opt<uint32>("Refresh.KeepMaxStacks", 16))
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+index ef5c24b..baf27ac 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -45,6 +45,9 @@ namespace SwBotAuction
+     // Zufallsbots selbst (Auktionshaus, Munition auch beim Händler), statt sie von der Fabrik geschenkt zu bekommen
+     bool SuppliesNeeds();
+     uint32 RestockAmmo(Player* bot, char const* anlass);
++    // SW 0063 Taschen (Supplies.Bags): kaufen statt mit jeder Stufe geschenkt; größere ersetzen die kleinste
++    bool BagsNeeds();
++    uint32 RestockBags(Player* bot, char const* anlass);
+     uint32 RestockFood(Player* bot, char const* anlass);
+     bool EmergencyRation(Player* bot);
+     void CountEmergencyRation(Player* bot, bool drink);
+diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFactory.cpp
+index 1c854fb..c8079b8 100644
+--- a/src/Bot/Factory/PlayerbotFactory.cpp
++++ b/src/Bot/Factory/PlayerbotFactory.cpp
+@@ -2933,6 +2933,18 @@ static uint32 SwBotTasche(Player* bot)
+ 
+ void PlayerbotFactory::InitBags(bool destroyOld)
+ {
++    // SW 0063: Zufallsbots kaufen Taschen (Händler, Auktionshaus) statt sie mit jeder Stufe geschenkt zu bekommen.
++    // Leere Tragbare Gruben (51809, WotLK) gehen weiter weg, ohne Ersatz.
++    if (SwBotAuction::BagsNeeds() && sRandomPlayerbotMgr.IsRandomBot(bot))
++    {
++        for (uint8 slot = INVENTORY_SLOT_BAG_START; slot < INVENTORY_SLOT_BAG_END; ++slot)
++            if (Item* old_bag = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
++                if (old_bag->GetTemplate()->ItemId == 51809)
++                    if (Bag* b = old_bag->ToBag(); b && b->IsEmpty())
++                        bot->DestroyItem(INVENTORY_SLOT_BAG_0, slot, true);
++        SwBotAuction::RestockBags(bot, "fabrik");
++        return;
++    }
+     for (uint8 slot = INVENTORY_SLOT_BAG_START; slot < INVENTORY_SLOT_BAG_END; ++slot)
+     {
+         uint32 newItemId = SwBotTasche(bot);

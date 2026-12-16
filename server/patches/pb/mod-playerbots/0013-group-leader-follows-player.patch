@@ -1,0 +1,49 @@
+diff --git a/src/Bot/Factory/AiFactory.cpp b/src/Bot/Factory/AiFactory.cpp
+index f9718ae..724264a 100644
+--- a/src/Bot/Factory/AiFactory.cpp
++++ b/src/Bot/Factory/AiFactory.cpp
+@@ -602,7 +602,10 @@ void AiFactory::AddDefaultNonCombatStrategies(Player* player, PlayerbotAI* const
+         if (sPlayerbotAIConfig.RandomBotJoinLfg)
+             nonCombatEngine->addStrategy("lfg", false);
+ 
+-        if (!player->GetGroup() || player->GetGroup()->GetLeaderGUID() == player->GetGUID())
++        // SW: Ein Gruppenleiter-Bot mit echtem Spieler als Meister questet/grindet nicht selbst weiter,
++        // sondern bekommt die Gruppenstrategien (folgen). Eigene Auftraege setzt mod-ollama-director.
++        if (!player->GetGroup() ||
++            (player->GetGroup()->GetLeaderGUID() == player->GetGUID() && !(facade && facade->HasGameClientMaster())))
+         {
+             // let 25% of random not grouped (or grp leader) bots help other players
+             // if (!urand(0, 3))
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index def4ea9..5fc5be0 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -31,6 +31,8 @@
+ #include "MotionMaster.h"
+ #include "MoveSplineInit.h"
+ #include "NewRpgStrategy.h"
++#include "PlayerbotOperations.h"
++#include "PlayerbotWorldThreadProcessor.h"
+ #include "ObjectGuid.h"
+ #include "ObjectMgr.h"
+ #include "PerfMonitor.h"
+@@ -525,6 +527,19 @@ void PlayerbotAI::UpdateAIGroupMaster()
+         {
+             master = newMaster;
+             botAI->SetMaster(newMaster);
++
++            // SW: Hat ein Zufallsbot einen echten Spieler in seine Gruppe eingeladen, ist der Bot noch
++            // Gruppenleiter. Ohne Eingriff behielt er "grind"/"new rpg" und lief weiter seinen Quests nach
++            // (Patch 0003 friert seinen RPG-Status sogar ein). Fuehrung an den Spieler abgeben und das
++            // eigene Vorhaben vergessen - danach folgt der Bot wie jedes andere Gruppenmitglied.
++            if (!bot->InBattleground() && sRandomPlayerbotMgr.IsRandomBot(bot) && IsRealPlayer(newMaster) &&
++                group->IsLeader(bot->GetGUID()) && group->IsMember(newMaster->GetGUID()))
++            {
++                auto setLeaderOp = std::make_unique<GroupSetLeaderOperation>(bot->GetGUID(), newMaster->GetGUID());
++                PlayerbotWorldThreadProcessor::instance().QueueOperation(std::move(setLeaderOp));
++                Reset(true);  // Laufweg, Reiseziel und RPG-Status verwerfen
++            }
++
+             botAI->ResetStrategies();
+ 
+             if (!bot->InBattleground())

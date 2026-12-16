@@ -1,0 +1,78 @@
+AzerothCore (nur pb), Silberwacht SW-230: Post vom Kern auf Deutsch.
+Betrifft „Recovered Item“ (Belohnung/Beute passt nicht in die Taschen, .item restore), die Briefe bei Problemen
+beim Anlegen (Text; Betreff kommt aus acore_string 706) und den GM-Befehl .quest reward.
+
+diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entities/Player/Player.cpp
+index 324b3d2..3a8dcf9 100644
+--- a/src/server/game/Entities/Player/Player.cpp
++++ b/src/server/game/Entities/Player/Player.cpp
+@@ -12797,7 +12797,7 @@ void Player::AutoUnequipOffhandIfNeed(bool force /*= false*/)
+         offItem->SaveToDB(trans);                                // recursive and not have transaction guard into self, item not in inventory and can be save standalone
+ 
+         std::string subject = GetSession()->GetAcoreString(LANG_NOT_EQUIPPED_ITEM);
+-        MailDraft(subject, "There were problems with equipping one or several items").AddItem(offItem).SendMailTo(trans, this, MailSender(this, MAIL_STATIONERY_GM), MAIL_CHECK_MASK_COPIED);
++        MailDraft(subject, "Beim Anlegen oder Verstauen gab es Probleme. Die betroffenen Gegenstände liegen diesem Brief bei.").AddItem(offItem).SendMailTo(trans, this, MailSender(this, MAIL_STATIONERY_GM), MAIL_CHECK_MASK_COPIED);
+ 
+         CharacterDatabase.CommitTransaction(trans);
+     }
+diff --git a/src/server/game/Entities/Player/PlayerMisc.cpp b/src/server/game/Entities/Player/PlayerMisc.cpp
+index 4b5f063..054cf3d 100644
+--- a/src/server/game/Entities/Player/PlayerMisc.cpp
++++ b/src/server/game/Entities/Player/PlayerMisc.cpp
+@@ -492,7 +492,7 @@ void Player::SendItemRetrievalMail(std::vector<std::pair<uint32, uint32>> mailIt
+     for (auto const& items : allItems)
+     {
+         MailSender sender(MAIL_CREATURE, 34337 /* The Postmaster */);
+-        MailDraft draft("Recovered Item", "We recovered a lost item in the twisting nether and noted that it was yours.$B$BPlease find said object enclosed."); // This is the text used in Cataclysm, it probably wasn't changed.
++        MailDraft draft("Wiedergefundener Gegenstand", "Wir haben im Wirbelnden Nether einen verlorenen Gegenstand gefunden und festgestellt, dass er Euch gehört.\n\nAnbei erhaltet Ihr besagten Gegenstand."); // Silberwacht SW-230: deutscher Text statt des englischen Cataclysm-Textes
+ 
+         for (auto const& [itemEntry, itemCount] : items)
+         {
+@@ -516,7 +516,7 @@ void Player::SendItemRetrievalMail(Item* item)
+ 
+     CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+     item->SaveToDB(trans);
+-    MailDraft("Recovered Item", "We recovered a lost item in the twisting nether and noted that it was yours.$B$BPlease find said object enclosed.")
++    MailDraft("Wiedergefundener Gegenstand", "Wir haben im Wirbelnden Nether einen verlorenen Gegenstand gefunden und festgestellt, dass er Euch gehört.\n\nAnbei erhaltet Ihr besagten Gegenstand.")
+         .AddItem(item)
+         .SendMailTo(trans, MailReceiver(this, GetGUID().GetCounter()), MailSender(MAIL_CREATURE, 34337 /* The Postmaster */));
+     CharacterDatabase.CommitTransaction(trans);
+diff --git a/src/server/game/Entities/Player/PlayerStorage.cpp b/src/server/game/Entities/Player/PlayerStorage.cpp
+index c311784..e64bfd7 100644
+--- a/src/server/game/Entities/Player/PlayerStorage.cpp
++++ b/src/server/game/Entities/Player/PlayerStorage.cpp
+@@ -6083,7 +6083,7 @@ void Player::_LoadInventory(PreparedQueryResult result, uint32 timeDiff)
+         {
+             std::string subject = GetSession()->GetAcoreString(LANG_NOT_EQUIPPED_ITEM);
+ 
+-            MailDraft draft(subject, "There were problems with equipping item(s).");
++            MailDraft draft(subject, "Beim Anlegen oder Verstauen gab es Probleme. Die betroffenen Gegenstände liegen diesem Brief bei.");
+             for (uint8 i = 0; !problematicItems.empty() && i < MAX_MAIL_ITEMS; ++i)
+             {
+                 draft.AddItem(problematicItems.front());
+diff --git a/src/server/scripts/Commands/cs_item.cpp b/src/server/scripts/Commands/cs_item.cpp
+index e866443..ca16cf3 100644
+--- a/src/server/scripts/Commands/cs_item.cpp
++++ b/src/server/scripts/Commands/cs_item.cpp
+@@ -87,7 +87,7 @@ public:
+         else
+         {
+             MailSender sender(MAIL_CREATURE, 34337 /* The Postmaster */);
+-            MailDraft draft("Recovered Item", "We recovered a lost item in the twisting nether and noted that it was yours.$B$BPlease find said object enclosed.");
++            MailDraft draft("Wiedergefundener Gegenstand", "Wir haben im Wirbelnden Nether einen verlorenen Gegenstand gefunden und festgestellt, dass er Euch gehört.\n\nAnbei erhaltet Ihr besagten Gegenstand.");
+ 
+             CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+ 
+diff --git a/src/server/scripts/Commands/cs_quest.cpp b/src/server/scripts/Commands/cs_quest.cpp
+index 8f70636..0ad1093 100644
+--- a/src/server/scripts/Commands/cs_quest.cpp
++++ b/src/server/scripts/Commands/cs_quest.cpp
+@@ -599,7 +599,7 @@ public:
+             {
+                 MailSender sender(MAIL_NORMAL, guid, MAIL_STATIONERY_GM);
+                 // fill mail
+-                MailDraft draft(quest->GetTitle(), "This quest has been manually rewarded to you. This mail contains your quest rewards.");
++                MailDraft draft(quest->GetTitle(), "Die Spielleitung hat Euch diese Quest als erfüllt angerechnet. Dieser Brief enthält Eure Belohnung.");
+ 
+                 for (auto const& itr : questRewardItems)
+                 {

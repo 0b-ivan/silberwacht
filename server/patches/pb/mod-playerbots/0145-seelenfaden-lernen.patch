@@ -1,0 +1,576 @@
+SW 0145 Seelenfaden Stufe 7 (SW-472): Lernen aus Erfahrung – Angst je Gebiet, Lieblingsplätze, Erfolg je Tätigkeit
+
+Auf 0144. Ungetestet im Spiel – Syntaxprüfung 6.12. ohne Fehler; 7.12. nachts: Angst nur aus gefährlichen Toden (Nachtlauf). Tabelle sw_bot_lernen legt der Welt-Takt an.
+
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.cpp b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+index 6cf40bc..ec448a1 100644
+--- a/src/Ai/World/Rpg/SwSeelenfaden.cpp
++++ b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+@@ -710,6 +710,7 @@ namespace
+         NemesisTakt(now);
+         SwSeelenfaden::Intern::ZieleTakt(now);  // 0140: eigener Takt (Ziel.TaktSekunden)
+         SwSeelenfaden::Intern::HueterTakt(now);  // 0144: Tagespläne der Hüter (Hueter.TaktSekunden)
++        SwSeelenfaden::Intern::LernenTakt(now);  // 0145: Gelerntes laden und speichern (Lernen.TaktSekunden)
+         ErlebnisseSchreiben();
+         // Welt-Thread, nicht parallel zu den Map-Updates
+         for (auto const& [bot, emote] : emotes)
+@@ -777,6 +778,15 @@ namespace
+             }
+             CreatureTemplate const* t = killer->GetCreatureTemplate();
+             bool const elite = t && t->rank != CREATURE_ELITE_NORMAL;
++            // 0145: nur gefährliche Tode machen Angst – Bots sterben im Schnitt 4–5-mal je Stunde an gleich starken
++            // Gegnern, das gehört dazu (Nachtlauf 7.12.: jeder Tod gezählt → nach 1 h Angst vor jedem eigenen Gebiet)
++            if (!killed->GetMap()->IsBattlegroundOrArena())
++            {
++                int const ueber = int(killer->GetLevel()) - int(killed->GetLevel());
++                uint8 const gewicht = nemesis || ueber >= 5 ? 3 : (elite || ueber >= 2) ? 2 : 0;
++                if (gewicht)
++                    SwSeelenfaden::LernenTod(killed, gewicht);  // eigene Blatt-Sperre, vor g_sfMx
++            }
+             std::string const name = KreaturName(killer);
+             std::lock_guard<std::mutex> lock(g_sfMx);
+             Zustand& z = g_z[killed->GetGUID().GetCounter()];
+@@ -794,6 +804,8 @@ namespace
+             bool const opfer = SwSeelenfaden::Betrifft(killed);
+             if (!sieger && !opfer)
+                 return;
++            if (opfer && !killed->GetMap()->IsBattlegroundOrArena())
++                SwSeelenfaden::LernenTod(killed, 1);  // 0145: Überfall im offenen Gebiet (Schlachtfeld zählt nicht)
+             Gegenueber const gk = Von(killer), go = Von(killed);
+             uint32 const now = Now();
+             {
+@@ -1200,6 +1212,8 @@ namespace SwSeelenfaden
+         }
+         if (name == "hueter" || was == "hueter")  // 0144
+             return g_geladen && Intern::HueterKonsole(name);
++        if (name == "lernen" || was == "lernen")  // 0145
++            return g_geladen && Intern::LernenKonsole(name);
+         if (name == "wille" || name == "laden" || was == "wille")  // 0141
+             return g_geladen && SwWille::Konsole(name, was, wert);
+         if (name == "ziele" || name == "zieltakt" || was == "ziel")  // 0140
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.h b/src/Ai/World/Rpg/SwSeelenfaden.h
+index 0497ba8..82db95c 100644
+--- a/src/Ai/World/Rpg/SwSeelenfaden.h
++++ b/src/Ai/World/Rpg/SwSeelenfaden.h
+@@ -22,6 +22,9 @@
+  * SW 0144 Stufe 5 (SW-470): Die Hüter steuern (SwSeelenfadenHueter.cpp) – Charakter des Tages, Vorhaben und Dauer
+  * aus sw_spieler.heute (CMS) für Einloggen und Willen; Wochenziele der Besinnung prüft der Spielleiter (0140).
+  *
++ * SW 0145 Stufe 7 (SW-472): Lernen aus Erfahrung (SwSeelenfadenLernen.cpp) – Angst je Gebiet aus Toden,
++ * Lieblingsplätze und Erfolg je Tätigkeit aus den Ergebnissen des Willens (sw_bot_lernen); Sperre g_lMx ist ein Blatt.
++ *
+  * Sperren: g_sfMx ist eine Blatt-Sperre – darunter wird nichts anderes aufgerufen; Lebensglut-Werte werden vorher
+  * geholt. Anstoss() darf deshalb auch unter fremden Sperren (Lebensglut g_mx, Kriminalität) gerufen werden.
+  * Schalter: Playerbots.BotAuction.Seelenfaden.* bzw. sw_bot_einstellung „Seelenfaden.*“;
+@@ -66,7 +69,16 @@ namespace SwSeelenfaden
+     uint8 HueterVorhaben(uint32 guid);  // Vorhaben des Tages (jeder Thread, nimmt nur g_hMx)
+     char const* VorhabenName(uint8 vh);  // leveln, farmen …
+     char const* VorhabenSatz(uint8 vh);  // „Stufen sammeln“, „Gold verdienen“ … (Website, Chat)
+-    // Konsole: „.playerbots rndbot seelenfaden <Name> hueter“ bzw. „seelenfaden hueter“;
++
++    // 0145: Lernen aus Erfahrung. art = Tätigkeit des Willens (SwWille.cpp K_AUFTRAEGE … K_LAGER)
++    constexpr uint8 LERN_ARTEN = 8;
++    // Map-Thread: Angst im Gebiet, gewicht × Lernen.AngstJeTod (1 Überfall, 2 Elite/2+ Stufen höher, 3 Erzfeind/5+)
++    void LernenTod(Player* bot, uint8 gewicht);
++    // Wille (Map-Thread): Ergebnis −3…+3; vorOrt = Jagen/Sammeln/Questen (macht das Gebiet zum Lieblingsplatz)
++    void LernenTaetigkeit(uint32 guid, uint8 art, uint32 zone, float erfolg, bool vorOrt);
++    // Wille (Map-Thread): Angst/Gern im Gebiet (0…20), Erfolg je Tätigkeit; meldet den Bot zum Laden an
++    bool LernenVon(uint32 guid, uint32 zone, float& angst, float& gern, float (&taet)[LERN_ARTEN]);
++    // Konsole: „.playerbots rndbot seelenfaden <Name> hueter|lernen“ bzw. „seelenfaden hueter|lernen“;
+     // „.playerbots rndbot seelenfaden <Name> [laune <n>|anlass <art>|erlebnisse|ziel [<ID> [<Angabe>|woche]]
+     // |wille [groot|aus]]“ bzw. „seelenfaden status|takt|ziele|zieltakt|wille|laden“
+     // (Ausgabe im Log)
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenIntern.h b/src/Ai/World/Rpg/SwSeelenfadenIntern.h
+index 86f9fcf..3d531c6 100644
+--- a/src/Ai/World/Rpg/SwSeelenfadenIntern.h
++++ b/src/Ai/World/Rpg/SwSeelenfadenIntern.h
+@@ -1,6 +1,7 @@
+ /*
+  * SW 0140 Seelenfaden (SW-468): Schnittstelle zwischen SwSeelenfaden.cpp (Wesen, Gemüt, Erlebnisse) und
+- * SwSeelenfadenZiel.cpp (Lebensziele), SwSeelenfadenHueter.cpp (0144). Nur für diese Dateien.
++ * SwSeelenfadenZiel.cpp (Lebensziele), SwSeelenfadenHueter.cpp (0144), SwSeelenfadenLernen.cpp (0145). Nur für
++ * diese Dateien.
+  */
+ 
+ #ifndef SW_SEELENFADEN_INTERN_H
+@@ -31,6 +32,9 @@ namespace SwSeelenfaden::Intern
+     // SwSeelenfadenHueter.cpp (0144) – Welt-Thread
+     void HueterTakt(uint32 now);
+     bool HueterKonsole(std::string const& name);
++    // SwSeelenfadenLernen.cpp (0145) – Welt-Thread
++    void LernenTakt(uint32 now);
++    bool LernenKonsole(std::string const& name);
+ }
+ 
+ #endif
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenLernen.cpp b/src/Ai/World/Rpg/SwSeelenfadenLernen.cpp
+new file mode 100644
+index 0000000..02605c4
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwSeelenfadenLernen.cpp
+@@ -0,0 +1,338 @@
++/*
++ * SW 0145 Seelenfaden Stufe 7 (SW-472): Lernen aus Erfahrung, ohne KI
++ *
++ * Einfache Zähler je Bot, die den Willen (SwWille.cpp) verschieben:
++ *   - Orte: gefährliche Tode machen Angst – Gegner 2+ Stufen höher oder Elite ×2, Erzfeind oder 5+ Stufen ×3,
++ *     Überfall durch Spieler außerhalb von Schlachtfeldern ×1, je × Lernen.AngstJeTod (verblasst mit
++ *     Lernen.AngstHalbTage); Tode gegen gleich starke Gegner zählen nicht (Bots sterben 4–5-mal je Stunde); gute
++ *     Ergebnisse beim Jagen, Sammeln und Questen machen ein Gebiet zum Lieblingsplatz (verblasst langsamer).
++ *   - Tätigkeiten: nach jeder Tätigkeit (ab 5 Minuten) bewertet der Wille Gold (nach Stufe), Laune und Spaß; der
++ *     gleitende Mittelwert je Tätigkeit (−3…+3) gibt ihr später Punkte.
++ * Menschen lernt mod-pbc (Bindungen aus Hilfe und Unrecht, pbc 0022), Lebensziele die Besinnung im CMS.
++ *
++ * Speicher: sw_bot_lernen (art 0 = Ort mit a = Angst, b = Gern; art 1 = Tätigkeit mit a = Erfolg, b = Proben).
++ * Geladen wird bei Bedarf: die erste Abfrage des Willens meldet den Bot an, der Welt-Takt lädt (bis dahin zählt nur,
++ * was seit dem Einloggen geschah) und mischt das Gespeicherte dazu. Gespeichert wird alle Lernen.TaktSekunden.
++ * Sperre: g_lMx ist ein Blatt (Map-Threads: Tod, Wille; Welt-Thread: Takt, Konsole).
++ */
++
++#include "SwSeelenfaden.h"
++#include "SwSeelenfadenIntern.h"
++
++#include "DBCStores.h"
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "Log.h"
++#include "ObjectAccessor.h"
++#include "Player.h"
++
++#include <algorithm>
++#include <cmath>
++#include <mutex>
++#include <unordered_map>
++#include <vector>
++
++using SwSeelenfaden::Intern::Einstellung;
++
++namespace
++{
++    constexpr size_t ORTE_MAX = 12;
++    constexpr float WERT_MAX = 20.0f;
++
++    struct Ort
++    {
++        uint32 zone = 0;
++        float angst = 0.0f, gern = 0.0f;
++        uint32 ts = 0;  // Stand beider Werte
++    };
++
++    struct Daten
++    {
++        std::vector<Ort> orte;
++        float taet[SwSeelenfaden::LERN_ARTEN] = {};
++        uint16 proben[SwSeelenfaden::LERN_ARTEN] = {};
++        uint32 benutzt = 0;
++        bool geladen = false, dirty = false;
++    };
++
++    std::mutex g_lMx;
++    std::unordered_map<uint32, Daten> g_d;
++    uint32 g_naechster = 0;
++    bool g_tabelle = false;
++
++    uint32 Jetzt() { return uint32(GameTime::GetGameTime().count()); }
++    bool LernenAn() { return SwSeelenfaden::An() && Einstellung("Lernen.Enable", 1); }
++
++    float Verblasst(float v, uint32 ts, uint32 now, uint32 halbTage)
++    {
++        if (v <= 0.0f || !ts || now <= ts || !halbTage)
++            return std::max(0.0f, v);
++        return float(v * std::pow(0.5, double(now - ts) / (double(halbTage) * 86400.0)));
++    }
++
++    // beide Werte auf jetzt bringen
++    void Auffrischen(Ort& o, uint32 now)
++    {
++        o.angst = Verblasst(o.angst, o.ts, now, Einstellung("Lernen.AngstHalbTage", 7));
++        o.gern = Verblasst(o.gern, o.ts, now, Einstellung("Lernen.GernHalbTage", 14));
++        o.ts = now;
++    }
++
++    Ort& OrtHolen(Daten& d, uint32 zone, uint32 now)
++    {
++        for (Ort& o : d.orte)
++            if (o.zone == zone)
++            {
++                Auffrischen(o, now);
++                return o;
++            }
++        if (d.orte.size() >= ORTE_MAX)  // das blasseste Gebiet fällt heraus
++        {
++            for (Ort& o : d.orte)
++                Auffrischen(o, now);
++            d.orte.erase(std::min_element(d.orte.begin(), d.orte.end(), [](Ort const& a, Ort const& b)
++                                          { return a.angst + a.gern < b.angst + b.gern; }));
++        }
++        d.orte.push_back({zone, 0.0f, 0.0f, now});
++        return d.orte.back();
++    }
++
++    std::string ZoneName(uint32 zone)
++    {
++        AreaTableEntry const* a = sAreaTableStore.LookupEntry(zone);
++        return a && a->area_name[0] && *a->area_name[0] ? std::string(a->area_name[0]) : std::to_string(zone);
++    }
++}
++
++namespace SwSeelenfaden
++{
++    // Map-Thread des Bots
++    void LernenTod(Player* bot, uint8 gewicht)
++    {
++        if (!bot || !gewicht || !LernenAn() || !Betrifft(bot))
++            return;
++        uint32 const now = Jetzt(), zone = bot->GetZoneId();
++        std::lock_guard<std::mutex> lock(g_lMx);
++        Daten& d = g_d[bot->GetGUID().GetCounter()];
++        Ort& o = OrtHolen(d, zone, now);
++        o.angst = std::min(WERT_MAX, o.angst + float(gewicht) * float(Einstellung("Lernen.AngstJeTod", 3)));
++        o.gern = std::max(0.0f, o.gern - 1.0f);
++        d.benutzt = now;
++        d.dirty = true;
++    }
++
++    // Wille (Map-Thread): Ergebnis einer Tätigkeit, erfolg −3…+3
++    void LernenTaetigkeit(uint32 guid, uint8 art, uint32 zone, float erfolg, bool vorOrt)
++    {
++        if (!LernenAn() || art >= LERN_ARTEN)
++            return;
++        erfolg = std::clamp(erfolg, -3.0f, 3.0f);
++        uint32 const now = Jetzt();
++        std::lock_guard<std::mutex> lock(g_lMx);
++        Daten& d = g_d[guid];
++        d.taet[art] = d.proben[art] ? d.taet[art] * 0.75f + erfolg * 0.25f : erfolg * 0.5f;
++        d.proben[art] = uint16(std::min<uint32>(d.proben[art] + 1u, 60000u));
++        if (vorOrt && zone)  // Jagen, Sammeln, Questen: das Gebiet merkt es sich
++        {
++            Ort& o = OrtHolen(d, zone, now);
++            o.gern = std::clamp(o.gern + (erfolg > 0.0f ? erfolg * 2.0f : erfolg), 0.0f, WERT_MAX);
++        }
++        d.benutzt = now;
++        d.dirty = true;
++    }
++
++    // Wille (Map-Thread): Angst und Gern im Gebiet, Erfolg je Tätigkeit; false = noch nichts gelernt
++    bool LernenVon(uint32 guid, uint32 zone, float& angst, float& gern, float (&taet)[LERN_ARTEN])
++    {
++        angst = gern = 0.0f;
++        std::fill(std::begin(taet), std::end(taet), 0.0f);
++        if (!LernenAn())
++            return false;
++        uint32 const now = Jetzt();
++        std::lock_guard<std::mutex> lock(g_lMx);
++        Daten& d = g_d[guid];  // neu: der Takt lädt das Gespeicherte
++        d.benutzt = now;
++        for (Ort const& o : d.orte)
++            if (o.zone == zone)
++            {
++                angst = Verblasst(o.angst, o.ts, now, Einstellung("Lernen.AngstHalbTage", 7));
++                gern = Verblasst(o.gern, o.ts, now, Einstellung("Lernen.GernHalbTage", 14));
++            }
++        std::copy(std::begin(d.taet), std::end(d.taet), std::begin(taet));
++        return d.geladen || d.dirty;
++    }
++
++    namespace Intern
++    {
++        // Welt-Thread (aus dem Seelenfaden-Takt): laden, speichern, aufräumen
++        void LernenTakt(uint32 now)
++        {
++            if (!LernenAn())
++            {
++                std::lock_guard<std::mutex> lock(g_lMx);
++                g_d.clear();
++                return;
++            }
++            if (now < g_naechster)
++                return;
++            g_naechster = now + std::max<uint32>(30, Einstellung("Lernen.TaktSekunden", 120));
++            if (!g_tabelle)
++            {
++                CharacterDatabase.DirectExecute(
++                    "CREATE TABLE IF NOT EXISTS sw_bot_lernen (guid INT UNSIGNED NOT NULL, "
++                    "art TINYINT UNSIGNED NOT NULL COMMENT '0 Ort, 1 Tätigkeit', "
++                    "id INT UNSIGNED NOT NULL COMMENT 'Zone bzw. Tätigkeit des Willens', "
++                    "a FLOAT NOT NULL DEFAULT 0 COMMENT 'Angst bzw. Erfolg', "
++                    "b FLOAT NOT NULL DEFAULT 0 COMMENT 'Gern bzw. Proben', ts INT UNSIGNED NOT NULL DEFAULT 0, "
++                    "PRIMARY KEY (guid, art, id)) ENGINE=InnoDB COMMENT='Seelenfaden 0145: Lernen aus Erfahrung'");
++                g_tabelle = true;
++            }
++
++            // 1. neu angemeldete Bots laden (höchstens 500 je Takt)
++            std::vector<uint32> laden;
++            {
++                std::lock_guard<std::mutex> lock(g_lMx);
++                for (auto const& [guid, d] : g_d)
++                    if (!d.geladen && laden.size() < 500)
++                        laden.push_back(guid);
++            }
++            if (!laden.empty())
++            {
++                std::string in;
++                for (uint32 g : laden)
++                    in += (in.empty() ? "" : ",") + std::to_string(g);
++                QueryResult r =
++                    CharacterDatabase.Query("SELECT guid, art, id, a, b, ts FROM sw_bot_lernen WHERE guid IN (" + in + ")");
++                std::lock_guard<std::mutex> lock(g_lMx);
++                if (r)
++                    do
++                    {
++                        Field* f = r->Fetch();
++                        auto it = g_d.find(f[0].Get<uint32>());
++                        if (it == g_d.end() || it->second.geladen)
++                            continue;
++                        Daten& d = it->second;
++                        uint32 const id = f[2].Get<uint32>();
++                        float const a = f[3].Get<float>(), b = f[4].Get<float>();
++                        if (f[1].Get<uint8>() == 0)
++                        {
++                            Ort& o = OrtHolen(d, id, now);  // seit dem Einloggen Gelerntes kommt dazu
++                            uint32 const ts = f[5].Get<uint32>();
++                            o.angst = std::min(WERT_MAX, o.angst + Verblasst(a, ts, now, Einstellung("Lernen.AngstHalbTage", 7)));
++                            o.gern = std::min(WERT_MAX, o.gern + Verblasst(b, ts, now, Einstellung("Lernen.GernHalbTage", 14)));
++                        }
++                        else if (id < LERN_ARTEN)
++                        {
++                            d.taet[id] = d.proben[id] ? (d.taet[id] + a) / 2.0f : a;
++                            d.proben[id] = uint16(std::min<float>(d.proben[id] + b, 60000.0f));
++                        }
++                    } while (r->NextRow());
++                for (uint32 g : laden)
++                    if (auto it = g_d.find(g); it != g_d.end())
++                        it->second.geladen = true;
++            }
++
++            // 2. Geändertes speichern (je Bot alle Zeilen neu, damit verdrängte Gebiete verschwinden), 3. aufräumen
++            std::vector<std::string> werte;
++            std::string weg;
++            {
++                std::lock_guard<std::mutex> lock(g_lMx);
++                for (auto it = g_d.begin(); it != g_d.end();)
++                {
++                    Daten& d = it->second;
++                    uint32 const guid = it->first;
++                    if (d.geladen && d.dirty)
++                    {
++                        d.dirty = false;
++                        weg += (weg.empty() ? "" : ",") + std::to_string(guid);
++                        for (Ort& o : d.orte)
++                        {
++                            Auffrischen(o, now);
++                            if (o.angst + o.gern >= 0.2f)
++                                werte.push_back("(" + std::to_string(guid) + ",0," + std::to_string(o.zone) + "," +
++                                                std::to_string(o.angst) + "," + std::to_string(o.gern) + "," +
++                                                std::to_string(now) + ")");
++                        }
++                        for (uint8 i = 0; i < LERN_ARTEN; ++i)
++                            if (d.proben[i])
++                                werte.push_back("(" + std::to_string(guid) + ",1," + std::to_string(i) + "," +
++                                                std::to_string(d.taet[i]) + "," + std::to_string(d.proben[i]) + "," +
++                                                std::to_string(now) + ")");
++                    }
++                    if (d.geladen && !d.dirty && now > d.benutzt + 2 * HOUR)
++                        it = g_d.erase(it);  // lange nicht gefragt: offline
++                    else
++                        ++it;
++                }
++            }
++            if (!weg.empty())
++            {
++                CharacterDatabaseTransaction t = CharacterDatabase.BeginTransaction();
++                t->Append(("DELETE FROM sw_bot_lernen WHERE guid IN (" + weg + ")").c_str());
++                for (size_t i = 0; i < werte.size(); i += 200)
++                {
++                    std::string q = "INSERT INTO sw_bot_lernen (guid, art, id, a, b, ts) VALUES ";
++                    for (size_t j = i; j < werte.size() && j < i + 200; ++j)
++                        q += (j > i ? "," : "") + werte[j];
++                    t->Append(q.c_str());
++                }
++                CharacterDatabase.CommitTransaction(t);
++            }
++        }
++
++        bool LernenKonsole(std::string const& name)
++        {
++            uint32 const now = Jetzt();
++            if (name == "lernen")
++            {
++                g_naechster = 0;
++                LernenTakt(now);
++                size_t n = 0, geladen = 0, orte = 0, angst = 0, gern = 0;
++                {
++                    std::lock_guard<std::mutex> lock(g_lMx);
++                    for (auto& [guid, d] : g_d)
++                    {
++                        ++n;
++                        geladen += d.geladen ? 1 : 0;
++                        orte += d.orte.size();
++                        for (Ort& o : d.orte)
++                        {
++                            Auffrischen(o, now);
++                            angst += o.angst >= 6.0f ? 1 : 0;
++                            gern += o.gern >= 6.0f ? 1 : 0;
++                        }
++                    }
++                }
++                LOG_INFO("playerbots", "SW Seelenfaden: Lernen {} – {} Bots ({} geladen), {} Gebiete, {} gefürchtet, "
++                         "{} Lieblingsplätze", LernenAn() ? "an" : "aus", n, geladen, orte, angst, gern);
++                return true;
++            }
++            Player* p = ObjectAccessor::FindPlayerByName(name, false);
++            if (!p)
++                return false;
++            std::string s;
++            {
++                std::lock_guard<std::mutex> lock(g_lMx);
++                auto it = g_d.find(p->GetGUID().GetCounter());
++                if (it == g_d.end())
++                {
++                    LOG_INFO("playerbots", "SW Seelenfaden: {} – noch nichts gelernt (oder nicht geladen)", name);
++                    return true;
++                }
++                for (Ort& o : it->second.orte)
++                {
++                    Auffrischen(o, now);
++                    s += " " + ZoneName(o.zone) + " (Angst " + std::to_string(int(o.angst + 0.5f)) + ", gern " +
++                         std::to_string(int(o.gern + 0.5f)) + ");";
++                }
++                s += " Tätigkeiten:";
++                for (uint8 i = 0; i < LERN_ARTEN; ++i)
++                    if (it->second.proben[i])
++                        s += " " + std::to_string(i) + "=" + std::to_string(it->second.taet[i]).substr(0, 5) + "/" +
++                             std::to_string(it->second.proben[i]);
++            }
++            LOG_INFO("playerbots", "SW Seelenfaden: {} hat gelernt:{}", name, s);
++            return true;
++        }
++    }
++}
+diff --git a/src/Ai/World/Rpg/SwWille.cpp b/src/Ai/World/Rpg/SwWille.cpp
+index d3da568..210fb1d 100644
+--- a/src/Ai/World/Rpg/SwWille.cpp
++++ b/src/Ai/World/Rpg/SwWille.cpp
+@@ -35,6 +35,7 @@
+ 
+ #include <algorithm>
+ #include <chrono>
++#include <cmath>
+ #include <cstring>
+ #include <initializer_list>
+ #include <mutex>
+@@ -546,6 +547,30 @@ namespace
+         SwSeelenfaden::ZielVon(z.guid, true, wocheId, angabe, prozent);
+ 
+         uint8 const vorhaben = SwSeelenfaden::HueterVorhaben(z.guid);  // 0144
++
++        // 0145 (SW-472): Ergebnis der laufenden Tätigkeit lernen, sobald sie 5 Minuten lief – Gold nach Stufe (nur
++        // Jagen, Sammeln, Questen), Laune und Spaß seit Beginn
++        uint32 const zone = bot->GetZoneId();
++        if (z.lernArt < K_GEWOHNT && k.jetzt >= z.lernSeit + 300)
++        {
++            float const minuten = std::min(120.0f, float(k.jetzt - z.lernSeit) / 60.0f);
++            bool const vorOrt = z.lernArt == K_JAGD || z.lernArt == K_SAMMELN || z.lernArt == K_AUFTRAEGE;
++            float e = std::clamp((g.laune - z.lernLaune) / 2.0f, -2.0f, 2.0f) +
++                      std::clamp((g.spass - z.lernSpass) / 15.0f, -2.0f, 2.0f);
++            if (vorOrt)
++            {
++                float const stufe = float(bot->GetLevel());
++                float const erwartet = (stufe * stufe * 0.5f + 10.0f) * minuten;  // Kupfer
++                e += std::clamp(float(int64(bot->GetMoney()) - int64(z.lernGold)) / erwartet - 0.5f, -1.0f, 2.0f);
++            }
++            SwSeelenfaden::LernenTaetigkeit(z.guid, z.lernArt, z.lernZone, e, vorOrt);
++            z.lernArt = 0xFF;
++        }
++        float angst = 0.0f, gern = 0.0f, taet[SwSeelenfaden::LERN_ARTEN] = {};
++        SwSeelenfaden::LernenVon(z.guid, zone, angst, gern, taet);
++        // Mutige fürchten weniger; Angst treibt fort (Flug, Rast), Lieblingsplatz hält da
++        int const angstP = int(angst * std::clamp(1.0f - w.mut / 6.0f, 0.5f, 1.5f) / 3.0f + 0.5f);
++        int const gernP = int(gern / 3.0f + 0.5f);
+         uint32 const zufall = Einstellung("Zufall", 4);
+         bool const arm = SwLebensglut::Spart(bot);
+         bool const gruppe = bot->GetGroup() != nullptr;
+@@ -580,9 +605,18 @@ namespace
+             if (gilde && art == K_LEUTE)
+                 bez = 1;
+             int const we = WesenPunkte(w, art), ge = GemuetPunkte(g, art);
+-            c.punkte = 3 * not_ + 2 * wo + le + we + ge + bez + 2 * vh + int(urand(0, zufall));
++            // 0145: Gelerntes – Erfolg der Tätigkeit, Gebiet (Lieblingsplatz gegen Angst)
++            int ler = art < SwSeelenfaden::LERN_ARTEN ? int(std::lround(taet[art] * 1.5f)) : 0;
++            int ort = 0;
++            if (art == K_JAGD || art == K_SAMMELN || art == K_AUFTRAEGE)
++                ort = gernP - angstP;
++            else if (art == K_FLUG)
++                ort = angstP / 2;
++            else if (art == K_RAST)
++                ort = angstP / 3;
++            c.punkte = 3 * not_ + 2 * wo + le + we + ge + bez + 2 * vh + ler + ort + int(urand(0, zufall));
+             // Begründung: der größte Anteil
+-            int const anteil[] = {3 * not_, 2 * wo, le, we - 5, ge - 3, bez, 2 * vh};
++            int const anteil[] = {3 * not_, 2 * wo, le, we - 5, ge - 3, bez, 2 * vh, ler, ort};
+             int const top = int(std::max_element(std::begin(anteil), std::end(anteil)) - std::begin(anteil));
+             switch (art == K_GEWOHNT ? -1 : top)
+             {
+@@ -599,9 +633,15 @@ namespace
+                     c.grund = std::string("heute:") + SwSeelenfaden::VorhabenName(vorhaben);
+                     c.warum = std::string("Vorhaben heute: ") + SwSeelenfaden::VorhabenSatz(vorhaben);
+                     break;
++                case 7: c.grund = "gelernt"; c.warum = "hat sich bewährt"; break;  // 0145
++                case 8:
++                    c.grund = art == K_FLUG || art == K_RAST ? "angst" : "lieblingsplatz";
++                    c.warum = art == K_FLUG || art == K_RAST ? "hier schon oft gestorben" : "sein Lieblingsplatz";
++                    break;
+                 default: c.grund = "gewohnt"; break;
+             }
+-            if (we - 5 <= 0 && ge - 3 <= 0 && !not_ && !wo && !le && !bez && !vh && art != K_GEWOHNT)
++            if (we - 5 <= 0 && ge - 3 <= 0 && !not_ && !wo && !le && !bez && !vh && ler <= 0 && ort <= 0 &&
++                art != K_GEWOHNT)
+             {
+                 c.grund = "zufall";
+                 c.warum.clear();
+@@ -623,6 +663,7 @@ namespace
+             {
+                 if (!SchrittStarten(k, c))
+                     continue;
++                z.lernArt = 0xFF;  // 0145: Planschritte lernt das Lebensziel, nicht die Tätigkeit
+                 char const* name = Z::AKTIONEN[c.plan.front()].name;
+                 Merken(z, name, c.grund, std::string(SchrittSatz(name)) + " – " + c.warum, int16(c.punkte), wahl.str(),
+                        k.jetzt);
+@@ -630,11 +671,21 @@ namespace
+             }
+             if (c.art == K_GEWOHNT)
+             {
++                z.lernArt = 0xFF;
+                 Merken(z, "gewohnt", c.grund, TAETIGKEIT[K_GEWOHNT].satz, int16(c.punkte), wahl.str(), k.jetzt);
+                 return false;  // alter Ablauf (Stadtleben, Zufall)
+             }
+             if (!k.aktion->SwStatusStarten(TAETIGKEIT[c.art].status))
+                 continue;
++            if (z.lernArt != c.art)  // 0145: dieselbe Tätigkeit läuft weiter – Beginn bleibt
++            {
++                z.lernArt = c.art;
++                z.lernSeit = k.jetzt;
++                z.lernZone = zone;
++                z.lernGold = bot->GetMoney();
++                z.lernLaune = g.laune;
++                z.lernSpass = g.spass;
++            }
+             std::string text = TAETIGKEIT[c.art].satz;
+             if (!c.warum.empty())
+                 text += " – " + c.warum;
+diff --git a/src/Ai/World/Rpg/SwWilleIntern.h b/src/Ai/World/Rpg/SwWilleIntern.h
+index 93ea001..a66407c 100644
+--- a/src/Ai/World/Rpg/SwWilleIntern.h
++++ b/src/Ai/World/Rpg/SwWilleIntern.h
+@@ -78,6 +78,11 @@ namespace SwWille::Intern
+         uint32 seit = 0;
+         int16 punkte = 0;
+         bool geaendert = false;
++        // 0145: laufende Tätigkeit für das Lernen (Art 0xFF = keine) und Stand zu Beginn
++        uint8 lernArt = 0xFF;
++        uint32 lernSeit = 0, lernZone = 0;
++        uint64 lernGold = 0;
++        float lernLaune = 0.0f, lernSpass = 0.0f;
+         ~Zustand();
+     };
+ 

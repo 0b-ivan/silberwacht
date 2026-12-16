@@ -1,0 +1,81 @@
+/* Leere Seiten (features/_leer.php): Bild mit Spruch statt Nullen */
+.sw-leer {
+  position: relative;
+  margin: 1.5rem 0 2rem;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(232, 178, 64, .22);
+  background: radial-gradient(120% 90% at 50% 0%, #2a2116 0%, #17120d 60%, #110d09 100%);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, .45);
+  isolation: isolate;
+}
+.sw-leer-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+.sw-leer figcaption {
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+  padding: 1.1rem 1.4rem 1.3rem;
+  text-align: center;
+  align-items: center;
+}
+.sw-leer--bild figcaption {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 3.5rem 1.6rem 1.4rem;
+  background: linear-gradient(to bottom, rgba(10, 8, 6, 0) 0%, rgba(10, 8, 6, .72) 45%, rgba(10, 8, 6, .92) 100%);
+}
+.sw-leer-titel {
+  font-family: var(--wp--preset--font-family--heading, Georgia, serif);
+  font-size: clamp(1.35rem, 1rem + 1.6vw, 2.1rem);
+  line-height: 1.15;
+  color: #f3e6c8;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, .8);
+  letter-spacing: .01em;
+}
+.sw-leer-text {
+  max-width: 38rem;
+  color: #d9ccb2;
+  font-size: 1rem;
+  line-height: 1.45;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, .8);
+}
+.sw-leer-link {
+  margin-top: .3rem;
+  color: #e8b240;
+  font-weight: 600;
+}
+.sw-leer--ohne { padding-top: 1.6rem; }
+.sw-leer-icon {
+  display: grid;
+  place-items: center;
+  margin: 0 auto;
+  width: 64px;
+  height: 64px;
+  border-radius: 12px;
+  border: 1px solid rgba(232, 178, 64, .45);
+  box-shadow: 0 0 24px rgba(232, 178, 64, .18);
+  overflow: hidden;
+}
+.sw-leer-icon img { display: block; width: 100%; height: 100%; }
+.sw-leer--klein { margin: 1rem 0; }
+.sw-leer--klein .sw-leer-img { aspect-ratio: 21 / 9; }
+.sw-leer--klein .sw-leer-titel { font-size: 1.25rem; }
+@media (max-width: 640px) {
+  .sw-leer--bild figcaption { position: static; padding: 1rem 1.1rem 1.2rem; background: #110d09; }
+  .sw-leer-text { font-size: .95rem; }
+}
+
+/* Vollbild: Der Leer-Kasten (außer „klein“ für Abschnitte) läuft über die ganze Breite ohne Rahmen und blendet nach außen aus, wie die Kopfbilder.
+   Gilt für alle sw_leer()-Seiten zugleich. Die Maske sitzt nur am Bild; Titel und Text liegen unten darüber. */
+.sw-leer--bild:not(.sw-leer--klein) { width: 100vw; max-width: none; margin-inline: calc(50% - 50vw); border: 0; border-radius: 0; box-shadow: none; background: none; overflow: visible; }
+.sw-leer--bild:not(.sw-leer--klein) .sw-leer-img { aspect-ratio: 21 / 9; max-height: 70vh; object-position: 50% 45%;
+  -webkit-mask-image: radial-gradient(ellipse 60% 54% at 50% 50%, #000 34%, rgba(0, 0, 0, .55) 64%, transparent 99%);
+  mask-image: radial-gradient(ellipse 60% 54% at 50% 50%, #000 34%, rgba(0, 0, 0, .55) 64%, transparent 99%); }
+.sw-leer--bild:not(.sw-leer--klein) figcaption { background: radial-gradient(ellipse 46% 100% at 50% 100%, rgba(10, 8, 6, .78), transparent 78%); padding-bottom: 2.2rem; }
+body:has(.sw-leer--bild:not(.sw-leer--klein)) { overflow-x: clip; }   /* 100vw ohne waagerechten Rollbalken (Windows) */

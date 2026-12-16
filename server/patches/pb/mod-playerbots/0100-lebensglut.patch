@@ -1,0 +1,1645 @@
+SW 0100 Lebensglut (SW-392/393/398/400): Glut-Leiste, Lebenslagen, Armut-Kaskade, Spuren für die Website
+
+Neu: src/Ai/World/Rpg/SwLebensglut.{h,cpp} (Beschreibung im Kopf der .h). Kurz:
+- Glut 0–100 je Zufallsbot: Kämpfe, Quests, Wege, Tode verbrauchen; echte Mahlzeiten fachen an (100/60/35/20/10 % seit
+  dem Schlaf); Ausloggen im Gasthaus = volle Glut, draußen = halbe Erholung. Startwert/Verbrauch nach Spielertyp (0046).
+- Notration (0033) entfällt bei Lebensglut: der Bot rastet ohne Essen weiter (Kampfkraft bleibt), Glut steigt nicht
+  (sw_bot_essen „rast_ohne_essen/trinken“ statt „notration_*“). Munitions-Notration bleibt (Jäger fielen sonst aus).
+- Lebenslage 0–6 aus Gold/Tagesbedarf/Schuld. knapp: billigstes Essen, kein Zimmer, Grauzeug verkaufen. pleite:
+  Handwerkswaren verkaufen, Pfandleihe vor dem Kredit, betteln (Bots; echte Spieler 1×/Tag, nur Stadtaufenthalt).
+  verschuldet: Inkasso pfändet, Schuldarbeit tilgt. Landstreicher: Wappenrock/Umhang ab, zieht zu Lagerfeuern.
+- Bettler gehen auf Leute bis Betteln.Umkreis (60 m) zu, statt nur in Rufweite zu fragen. Verfallene Pfänder stellt
+  das Kartell ohne Besitzer ins neutrale Auktionshaus (Pfand.Auktionshaus, Goldsenke).
+- Spende echter Spieler im Handelsfenster (Gold ohne Gegenleistung) → Chronik mit Charakternamen.
+- Erinnerungen für den Bot-Chat (mod_pbc_memories, Lebensglut.Gedaechtnis): Spenden echter Spieler, Gang auf die
+  Straße und zurück; pbc lädt sie beim Start und nach jedem Verdichten.
+- Welt-Thread-Takt (WorldScript), Haken zählen nur. Tabellen sw_lg_zustand/ereignis/tag/verlauf/gold/pfand.
+- Konsole: .playerbots rndbot lebensglut <Name> [glut <n>|pleite|takt] | status
+- Schalter Playerbots.BotAuction.Lebensglut.* / sw_bot_einstellung „Lebensglut.*“, Standard aus.
+
+diff --git a/src/Ai/Base/Actions/NonCombatActions.cpp b/src/Ai/Base/Actions/NonCombatActions.cpp
+index e2b4a75..e7ece5e 100644
+--- a/src/Ai/Base/Actions/NonCombatActions.cpp
++++ b/src/Ai/Base/Actions/NonCombatActions.cpp
+@@ -7,6 +7,7 @@
+ #include "NonCombatActions.h"
+ #include "Event.h"
+ #include "SwBotAuction.h"
++#include "SwLebensglut.h"
+ #include "Playerbots.h"
+ 
+ namespace
+@@ -74,7 +75,10 @@ bool DrinkAction::Execute(Event event)
+         // return botAI->CastSpell(24707, bot);
+     }
+ 
+-    return UseItemAction::Execute(event);
++    bool const ok = UseItemAction::Execute(event);
++    if (ok)
++        SwLebensglut::Mahlzeit(bot, true);  // SW 0100: echtes Essen/Trinken facht die Glut an
++    return ok;
+ }
+ 
+ bool DrinkAction::isUseful()
+@@ -137,7 +141,10 @@ bool EatAction::Execute(Event event)
+         return true;
+     }
+ 
+-    return UseItemAction::Execute(event);
++    bool const ok = UseItemAction::Execute(event);
++    if (ok)
++        SwLebensglut::Mahlzeit(bot, false);  // SW 0100: echtes Essen/Trinken facht die Glut an
++    return ok;
+ }
+ 
+ bool EatAction::isUseful()
+diff --git a/src/Ai/Base/Actions/TradeStatusAction.cpp b/src/Ai/Base/Actions/TradeStatusAction.cpp
+index cf76581..146c317 100644
+--- a/src/Ai/Base/Actions/TradeStatusAction.cpp
++++ b/src/Ai/Base/Actions/TradeStatusAction.cpp
+@@ -7,6 +7,7 @@
+ #include "TradeStatusAction.h"
+ #include "CraftValue.h"
+ #include "Event.h"
++#include "SwLebensglut.h"
+ #include "GuildTaskMgr.h"
+ #include "ItemUsageValue.h"
+ #include "ItemVisitors.h"
+@@ -98,6 +99,7 @@ bool TradeStatusAction::Execute(Event event)
+                     takenItemIds[item->GetTemplate()->ItemId] += item->GetCount();
+             }
+ 
++            uint64 const swGeld = trader->GetTradeData()->GetMoney();  // SW 0100: Spende eines echten Spielers?
+             bot->GetSession()->HandleAcceptTradeOpcode(p);
+             if (bot->GetTradeData())
+             {
+@@ -127,6 +129,10 @@ bool TradeStatusAction::Execute(Event event)
+                     craftData.Crafted(count);
+             }
+ 
++            // SW 0100 Lebensglut: Gold ohne Gegenleistung von einem echten Spieler = Spende (Chronik mit Namen)
++            if (swGeld && takenItemIds.empty() && traderIsGameClientPlayer)
++                SwLebensglut::Spende(bot, trader, swGeld);
++
+             return true;
+         }
+     }
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 7580fef..9506d5f 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "SwBotAuction.h"
++#include "SwLebensglut.h"
+ #include "SwTeleLog.h"
+ #include "SwGuildAdmin.h"
+ #include "SwSchiff.h"
+@@ -94,7 +95,8 @@ namespace
+     {
+         if (key.rfind("Food.", 0) != 0 && key.rfind("Kredit.", 0) != 0 && key.rfind("Inn.", 0) != 0 &&
+             key.rfind("Supplies.", 0) != 0 && key.rfind("Enchant.", 0) != 0 &&
+-            key.rfind("Fernhandel.", 0) != 0)  // SW 0059/0065/0069: Vorräte, Verzaubern, Fernhandel
++            key.rfind("Fernhandel.", 0) != 0 &&  // SW 0059/0065/0069: Vorräte, Verzaubern, Fernhandel
++            key.rfind("Lebensglut.", 0) != 0)    // SW 0100
+             return false;
+         uint32 const jetzt = uint32(GameTime::GetGameTime().count());
+         {
+@@ -1105,6 +1107,15 @@ namespace
+         uint32 const lvl = bot->GetLevel();
+         FoodWare const* best = nullptr;
+         auto const gesperrt = FoodGesperrt();  // SW 0041
++        // SW 0100 Lebensglut: wer knapp ist, kauft das billigste Essen, das er essen darf
++        if (SwLebensglut::Spart(bot))
++        {
++            for (FoodWare const& w : FoodWares())
++                if (w.cat == cat && w.reqLevel <= lvl && (!w.skill || bot->HasSkill(w.skill)) && !gesperrt->count(w.entry) &&
++                    (!best || w.unit < best->unit))
++                    best = &w;
++            return best;
++        }
+         for (FoodWare const& w : FoodWares())
+             if (w.cat == cat && w.reqLevel <= lvl && (!w.skill || bot->HasSkill(w.skill)) && !gesperrt->count(w.entry) &&
+                 (!best || w.reqLevel > best->reqLevel || (w.reqLevel == best->reqLevel && w.unit < best->unit)))
+@@ -1387,7 +1398,9 @@ namespace
+                 FoodStat("pleite", 1, 0);
+                 uint64 const need = unit * std::max<uint32>(1, (target - have) / 2);
+                 bool const city = std::string(anlass) == "stadt";
+-                if (!(city && Beg(bot, need)) && !TakeLoan(bot, need, anlass))
++                // SW 0100: vor dem Kredit die Pfandleihe beim Goblin
++                if (!(city && Beg(bot, need)) && !(city && SwLebensglut::Pfandleihe(bot, need)) &&
++                    !TakeLoan(bot, need, anlass))
+                     continue;
+                 budget = std::max<uint64>(budget, std::min<uint64>(bot->GetMoney(), need));
+                 n = uint32(std::min<uint64>(target - have, budget / unit));
+@@ -6550,6 +6563,7 @@ namespace
+                 ShopNeeds(bot, auctioneer, house, market, r);
+                 if (Opt<bool>("Food.Enable", false))
+                 {
++                    SwLebensglut::Stadtbesuch(bot);  // SW 0100: Grauzeug, Gelegenheitsarbeit, Pfand auslösen
+                     RepayLoan(bot);
+                     RestockFoodNow(bot, "stadt");
+                 }
+@@ -7579,6 +7593,16 @@ namespace SwBotAuction
+ 
+     void CountEmergencyRation(Player* bot, bool drink)
+     {
++        // SW 0100 Lebensglut: keine Notration mehr – der Bot rastet ohne Essen (Kampfkraft bleibt), die Glut steigt nicht
++        if (SwLebensglut::Betrifft(bot))
++        {
++            SwLebensglut::Hunger(bot, drink);
++            FoodStat(drink ? "rast_ohne_trinken" : "rast_ohne_essen", 1, 0);
++            if (MaySay(bot, Opt<uint32>("Food.SayChance", 25) / 5))
++                SayOne(bot, {"Nichts mehr in der Tasche. Ich ruh mich nur kurz aus …", "Mein Magen knurrt, aber Rasten muss reichen.",
++                             "Ohne Essen komm ich nicht wieder richtig in Gang."});
++            return;
++        }
+         FoodStat(drink ? "notration_trinken" : "notration_essen", 1, 0);
+         if (bot && MaySay(bot, Opt<uint32>("Food.SayChance", 25) / 5))
+             SayOne(bot, drink ? std::initializer_list<char const*>{"Mir klebt die Zunge am Gaumen. Ich brauch was zu trinken.",
+@@ -7590,10 +7614,39 @@ namespace SwBotAuction
+ 
+     bool InnEnabled() { return Opt<bool>("Inn.Enable", false); }
+ 
++    // ---------------------------------------------------------------- SW 0100 Lebensglut: Zugriff
++    uint32 Einstellung(char const* key, uint32 def) { return Opt<uint32>(key, def); }
++    uint64 Schuld(Player* bot) { return bot ? DebtOf(bot) : 0; }
++    uint64 SchuldGrenze(Player* bot)
++    {
++        return bot ? uint64(bot->GetLevel()) * Opt<uint32>("Kredit.MaxSchuldProStufe", 50) * 100 : 0;
++    }
++    void SchuldTilgen(Player* bot, uint64 kupfer, char const* art)
++    {
++        uint64 const debt = DebtOf(bot);
++        uint64 const pay = std::min(debt, kupfer);
++        if (!pay)
++            return;
++        {
++            std::lock_guard<std::mutex> lock(g_debtMx);
++            if (debt - pay)
++                g_debt[bot->GetGUID().GetCounter()] = debt - pay;
++            else
++                g_debt.erase(bot->GetGUID().GetCounter());
++        }
++        CharacterDatabase.Execute("UPDATE sw_bot_kredit SET schuld = " + std::to_string(debt - pay) + ", getilgt = getilgt + " +
++                                  std::to_string(pay) + ", zuletzt = UNIX_TIMESTAMP() WHERE guid = " +
++                                  std::to_string(bot->GetGUID().GetCounter()));
++        FoodStat(art, 1, pay);
++    }
++    void Statistik(char const* art, uint32 anzahl, uint64 kupfer) { FoodStat(art, anzahl, kupfer); }
++
+     bool InnRetreat(Player* bot)
+     {
+         if (!bot || !InnEnabled() || !bot->IsInWorld() || bot->GetMap()->Instanceable())
+             return false;
++        if (SwLebensglut::Spart(bot))
++            return false;  // SW 0100: knapp, pleite, Landstreicher – kein Zimmer, geschlafen wird draußen
+         Inn const* inn = NearestInn(bot);
+         if (!inn)
+             return false;
+@@ -7625,6 +7678,7 @@ namespace SwBotAuction
+             FoodStat("zimmer", 1, price);
+         }
+         bot->SetRestFlag(REST_FLAG_IN_TAVERN);  // Ruhe-EP wie bei einem Spieler, der im Gasthaus ausloggt
++        SwLebensglut::Schlaf(bot, true);       // SW 0100: Schlaf im Gasthaus entzündet die Glut neu
+         bot->SetHomebind(WorldLocation(inn->map, inn->x, inn->y, inn->z, inn->o), bot->GetZoneId());
+         if (MaySay(bot, Opt<uint32>("Food.SayChance", 25)))
+             SayOne(bot, {"Ein Zimmer für die Nacht, bitte.", "So, genug für heute. Gute Nacht zusammen!",
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+index 389aa0c..cd62856 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -63,6 +63,13 @@ namespace SwBotAuction
+     void CountEmergencyRation(Player* bot, bool drink);
+     // SW 0034 Feierabend im Gasthaus (Playerbots.BotAuction.Inn.*): zum nächsten Gastwirt, Zimmer bezahlen, ausloggen
+     bool InnEnabled();
++    // SW 0100 Lebensglut: Einstellung (sw_bot_einstellung vor Playerbots.BotAuction.*), Schuld beim Kartell,
++    // Schuldgrenze (Kredit.MaxSchuldProStufe), Tilgung ohne Gold (Schuldarbeit, Inkasso), Statistik sw_bot_essen
++    uint32 Einstellung(char const* key, uint32 def);
++    uint64 Schuld(Player* bot);
++    uint64 SchuldGrenze(Player* bot);
++    void SchuldTilgen(Player* bot, uint64 kupfer, char const* art);
++    void Statistik(char const* art, uint32 anzahl, uint64 kupfer);
+     bool InnRetreat(Player* bot);  // true = zum Gasthaus gebracht, Ausloggen etwas später
+     void InnLogout(Player* bot);   // kurz vor dem Ausloggen: Zimmerpreis, Rastzustand, Ruhestein
+ 
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+new file mode 100644
+index 0000000..13c0f2e
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -0,0 +1,1249 @@
++/*
++ * SW 0100 Lebensglut – siehe SwLebensglut.h
++ */
++
++#include "SwLebensglut.h"
++
++#include "AuctionHouseMgr.h"
++#include "Bag.h"
++#include "CellImpl.h"
++#include "Chat.h"
++#include "DatabaseEnv.h"
++#include "DBCStores.h"
++#include "GameTime.h"
++#include "GridNotifiers.h"
++#include "GridNotifiersImpl.h"
++#include "SwBotAuction.h"
++#include "SwRetire.h"
++#include "Item.h"
++#include "Log.h"
++#include "ObjectAccessor.h"
++#include "ObjectMgr.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "Playerbots.h"
++#include "Random.h"
++#include "RandomPlayerbotMgr.h"
++#include "ScriptMgr.h"
++#include "World.h"
++
++#include <algorithm>
++#include <cmath>
++#include <mutex>
++#include <sstream>
++#include <unordered_map>
++#include <vector>
++
++namespace
++{
++    // ---------------------------------------------------------------- Einstellungen
++    uint32 U(char const* key, uint32 def)
++    {
++        return SwBotAuction::Einstellung((std::string("Lebensglut.") + key).c_str(), def);
++    }
++    bool B(char const* key, bool def) { return U(key, def ? 1 : 0) != 0; }
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++    uint32 Heute() { return Now() / DAY; }
++
++    std::string Esc(std::string s)
++    {
++        CharacterDatabase.EscapeString(s);
++        return s;
++    }
++
++    // ---------------------------------------------------------------- Zustand je Charakter
++    struct Zustand
++    {
++        float glut = -1.0f;          // -1 = noch nie gesehen → Startwert
++        uint8 lage = SwLebensglut::LAGE_AUSKOMMEN;
++        uint8 mahlzeiten = 0;        // seit dem letzten Schlaf
++        uint32 letzteMahlzeit = 0;
++        uint32 letzterSchlaf = 0;
++        uint8 schlafOrt = 0;         // beim Ausloggen: 1 Gasthaus, 2 draußen
++        uint32 pleiteSeit = 0;       // seit wann Lage ≥ pleite
++        uint32 landstreicherSeit = 0;
++        bool abgelegt = false;       // Wappenrock/Umhang als Landstreicher abgelegt
++        // Zähler aus den Spieler-Haken seit dem letzten Takt
++        uint32 kills = 0, quests = 0, tode = 0;
++        // Takt
++        uint32 taktZeit = 0;
++        uint32 lmap = 0xFFFFFFFF;
++        float lx = 0, ly = 0;
++        std::string tagwerk;
++        uint32 zone = 0;
++        float px = 0, py = 0;
++        uint32 pmap = 0;
++        uint32 bettelnAb = 0, bettelGang = 0, lagerAb = 0, inkassoAb = 0, hungerSatzAb = 0, goldTag = 0;
++        float lagerX = 0, lagerY = 0, lagerZ = 0;
++        uint32 lagerMap = 0xFFFFFFFF;
++        // zuletzt geschrieben
++        int32 wGlut = -1;
++        uint8 wLage = 255;
++        std::string wTagwerk;
++        uint32 wZone = 0, wTs = 0;
++        bool geaendert = false;      // Mahlzeit/Schlaf seit dem letzten Schreiben
++    };
++
++    std::mutex g_mx;
++    std::unordered_map<uint32, Zustand> g_z;  // Low-GUID → Zustand (unter g_mx)
++    bool g_geladen = false;                     // nur Welt-Thread
++
++    // Ereignisse (Chronik) und Tagessummen – gesammelt, je Takt geschrieben (asynchron)
++    std::mutex g_qMx;
++    std::vector<std::string> g_ereignisse;
++    std::unordered_map<std::string, std::pair<uint64, uint64>> g_tag;
++    // Erinnerungen für den Bot-Chat (mod-pbc, Tabelle mod_pbc_memories) – nur wenn es die Tabelle gibt
++    std::vector<std::string> g_erinnerungen;
++    bool g_pbcGedaechtnis = false;              // nur Welt-Thread
++
++    void Erinnerung(Player* bot, std::string const& text, uint8 wichtig)
++    {
++        std::ostringstream q;
++        q << "(" << bot->GetGUID().GetCounter() << ",'" << Esc(text.substr(0, 400)) << "'," << uint32(wichtig) << ")";
++        std::lock_guard<std::mutex> lock(g_qMx);
++        g_erinnerungen.push_back(q.str());
++    }
++
++    void Stat(char const* art, uint32 n, uint64 kupfer)
++    {
++        std::lock_guard<std::mutex> lock(g_qMx);
++        auto& e = g_tag[art];
++        e.first += n;
++        e.second += kupfer;
++    }
++
++    void Ereignis(Player* bot, char const* art, uint64 kupfer, Player* partner, std::string const& text)
++    {
++        uint32 partnerGuid = 0;
++        std::string partnerName;
++        bool echt = false;
++        if (partner)
++        {
++            partnerGuid = partner->GetGUID().GetCounter();
++            partnerName = partner->GetName();
++            echt = GET_PLAYERBOT_AI(partner) == nullptr;
++        }
++        std::ostringstream q;
++        q << "(" << Now() << "," << bot->GetGUID().GetCounter() << ",'" << art << "'," << kupfer << "," << partnerGuid
++          << ",'" << Esc(partnerName) << "'," << (echt ? 1 : 0) << "," << bot->GetZoneId() << ",'"
++          << Esc(text.substr(0, 160)) << "')";
++        std::lock_guard<std::mutex> lock(g_qMx);
++        g_ereignisse.push_back(q.str());
++    }
++
++    void Tabellen()
++    {
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_lg_zustand (guid INT UNSIGNED NOT NULL, glut TINYINT UNSIGNED NOT NULL, "
++            "lage TINYINT UNSIGNED NOT NULL, gold INT UNSIGNED NOT NULL DEFAULT 0, schuld BIGINT UNSIGNED NOT NULL DEFAULT 0, "
++            "tagwerk VARCHAR(32) NOT NULL DEFAULT '', zone INT UNSIGNED NOT NULL DEFAULT 0, map INT UNSIGNED NOT NULL DEFAULT 0, "
++            "x FLOAT NOT NULL DEFAULT 0, y FLOAT NOT NULL DEFAULT 0, mahlzeiten TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++            "letzte_mahlzeit INT UNSIGNED NOT NULL DEFAULT 0, letzter_schlaf INT UNSIGNED NOT NULL DEFAULT 0, "
++            "schlaf_ort TINYINT UNSIGNED NOT NULL DEFAULT 0, pleite_seit INT UNSIGNED NOT NULL DEFAULT 0, "
++            "landstreicher_seit INT UNSIGNED NOT NULL DEFAULT 0, abgelegt TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++            "ts INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (guid), KEY lage (lage), KEY ts (ts)) ENGINE=InnoDB");
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_lg_ereignis (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, zeit INT UNSIGNED NOT NULL, "
++            "guid INT UNSIGNED NOT NULL, art VARCHAR(24) NOT NULL, kupfer BIGINT UNSIGNED NOT NULL DEFAULT 0, "
++            "partner INT UNSIGNED NOT NULL DEFAULT 0, partner_name VARCHAR(24) NOT NULL DEFAULT '', "
++            "partner_echt TINYINT UNSIGNED NOT NULL DEFAULT 0, zone INT UNSIGNED NOT NULL DEFAULT 0, "
++            "text VARCHAR(160) NOT NULL DEFAULT '', PRIMARY KEY (id), KEY guid_zeit (guid, zeit), KEY zeit (zeit), "
++            "KEY art_zeit (art, zeit)) ENGINE=InnoDB");
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_lg_tag (tag DATE NOT NULL, art VARCHAR(24) NOT NULL, anzahl INT UNSIGNED NOT NULL "
++            "DEFAULT 0, kupfer BIGINT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (tag, art)) ENGINE=InnoDB");
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_lg_verlauf (stunde INT UNSIGNED NOT NULL, bots INT UNSIGNED NOT NULL DEFAULT 0, "
++            "glut FLOAT NOT NULL DEFAULT 0, l0 INT UNSIGNED NOT NULL DEFAULT 0, l1 INT UNSIGNED NOT NULL DEFAULT 0, "
++            "l2 INT UNSIGNED NOT NULL DEFAULT 0, l3 INT UNSIGNED NOT NULL DEFAULT 0, l4 INT UNSIGNED NOT NULL DEFAULT 0, "
++            "l5 INT UNSIGNED NOT NULL DEFAULT 0, l6 INT UNSIGNED NOT NULL DEFAULT 0, bettler INT UNSIGNED NOT NULL DEFAULT 0, "
++            "PRIMARY KEY (stunde)) ENGINE=InnoDB");
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_lg_gold (guid INT UNSIGNED NOT NULL, tag DATE NOT NULL, gold INT UNSIGNED NOT NULL, "
++            "PRIMARY KEY (guid, tag), KEY tag (tag)) ENGINE=InnoDB");
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_lg_pfand (id INT UNSIGNED NOT NULL AUTO_INCREMENT, guid INT UNSIGNED NOT NULL, "
++            "entry INT UNSIGNED NOT NULL, anzahl INT UNSIGNED NOT NULL, betrag BIGINT UNSIGNED NOT NULL, "
++            "seit INT UNSIGNED NOT NULL, bis INT UNSIGNED NOT NULL, PRIMARY KEY (id), KEY guid (guid)) ENGINE=InnoDB");
++        g_pbcGedaechtnis = bool(CharacterDatabase.Query(
++            "SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mod_pbc_memories'"));
++    }
++
++    void Laden()
++    {
++        if (g_geladen)
++            return;
++        g_geladen = true;
++        Tabellen();
++        std::lock_guard<std::mutex> lock(g_mx);
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT guid, glut, lage, mahlzeiten, letzte_mahlzeit, letzter_schlaf, schlaf_ort, pleite_seit, "
++                "landstreicher_seit, abgelegt, tagwerk, zone FROM sw_lg_zustand"))
++            do
++            {
++                Field* f = r->Fetch();
++                Zustand& z = g_z[f[0].Get<uint32>()];
++                z.glut = float(f[1].Get<uint8>());
++                z.lage = f[2].Get<uint8>();
++                z.mahlzeiten = f[3].Get<uint8>();
++                z.letzteMahlzeit = f[4].Get<uint32>();
++                z.letzterSchlaf = f[5].Get<uint32>();
++                z.schlafOrt = f[6].Get<uint8>();
++                z.pleiteSeit = f[7].Get<uint32>();
++                z.landstreicherSeit = f[8].Get<uint32>();
++                z.abgelegt = f[9].Get<uint8>() != 0;
++                z.wGlut = int32(z.glut);
++                z.wLage = z.lage;
++                z.wTagwerk = f[10].Get<std::string>();
++                z.wZone = f[11].Get<uint32>();
++            } while (r->NextRow());
++        LOG_INFO("playerbots", "SW Lebensglut: {} Zustände geladen.", g_z.size());
++    }
++
++    // ---------------------------------------------------------------- Spielertyp (0046)
++    // Startwert nach dem Schlaf und Verbrauchsfaktor (Prozent): Vielspieler halten länger durch, Gelegenheitsspieler
++    // ermüden schneller, Abbrecher brennen hell und kurz.
++    uint32 Verbrauch(Player* bot)
++    {
++        switch (SwRetire::SpielerTyp(bot->GetGUID().GetCounter()))
++        {
++            case 1: return U("Typ.Gelegenheit", 120);
++            case 3: return U("Typ.Viel", 80);
++            case 5: return U("Typ.Abbrecher", 70);
++            default: return 100;
++        }
++    }
++    float Startwert(Player* bot)
++    {
++        switch (SwRetire::SpielerTyp(bot->GetGUID().GetCounter()))
++        {
++            case 1: return 85.0f;
++            default: return 100.0f;
++        }
++    }
++
++    // ---------------------------------------------------------------- Lebenslage
++    uint64 Tagesbedarf(Player* bot)
++    {
++        return std::max<uint64>(50, uint64(bot->GetLevel()) * U("TagesbedarfProStufe", 40));
++    }
++
++    char const* LageName(uint8 l)
++    {
++        static char const* n[] = {"wohlhabend", "Auskommen", "knapp", "pleite", "verschuldet", "Landstreicher", "Gesindel"};
++        return l < 7 ? n[l] : "?";
++    }
++
++    uint8 RohLage(Player* bot)
++    {
++        uint64 const gold = bot->GetMoney();
++        uint64 const bedarf = Tagesbedarf(bot);
++        uint64 const schuld = SwBotAuction::Schuld(bot);
++        uint64 const grenze = SwBotAuction::SchuldGrenze(bot);
++        if (grenze && schuld * 100 >= grenze * U("VerschuldetProzent", 80) && gold < bedarf * 2)
++            return SwLebensglut::LAGE_VERSCHULDET;
++        if (gold < bedarf)
++            return SwLebensglut::LAGE_PLEITE;
++        if (gold < bedarf * U("KnappTage", 5))
++            return SwLebensglut::LAGE_KNAPP;
++        if (gold < bedarf * U("WohlhabendTage", 50))
++            return SwLebensglut::LAGE_AUSKOMMEN;
++        return SwLebensglut::LAGE_WOHLHABEND;
++    }
++
++    bool InHauptstadt(Player* bot)
++    {
++        AreaTableEntry const* zone = sAreaTableStore.LookupEntry(bot->GetZoneId());
++        return zone && (zone->flags & AREA_FLAG_CAPITAL);
++    }
++
++    // Stadtaufenthalt aus dem Stadtleben (wie TradeStatusAction::IsCityTrade) – nur dort werden echte Spieler angebettelt
++    bool ImStadtaufenthalt(Player* bot, PlayerbotAI* botAI)
++    {
++        return botAI && !bot->GetGroup() && botAI->rpgInfo.cityStayUntil > Now() &&
++               bot->GetZoneId() == botAI->rpgInfo.cityStayZone;
++    }
++
++    std::string ZoneName(uint32 zoneId)
++    {
++        AreaTableEntry const* a = sAreaTableStore.LookupEntry(zoneId);
++        if (!a)
++            return "";
++        char const* n = a->area_name[sWorld->GetDefaultDbcLocale()];
++        return n && *n ? n : a->area_name[0];
++    }
++
++    std::string Geld(uint64 k)
++    {
++        std::ostringstream o;
++        if (k >= 10000)
++            o << k / 10000 << " g ";
++        if (k >= 100 && (k / 100) % 100)
++            o << (k / 100) % 100 << " s ";
++        if (k % 100 || k < 100)
++            o << k % 100 << " k";
++        std::string s = o.str();
++        while (!s.empty() && s.back() == ' ')
++            s.pop_back();
++        return s;
++    }
++
++    void SagEins(Player* bot, std::initializer_list<char const*> lines)
++    {
++        std::vector<char const*> v(lines);
++        bot->Say(v[urand(0, uint32(v.size()) - 1)], LANG_UNIVERSAL);
++    }
++
++    std::vector<Item*> Taschen(Player* bot)
++    {
++        std::vector<Item*> items;
++        for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
++            if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
++                items.push_back(item);
++        for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
++            if (Bag* bag = bot->GetBagByPos(bagSlot))
++                for (uint32 j = 0; j < bag->GetBagSize(); ++j)
++                    if (Item* item = bag->GetItemByPos(uint8(j)))
++                        items.push_back(item);
++        return items;
++    }
++
++    uint64 Wert(Item* it)
++    {
++        ItemTemplate const* p = it->GetTemplate();
++        return p ? uint64(p->SellPrice) * it->GetCount() : 0;
++    }
++
++    // Pfändbar/verpfändbar: Taschenware mit Händlerwert, keine Questgegenstände, kein Essen/Trinken, kein Behälter
++    bool Pfaendbar(Item* it)
++    {
++        ItemTemplate const* p = it->GetTemplate();
++        return p && p->SellPrice && p->Class != ITEM_CLASS_QUEST && p->Class != ITEM_CLASS_CONTAINER &&
++               !(p->Class == ITEM_CLASS_CONSUMABLE && p->SubClass == ITEM_SUBCLASS_FOOD) && !it->IsInTrade() &&
++               p->Quality >= ITEM_QUALITY_NORMAL;
++    }
++
++    void Vernichten(Player* bot, Item* it)
++    {
++        uint32 n = it->GetCount();
++        bot->DestroyItemCount(it, n, true);
++    }
++
++    // ---------------------------------------------------------------- Landstreicher: Kleidung und Lagerfeuer
++    void Ablegen(Player* bot, Zustand& z)
++    {
++        for (uint8 slot : {uint8(EQUIPMENT_SLOT_TABARD), uint8(EQUIPMENT_SLOT_BACK)})
++            if (Item* it = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
++            {
++                ItemPosCountVec dest;
++                if (bot->CanStoreItem(NULL_BAG, NULL_SLOT, dest, it, false) != EQUIP_ERR_OK)
++                    continue;
++                bot->RemoveItem(INVENTORY_SLOT_BAG_0, slot, true);
++                bot->StoreItem(dest, it, true);
++            }
++        z.abgelegt = true;
++    }
++
++    void Anziehen(Player* bot, Zustand& z)
++    {
++        z.abgelegt = false;
++        for (Item* it : Taschen(bot))
++        {
++            ItemTemplate const* p = it->GetTemplate();
++            uint8 slot = p->InventoryType == INVTYPE_TABARD ? uint8(EQUIPMENT_SLOT_TABARD)
++                         : p->InventoryType == INVTYPE_CLOAK ? uint8(EQUIPMENT_SLOT_BACK)
++                                                              : uint8(EQUIPMENT_SLOT_END);
++            if (slot == EQUIPMENT_SLOT_END || bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
++                continue;
++            uint16 dest;
++            if (bot->CanEquipItem(slot, dest, it, false) != EQUIP_ERR_OK)
++                continue;
++            bot->RemoveItem(it->GetBagSlot(), it->GetSlot(), true);
++            bot->EquipItem(dest, it, true);
++        }
++    }
++
++    struct Feuer
++    {
++        uint32 map;
++        float x, y, z;
++    };
++    std::vector<Feuer> g_feuer;  // Kochfeuer/Lagerfeuer (Zauberfokus 4) aus acore_world, einmal geladen (Welt-Thread)
++    bool g_feuerGeladen = false;
++
++    Feuer const* NaechstesFeuer(Player* bot)
++    {
++        if (!g_feuerGeladen)
++        {
++            g_feuerGeladen = true;
++            if (QueryResult r = WorldDatabase.Query(
++                    "SELECT g.map, g.position_x, g.position_y, g.position_z FROM gameobject g JOIN gameobject_template t "
++                    "ON t.entry = g.id WHERE t.type = 8 AND t.Data0 = 4"))
++                do
++                {
++                    Field* f = r->Fetch();
++                    g_feuer.push_back({f[0].Get<uint32>(), f[1].Get<float>(), f[2].Get<float>(), f[3].Get<float>()});
++                } while (r->NextRow());
++            LOG_INFO("playerbots", "SW Lebensglut: {} Lagerfeuer als Landstreicher-Treffpunkte.", g_feuer.size());
++        }
++        float const maxD = float(U("Lager.MaxEntfernung", 600));
++        Feuer const* best = nullptr;
++        float bestD = maxD * maxD;
++        for (Feuer const& f : g_feuer)
++        {
++            if (f.map != bot->GetMapId())
++                continue;
++            float const dx = f.x - bot->GetPositionX(), dy = f.y - bot->GetPositionY();
++            float const d2 = dx * dx + dy * dy;
++            if (d2 < bestD && d2 > 25.0f * 25.0f)  // nicht das Feuer, an dem er schon sitzt
++            {
++                bestD = d2;
++                best = &f;
++            }
++        }
++        return best;
++    }
++
++    char const* Tagwerk(Player* bot, PlayerbotAI* botAI, Zustand const& z)
++    {
++        if (!bot->IsAlive())
++            return "tot";
++        if (bot->IsInCombat())
++            return "kämpft";
++        if (bot->IsInFlight())
++            return "fliegt";
++        if (bot->InBattleground() || bot->InArena())
++            return "auf dem Schlachtfeld";
++        if (bot->GetMap() && bot->GetMap()->IsDungeon())
++            return "im Dungeon";
++        if (z.lage == SwLebensglut::LAGE_LANDSTREICHER && z.lagerMap == bot->GetMapId() &&
++            bot->GetDistance2d(z.lagerX, z.lagerY) < 20.0f)
++            return "am Lagerfeuer";
++        if (z.bettelnAb && Now() < z.bettelnAb && z.lage >= SwLebensglut::LAGE_PLEITE)
++            return "bettelt";
++        if (!botAI)
++            return "unterwegs";
++        switch (botAI->rpgInfo.GetStatus())
++        {
++            case RPG_DO_QUEST: return "questet";
++            case RPG_GO_GRIND: return "zieht zur Jagd";
++            case RPG_GO_CAMP:
++                return z.lage == SwLebensglut::LAGE_LANDSTREICHER ? "zieht zum Lager" : "zieht weiter";
++            case RPG_WANDER_NPC: return InHauptstadt(bot) ? "in der Stadt" : "beim Händler";
++            case RPG_DO_GATHER: return "sammelt";
++            case RPG_REST: return z.glut < 10.0f ? "rastet hungrig" : "ruht";
++            case RPG_TRAVEL_FLIGHT: return "reist";
++            default: return InHauptstadt(bot) ? "in der Stadt" : "streift umher";
++        }
++    }
++
++    Zustand* Finde(Player* bot)  // unter g_mx aufrufen
++    {
++        auto it = g_z.find(bot->GetGUID().GetCounter());
++        return it == g_z.end() ? nullptr : &it->second;
++    }
++
++    uint8 LageGesperrt(Player* bot)  // unter g_mx aufrufen
++    {
++        Zustand const* z = Finde(bot);
++        return z && z->glut >= 0 ? z->lage : uint8(SwLebensglut::LAGE_AUSKOMMEN);
++    }
++
++    // ---------------------------------------------------------------- Betteln
++    std::mutex g_echtMx;
++    std::unordered_map<uint32, uint32> g_echtGebettelt;  // echter Spieler (Low-GUID) → Tag, an dem er angebettelt wurde
++
++    void Betteln(Player* bot, PlayerbotAI* botAI, Zustand& z)
++    {
++        uint32 const now = Now();
++        // nach einem Gang zu jemandem hin gleich noch einmal versuchen, sonst im Abstand
++        bool const gang = z.bettelGang && now >= z.bettelGang;
++        if ((!gang && now < z.bettelnAb + U("Betteln.Abstand", 300)) || !B("Betteln.Enable", true))
++            return;
++        z.bettelGang = 0;
++        bool const stadt = ImStadtaufenthalt(bot, botAI) || InHauptstadt(bot);
++        if (!stadt && z.lage != SwLebensglut::LAGE_LANDSTREICHER)
++            return;
++        // im Umkreis suchen; wer weiter als 20 m weg ist, zu dem geht der Bettler erst hin
++        float const umkreis = float(std::clamp<uint32>(U("Betteln.Umkreis", 60), 20, 120));
++        std::list<Player*> nah;
++        Acore::AnyPlayerInObjectRangeCheck check(bot, umkreis, true, true);
++        Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> searcher(bot, nah, check);
++        Cell::VisitObjects(bot, searcher, umkreis);
++        nah.sort([bot](Player* a, Player* b) { return bot->GetExactDist2dSq(a) < bot->GetExactDist2dSq(b); });
++        Player* ziel = nullptr;
++        bool zielEcht = false;
++        for (Player* p : nah)
++        {
++            if (p == bot || p->GetTeamId() != bot->GetTeamId() || p->IsInCombat() || !p->IsAlive() || p->IsGameMaster())
++                continue;
++            bool const echt = GET_PLAYERBOT_AI(p) == nullptr;
++            if (echt)
++            {
++                // echte Spieler: nur in der Stadt (Stadtaufenthalt, damit das Handelsfenster angenommen wird), 1×/Tag
++                if (!ImStadtaufenthalt(bot, botAI) || !B("Betteln.EchteSpieler", true))
++                    continue;
++                std::lock_guard<std::mutex> lock(g_echtMx);
++                auto it = g_echtGebettelt.find(p->GetGUID().GetCounter());
++                if (it != g_echtGebettelt.end() && it->second == Heute())
++                    continue;
++            }
++            else if (!sRandomPlayerbotMgr.IsRandomBot(p) || LageGesperrt(p) >= SwLebensglut::LAGE_KNAPP)
++                continue;  // Bots bitten nur Bots mit Auskommen
++            if (!ziel || (echt && !zielEcht && bot->GetExactDist2d(p) <= 20.0f))
++            {
++                ziel = p;
++                zielEcht = echt;
++            }
++            if (zielEcht)
++                break;  // echte Spieler zuerst (der nächste in Rufweite)
++        }
++        z.bettelnAb = now + urand(0, U("Betteln.Abstand", 300) / 2);
++        if (ziel && bot->GetExactDist2d(ziel) > 20.0f)
++        {
++            // hingehen, nicht hinüberrufen: an die Seite des Angesprochenen, dann gleich betteln
++            // Landstreicher draußen bleiben auf dem Weg zum Lagerfeuer: hingehen nur in der Stadt
++            NewRpgStatus const st = botAI ? botAI->rpgInfo.GetStatus() : RPG_IDLE;
++            if (botAI && !bot->GetGroup() && (stadt || z.lage != SwLebensglut::LAGE_LANDSTREICHER) &&
++                (st == RPG_IDLE || st == RPG_WANDER_RANDOM || st == RPG_WANDER_NPC || st == RPG_REST || st == RPG_GO_CAMP))
++            {
++                float x = 0, y = 0;
++                ziel->GetNearPoint2D(x, y, 2.5f, ziel->GetAngle(bot));
++                botAI->rpgInfo.ChangeToGoCamp(WorldPosition(ziel->GetMapId(), x, y, ziel->GetPositionZ()));
++                z.bettelGang = now + 25;
++                Stat("bettelgang", 1, 0);
++                return;
++            }
++            ziel = nullptr;
++        }
++        if (!ziel)
++        {
++            if (urand(0, 2) == 0)
++                SagEins(bot, {"Ein paar Kupfer für einen hungrigen Wanderer?", "Hat jemand ein Stück Brot übrig?",
++                              "Seit gestern nichts gegessen … eine kleine Spende, bitte.",
++                              "Die Zeiten sind hart. Wer gibt einem armen Abenteurer etwas?"});
++            return;
++        }
++        bot->SetFacingToObject(ziel);
++        if (zielEcht)
++        {
++            {
++                std::lock_guard<std::mutex> lock(g_echtMx);
++                g_echtGebettelt[ziel->GetGUID().GetCounter()] = Heute();
++            }
++            bot->Say(std::string(urand(0, 1) ? "Verzeiht, " : "Ach, ") + ziel->GetName() +
++                         (urand(0, 1) ? ", habt Ihr ein paar Kupfer für einen hungrigen Wanderer? Ich wäre Euch ewig dankbar."
++                                      : ", eine kleine Spende? Ein Handel genügt – das Kartell sitzt mir im Nacken."),
++                     LANG_UNIVERSAL);
++            Stat("betteln_echt", 1, 0);
++            return;
++        }
++        bot->Say(std::string("He, ") + ziel->GetName() + ", hast du ein paar Münzen übrig? Nur für ein Stück Brot.",
++                 LANG_UNIVERSAL);
++        Stat("betteln_bot", 1, 0);
++        // der angesprochene Bot gibt mit einer Chance nach seiner Lage
++        uint32 const chance = LageGesperrt(ziel) == SwLebensglut::LAGE_WOHLHABEND ? U("Almosen.ChanceReich", 60)
++                                                                                             : U("Almosen.Chance", 30);
++        if (!roll_chance_i(int32(chance)))
++        {
++            if (urand(0, 1))
++                SagEins(ziel, {"Tut mir leid, ich hab selbst kaum was.", "Such dir Arbeit!", "Nicht heute, Freund."});
++            return;
++        }
++        uint64 const gabe = std::min<uint64>(Tagesbedarf(bot) * urand(1, 3), uint64(ziel->GetMoney()) / 50);
++        if (!gabe)
++            return;
++        ziel->ModifyMoney(-int32(gabe));
++        bot->ModifyMoney(int32(gabe));
++        Stat("almosen", 1, gabe);
++        SwBotAuction::Statistik("almosen", 1, gabe);
++        SagEins(ziel, {"Hier, kauf dir was Ordentliches.", "Nimm, aber versauf's nicht.", "Ich war auch mal blank. Hier."});
++        Ereignis(bot, "almosen_bekommen", gabe, ziel, "bekam " + Geld(gabe) + " von " + ziel->GetName());
++        Ereignis(ziel, "almosen_gegeben", gabe, bot, "gab " + bot->GetName() + " " + Geld(gabe));
++    }
++
++    // ---------------------------------------------------------------- Inkasso und Schuldarbeit
++    void Inkasso(Player* bot, Zustand& z)
++    {
++        uint32 const now = Now();
++        if (!B("Inkasso.Enable", true) || now < z.inkassoAb)
++            return;
++        z.inkassoAb = now + U("Inkasso.Stunden", 6) * HOUR;
++        uint64 const schuld = SwBotAuction::Schuld(bot);
++        if (!schuld)
++            return;
++        uint64 const ziel = std::max<uint64>(1, schuld * U("Inkasso.Prozent", 25) / 100);
++        std::vector<Item*> ware;
++        for (Item* it : Taschen(bot))
++            if (Pfaendbar(it))
++                ware.push_back(it);
++        std::sort(ware.begin(), ware.end(), [](Item* a, Item* b) { return Wert(a) > Wert(b); });
++        uint64 summe = 0;
++        uint32 stueck = 0;
++        std::string was;
++        for (Item* it : ware)
++        {
++            if (summe >= ziel)
++                break;
++            summe += Wert(it) * U("Inkasso.WertProzent", 100) / 100;
++            if (stueck < 3)
++                was += (was.empty() ? "" : ", ") + std::string(it->GetTemplate()->Name1);
++            ++stueck;
++            Vernichten(bot, it);
++        }
++        if (!summe)
++            return;
++        summe = std::min(summe, schuld);
++        SwBotAuction::SchuldTilgen(bot, summe, "inkasso");
++        Stat("inkasso", stueck, summe);
++        Ereignis(bot, "gepfaendet", summe, nullptr,
++                 "Das Dampfdruckkartell pfändete " + std::to_string(stueck) + " Sachen (" + was + ")");
++        SagEins(bot, {"Die Goblins haben mir die halbe Tasche ausgeräumt …", "Inkasso! Sie haben meine Sachen mitgenommen.",
++                      "Das Kartell vergisst nichts. Und nimmt alles."});
++    }
++
++    // ---------------------------------------------------------------- Ein Bot im Takt (Welt-Thread)
++    void BotTakt(Player* bot, Zustand& z, uint32 now, std::vector<std::string>& zeilen, std::vector<std::string>& gold)
++    {
++        PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
++        bool const aktiv = botAI && botAI->AllowActivity();
++        if (z.glut < 0)
++        {
++            z.glut = Startwert(bot);
++            z.letzterSchlaf = now;
++        }
++        uint32 const dt = z.taktZeit ? std::min<uint32>(now - z.taktZeit, 600) : 0;
++        z.taktZeit = now;
++
++        // Verbrauch
++        float weg = 0;
++        if (z.lmap == bot->GetMapId() && !bot->IsInFlight())
++        {
++            float const dx = bot->GetPositionX() - z.lx, dy = bot->GetPositionY() - z.ly;
++            weg = std::sqrt(dx * dx + dy * dy);
++            if (weg > 800.0f)  // Teleport, Schiff, Ruhestein – kein Fußweg
++                weg = 0;
++        }
++        z.lmap = bot->GetMapId();
++        z.lx = bot->GetPositionX();
++        z.ly = bot->GetPositionY();
++        float d = z.kills * U("Verbrauch.KillZehntel", 6) / 10.0f + z.quests * U("Verbrauch.Quest", 3) +
++                  z.tode * U("Verbrauch.Tod", 10) + weg / 100.0f * U("Verbrauch.WegZehntelJe100", 4) / 10.0f +
++                  dt / 60.0f * (aktiv ? U("Verbrauch.GrundHundertstelProMin", 5) : U("Verbrauch.FernHundertstelProMin", 2)) / 100.0f;
++        d *= Verbrauch(bot) / 100.0f;
++        z.glut = std::max(0.0f, z.glut - d);
++
++        // Schuldarbeit: Kämpfe und Quests verschuldeter Bots tilgen beim Kartell (Sammelaufträge, Botengänge)
++        if (z.lage == SwLebensglut::LAGE_VERSCHULDET && (z.kills || z.quests) && B("Schuldarbeit.Enable", true))
++        {
++            uint64 const tilg = uint64(bot->GetLevel()) * (z.kills * U("Schuldarbeit.KillProStufe", 2) +
++                                                           z.quests * U("Schuldarbeit.QuestProStufe", 20));
++            if (uint64 const t = std::min(tilg, SwBotAuction::Schuld(bot)))
++            {
++                SwBotAuction::SchuldTilgen(bot, t, "schuldarbeit");
++                Stat("schuldarbeit", 1, t);
++            }
++        }
++        z.kills = z.quests = z.tode = 0;
++
++        // Lage
++        uint8 const alt = z.lage;
++        uint8 neu = RohLage(bot);
++        uint64 const bedarf = Tagesbedarf(bot);
++        if (neu >= SwLebensglut::LAGE_PLEITE)
++        {
++            if (!z.pleiteSeit)
++                z.pleiteSeit = now;
++        }
++        else if (neu <= SwLebensglut::LAGE_KNAPP)
++            z.pleiteSeit = 0;
++        if (z.landstreicherSeit)
++        {
++            if (bot->GetMoney() >= bedarf * U("Landstreicher.AusstiegTage", 3))
++            {
++                z.landstreicherSeit = 0;
++                Ereignis(bot, "aus_der_armut", bot->GetMoney(), nullptr, "ist kein Landstreicher mehr");
++                Erinnerung(bot, "Du hast dich von der Straße wieder hochgearbeitet: Nach Nächten am Lagerfeuer hast du "
++                                "wieder Gold in der Tasche und ein Dach über dem Kopf.", 7);
++                Stat("aus_der_armut", 1, 0);
++                if (z.abgelegt)
++                    Anziehen(bot, z);
++            }
++            else
++                neu = SwLebensglut::LAGE_LANDSTREICHER;
++        }
++        else if (z.pleiteSeit && neu >= SwLebensglut::LAGE_PLEITE && z.glut < float(U("Landstreicher.GlutUnter", 15)) &&
++                 now >= z.pleiteSeit + U("Landstreicher.Stunden", 12) * HOUR && B("Landstreicher.Enable", true))
++        {
++            z.landstreicherSeit = now;
++            neu = SwLebensglut::LAGE_LANDSTREICHER;
++            Ereignis(bot, "landstreicher", bot->GetMoney(), nullptr, "lebt jetzt auf der Straße");
++            Erinnerung(bot, "Gold und Kraft gingen dir aus, bis du auf der Straße landetest. Du hast Wappenrock und Umhang "
++                            "abgelegt und schläfst seitdem an Lagerfeuern unter freiem Himmel.", 7);
++            Stat("landstreicher", 1, 0);
++            SagEins(bot, {"Kein Gold, kein Bett, kein Brot. Dann eben die Straße.",
++                          "Ich schlafe heute unter freiem Himmel. Und morgen wohl auch."});
++        }
++        if (alt >= SwLebensglut::LAGE_PLEITE && neu <= SwLebensglut::LAGE_AUSKOMMEN &&
++            alt != SwLebensglut::LAGE_LANDSTREICHER)
++        {
++            Ereignis(bot, "aufstieg", bot->GetMoney(), nullptr, std::string("steigt auf: ") + LageName(alt) + " → " + LageName(neu));
++            Stat("aufstieg", 1, 0);
++        }
++        z.lage = neu;
++
++        // Verhalten (nur aktive Bots, nicht im Kampf, nicht in Instanzen, ohne echten Meister)
++        bool const frei = aktiv && bot->IsAlive() && !bot->IsInCombat() && !bot->IsInFlight() && bot->GetMap() &&
++                          !bot->GetMap()->Instanceable() && !botAI->HasGameClientMaster();
++        if (frei)
++        {
++            if (z.lage >= SwLebensglut::LAGE_PLEITE)
++                Betteln(bot, botAI, z);
++            if (z.lage == SwLebensglut::LAGE_VERSCHULDET)
++                Inkasso(bot, z);
++            if (z.lage == SwLebensglut::LAGE_LANDSTREICHER)
++            {
++                if (!z.abgelegt && B("Landstreicher.Ablegen", true))
++                    Ablegen(bot, z);
++                // zum nächsten Lagerfeuer ziehen, dort sitzen
++                if (z.lagerMap == bot->GetMapId() && bot->GetDistance2d(z.lagerX, z.lagerY) < 15.0f)
++                {
++                    if (botAI->rpgInfo.GetStatus() != RPG_REST)
++                    {
++                        botAI->rpgInfo.ChangeToRest();
++                        bot->SetStandState(UNIT_STAND_STATE_SIT);
++                    }
++                }
++                else if (now >= z.lagerAb && !bot->GetGroup())
++                {
++                    // glutlos lockt das Feuer mehr als Jagd oder Auftrag; nur nicht mitten aus einer Reise heraus
++                    z.lagerAb = now + 5 * MINUTE;
++                    NewRpgStatus const s = botAI->rpgInfo.GetStatus();
++                    if (s == RPG_IDLE || s == RPG_WANDER_RANDOM || s == RPG_WANDER_NPC || s == RPG_REST ||
++                        s == RPG_GO_GRIND || s == RPG_DO_QUEST || s == RPG_GO_CAMP)
++                        if (Feuer const* f = NaechstesFeuer(bot))
++                        {
++                            z.lagerMap = f->map;
++                            z.lagerX = f->x;
++                            z.lagerY = f->y;
++                            z.lagerZ = f->z;
++                            z.lagerAb = now + U("Lager.Minuten", 90) * MINUTE;
++                            botAI->rpgInfo.ChangeToGoCamp(WorldPosition(f->map, f->x, f->y, f->z));
++                        }
++                }
++            }
++            // seltener Glücksfund – ein Weg heraus
++            if (z.lage >= SwLebensglut::LAGE_PLEITE && roll_chance_f(U("Gluecksfund.Zehntelpromille", 20) / 100.0f))
++            {
++                uint64 const fund = bedarf * urand(1, 5);
++                bot->ModifyMoney(int32(fund));
++                Stat("gluecksfund", 1, fund);
++                Ereignis(bot, "gluecksfund", fund, nullptr, "fand " + Geld(fund) + " am Wegesrand");
++                SagEins(bot, {"Was liegt denn da? Ein Beutel voller Münzen!", "Heute meint es das Schicksal gut mit mir."});
++            }
++            if (z.glut < 5.0f && now >= z.hungerSatzAb && urand(0, 3) == 0)
++            {
++                z.hungerSatzAb = now + 1800;
++                SagEins(bot, {"Ich bin völlig ausgebrannt …", "Ich kann kaum noch die Augen offen halten.",
++                              "Mir fehlt jede Kraft. Ein warmes Essen, ein Bett …"});
++            }
++        }
++
++        // Schreiben, wenn sich etwas Sichtbares geändert hat (oder alle 15 Minuten)
++        z.tagwerk = Tagwerk(bot, botAI, z);
++        z.zone = bot->GetZoneId();
++        int32 const g = int32(std::lround(z.glut));
++        if (z.geaendert || std::abs(g - z.wGlut) >= 2 || z.lage != z.wLage || z.tagwerk != z.wTagwerk || z.zone != z.wZone ||
++            now >= z.wTs + 900)
++        {
++            z.geaendert = false;
++            z.wGlut = g;
++            z.wLage = z.lage;
++            z.wTagwerk = z.tagwerk;
++            z.wZone = z.zone;
++            z.wTs = now;
++            std::ostringstream q;
++            q << "(" << bot->GetGUID().GetCounter() << "," << g << "," << uint32(z.lage) << "," << bot->GetMoney() << ","
++              << SwBotAuction::Schuld(bot) << ",'" << Esc(z.tagwerk) << "'," << z.zone << "," << bot->GetMapId() << ","
++              << bot->GetPositionX() << "," << bot->GetPositionY() << "," << uint32(z.mahlzeiten) << "," << z.letzteMahlzeit
++              << "," << z.letzterSchlaf << "," << uint32(z.schlafOrt) << "," << z.pleiteSeit << "," << z.landstreicherSeit
++              << "," << (z.abgelegt ? 1 : 0) << "," << now << ")";
++            zeilen.push_back(q.str());
++        }
++        if (z.goldTag != Heute())
++        {
++            z.goldTag = Heute();
++            gold.push_back("(" + std::to_string(bot->GetGUID().GetCounter()) + ",CURDATE()," +
++                           std::to_string(bot->GetMoney()) + ")");
++        }
++    }
++
++    void Schreiben(std::vector<std::string> const& zeilen, std::vector<std::string> const& gold)
++    {
++        auto inStuecken = [](std::vector<std::string> const& v, std::string const& kopf, std::string const& fuss)
++        {
++            for (size_t i = 0; i < v.size(); i += 200)
++            {
++                std::string q = kopf;
++                for (size_t j = i; j < std::min(v.size(), i + 200); ++j)
++                    q += (j == i ? "" : ",") + v[j];
++                CharacterDatabase.Execute(q + fuss);
++            }
++        };
++        inStuecken(zeilen,
++                   "REPLACE INTO sw_lg_zustand (guid, glut, lage, gold, schuld, tagwerk, zone, map, x, y, mahlzeiten, "
++                   "letzte_mahlzeit, letzter_schlaf, schlaf_ort, pleite_seit, landstreicher_seit, abgelegt, ts) VALUES ",
++                   "");
++        inStuecken(gold, "REPLACE INTO sw_lg_gold (guid, tag, gold) VALUES ", "");
++        std::vector<std::string> ev;
++        std::vector<std::string> er;
++        std::unordered_map<std::string, std::pair<uint64, uint64>> tag;
++        {
++            std::lock_guard<std::mutex> lock(g_qMx);
++            ev.swap(g_ereignisse);
++            tag.swap(g_tag);
++            er.swap(g_erinnerungen);
++        }
++        if (g_pbcGedaechtnis && B("Gedaechtnis", true))
++            inStuecken(er, "INSERT INTO mod_pbc_memories (bot_guid, memory_text, importance) VALUES ", "");
++        inStuecken(ev, "INSERT INTO sw_lg_ereignis (zeit, guid, art, kupfer, partner, partner_name, partner_echt, zone, text) "
++                       "VALUES ", "");
++        for (auto const& [art, v] : tag)
++            CharacterDatabase.Execute("INSERT INTO sw_lg_tag (tag, art, anzahl, kupfer) VALUES (CURDATE(), '" + art + "', " +
++                                      std::to_string(v.first) + ", " + std::to_string(v.second) +
++                                      ") ON DUPLICATE KEY UPDATE anzahl = anzahl + VALUES(anzahl), kupfer = kupfer + VALUES(kupfer)");
++    }
++
++    // Verfallene Pfänder gehen an das Dampfdruckkartell; das stellt sie ins neutrale Auktionshaus (ohne Besitzer:
++    // der Erlös verschwindet als Goldsenke, Unverkauftes räumt der Kern beim Ablauf ab). Nur Welt-Thread.
++    void PfaenderVerfallen()
++    {
++        QueryResult r = CharacterDatabase.Query(
++            "SELECT id, guid, entry, anzahl, betrag FROM sw_lg_pfand WHERE bis < UNIX_TIMESTAMP() LIMIT 500");
++        if (!r)
++            return;
++        bool const ah = B("Pfand.Auktionshaus", true);
++        AuctionHouseObject* house = ah ? sAuctionMgr->GetAuctionsMapByHouseId(AuctionHouseId::Neutral) : nullptr;
++        uint32 const preisPct = U("Pfand.AuktionPreisProzent", 200);
++        uint32 const stunden = std::max<uint32>(1, U("Pfand.AuktionStunden", 48));
++        uint32 eingestellt = 0;
++        std::vector<std::string> ev;
++        do
++        {
++            Field* f = r->Fetch();
++            uint32 const id = f[0].Get<uint32>();
++            uint32 const guid = f[1].Get<uint32>();
++            uint32 const entry = f[2].Get<uint32>();
++            uint32 const anzahl = std::max<uint32>(1, f[3].Get<uint32>());
++            uint64 const betrag = f[4].Get<uint64>();
++            bool imAH = false;
++            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(entry);
++            if (house && proto)
++                if (Item* item = Item::CreateItem(entry, anzahl))
++                {
++                    uint32 const buyout = uint32(std::min<uint64>(std::max<uint64>(betrag * preisPct / 100, 100), 0x7FFFFFFF));
++                    auto* a = new AuctionEntry();
++                    a->Id = sObjectMgr->GenerateAuctionID();
++                    a->houseId = AuctionHouseId::Neutral;
++                    a->auctionHouseEntry = AuctionHouseMgr::GetAuctionHouseEntryFromHouse(AuctionHouseId::Neutral);
++                    a->item_guid = item->GetGUID();
++                    a->item_template = entry;
++                    a->itemCount = item->GetCount();
++                    a->owner = ObjectGuid::Empty;
++                    a->startbid = std::max<uint32>(1, buyout * 7 / 10);
++                    a->bid = 0;
++                    a->buyout = buyout;
++                    a->bidder = ObjectGuid::Empty;
++                    a->deposit = 0;
++                    a->expire_time = GameTime::GetGameTime().count() + time_t(stunden) * HOUR;
++                    CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
++                    item->SaveToDB(trans);
++                    a->SaveToDB(trans);
++                    CharacterDatabase.CommitTransaction(trans);
++                    sAuctionMgr->AddAItem(item);
++                    house->AddAuction(a);
++                    imAH = true;
++                    ++eingestellt;
++                }
++            std::ostringstream q;
++            q << "(" << Now() << "," << guid << ",'pfand_verfallen'," << betrag << ",0,'',0,0,'"
++              << Esc(std::string(imAH ? "Ein Pfand verfiel an das Dampfdruckkartell und liegt jetzt im Auktionshaus"
++                                      : "Ein Pfand verfiel an das Dampfdruckkartell")) << "')";
++            ev.push_back(q.str());
++            CharacterDatabase.Execute("DELETE FROM sw_lg_pfand WHERE id = " + std::to_string(id));
++            Stat("pfand_verfallen", 1, betrag);
++        } while (r->NextRow());
++        {
++            std::lock_guard<std::mutex> lock(g_qMx);
++            g_ereignisse.insert(g_ereignisse.end(), ev.begin(), ev.end());
++        }
++        if (eingestellt)
++            LOG_INFO("playerbots", "SW Lebensglut: {} verfallene Pfänder ins neutrale Auktionshaus gestellt.", eingestellt);
++    }
++
++    uint32 g_naechsterTakt = 0;
++    uint32 g_verlaufStunde = 0;
++    uint32 g_aufraeumen = 0;
++
++    void Takt()
++    {
++        uint32 const now = Now();
++        if (now < g_naechsterTakt)
++            return;
++        g_naechsterTakt = now + std::max<uint32>(10, U("TaktSekunden", 60));
++        Laden();
++        std::vector<std::string> zeilen, gold;
++        uint32 online = 0, bettler = 0;
++        double glutSumme = 0;
++        for (auto const& [guid, bot] : sRandomPlayerbotMgr.GetAllBots())
++        {
++            if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported() || !sRandomPlayerbotMgr.IsRandomBot(bot))
++                continue;
++            std::lock_guard<std::mutex> lock(g_mx);
++            Zustand& z = g_z[bot->GetGUID().GetCounter()];
++            BotTakt(bot, z, now, zeilen, gold);
++            ++online;
++            glutSumme += z.glut;
++            bettler += z.tagwerk == "bettelt" ? 1 : 0;
++        }
++        Schreiben(zeilen, gold);
++
++        // Stundenwerte für die Website: Glut der Bots im Spiel, Lagen aller bekannten Bots
++        uint32 const stunde = now / HOUR * HOUR;
++        if (stunde != g_verlaufStunde && online)
++        {
++            g_verlaufStunde = stunde;
++            uint32 l[7] = {0, 0, 0, 0, 0, 0, 0};
++            {
++                std::lock_guard<std::mutex> lock(g_mx);
++                for (auto const& [g, z] : g_z)
++                    if (z.lage < 7 && z.glut >= 0)
++                        ++l[z.lage];
++            }
++            std::ostringstream q;
++            q << "REPLACE INTO sw_lg_verlauf (stunde, bots, glut, l0, l1, l2, l3, l4, l5, l6, bettler) VALUES (" << stunde
++              << "," << online << "," << glutSumme / online;
++            for (uint32 v : l)
++                q << "," << v;
++            q << "," << bettler << ")";
++            CharacterDatabase.Execute(q.str());
++        }
++        // einmal am Tag: alte Chronik/Goldwerte löschen, verfallene Pfänder ans Kartell
++        if (now >= g_aufraeumen)
++        {
++            g_aufraeumen = now + DAY;
++            CharacterDatabase.Execute("DELETE FROM sw_lg_gold WHERE tag < CURDATE() - INTERVAL 30 DAY");
++            CharacterDatabase.Execute("DELETE FROM sw_lg_ereignis WHERE zeit < UNIX_TIMESTAMP() - 90*86400");
++            CharacterDatabase.Execute("DELETE FROM sw_lg_verlauf WHERE stunde < UNIX_TIMESTAMP() - 40*86400");
++            PfaenderVerfallen();
++        }
++    }
++
++    // ---------------------------------------------------------------- Pfandleihe (Speicher: sw_lg_pfand)
++    struct Pfand
++    {
++        uint32 id, entry, anzahl;
++        uint64 betrag;
++    };
++
++    // ---------------------------------------------------------------- Skripte
++    class LebensglutPlayerScript : public PlayerScript
++    {
++    public:
++        LebensglutPlayerScript()
++            : PlayerScript("SwLebensglutPlayerScript",
++                           {PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_BEFORE_LOGOUT, PLAYERHOOK_ON_CREATURE_KILL,
++                            PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST, PLAYERHOOK_ON_PLAYER_JUST_DIED})
++        {
++        }
++
++        void OnPlayerLogin(Player* player) override
++        {
++            if (!SwLebensglut::Betrifft(player))
++                return;
++            std::lock_guard<std::mutex> lock(g_mx);
++            Zustand* z = Finde(player);
++            if (!z || z->glut < 0)
++                return;  // erster Takt setzt den Startwert
++            uint32 const now = Now();
++            if (z->schlafOrt == 1)
++                z->glut = Startwert(player);
++            else
++                z->glut += (Startwert(player) - z->glut) * U("DraussenErholungProzent", 50) / 100.0f;
++            z->mahlzeiten = 0;
++            z->letzterSchlaf = now;
++            z->schlafOrt = 0;
++            z->taktZeit = 0;
++            z->lmap = 0xFFFFFFFF;
++            z->geaendert = true;
++        }
++
++        void OnPlayerBeforeLogout(Player* player) override
++        {
++            if (!SwLebensglut::Betrifft(player))
++                return;
++            std::lock_guard<std::mutex> lock(g_mx);
++            if (Zustand* z = Finde(player))
++            {
++                if (z->schlafOrt != 1)
++                    z->schlafOrt = 2;
++                z->tagwerk = "schläft";
++                CharacterDatabase.Execute("UPDATE sw_lg_zustand SET tagwerk = '" +
++                                          std::string(z->schlafOrt == 1 ? "schläft im Gasthaus" : "schläft draußen") +
++                                          "', schlaf_ort = " + std::to_string(z->schlafOrt) + ", ts = UNIX_TIMESTAMP() WHERE guid = " +
++                                          std::to_string(player->GetGUID().GetCounter()));
++                z->wTagwerk = z->tagwerk;
++            }
++        }
++
++        void OnPlayerCreatureKill(Player* killer, Creature* /*killed*/) override
++        {
++            if (!SwLebensglut::Betrifft(killer))
++                return;
++            std::lock_guard<std::mutex> lock(g_mx);
++            if (Zustand* z = Finde(killer))
++                ++z->kills;
++        }
++
++        void OnPlayerCompleteQuest(Player* player, Quest const* /*quest*/) override
++        {
++            if (!SwLebensglut::Betrifft(player))
++                return;
++            std::lock_guard<std::mutex> lock(g_mx);
++            if (Zustand* z = Finde(player))
++                ++z->quests;
++        }
++
++        void OnPlayerJustDied(Player* player) override
++        {
++            if (!SwLebensglut::Betrifft(player))
++                return;
++            std::lock_guard<std::mutex> lock(g_mx);
++            if (Zustand* z = Finde(player))
++                ++z->tode;
++        }
++    };
++
++    class LebensglutWorldScript : public WorldScript
++    {
++    public:
++        LebensglutWorldScript() : WorldScript("SwLebensglutWorldScript", {WORLDHOOK_ON_UPDATE}) {}
++
++        void OnUpdate(uint32 /*diff*/) override
++        {
++            if (SwLebensglut::An())
++                Takt();
++        }
++    };
++}
++
++namespace SwLebensglut
++{
++    bool An() { return SwBotAuction::FoodNeeds() && B("Enable", false); }
++
++    bool Betrifft(Player* bot) { return bot && An() && sRandomPlayerbotMgr.IsRandomBot(bot); }
++
++    uint8 LageVon(Player* bot)
++    {
++        if (!bot)
++            return LAGE_AUSKOMMEN;
++        std::lock_guard<std::mutex> lock(g_mx);
++        Zustand const* z = Finde(bot);
++        return z && z->glut >= 0 ? z->lage : uint8(LAGE_AUSKOMMEN);
++    }
++
++    bool Spart(Player* bot) { return Betrifft(bot) && LageVon(bot) >= LAGE_KNAPP; }
++
++    void Mahlzeit(Player* bot, bool trinken)
++    {
++        if (!Betrifft(bot))
++            return;
++        uint32 const now = Now();
++        float gewonnen = 0;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            Zustand& z = g_z[bot->GetGUID().GetCounter()];
++            if (z.glut < 0)
++                return;
++            // Essen und Trinken kurz hintereinander sind eine Mahlzeit
++            if (z.letzteMahlzeit && now < z.letzteMahlzeit + U("Mahlzeit.AbstandSekunden", 600))
++                return;
++            static uint32 const wirkung[] = {100, 60, 35, 20, 10};
++            uint32 const pct = wirkung[std::min<uint32>(z.mahlzeiten, 4)];
++            gewonnen = U("Mahlzeit.Punkte", 30) * pct / 100.0f * (trinken ? 0.6f : 1.0f);
++            z.glut = std::min(100.0f, z.glut + gewonnen);
++            ++z.mahlzeiten;
++            z.letzteMahlzeit = now;
++            z.geaendert = true;
++        }
++        Stat(trinken ? "mahlzeit_trinken" : "mahlzeit_essen", 1, 0);
++    }
++
++    void Hunger(Player* bot, bool trinken)
++    {
++        if (!Betrifft(bot))
++            return;
++        Stat(trinken ? "rast_ohne_trinken" : "rast_ohne_essen", 1, 0);
++    }
++
++    void Schlaf(Player* bot, bool gasthaus)
++    {
++        if (!Betrifft(bot))
++            return;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            Zustand& z = g_z[bot->GetGUID().GetCounter()];
++            z.schlafOrt = gasthaus ? 1 : 2;
++        }
++        Stat(gasthaus ? "schlaf_gasthaus" : "schlaf_draussen", 1, 0);
++    }
++
++    bool Pfandleihe(Player* bot, uint64 need)
++    {
++        if (!Betrifft(bot) || !B("Pfand.Enable", true) || !need)
++            return false;
++        // den wertvollsten Gegenstand, der reicht – sonst den wertvollsten überhaupt
++        Item* best = nullptr;
++        for (Item* it : Taschen(bot))
++            if (Pfaendbar(it) && (!best || Wert(it) > Wert(best)))
++                best = it;
++        if (!best)
++            return false;
++        uint64 const betrag = std::max<uint64>(1, Wert(best) * U("Pfand.Prozent", 100) / 100);
++        uint32 const entry = best->GetEntry(), anzahl = best->GetCount();
++        std::string const name = best->GetTemplate()->Name1;
++        Vernichten(bot, best);
++        bot->ModifyMoney(int32(betrag));
++        uint32 const now = Now();
++        CharacterDatabase.Execute("INSERT INTO sw_lg_pfand (guid, entry, anzahl, betrag, seit, bis) VALUES (" +
++                                  std::to_string(bot->GetGUID().GetCounter()) + "," + std::to_string(entry) + "," +
++                                  std::to_string(anzahl) + "," + std::to_string(betrag) + "," + std::to_string(now) + "," +
++                                  std::to_string(now + U("Pfand.Tage", 7) * DAY) + ")");
++        Stat("pfand", 1, betrag);
++        Ereignis(bot, "pfand", betrag, nullptr, "versetzte " + name + " beim Goblin für " + Geld(betrag));
++        return bot->GetMoney() >= need;
++    }
++
++    void Stadtbesuch(Player* bot)
++    {
++        if (!Betrifft(bot))
++            return;
++        uint8 const lage = LageVon(bot);
++        // knapp: Grauzeug verkaufen; pleite und schlechter: auch Handwerkswaren (Gelegenheitsarbeit)
++        if (lage >= LAGE_KNAPP)
++        {
++            uint64 erloes = 0;
++            uint32 n = 0;
++            for (Item* it : Taschen(bot))
++            {
++                ItemTemplate const* p = it->GetTemplate();
++                bool const grau = p->Quality == ITEM_QUALITY_POOR;
++                bool const ware = lage >= LAGE_PLEITE && p->Class == ITEM_CLASS_TRADE_GOODS;
++                if (!p->SellPrice || !(grau || ware) || SwBotAuction::IsSpeculation(bot, p->ItemId))
++                    continue;
++                erloes += Wert(it);
++                ++n;
++                Vernichten(bot, it);
++            }
++            if (erloes)
++            {
++                bot->ModifyMoney(int32(std::min<uint64>(erloes, MAX_MONEY_AMOUNT - bot->GetMoney())));
++                Stat(lage >= LAGE_PLEITE ? "gelegenheitsarbeit" : "grauzeug", n, erloes);
++            }
++        }
++        // Pfand auslösen, sobald es wieder reicht (mit Aufschlag)
++        if (lage <= LAGE_AUSKOMMEN)
++        {
++            std::vector<Pfand> pfaender;
++            if (QueryResult r = CharacterDatabase.Query("SELECT id, entry, anzahl, betrag FROM sw_lg_pfand WHERE guid = " +
++                                                        std::to_string(bot->GetGUID().GetCounter())))
++                do
++                {
++                    Field* f = r->Fetch();
++                    pfaender.push_back({f[0].Get<uint32>(), f[1].Get<uint32>(), f[2].Get<uint32>(), f[3].Get<uint64>()});
++                } while (r->NextRow());
++            for (Pfand const& p : pfaender)
++            {
++                uint64 const preis = p.betrag * (100 + U("Pfand.AufschlagProzent", 25)) / 100;
++                if (bot->GetMoney() < preis * 3)
++                    break;
++                ItemPosCountVec dest;
++                if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, p.entry, p.anzahl) != EQUIP_ERR_OK ||
++                    !bot->StoreNewItem(dest, p.entry, true))
++                    continue;
++                bot->ModifyMoney(-int32(preis));
++                CharacterDatabase.Execute("DELETE FROM sw_lg_pfand WHERE id = " + std::to_string(p.id));
++                Stat("pfand_eingeloest", 1, preis);
++                ItemTemplate const* t = sObjectMgr->GetItemTemplate(p.entry);
++                Ereignis(bot, "pfand_eingeloest", preis, nullptr,
++                         "löste " + std::string(t ? t->Name1 : "ein Pfand") + " für " + Geld(preis) + " aus");
++            }
++        }
++    }
++
++    bool NimmtSpenden(Player* bot)
++    {
++        return Betrifft(bot) && LageVon(bot) >= LAGE_PLEITE && ImStadtaufenthalt(bot, GET_PLAYERBOT_AI(bot));
++    }
++
++    void Spende(Player* bot, Player* spender, uint64 kupfer)
++    {
++        if (!Betrifft(bot) || !spender || !kupfer)
++            return;
++        Stat("spende_echt", 1, kupfer);
++        SwBotAuction::Statistik("almosen", 1, kupfer);
++        Ereignis(bot, "spende", kupfer, spender, "bekam " + Geld(kupfer) + " von " + spender->GetName());
++        Erinnerung(bot, "Als du in Not warst und um Almosen batest, legte dir " + spender->GetName() + " " + Geld(kupfer) +
++                            " ins Handelsfenster. Das vergisst du " + spender->GetName() + " nicht.",
++                   kupfer >= 100000 ? 9 : kupfer >= 10000 ? 8 : 6);
++        bot->Say("Habt Dank, " + spender->GetName() + "! Das vergesse ich Euch nicht.", LANG_UNIVERSAL);
++    }
++
++    bool Konsole(std::string const& args)
++    {
++        std::istringstream in(args);
++        std::string name, was;
++        uint32 wert = 0;
++        in >> name >> was >> wert;
++        if (name == "status")
++        {
++            uint32 l[7] = {0, 0, 0, 0, 0, 0, 0};
++            std::lock_guard<std::mutex> lock(g_mx);
++            for (auto const& [g, z] : g_z)
++                if (z.lage < 7)
++                    ++l[z.lage];
++            LOG_INFO("playerbots", "SW Lebensglut: {} – {} Zustände, Lagen {}/{}/{}/{}/{}/{}/{}", An() ? "an" : "aus",
++                     g_z.size(), l[0], l[1], l[2], l[3], l[4], l[5], l[6]);
++            return true;
++        }
++        Player* bot = ObjectAccessor::FindPlayerByName(name, false);
++        if (!bot)
++        {
++            LOG_INFO("playerbots", "SW Lebensglut: {} ist nicht im Spiel.", name);
++            return false;
++        }
++        if (was == "takt")
++            g_naechsterTakt = 0;
++        std::lock_guard<std::mutex> lock(g_mx);
++        Zustand& z = g_z[bot->GetGUID().GetCounter()];
++        if (was == "glut")
++            z.glut = float(std::min<uint32>(wert, 100));
++        else if (was == "pleite")
++        {
++            // Testhilfe: seit Landstreicher.Stunden pleite
++            z.pleiteSeit = Now() - U("Landstreicher.Stunden", 12) * HOUR - 1;
++            z.glut = 0;
++        }
++        z.geaendert = true;
++        LOG_INFO("playerbots", "SW Lebensglut: {} Glut {:.1f}, Lage {} ({}), Mahlzeiten seit Schlaf {}, Gold {}, Schuld {}, "
++                               "Tagwerk „{}“", bot->GetName(), z.glut, uint32(z.lage), LageName(z.lage), uint32(z.mahlzeiten),
++                 bot->GetMoney(), SwBotAuction::Schuld(bot), z.tagwerk);
++        return true;
++    }
++
++    void AddScripts()
++    {
++        new LebensglutPlayerScript();
++        new LebensglutWorldScript();
++    }
++}
+diff --git a/src/Ai/World/Rpg/SwLebensglut.h b/src/Ai/World/Rpg/SwLebensglut.h
+new file mode 100644
+index 0000000..64f4662
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwLebensglut.h
+@@ -0,0 +1,79 @@
++/*
++ * SW 0100 Lebensglut (SW-392/393/398/400): Glut-Leiste, Lebenslagen und Spuren der Zufallsbots
++ *
++ * Glut 0–100 je Charakter: sinkt durch Kämpfe, Quests, Wege und Tode, Essen/Trinken facht sie an (jede Mahlzeit seit
++ * dem letzten Schlaf schwächer: 100/60/35/20/10 %), Schlaf entzündet sie neu – Ausloggen im Gasthaus = volle Glut,
++ * Ausloggen draußen = halbe Erholung ohne Ruhe-EP. Startwert und Verbrauch nach Spielertyp (0046).
++ * Die Notration (0033) entfällt: ohne Essen rastet ein Bot weiter (Kampfkraft und Regeneration bleiben), die Glut
++ * steigt dabei aber nicht. Munition bleibt als Ausnahme (sonst fielen Jäger ganz aus).
++ *
++ * Lebenslage 0–6 aus Gold, Tagesbedarf (Stufe × Lebensglut.TagesbedarfProStufe Kupfer) und Schuld beim Kartell:
++ * 0 wohlhabend · 1 Auskommen · 2 knapp · 3 pleite · 4 verschuldet · 5 Landstreicher · 6 Gesindel (Platzhalter SW-399).
++ *   knapp:   billigstes Essen, kein Zimmer, verkauft Grauzeug
++ *   pleite:  verkauft Handwerkswaren (Gelegenheitsarbeit), Pfandleihe beim Goblin (Verfallenes → neutrales AH),
++ *            bettelt und geht dazu bis Betteln.Umkreis auf Leute zu (Bots; echte Spieler
++ *            höchstens 1×/Tag je Spieler, nur in Städten)
++ *   verschuldet: kein Kredit mehr (Grenze je Stufe aus 0034), Inkasso pfändet Taschengegenstände, Schuldarbeit tilgt
++ *   Landstreicher: pleite und glutlos über Lebensglut.Landstreicher.Stunden, schläft draußen, Wappenrock/Umhang ab,
++ *            zieht zu Lagerfeuern (auch aus Jagd/Quest heraus), bettelt. Heraus: Arbeit, Almosen, Spenden echter
++ *            Spieler, seltener Glücksfund.
++ *
++ * Alles Rechnen läuft im Welt-Thread (WorldScript::OnUpdate, alle Lebensglut.TaktSekunden), zeitlich getrennt von den
++ * Map-Threads; die Spieler-Haken (Kill, Quest, Tod, Mahlzeit) zählen nur unter einem Mutex mit. Fern ruhende Bots
++ * (0094, AllowActivity aus) bekommen nur den Grundverbrauch je Takt, kein Verhalten.
++ * Daten für die Website (acore_characters): sw_lg_zustand, sw_lg_ereignis, sw_lg_tag, sw_lg_verlauf, sw_lg_gold,
++ * sw_lg_pfand. Erinnerungen für den Bot-Chat (Spenden echter Spieler, Gang auf die Straße und zurück) gehen nach
++ * mod_pbc_memories, wenn es die Tabelle gibt (Lebensglut.Gedaechtnis). Schalter: Playerbots.BotAuction.Lebensglut.* bzw. sw_bot_einstellung „Lebensglut.*“;
++ * Rückweg Lebensglut.Enable = 0.
++ */
++
++#ifndef SW_LEBENSGLUT_H
++#define SW_LEBENSGLUT_H
++
++#include "Define.h"
++
++#include <string>
++
++class Player;
++
++namespace SwLebensglut
++{
++    enum Lage : uint8
++    {
++        LAGE_WOHLHABEND = 0,
++        LAGE_AUSKOMMEN = 1,
++        LAGE_KNAPP = 2,
++        LAGE_PLEITE = 3,
++        LAGE_VERSCHULDET = 4,
++        LAGE_LANDSTREICHER = 5,
++        LAGE_GESINDEL = 6
++    };
++
++    bool An();
++    // gilt der Bot als Zufallsbot mit Lebensglut (an, Zufallsbot)?
++    bool Betrifft(Player* bot);
++    // zuletzt berechnete Lebenslage (thread-sicher; unbekannt = Auskommen)
++    uint8 LageVon(Player* bot);
++    // knapp oder schlechter: billigstes Essen, kein Gasthauszimmer
++    bool Spart(Player* bot);
++    // echtes Essen/Trinken aus der Tasche (Map-Thread)
++    void Mahlzeit(Player* bot, bool trinken);
++    // Rast ohne Essen – ersetzt die Notration (Map-Thread)
++    void Hunger(Player* bot, bool trinken);
++    // Feierabend: im Gasthaus (Zimmer bezahlt) oder draußen
++    void Schlaf(Player* bot, bool gasthaus);
++    // Welt-Thread: Pfandleihe beim Goblin – ein Taschengegenstand gegen Gold, true = need ist jetzt da
++    bool Pfandleihe(Player* bot, uint64 need);
++    // Welt-Thread (Auktionator-Besuch): Grauzeug/Handwerkswaren verkaufen, Pfand auslösen
++    void Stadtbesuch(Player* bot);
++    // Bettler in einer Stadt nehmen Gold von jedem echten Spieler im Handelsfenster
++    bool NimmtSpenden(Player* bot);
++    // echter Spieler hat dem Bot im Handelsfenster Gold gegeben (Map-Thread)
++    void Spende(Player* bot, Player* spender, uint64 kupfer);
++    // Konsole: „.playerbots rndbot lebensglut <Name> [glut <n>|pleite|takt]“ bzw. „lebensglut status“ (Test, Ausgabe im Log)
++    bool Konsole(std::string const& args);
++
++    void AddScripts();
++}
++
++#endif
+diff --git a/src/Bot/SwRetire.cpp b/src/Bot/SwRetire.cpp
+index b639f16..879eae1 100644
+--- a/src/Bot/SwRetire.cpp
++++ b/src/Bot/SwRetire.cpp
+@@ -1470,6 +1470,18 @@ namespace SwRetire
+         return uint32(std::min<uint64>(std::max<uint64>(600, uint64(seconds) * pct / 100), 14 * DAY));
+     }
+ 
++    uint8 SpielerTyp(uint32 guid)
++    {
++        if (!SpielerEnabled())
++            return 0;
++        std::shared_lock<std::shared_mutex> guard(retireLock);
++        auto p = pool.find(guid);
++        if (p == pool.end())
++            return 0;
++        auto s = spieler.find(p->second.account);
++        return s == spieler.end() ? 0 : s->second.typ;
++    }
++
+     bool SpielerDarfEinloggen(uint32 account)
+     {
+         if (!SpielerEnabled())
+diff --git a/src/Bot/SwRetire.h b/src/Bot/SwRetire.h
+index c647dc6..0f6908f 100644
+--- a/src/Bot/SwRetire.h
++++ b/src/Bot/SwRetire.h
+@@ -52,6 +52,8 @@ namespace SwRetire
+     bool SpielerEnabled();
+     bool SpielerDarfEinloggen(uint32 account);           // inaktiv → nie; sonst Chance nach Typ und Tageszeit
+     uint32 SpielerFaktor(uint32 guid, uint32 seconds, bool sitzung);
++    // SW 0100: Spielertyp des Kontos hinter dem Charakter (1 Gelegenheit, 2 Stamm, 3 Viel, 4 Twink, 5 Abbrecher; 0 unbekannt)
++    uint8 SpielerTyp(uint32 guid);
+     void SpielerTakt();                                   // Welt-Thread: Abgang (täglich), Rückkehr-Welle (je Wechsel)
+ 
+     // ---- 0042 Nichts geschenkt ----
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index a8caf6a..be0ece7 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -39,6 +39,7 @@ namespace SwPortal { bool WantsOnline(uint32 guid); }
+ #include "PlayerbotAIConfig.h"
+ #include "PlayerbotFactory.h"
+ #include "SwBotAuction.h"
++#include "SwLebensglut.h"
+ #include "PlayerbotTextMgr.h"
+ #include "Playerbots.h"
+ #include "Position.h"
+@@ -3380,6 +3381,10 @@ bool RandomPlayerbotMgr::HandlePlayerbotConsoleCommand(ChatHandler* /*handler*/,
+     if (cmd.rfind("fernhandel ", 0) == 0)
+         return SwBotAuction::KonsoleFernhandel(cmd.substr(11));
+ 
++    // SW 0100: „lebensglut <Name> [glut <n>|pleite|takt]“ / „lebensglut status“ – Lebensglut prüfen und testen
++    if (cmd.rfind("lebensglut ", 0) == 0)
++        return SwLebensglut::Konsole(cmd.substr(11));
++
+     if (cmd.rfind("verzaubern ", 0) == 0)
+         return SwBotAuction::KonsoleVerzaubern(cmd.substr(11));
+ 
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index d460c5b..0c97561 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "Playerbots.h"
++#include "SwLebensglut.h"
+ #include "BattleGroundTactics.h"
+ #include "BattlefieldScript.h"
+ #include "Channel.h"
+@@ -665,6 +666,7 @@ void AddPlayerbotsScripts()
+     new PlayerbotsBattlefieldScript();
+     new PlayerbotsDatabaseScript();
+     new PlayerbotsPlayerScript();
++    SwLebensglut::AddScripts();  // SW 0100
+     new PlayerbotsMiscScript();
+     new PlayerbotsServerScript();
+     new PlayerbotsSessionScript();

@@ -1,0 +1,23 @@
+diff --git a/crates/delta/src/routes/servers/server_create.rs b/crates/delta/src/routes/servers/server_create.rs
+index 592e77f..8bbba93 100644
+--- a/crates/delta/src/routes/servers/server_create.rs
++++ b/crates/delta/src/routes/servers/server_create.rs
+@@ -39,6 +39,18 @@ pub async fn create_server(
+         return Err(create_error!(CantCreateServers));
+     }
+ 
++    // Silberwacht (SW-701): Es gibt nur die Haupthalle. Weitere Hallen darf nur ihr Besitzer (Systemnutzer) anlegen.
++    let haupthalle = std::env::var("SW_SCHANKRAUM_HAUPTHALLE").unwrap_or_default();
++    if !haupthalle.is_empty()
++        && db
++            .fetch_server(&haupthalle)
++            .await
++            .map(|halle| halle.owner != user.id)
++            .unwrap_or(true)
++    {
++        return Err(create_error!(CantCreateServers));
++    }
++
+     let data = data.into_inner();
+     data.validate().map_err(|error| {
+         create_error!(FailedValidation {

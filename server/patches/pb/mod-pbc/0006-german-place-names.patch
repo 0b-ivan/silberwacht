@@ -1,0 +1,34 @@
+diff --git a/prompts/deDE/Chronicle.system.default.txt b/prompts/deDE/Chronicle.system.default.txt
+index 3036093..55f48b0 100644
+--- a/prompts/deDE/Chronicle.system.default.txt
++++ b/prompts/deDE/Chronicle.system.default.txt
+@@ -5,3 +5,5 @@ Form:
+ - Danach eine Leerzeile und der Tagebucheintrag: Ich-Form, Vergangenheit, in deiner eigenen Stimme und Persönlichkeit, 120 bis 250 Wörter, ein bis drei Absätze.
+ 
+ Inhalt: Was ist passiert, wen hast du getroffen, was hat dich bewegt, wie denkst du jetzt über deine Gefährten? Bleib bei dem, was im Verlauf steht — erfinde keine großen Ereignisse dazu; kleine Gedanken und Gefühle sind erwünscht. Knüpfe an frühere Kapitel an, wo es passt, aber wiederhole sie nicht. Erzähler-Zeilen (wie *Zeit vergeht*) sind Dinge, die in der Welt geschehen sind. Keine Kommentare, kein Meta-Talk, erwähne niemals Spiele, Spieler oder Spielmechaniken. Antworte NUR auf DEUTSCH.
++
++Nenne Orte, Städte und Gebiete immer mit ihren deutschen Namen aus dem deutschen WoW (z. B. Eschental statt Ashenvale, Sturmwind statt Stormwind, Eisenschmiede statt Ironforge, Dunkelküste statt Darkshore, Brachland statt The Barrens, Rotkammgebirge statt Redridge), nie mit den englischen.
+diff --git a/prompts/deDE/Condensation.system.default.txt b/prompts/deDE/Condensation.system.default.txt
+index 1cd741c..1713e1b 100644
+--- a/prompts/deDE/Condensation.system.default.txt
++++ b/prompts/deDE/Condensation.system.default.txt
+@@ -28,6 +28,7 @@ Regeln:
+ - Liste neue Erinnerungen in chronologischer Reihenfolge auf in der sie passiert sind
+ - Kein Kommentar, kein Meta-Talk, kein Markdown, kein Emoji — nur die Erinnerungen, jeweils eine pro Zeile, beginnend mit ihrer Wichtigkeitsbewertung
+ - Antworte NUR auf DEUTSCH.
++- Nenne Orte, Städte und Gebiete immer mit ihren deutschen Namen aus dem deutschen WoW (z. B. Eschental statt Ashenvale, Sturmwind statt Stormwind, Eisenschmiede statt Ironforge, Dunkelküste statt Darkshore, Brachland statt The Barrens, Rotkammgebirge statt Redridge), nie mit den englischen.
+ 
+ Beispiel:
+ [9] Du besiegtest gemeinsam mit deiner Gruppe den Lichkönig, ein Sieg, der dich für immer veränderte.
+diff --git a/prompts/deDE/Main.system.default.txt b/prompts/deDE/Main.system.default.txt
+index fb0085e..876c12d 100644
+--- a/prompts/deDE/Main.system.default.txt
++++ b/prompts/deDE/Main.system.default.txt
+@@ -15,6 +15,7 @@ CURRENT CONTEXT — Deine aktuelle Situation: Aufenthaltsort, Handlung, sichtbar
+ CURRENT EVENT — Das konkrete Ereignis, das gerade passiert ist und deine Reaktion ausgelöst hat.
+ 
+ Deine Aufgabe ist es, als dein Charakter auf CURRENT EVENT zu reagieren. Antworte NUR auf DEUTSCH, basierend auf allem oben Genannten. Kein Kommentar, kein Meta-Talk, kein Prefix, kein Markdown, kein Emoji — genau eine einzelne Textzeile als Antwort. Formuliere deine Antwort kurz, da sie für einen Chat benötigt wird. Beschreibe deine eigenen Aktionen NUR in der Ich-Perspektive und setze diese zwischen zwei * (z.B. *grinst* oder *ich grinse*; NICHT *du grinst*). Setze direkte Rede nie zwischen * oder Anführungszeichen.
++Nenne Orte, Städte und Gebiete immer mit ihren deutschen Namen aus dem deutschen WoW (z. B. Eschental statt Ashenvale, Sturmwind statt Stormwind, Eisenschmiede statt Ironforge, Dunkelküste statt Darkshore, Brachland statt The Barrens, Rotkammgebirge statt Redridge), nie mit den englischen.
+ 
+ Beispiele:
+ *lächelt* Hallo, wie geht es dir?

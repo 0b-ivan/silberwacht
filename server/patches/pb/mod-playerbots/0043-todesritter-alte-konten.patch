@@ -1,0 +1,216 @@
+SW 0043: Todesritter auf alten Konten, Portal für Todesritter nach Wahl
+
+Staging 20.11.2026 (Wechsel TBC → WotLK): Playerbots legte Todesritter nur auf den 30 neuen Konten an (alte Konten
+haben 10–11 Charaktere), alle 30 standen offline in Acherus. Entscheidung des Users: Todesritter entstehen wie bei
+Blizzard auf Konten, die schon einen Charakter ab 55 haben (einer je Konto); dafür wird ein alter Charakter
+abgeschaltet. Am Wechseltag 25 % der berechtigten Konten, danach mehr bis 60 %. Todesritter müssen nicht durchs
+Dunkle Portal, dürfen aber (50 %).
+- RandomPlayerbotFactory::SwTodesritterAnlegen (bei jedem Start in CreateRandomBots): legt Todesritter an, bis
+  Playerbots.Sw.Todesritter.Anteil (%) der berechtigten Konten einen haben, höchstens .MaxProStart je Start.
+  Auf vollen Konten (≥ 10) wird der Charakter mit der wenigsten Geschichte abgeschaltet (keine Gilde, unter 55,
+  niedrigste Stufe, wenigste Spielzeit) – Tabelle sw_bot_abgeschaltet, nichts wird gelöscht.
+- SwRetire: abgeschaltete Charaktere gehören nicht zum Pool (loggen nie mehr ein, zählen nicht zur Verteilung).
+- SwPortal::Aufbruch: Todesritter fest je Charakter mit Playerbots.Sw.Portal.Chance.Todesritter (50) %.
+Mit Patch 0042 bleiben neue Todesritter auf 55 in Acherus (kein Rückwurf, kein Teleport beim ersten Einloggen).
+
+diff --git a/src/Bot/Factory/RandomPlayerbotFactory.cpp b/src/Bot/Factory/RandomPlayerbotFactory.cpp
+index 504392c..b5c2ef3 100644
+--- a/src/Bot/Factory/RandomPlayerbotFactory.cpp
++++ b/src/Bot/Factory/RandomPlayerbotFactory.cpp
+@@ -28,6 +28,9 @@
+ #include "StringFormat.h"
+ #include "Timer.h"
+ #include "World.h"
++#include "Config.h"
++#include <random>
++#include <unordered_set>
+ 
+ void RandomPlayerbotFactory::LoadLocalizedNameColumns()
+ {
+@@ -481,6 +484,113 @@ uint32 RandomPlayerbotFactory::CalculateTotalAccountCount()
+     return calculatedTotal;
+ }
+ 
++// SW 0043: Todesritter auf alten Konten (siehe CreateRandomBots)
++uint32 RandomPlayerbotFactory::SwTodesritterAnlegen(std::vector<WorldSession*>& sessions)
++{
++    uint32 const anteil = std::min<uint32>(100, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Todesritter.Anteil", 0));
++    uint32 const maxProStart = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Todesritter.MaxProStart", 40);
++    if (!anteil || !maxProStart || sPlayerbotAIConfig.DisableDeathKnightLogin ||
++        sWorld->getIntConfig(CONFIG_EXPANSION) != EXPANSION_WRATH_OF_THE_LICH_KING ||
++        sPlayerbotAIConfig.RandomBotAccounts.empty())
++        return 0;
++
++    CharacterDatabase.DirectExecute(
++        "CREATE TABLE IF NOT EXISTS `sw_bot_abgeschaltet` (`guid` INT UNSIGNED NOT NULL, `account` INT UNSIGNED NOT NULL, "
++            "`grund` VARCHAR(32) NOT NULL, `seit` INT UNSIGNED NOT NULL, `ersatz` INT UNSIGNED NOT NULL DEFAULT 0, "
++            "PRIMARY KEY (`guid`), KEY `idx_account` (`account`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 "
++            "COMMENT='SW 0043: abgeschaltete Bot-Charaktere (loggen nie mehr ein, bleiben erhalten)'");
++
++    // Söldner-/AddClass-Konten (Typ 2) nicht
++    std::unordered_set<uint32> addClass;
++    if (QueryResult r = PlayerbotsDatabase.Query("SELECT account_id FROM playerbots_account_type WHERE account_type = 2"))
++        do
++            addClass.insert(r->Fetch()[0].Get<uint32>());
++        while (r->NextRow());
++    std::ostringstream ids;
++    uint32 n = 0;
++    for (uint32 acc : sPlayerbotAIConfig.RandomBotAccounts)
++        if (!addClass.count(acc))
++            ids << (n++ ? "," : "") << acc;
++    if (!n)
++        return 0;
++
++    std::vector<uint32> kandidaten;
++    uint32 berechtigt = 0, haben = 0;
++    if (QueryResult r = CharacterDatabase.Query(
++            "SELECT account, MAX(level >= {}) hat55, MAX(class = {}) hatdk FROM characters WHERE account IN ({}) GROUP BY account",
++            sWorld->getIntConfig(CONFIG_CHARACTER_CREATING_MIN_LEVEL_FOR_HEROIC_CHARACTER), uint32(CLASS_DEATH_KNIGHT), ids.str()))
++        do
++        {
++            Field* f = r->Fetch();
++            bool const hat55 = f[1].Get<uint64>() != 0, hatDk = f[2].Get<uint64>() != 0;
++            if (hat55 || hatDk)
++                ++berechtigt;
++            if (hatDk)
++                ++haben;
++            else if (hat55)
++                kandidaten.push_back(f[0].Get<uint32>());
++        } while (r->NextRow());
++
++    uint32 const soll = (berechtigt * anteil + 99) / 100;
++    uint32 fehlen = soll > haben ? std::min<uint32>(soll - haben, maxProStart) : 0;
++    LOG_INFO("playerbots", "SW Todesritter: {} Konten mit Charakter ab 55, {} mit Todesritter, Soll {} % = {} – lege {} an",
++             berechtigt, haben, anteil, soll, std::min<uint32>(fehlen, kandidaten.size()));
++    if (!fehlen || kandidaten.empty())
++        return 0;
++
++    std::shuffle(kandidaten.begin(), kandidaten.end(), std::mt19937(std::random_device{}()));
++    std::unordered_map<NameRaceAndGender, std::vector<std::string>> keineNamen;  // leer = Namen erzeugen
++    RandomPlayerbotFactory factory;
++    uint32 angelegt = 0;
++    for (uint32 acc : kandidaten)
++    {
++        if (angelegt >= fehlen)
++            break;
++        // Platz schaffen: Charakter mit der wenigsten Geschichte (keine Gilde, niedrigste Stufe, wenigste Spielzeit)
++        uint32 alt = 0;
++        std::string altName;
++        if (AccountMgr::GetCharactersCount(acc) >= 10)
++        {
++            if (QueryResult r = CharacterDatabase.Query(
++                    "SELECT c.guid, c.name FROM characters c WHERE c.account = {} AND c.class <> {} "
++                    "AND c.guid NOT IN (SELECT guid FROM guild_member) AND c.guid NOT IN (SELECT guid FROM sw_bot_abgeschaltet) "
++                    "AND c.level < {} ORDER BY c.level, c.totaltime LIMIT 1",
++                    acc, uint32(CLASS_DEATH_KNIGHT), sWorld->getIntConfig(CONFIG_CHARACTER_CREATING_MIN_LEVEL_FOR_HEROIC_CHARACTER)))
++            {
++                alt = r->Fetch()[0].Get<uint32>();
++                altName = r->Fetch()[1].Get<std::string>();
++            }
++            else
++                continue;  // nur Charaktere ab 55 oder in Gilden – dieses Konto behält alle
++        }
++
++        WorldSession* session = new WorldSession(acc, "", 0x0, nullptr, SEC_PLAYER, EXPANSION_WRATH_OF_THE_LICH_KING,
++                                                 time_t(0), LOCALE_enUS, 0, false, false, 0);
++        sessions.push_back(session);
++        Player* dk = factory.CreateRandomBot(session, CLASS_DEATH_KNIGHT, keineNamen);
++        if (!dk)
++        {
++            LOG_ERROR("playerbots", "SW Todesritter: Anlegen für Konto {} fehlgeschlagen", acc);
++            continue;
++        }
++        dk->SaveToDB(true, false);
++        sCharacterCache->AddCharacterCacheEntry(dk->GetGUID(), acc, dk->GetName(), dk->getGender(), dk->getRace(),
++                                                dk->getClass(), dk->GetLevel());
++        uint32 const dkGuid = dk->GetGUID().GetCounter();
++        std::string const dkName = dk->GetName();
++        dk->CleanupsBeforeDelete();
++        delete dk;
++        if (alt)
++            CharacterDatabase.Execute(
++                "REPLACE INTO sw_bot_abgeschaltet (guid, account, grund, seit, ersatz) VALUES ({}, {}, 'todesritter', UNIX_TIMESTAMP(), {})",
++                alt, acc, dkGuid);
++        LOG_INFO("playerbots", "SW Todesritter: Konto {} – {} erhebt sich in Acherus{}", acc, dkName,
++                 alt ? (", " + altName + " abgeschaltet") : std::string());
++        ++angelegt;
++    }
++    return angelegt;
++}
++
+ uint32 RandomPlayerbotFactory::CalculateAvailableCharsPerAccount()
+ {
+     // Death Knight availability according to their login eligibility, and if WotLK is enabled at all.
+@@ -793,6 +903,13 @@ void RandomPlayerbotFactory::CreateRandomBots()
+         }
+     }
+ 
++    // SW 0043: Todesritter auf alten Konten – wie bei Blizzard braucht ein Konto einen Charakter ab 55, höchstens ein
++    // Todesritter je Konto. Playerbots legte sie bisher nur auf neuen Konten an (alte haben 10–11 Charaktere). sw setzt
++    // Playerbots.Sw.Todesritter.Anteil ab WotLK nach Tagen seit dem Wechsel (25 % am Wechseltag … 60 %); bei jedem
++    // Start (Nachtneustart) kommen Todesritter dazu, bis der Anteil erreicht ist. Dafür wird ein alter Charakter mit wenig
++    // Geschichte abgeschaltet (sw_bot_abgeschaltet: nicht gelöscht, loggt nie mehr ein).
++    bot_creation += SwTodesritterAnlegen(sessionBots);
++
+     if (bot_creation)
+     {
+         LOG_INFO("playerbots", "Waiting for {} characters loading into database ({} queries)...", bot_creation, CharacterDatabase.QueueSize());
+diff --git a/src/Bot/Factory/RandomPlayerbotFactory.h b/src/Bot/Factory/RandomPlayerbotFactory.h
+index fae248e..bca950c 100644
+--- a/src/Bot/Factory/RandomPlayerbotFactory.h
++++ b/src/Bot/Factory/RandomPlayerbotFactory.h
+@@ -57,6 +57,7 @@ public:
+     static std::string const CreateRandomGuildName();
+     static uint32 CalculateTotalAccountCount();
+     static uint32 CalculateAvailableCharsPerAccount();
++    static uint32 SwTodesritterAnlegen(std::vector<WorldSession*>& sessions);  // SW 0043
+     static void LoadLocalizedNameColumns();
+     static std::string GetGuildNameSelector(std::string const& column);
+     static std::string GetArenaTeamNameSelector(std::string const& column);
+diff --git a/src/Bot/SwRetire.cpp b/src/Bot/SwRetire.cpp
+index be595a2..7216e5b 100644
+--- a/src/Bot/SwRetire.cpp
++++ b/src/Bot/SwRetire.cpp
+@@ -314,6 +314,12 @@ namespace
+             "`stufe` TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'Stufe bei der Platzierung', "
+             "PRIMARY KEY (`guid`), KEY `idx_platziert` (`platziert`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 "
+             "COMMENT='SW Ruhestand: Neulinge (frische Charaktere ohne Geschichte), die fehlende Stufen füllen'");
++        // SW 0043: für einen Todesritter abgeschaltete Charaktere – nicht im Pool, loggen nie mehr ein
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS `sw_bot_abgeschaltet` (`guid` INT UNSIGNED NOT NULL, `account` INT UNSIGNED NOT NULL, "
++            "`grund` VARCHAR(32) NOT NULL, `seit` INT UNSIGNED NOT NULL, `ersatz` INT UNSIGNED NOT NULL DEFAULT 0, "
++            "PRIMARY KEY (`guid`), KEY `idx_account` (`account`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 "
++            "COMMENT='SW 0043: abgeschaltete Bot-Charaktere (loggen nie mehr ein, bleiben erhalten)'");
+         // legt sonst lua_scripts/LivemapFeed.lua an – hier dasselbe Schema, falls Lua (noch) nicht lief
+         CharacterDatabase.DirectExecute(
+             "CREATE TABLE IF NOT EXISTS sw_livemap_feed (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, "
+@@ -342,7 +348,9 @@ namespace
+                 ids << (i ? "," : "") << accounts[i];
+             if (QueryResult r = CharacterDatabase.Query(
+                     "SELECT guid, account, name, race, class, level, totaltime, map, zone, position_x, position_y "
+-                    "FROM characters WHERE account IN ({})", ids.str()))
++                    "FROM characters WHERE account IN ({}) "
++                    "AND guid NOT IN (SELECT guid FROM sw_bot_abgeschaltet)",  // SW 0043
++                    ids.str()))
+                 do
+                 {
+                     Field* f = r->Fetch();
+diff --git a/src/Mgr/Travel/SwPortal.cpp b/src/Mgr/Travel/SwPortal.cpp
+index 97f3f71..6f4b533 100644
+--- a/src/Mgr/Travel/SwPortal.cpp
++++ b/src/Mgr/Travel/SwPortal.cpp
+@@ -250,6 +250,14 @@ namespace SwPortal
+         // gewürfelte 70er mussten erst durchs Portal und standen dann auf der Höllenfeuerhalbinsel)
+         if (sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL) > 70 && bot->GetLevel() >= 68)
+             return false;
++        // SW 0043: Todesritter müssen nicht durchs Portal, dürfen aber – fest je Charakter entschieden (sonst ginge
++        // bei 50 % je Teleport fast jeder irgendwann), Playerbots.Sw.Portal.Chance.Todesritter
++        if (bot->getClass() == CLASS_DEATH_KNIGHT)
++        {
++            static uint32 const dkChance = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Portal.Chance.Todesritter", 50);
++            if ((bot->GetGUID().GetCounter() * 2654435761u >> 16) % 100 >= dkChance)
++                return false;
++        }
+         if (!bot->GetSession() || bot->GetSession()->Expansion() < 1)
+             return false;
+         if (Angekommen(bot, WELT_SCHERBEN))

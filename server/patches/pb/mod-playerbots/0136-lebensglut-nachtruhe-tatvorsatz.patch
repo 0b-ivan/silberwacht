@@ -1,0 +1,191 @@
+SW 0136 Lebensglut: Nachtruhe und Tatvorsatz (SW-486, SW-487)
+
+Auf 0131 (unabhängig von 0135). Nachtlauf SW-457 (5./6.12.): Online-Glut nachts 33–42 in zwei Nächten, 0110 hob
+das Tief nicht; 80 % der Diebstahl-Versuche ohne Opfer (5.12.: 162 Versuche, 129 ohne Opfer, 111 „keiner nah“).
+- Nachtruhe (SW-486): zwischen Lebensglut.Nachtruhe.AbStunde (23) und BisStunde (6) zählt jede beendete Rast als
+  Nachtruhe, nicht nur die Tagwerk-Ruhe: Glut + Nachtruhe.Punkte (25, Gasthaus/Stadt) bzw. PunkteDraussen (15),
+  Sättigung zurück auf null (Mahlzeiten wirken wieder voll), Abstand Nachtruhe.AbstandMinuten (30), nur unter
+  Nachtruhe.GlutBis (70). Zähler nachtruhe_drinnen / nachtruhe_draussen. Nachtruhe.Enable=0 = altes Verhalten.
+- Tatvorsatz (SW-487): findet ein Dieb nach gewürfeltem Versuch kein Opfer (und geht nicht in den Ort) oder kommt
+  im Ort an und niemand ist da, hält er Krimi.VorsatzMinuten (20) Ausschau und sucht alle Krimi.VorsatzSekunden (60)
+  erneut, ohne neu zu würfeln. Zähler krimi_vorsatz, krimi_vorsatz_coup, krimi_vorsatz_verfallen.
+  Krimi.VorsatzMinuten=0 = altes Verhalten. Umkreis der Opfersuche Krimi.Umkreis 30 → 45 m.
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 1aa723f..ea9c5f9 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -672,8 +672,8 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+                           ? int32(SwLebensglut::TagwerkWert("RastSekunden", 180)) * IN_MILLISECONDS
+                           : statusRestDuration))
+             {
+-                if (tagwerk == SwLebensglut::TAGWERK_RUHE)
+-                    SwLebensglut::Nickerchen(bot);  // SW 0110 (SW-413): ausgeruht – etwas Glut, weniger satt
++                // SW 0110 (SW-413): Tagwerk-Ruhe = Nickerchen; SW 0136 (SW-486): nachts jede Rast = Nachtruhe
++                SwLebensglut::Nickerchen(bot, tagwerk == SwLebensglut::TAGWERK_RUHE);
+                 if (CityLifeContinue(bot, botAI, info))
+                     return true;
+                 info.ChangeToIdle();
+diff --git a/src/Ai/World/Rpg/SwKriminalitaet.cpp b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+index a2fded9..a8bbe5d 100644
+--- a/src/Ai/World/Rpg/SwKriminalitaet.cpp
++++ b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+@@ -137,6 +137,22 @@ namespace
+         float x, y;
+     };
+     std::unordered_map<uint32, OrtGang> g_ortGang;
++    // SW 0136 (SW-487): gewürfelter Tatvorsatz verfällt nicht mehr, wenn gerade niemand nah steht – der Dieb hält
++    // Krimi.VorsatzMinuten Ausschau und sucht alle Krimi.VorsatzSekunden neu (nur Welt-Thread, wie g_pruefAb)
++    struct Vorsatz
++    {
++        uint32 bis, naechste;
++        uint8 art;
++    };
++    std::unordered_map<uint32, Vorsatz> g_vorsatz;
++    void VorsatzFassen(uint32 guid, uint8 art, uint32 now)
++    {
++        if (!U("Krimi.VorsatzMinuten", 20))
++            return;
++        g_vorsatz[guid] = {now + U("Krimi.VorsatzMinuten", 20) * MINUTE,
++                           now + std::max<uint32>(10, U("Krimi.VorsatzSekunden", 60)), art};
++        SwLebensglut::Zaehle("krimi_vorsatz", 1, 0);
++    }
+ 
+     // SW 0114/0115 (SW-422, SW-426): Haft im Kerker der nächsten Hauptstadt der eigenen Fraktion. Zwei Wachen der
+     // Zielstadt führen den Dieb in Ketten ab (Kanal-Optik „Left/Right Hand Chains“ von je einer Wache zu einer Hand);
+@@ -753,7 +769,7 @@ namespace
+     // Opfer in der Nähe: Taschendiebstahl (gleiche Fraktion, Bots mit Geld oder echte Spieler im Ort) bzw. Wegezoll
+     Player* OpferSuchen(Player* d, uint8 art)
+     {
+-        float const umkreis = float(std::clamp<uint32>(U("Krimi.Umkreis", 30), 10, 60));
++        float const umkreis = float(std::clamp<uint32>(U("Krimi.Umkreis", 45), 10, 60));
+         std::list<Player*> nah;
+         Acore::AnyPlayerInObjectRangeCheck check(d, umkreis, true, true);
+         Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> such(d, nah, check);
+@@ -983,6 +999,7 @@ namespace
+                 if (!o)
+                 {
+                     SwLebensglut::Zaehle("krimi_ort_kein_opfer", 1, 0);
++                    VorsatzFassen(guid, 0, now);  // SW 0136: im Ort warten, bis jemand vorbeikommt
+                     continue;
+                 }
+                 SwLebensglut::Zaehle("krimi_ort_coup", 1, 0);
+@@ -994,6 +1011,32 @@ namespace
+                 g_coups.push_back(c);
+                 continue;
+             }
++            // SW 0136 (SW-487): Vorsatz – Opfer erneut suchen, ohne neu zu würfeln
++            if (auto vs = g_vorsatz.find(guid); vs != g_vorsatz.end())
++            {
++                if (now > vs->second.bis)
++                {
++                    g_vorsatz.erase(vs);
++                    SwLebensglut::Zaehle("krimi_vorsatz_verfallen", 1, 0);
++                    continue;
++                }
++                if (now < vs->second.naechste)
++                    continue;
++                vs->second.naechste = now + std::max<uint32>(10, U("Krimi.VorsatzSekunden", 60));
++                uint8 const vart = vs->second.art;
++                Player* o = OpferSuchen(bot, vart);
++                if (!o)
++                    continue;
++                g_vorsatz.erase(vs);
++                SwLebensglut::Zaehle("krimi_vorsatz_coup", 1, 0);
++                Coup c;
++                c.dieb = bot->GetGUID();
++                c.opfer = o->GetGUID();
++                c.art = vart;
++                c.start = c.naechster = now;
++                g_coups.push_back(c);
++                continue;
++            }
+             uint32& ab = g_pruefAb[guid];
+             if (!ab)
+                 ab = now + urand(0, pruefen);
+@@ -1035,6 +1078,8 @@ namespace
+                         g_ortGang[guid] = {now + std::max<uint32>(2, U("Krimi.OrtMinuten", 15)) * MINUTE, x, y};
+                         SwLebensglut::Zaehle("krimi_in_den_ort", 1, 0);
+                     }
++                if (!g_ortGang.count(guid))
++                    VorsatzFassen(guid, art, now);  // SW 0136: kein Ort in Reichweite oder schon im Ort – Ausschau halten
+                 continue;
+             }
+             SwLebensglut::Zaehle(art ? "krimi_coup_zoll" : "krimi_coup", 1, 0);
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index 044f0dd..ec92e6f 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -1478,13 +1478,29 @@ namespace SwLebensglut
+         Stat(trinken ? "mahlzeit_trinken" : "mahlzeit_essen", 1, 0);
+     }
+ 
++    // SW 0136 (SW-486): Nachtstunden für die Nachtruhe (Ortszeit des Servers)
++    static bool Nachtzeit()
++    {
++        time_t const t = time_t(Now());
++        tm lt{};
++        localtime_r(&t, &lt);
++        uint32 const ab = U("Nachtruhe.AbStunde", 23), bis = U("Nachtruhe.BisStunde", 6);
++        uint32 const h = uint32(lt.tm_hour);
++        return ab > bis ? (h >= ab || h < bis) : (h >= ab && h < bis);
++    }
++
+     // SW 0110 (SW-413): Nickerchen am Ende einer Tagwerk-Rast – etwas Glut, eine Stufe weniger satt. Im Gasthaus oder
+     // in der Stadt mehr als draußen (Lagerfeuer). Höchstens alle Nickerchen.AbstandMinuten. Setzt letzterSchlaf: die
+     // Weltkarte zeigt dann „hat geschlafen“ mit steigendem Pfeil (SW-408).
+-    void Nickerchen(Player* bot)
++    void Nickerchen(Player* bot, bool tagwerkRuhe)
+     {
+         if (!Betrifft(bot) || !B("Nickerchen.Enable", true))
+             return;
++        // SW 0136 (SW-486): Nachtlauf 5./6.12. – Online-Glut nachts 33–42 trotz Nickerchen. Nachts ist jede Rast
++        // Nachtruhe: mehr Punkte, kürzerer Abstand, Sättigung auf null (wie nach dem Schlaf beim Ausloggen).
++        bool const nacht = B("Nachtruhe.Enable", true) && Nachtzeit();
++        if (!tagwerkRuhe && !nacht)
++            return;
+         uint32 const now = Now();
+         bool const drinnen = bot->HasRestFlag(REST_FLAG_IN_TAVERN) || bot->HasRestFlag(REST_FLAG_IN_CITY);
+         {
+@@ -1492,15 +1508,22 @@ namespace SwLebensglut
+             Zustand* z = Finde(bot);
+             if (!z || z->glut < 0 || now < z->nickerchenAb)
+                 return;
+-            z->nickerchenAb = now + U("Nickerchen.AbstandMinuten", 45) * 60;
+-            float const punkte = float(drinnen ? U("Nickerchen.Punkte", 12) : U("Nickerchen.PunkteDraussen", 6));
++            if (nacht && z->glut >= float(U("Nachtruhe.GlutBis", 70)))
++                return;  // ausgeruht genug – keine Nachtruhe nötig
++            z->nickerchenAb = now + (nacht ? U("Nachtruhe.AbstandMinuten", 30) : U("Nickerchen.AbstandMinuten", 45)) * 60;
++            float const punkte = nacht ? float(drinnen ? U("Nachtruhe.Punkte", 25) : U("Nachtruhe.PunkteDraussen", 15))
++                                       : float(drinnen ? U("Nickerchen.Punkte", 12) : U("Nickerchen.PunkteDraussen", 6));
+             z->glut = std::min(100.0f, z->glut + punkte);
+             z->letzterSchlaf = now;
+-            if (z->mahlzeiten)
++            if (nacht)
++                z->mahlzeiten = 0;
++            else if (z->mahlzeiten)
+                 --z->mahlzeiten;
+             z->geaendert = true;
+         }
+-        Stat(drinnen ? "nickerchen_drinnen" : "nickerchen_draussen", 1, 0);
++        Stat(nacht ? (drinnen ? "nachtruhe_drinnen" : "nachtruhe_draussen")
++                   : (drinnen ? "nickerchen_drinnen" : "nickerchen_draussen"),
++             1, 0);
+     }
+ 
+     void Hunger(Player* bot, bool trinken)
+diff --git a/src/Ai/World/Rpg/SwLebensglut.h b/src/Ai/World/Rpg/SwLebensglut.h
+index 239ddef..b8fd90e 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.h
++++ b/src/Ai/World/Rpg/SwLebensglut.h
+@@ -69,7 +69,9 @@ namespace SwLebensglut
+     // Rast ohne Essen – ersetzt die Notration (Map-Thread)
+     void Hunger(Player* bot, bool trinken);
+     // 0110 (SW-413): Nickerchen am Ende einer Tagwerk-Rast – etwas Glut, eine Stufe weniger satt (Map-Thread)
+-    void Nickerchen(Player* bot);
++    // 0136 (SW-486): nachts (Lebensglut.Nachtruhe.*) zählt jede beendete Rast als Nachtruhe – mehr Glut, Sättigung
++    // zurück auf null (Mahlzeiten wirken wieder voll); tagsüber nur die Tagwerk-Ruhe wie bisher
++    void Nickerchen(Player* bot, bool tagwerkRuhe = true);
+     // Feierabend: im Gasthaus (Zimmer bezahlt) oder draußen
+     void Schlaf(Player* bot, bool gasthaus);
+     // Welt-Thread: Pfandleihe beim Goblin – ein Taschengegenstand gegen Gold, true = need ist jetzt da

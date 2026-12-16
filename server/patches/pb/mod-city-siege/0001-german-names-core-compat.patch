@@ -1,0 +1,200 @@
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index 1a9a1b2..986e4b9 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include "ScriptMgr.h"
++#include "PlayerScript.h"
+ #include "Player.h"
+ #include "ObjectMgr.h"
+ #include "Chat.h"
+@@ -44,6 +45,7 @@
+ #include <vector>
+ #include <array>
+ #include <unordered_map>
++#include <unordered_set>
+ #include <string>
+ #include <cmath>
+ #include <algorithm>
+@@ -457,6 +459,17 @@ std::string ReplacePlaceholder(std::string message, std::string const& placehold
+     return message;
+ }
+ 
++// SW: deutsche Stadtnamen nur für Ansagen und Rufe; city.name bleibt Schlüssel für Config, Befehle und Addon
++std::string DisplayCityName(std::string const& name)
++{
++    static std::unordered_map<std::string, std::string> const names = {
++        { "Stormwind", "Sturmwind" }, { "Ironforge", "Eisenschmiede" }, { "Darnassus", "Darnassus" },
++        { "Exodar", "Die Exodar" }, { "Orgrimmar", "Orgrimmar" }, { "Undercity", "Unterstadt" },
++        { "ThunderBluff", "Donnerfels" }, { "Silvermoon", "Silbermond" } };
++    auto const it = names.find(name);
++    return it != names.end() ? it->second : name;
++}
++
+ void SendSiegeScopedMessage(CityData const& city, std::string const& message)
+ {
+     if (g_AnnounceRadius == 0)
+@@ -478,11 +491,19 @@ void SendSiegeScopedMessage(CityData const& city, std::string const& message)
+     }
+ }
+ 
++// SW: Addon-Daten nur an Spieler, deren CitySiege-Addon sich per ".citysiege sync" gemeldet hat
++// (macht das Addon bei jedem Login). Sonst sehen Spieler ohne Addon die Rohdaten als Systemnachricht,
++// und alle Random-Bots bekämen bei jedem Update ein großes Paket.
++static std::unordered_set<ObjectGuid::LowType> g_AddonUsers;
++
+ void SendAddonMessageToPlayer(Player* player, const std::string& message)
+ {
+     if (!player || !player->IsInWorld())
+         return;
+ 
++    if (!g_AddonUsers.count(player->GetGUID().GetCounter()))
++        return;
++
+     WorldPacket data(SMSG_MESSAGECHAT, 2000);
+     data << uint8(CHAT_MSG_SYSTEM);
+     data << uint32(LANG_UNIVERSAL);
+@@ -916,7 +937,7 @@ CityData* SelectRandomCity()
+ void AnnounceSiege(const CityData& city, bool isStart)
+ {
+     std::string message = ReplacePlaceholder(isStart ? g_MessageSiegeStart : g_MessageSiegeEnd,
+-        "{CITYNAME}", city.name);
++        "{CITYNAME}", DisplayCityName(city.name));
+     SendSiegeScopedMessage(city, message);
+ 
+     if (g_DebugMode)
+@@ -2275,7 +2296,7 @@ void StartSiegeEvent(int targetCityId = -1)
+             if (leader && leader->IsAlive())
+             {
+                 newEvent.cityLeaderGuid = leader->GetGUID();
+-                newEvent.cityLeaderName = leader->GetName();
++                newEvent.cityLeaderName = leader->GetNameForLocaleIdx(LOCALE_deDE);
+                 
+                 if (g_DebugMode)
+                 {
+@@ -2333,7 +2354,7 @@ void StartSiegeEvent(int targetCityId = -1)
+                 size_t pos = 0;
+                 while ((pos = line.find("{LEADER}", pos)) != std::string::npos)
+                 {
+-                    line.replace(pos, 8, newEvent.cityLeaderName.empty() ? "the leader" : newEvent.cityLeaderName);
++                    line.replace(pos, 8, newEvent.cityLeaderName.empty() ? "euer Anführer" : newEvent.cityLeaderName);
+                     pos += newEvent.cityLeaderName.length();
+                 }
+                 
+@@ -2341,8 +2362,8 @@ void StartSiegeEvent(int targetCityId = -1)
+                 pos = 0;
+                 while ((pos = line.find("{CITY}", pos)) != std::string::npos)
+                 {
+-                    line.replace(pos, 6, city->name);
+-                    pos += city->name.length();
++                    line.replace(pos, 6, DisplayCityName(city->name));
++                    pos += DisplayCityName(city->name).length();
+                 }
+                 
+                 newEvent.activeRPScript.push_back(line);
+@@ -2355,7 +2376,7 @@ void StartSiegeEvent(int targetCityId = -1)
+             size_t pos = 0;
+             while ((pos = lineStr.find("{LEADER}", pos)) != std::string::npos)
+             {
+-                lineStr.replace(pos, 8, newEvent.cityLeaderName.empty() ? "the leader" : newEvent.cityLeaderName);
++                lineStr.replace(pos, 8, newEvent.cityLeaderName.empty() ? "euer Anführer" : newEvent.cityLeaderName);
+                 pos += newEvent.cityLeaderName.length();
+             }
+             
+@@ -2363,8 +2384,8 @@ void StartSiegeEvent(int targetCityId = -1)
+             pos = 0;
+             while ((pos = lineStr.find("{CITY}", pos)) != std::string::npos)
+             {
+-                lineStr.replace(pos, 6, city->name);
+-                pos += city->name.length();
++                lineStr.replace(pos, 6, DisplayCityName(city->name));
++                pos += DisplayCityName(city->name).length();
+             }
+             
+             newEvent.activeRPScript.push_back(lineStr);
+@@ -2624,7 +2645,7 @@ void DistributeRewards(const SiegeEvent& /*event*/, const CityData& city, int wi
+                 uint32 honorAwarded = 0;
+                 uint32 goldAwarded = 0;
+                 bool defendingTeamWon = (winningTeam == (IsAllianceCity(city.id) ? 0 : 1));
+-                const char* victoryAction = defendingTeamWon ? "defending" : "conquering";
++                const char* victoryAction = defendingTeamWon ? "die Verteidigung von" : "die Eroberung von";
+                 
+                 // Award honor
+                 if (g_RewardHonor > 0)
+@@ -2647,26 +2668,26 @@ void DistributeRewards(const SiegeEvent& /*event*/, const CityData& city, int wi
+ 
+                 std::ostringstream rewardMessage;
+                 rewardMessage << ReplacePlaceholder(
+-                    ReplacePlaceholder(g_MessageReward, "{CITYNAME}", city.name),
++                    ReplacePlaceholder(g_MessageReward, "{CITYNAME}", DisplayCityName(city.name)),
+                     "{ACTION}", victoryAction);
+ 
+                 if (honorAwarded > 0 || goldAwarded > 0)
+-                    rewardMessage << " Received:";
++                    rewardMessage << " Erhalten:";
+ 
+                 if (honorAwarded > 0)
+-                    rewardMessage << " |cffFFD700" << honorAwarded << " Honor|r";
++                    rewardMessage << " |cffFFD700" << honorAwarded << " Ehre|r";
+ 
+                 if (goldAwarded > 0)
+                 {
+                     if (honorAwarded > 0)
+-                        rewardMessage << " and";
++                        rewardMessage << " und";
+ 
+                     rewardMessage << " |cffFFD700";
+                     if (goldCoins > 0)
+                         rewardMessage << goldCoins << "g ";
+                     if (silverCoins > 0 || goldCoins > 0)
+                         rewardMessage << silverCoins << "s ";
+-                    rewardMessage << copperCoins << "c|r";
++                    rewardMessage << copperCoins << "k|r";
+                 }
+ 
+                 ChatHandler(player->GetSession()).PSendSysMessage(rewardMessage.str().c_str());
+@@ -2894,8 +2915,8 @@ void ProcessBotRespawns(SiegeEvent& event)
+                 }
+             }
+ 
+-            // Put back into combat state
+-            bot->SetInCombatState(true);
++            // SW: Player::SetInCombatState gibt es im aktuellen Core (CombatManager) nicht mehr;
++            // Kampf ohne Gegner ist nicht vorgesehen – der Bot greift über seine Strategien selbst an.
+ 
+             // Remove from respawn queue
+             it = event.deadBots.erase(it);
+@@ -5216,6 +5237,8 @@ public:
+             return false;
+         }
+ 
++        g_AddonUsers.insert(player->GetGUID().GetCounter());
++
+         // If no city ID provided, sync all cities to this player.
+         if (!cityIdArg)
+         {
+@@ -5353,8 +5376,22 @@ public:
+ // SCRIPT REGISTRATION
+ // -----------------------------------------------------------------------------
+ 
++class CitySiegeAddonUserScript : public PlayerScript
++{
++public:
++    CitySiegeAddonUserScript() : PlayerScript("CitySiegeAddonUserScript", { PLAYERHOOK_ON_LOGOUT }) { }
++
++    // SW: nach dem Logout erst wieder Daten, wenn sich das Addon beim nächsten Login neu meldet
++    void OnPlayerLogout(Player* player) override
++    {
++        if (player)
++            g_AddonUsers.erase(player->GetGUID().GetCounter());
++    }
++};
++
+ void Addmod_city_siegeScripts()
+ {
++    new CitySiegeAddonUserScript();
+     new CitySiegeWorldScript();
+     new citysiege_commandscript();
+ }

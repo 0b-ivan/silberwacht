@@ -1,0 +1,179 @@
+# Website-Optionen (acore_cms.wp_options, Präfix sw_) – Klasse je Option für Werkzustand / Auslieferung (SW-510, Epic SW-493).
+# Spalten: name<TAB>klasse<TAB>notiz. Ein * am Ende = alle Optionen mit diesem Anfang (nur für Namen mit Hash/Datum).
+#
+#   zustand      Laufzustand, Verlauf, Zähler, Caches, Kosten – Werkzustand löscht (die Funktionen legen sie neu an)
+#   einstellung  vom Betreiber eingestellt oder Schema-/Migrationsstand – bleibt
+#   ki           KI-Vorrat (bleibt bei uns, Auslieferung als Zusatzpaket)
+#   geheim       Schlüssel – bleibt beim Werkzustand; Auslieferung erzeugt neue (SW-502)
+#   betreiber    Angaben des Betreibers (Impressum, Hosts, Download-Adressen) – bleibt; Auslieferung leert/fragt ab (SW-502/503)
+#
+# Neue sw_*-Optionen hier eintragen: Der Werkzustand meldet Optionen ohne Klasse (und lässt sie stehen).
+# Transienten (_transient_*, _site_transient_*) löscht schon die Stunde null.
+sw_abz_db	einstellung	Schema-Stand
+sw_ag_db	einstellung	Schema-Stand Arbeitsbrett
+sw_ag_ki	einstellung
+sw_ag_ki_ab	zustand	„KI an seit“ – setzt das Brett neu
+sw_ag_meine_page	einstellung
+sw_ag_page	einstellung
+sw_ag_schalter_aufgeraeumt	zustand	Arbeitsbrett: schon angelegte Schalter-Aufräumtickets (aufgaben.php, SW-733)
+sw_ag_ticket_bis	zustand	Abgleich-Zeiger Brett (mit --arbeitsbrett-zuruecksetzen)
+sw_ag_ticket_zeit	zustand	Arbeitsbrett: Zeitstempel des GM-Ticket-Abgleichs (aufgaben.php, SW-733)
+sw_ba_kosten	zustand	Kosten Bildarchiv
+sw_ba_vorrat	ki	Bildarchiv: Motiv → Bilder
+sw_bh_tag	zustand
+sw_bo_basket	zustand	Börse: Warenkorb der Stunde
+sw_bo_db_ver	einstellung	Schema-Stand
+sw_bo_enteignung	zustand
+sw_bo_geld_db	einstellung	Schema-Stand
+sw_bo_haeuser_db	einstellung	Schema-Stand
+sw_bo_korb	zustand
+sw_bo_kurs_bis	zustand
+sw_bo_kurs_ver	einstellung	Schema-Stand
+sw_bo_reform	einstellung	Migrationsmarke
+sw_bo_reform2	einstellung	Migrationsmarke
+sw_bo_rw	einstellung	Migrationsmarke
+sw_bp_db	einstellung	Schema-Stand
+sw_bs_db	einstellung	Schema-Stand
+sw_bs_feed_id	zustand	Feed-Zeiger
+sw_bs_start	zustand
+sw_build_gegner_hist	zustand	Zeitung: Verlauf
+sw_build_korb_verlauf	zustand	Zeitung: Verlauf
+sw_build_korb_waren	zustand	Zeitung: Verlauf
+sw_build_letzte	zustand	Zeitung: letzte Ausgabe
+sw_build_neue_bilder	zustand	Zeitung: Verlauf
+sw_build_reichster	zustand	Zeitung: Verlauf
+sw_build_spieler_hist	zustand	Zeitung: Verlauf
+sw_build_themen_hist	zustand	Zeitung: Verlauf
+sw_build_tipp_hist	zustand	Zeitung: Verlauf
+sw_build_versuche	zustand	Zeitung: Versuche heute
+sw_cain_takt_hash	zustand	Cain-Takt: Hash der letzten Sätze (_cain.php, SW-733)
+sw_cb_db	einstellung	Schema-Stand
+sw_dc_log	zustand	Discord
+sw_dc_marks	zustand	Discord: schon gemeldet
+sw_dl_info_linux	betreiber	Download
+sw_dl_info_mac	betreiber	Download
+sw_dl_info_win	betreiber	Download
+sw_dl_linux	betreiber	Download-Adresse
+sw_dl_mac	betreiber	Download-Adresse
+sw_dl_note	betreiber	Download
+sw_dl_page_done	einstellung	Migrationsmarke
+sw_dl_secret	geheim
+sw_dl_sha_linux	betreiber	Download
+sw_dl_sha_mac	betreiber	Download
+sw_dl_sha_win	betreiber	Download
+sw_dl_win	betreiber	Download-Adresse
+sw_eh_db	einstellung	Schema-Stand Ehrenhalle
+sw_eh_ki_zaehler	zustand
+sw_eh_ver	einstellung	Schema-Stand Ehrenhalle
+sw_erw_neubeginn	zustand	Verlauf der Neubeginne
+sw_erw_plan	zustand	geplanter/letzter Erweiterungswechsel
+sw_erw_ruecksprung_gesehen	zustand
+sw_fk_db	einstellung	Schema-Stand
+sw_fk_ehre	zustand
+sw_fk_feed_id	zustand	Feed-Zeiger
+sw_fk_moral	zustand
+sw_gd_db	einstellung	Schema-Stand
+sw_gd_feed_id	zustand	Feed-Zeiger
+sw_gd_start	zustand
+sw_imp_anschrift	betreiber	Impressum
+sw_imp_email	betreiber	Impressum
+sw_imp_name	betreiber	Impressum
+sw_imp_telefon	betreiber	Impressum
+sw_iv_hist	zustand
+sw_kat_ankuendigung	einstellung	Kategorie-Id
+sw_kg_db	einstellung	Schema-Stand
+sw_kg_mk	zustand
+sw_pt_ki_wunsch	zustand
+sw_rd_aufmacher_hist	zustand	Redaktion: Verlauf
+sw_rd_lauf	zustand	Redaktion: letzter Lauf
+sw_rh_titel	zustand	Ruhmeshalle: Titel einmalig gesetzt (ruhmeshalle.php, SW-733)
+sw_ruhm_feed_id	zustand	Feed-Zeiger
+sw_ruhm_start	zustand
+sw_ruhm_version	einstellung	Schema-Stand
+sw_sb_bildquelle	einstellung
+sw_sb_botd	zustand	Bot des Tages
+sw_sb_botd_hist	zustand
+sw_sb_botd_vor_ki3d_test	zustand	Überbleibsel eines Tests
+sw_sb_db_ver	einstellung	Schema-Stand
+sw_shop_catalog_version	einstellung	Schema-Stand
+sw_shop_zeitalter	einstellung
+sw_site_hosts	betreiber
+sw_sl_umbau	einstellung	Migrationsmarke
+sw_sl_umbau_alt	zustand	Sicherung des alten Startseiten-Aufbaus
+sw_so_anz_hist	zustand	Sonntagsausgabe: Verlauf
+sw_so_budget_monat	zustand
+sw_so_ehre_basis	zustand
+sw_so_karten	zustand	Cache
+sw_so_kosten	zustand	Kosten
+sw_so_letzte	zustand
+sw_so_spieler_hist	zustand
+sw_so_tage	zustand
+sw_sp_budget	einstellung	Spieler hinter den Bots: Budget
+sw_sp_denken	einstellung
+sw_sp_modell	einstellung
+sw_spb_tag	zustand
+sw_sph_abgelehnt_bis	zustand	Spieler-Hüter: Abgelehnt-Zeiger (spieler-hueter.php, SW-733)
+sw_spp_tag	zustand
+sw_ss_db_ver	einstellung	Schema-Stand
+sw_ss_soll_verlauf	zustand
+sw_st_db_ver	einstellung	Schema-Stand
+sw_st_zuletzt	zustand
+sw_sw_key	geheim
+sw_sw_pages_sig	einstellung
+sw_sw_state	einstellung	Schalter der Website-Funktionen
+sw_tav_day	zustand
+sw_tav_erinnern	einstellung
+sw_tav_le	zustand
+sw_tav_seeded	zustand
+sw_tav_th_heute	zustand
+sw_tav_th_merker	zustand
+sw_tav_themen	einstellung
+sw_tav_untereinander	einstellung
+sw_tav_wissen	einstellung
+sw_tav_zaehler	zustand
+sw_tav_zaehler_verlauf	zustand
+sw_tk_bot_heute	zustand
+sw_tk_db	einstellung	Schema-Stand
+sw_tk_page	einstellung
+sw_tor	einstellung	Tor: Wörter
+sw_tor_db	einstellung	Schema-Stand
+sw_tor_geheim	geheim
+sw_tor_hetzner	zustand	Abgleich-Stand Hetzner
+sw_tp_db	einstellung	Schema-Stand
+sw_uf_db	einstellung	Schema-Stand
+sw_version	einstellung	Client-Version
+sw_versionen	einstellung	Client-Versionen
+sw_wa_an_seit*	zustand
+sw_wa_db	einstellung	Schema-Stand Wochenaufgaben
+sw_wa_feed_id	zustand	Feed-Zeiger
+sw_wa_konten	zustand
+sw_wa_plan	zustand	Wochenaufgaben: Plan
+sw_wa_prog	zustand	Wochenaufgaben: Fortschritt
+sw_wa_wenn	zustand
+sw_wdb_cache_*	zustand	Cache
+sw_wdb_last	zustand
+sw_wdb_rang_init	einstellung	Migrationsmarke
+sw_wdb_rang_sig	einstellung
+sw_weltbeginn	zustand	setzt der Werkzustand auf jetzt
+sw_wk_stand_ver	einstellung	Schema-Stand
+sw_wk_stand_zuletzt	zustand
+sw_ws_an_seit	einstellung
+sw_ws_login_text	einstellung
+sw_ws_login_text_vor_sw62	zustand	alte Fassung (Sicherung)
+sw_ws_login_titel	einstellung
+sw_ws_titel	einstellung
+sw_z_atlas	zustand	Cache
+sw_z_belagerungen	zustand	Cache Belagerungen
+sw_z_kosten_alle	zustand	Kosten
+sw_zeitung_letzte	zustand
+sw_zeitung_taeglich_aus	einstellung
+sw_zs_db_ver	einstellung	Schema-Stand
+sw_zs_feed_id	zustand	Feed-Zeiger
+sw_zs_since	zustand
+sw_einrichtung_entwurf	zustand	Einrichtungsassistent: Entwurf, verschwindet beim Abschluss (SW-2)
+sw_systeme	einstellung	Bot-Systeme an/aus (Einrichtungsassistent, Schalter-Seite; SW-2)
+sw_smtp	betreiber	E-Mail-Server, Passwort verschlüsselt (sw-mail.php; SW-2)
+sw_registrierung	einstellung	Wer sich registrieren darf (sw-registrierung.php; SW-2)
+sw_reg_einladungen	betreiber	Einladungscodes (SW-2)
+sw_update_adresse	betreiber	Update-Adresse für Launcher und Client (SW-2)
+sw_cl_gekuerzt	einstellung	Changelog: welche Neuigkeiten schon auf den Changelog gekürzt sind (Migrationsstand, SW-803)

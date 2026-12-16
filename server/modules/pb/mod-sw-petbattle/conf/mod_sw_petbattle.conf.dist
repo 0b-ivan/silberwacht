@@ -1,0 +1,85 @@
+[worldserver]
+
+########################################
+# mod-sw-petbattle – Haustierkampf
+#
+# Rundenbasierte Kämpfe kleiner Haustiere gegen Trainer-NPCs. Das Addon SWPetBattle
+# (Ordner addon/ im Modul) zeigt Kampffenster und Haustierbuch (/haustiere); ohne Addon
+# laufen Kämpfe über Systemnachrichten und .petbattle use/swap/pass/forfeit.
+########################################
+
+#
+#    PetBattle.Enable
+#        Description: Hauptschalter.
+#        Default:     1
+#
+
+PetBattle.Enable = 1
+
+#
+#    PetBattle.RoundTimeout
+#        Description: Sekunden, die ein Spieler pro Runde zum Wählen hat. Danach wird gepasst
+#                     (oder beim Ersetzen das beste Haustier gewählt).
+#        Default:     30
+#
+
+PetBattle.RoundTimeout = 30
+
+#
+#    PetBattle.XpRate
+#        Description: Faktor für die Erfahrung, die Haustiere für Siege bekommen.
+#        Default:     1.0
+#
+
+PetBattle.XpRate = 1.0
+
+#
+#    PetBattle.MaxDistance
+#        Description: Entfernt sich der Spieler weiter als so viele Meter vom Kampfplatz,
+#                     wird der Kampf abgebrochen.
+#        Default:     30
+#
+
+PetBattle.MaxDistance = 30
+
+#
+#    PetBattle.StartQuality
+#        Description: Qualität, die bekannte Haustiere als Kampfhaustier bekommen
+#                     (0 Schlecht, 1 Gewöhnlich, 2 Selten, 3 Episch, 4 Legendär).
+#        Default:     1
+#
+
+PetBattle.StartQuality = 1
+
+#
+#    PetBattle.GrantFromCompanions
+#        Description: Haustiere, die ein Charakter kennt (Haustier-Gegenstand benutzt), werden
+#                     automatisch zu Kampfhaustieren des Accounts.
+#        Default:     1
+#
+
+PetBattle.GrantFromCompanions = 1
+
+#
+#    PetBattle.ChatFallback
+#        Description: Spieler ohne Addon sehen den Kampf als Systemnachrichten.
+#        Default:     1
+#
+
+PetBattle.ChatFallback = 1
+
+#
+#    PetBattle.PlaybackSpeed
+#        Description: Tempo der Kampfwiedergabe in Prozent (200 = doppelt so schnell).
+#        Default:     100
+#
+
+PetBattle.PlaybackSpeed = 100
+
+#
+#    PetBattle.Debug
+#        Description: Kampfbeginn und -ende ins Server-Log schreiben.
+#        Default:     0
+#
+
+PetBattle.Debug = 0

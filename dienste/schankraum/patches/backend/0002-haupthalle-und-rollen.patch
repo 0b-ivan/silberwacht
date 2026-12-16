@@ -1,0 +1,137 @@
+diff --git a/crates/delta/src/routes/session/silberwacht.rs b/crates/delta/src/routes/session/silberwacht.rs
+index 40c1d39..967f2bf 100644
+--- a/crates/delta/src/routes/session/silberwacht.rs
++++ b/crates/delta/src/routes/session/silberwacht.rs
+@@ -8,7 +8,9 @@
+ //!
+ //! Beim ersten Besuch entstehen Konto (`wp-<id>@silberwacht.invalid`, zufälliges Passwort, bestätigt) und Nutzer
+ //! (Benutzername aus dem Anzeigenamen, Anzeigename unverändert); jede Anmeldung erzeugt eine neue Sitzung.
+-use revolt_database::{util::email::normalise_email, Account, Database, PartialUser, User};
++use revolt_database::{
++    util::email::normalise_email, Account, Database, Member, PartialMember, PartialUser, User,
++};
+ use revolt_models::v0;
+ use revolt_result::{create_error, Error, Result};
+ use rocket::{
+@@ -23,6 +25,10 @@ use rocket::{
+ pub struct SwAusweis {
+     wp_id: u64,
+     name: String,
++    /// admin | spielleitung | spieler (SW-701)
++    rolle: String,
++    /// allianz | horde | leer – Fraktion des Mains (SW-701)
++    fraktion: String,
+ }
+ 
+ #[rocket::async_trait]
+@@ -43,7 +49,12 @@ impl<'r> FromRequest<'r> for SwAusweis {
+ 
+         let name = prozent_dekodieren(&kopf("x-sw-name"));
+ 
+-        Outcome::Success(SwAusweis { wp_id, name })
++        Outcome::Success(SwAusweis {
++            wp_id,
++            name,
++            rolle: kopf("x-sw-rolle"),
++            fraktion: kopf("x-sw-fraktion"),
++        })
+     }
+ }
+ 
+@@ -140,6 +151,26 @@ pub async fn silberwacht(
+         }
+     }
+ 
++    // SW-701: Anzeigename bei jeder Anmeldung abgleichen, Haupthalle und Rollen
++    if let Ok(mut user) = db.fetch_user(&account.id).await {
++        let anzeige: String = ausweis.name.trim().chars().take(32).collect();
++        if anzeige.chars().count() >= 2 && user.display_name.as_deref() != Some(anzeige.as_str()) {
++            let _ = user
++                .update(
++                    db,
++                    PartialUser {
++                        display_name: Some(anzeige),
++                        ..Default::default()
++                    },
++                    vec![],
++                )
++                .await;
++        }
++        if let Err(e) = haupthalle(db, &user, &ausweis).await {
++            log::warn!("[SW] Haupthalle für {}: {e:?}", user.id);
++        }
++    }
++
+     Ok(Json(v0::ResponseLogin::Success(
+         account
+             .create_session(db, "Silberwacht (Website)".to_string())
+@@ -147,3 +178,69 @@ pub async fn silberwacht(
+             .into(),
+     )))
+ }
++
++/// Rollen, die der Abgleich verwaltet (Namen in der Haupthalle, angelegt von dienste/schankraum/grundgeruest.py)
++const SW_ROLLEN: [&str; 4] = ["Verwaltung", "Spielleitung", "Allianz", "Horde"];
++
++/// SW-701: jeder Spieler ist Mitglied der Haupthalle (`SW_SCHANKRAUM_HAUPTHALLE`), Rollen aus Website und Main.
++/// Von Hand vergebene Rollen außerhalb von `SW_ROLLEN` bleiben.
++async fn haupthalle(db: &Database, user: &User, ausweis: &SwAusweis) -> Result<()> {
++    let id = std::env::var("SW_SCHANKRAUM_HAUPTHALLE").unwrap_or_default();
++    if id.is_empty() {
++        return Ok(());
++    }
++    let server = db.fetch_server(&id).await?;
++    if server.owner == user.id {
++        return Ok(());
++    }
++    let mut member = match db.fetch_member(&server.id, &user.id).await {
++        Ok(member) => member,
++        Err(_) => Member::create(db, &server, user, None).await?.0,
++    };
++
++    let mut soll: Vec<&str> = vec![];
++    match ausweis.rolle.as_str() {
++        "admin" => soll.extend(["Verwaltung", "Spielleitung"]),
++        "spielleitung" => soll.push("Spielleitung"),
++        _ => {}
++    }
++    match ausweis.fraktion.as_str() {
++        "allianz" => soll.push("Allianz"),
++        "horde" => soll.push("Horde"),
++        _ => {}
++    }
++
++    let mut neu: Vec<String> = member
++        .roles
++        .iter()
++        .filter(|r| {
++            server
++                .roles
++                .get(*r)
++                .map(|rolle| !SW_ROLLEN.contains(&rolle.name.as_str()))
++                .unwrap_or(false)
++        })
++        .cloned()
++        .collect();
++    for (rid, rolle) in &server.roles {
++        if soll.contains(&rolle.name.as_str()) {
++            neu.push(rid.clone());
++        }
++    }
++    neu.sort();
++    let mut alt = member.roles.clone();
++    alt.sort();
++    if neu != alt {
++        member
++            .update(
++                db,
++                PartialMember {
++                    roles: Some(neu),
++                    ..Default::default()
++                },
++                vec![],
++            )
++            .await?;
++    }
++    Ok(())
++}

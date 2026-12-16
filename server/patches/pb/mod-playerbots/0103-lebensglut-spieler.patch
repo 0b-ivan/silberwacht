@@ -1,0 +1,518 @@
+SW 0103 Lebensglut 3: Glut für echte Spieler – kleiner Erfahrungsbonus bei voller Glut, keine Strafe (SW-395)
+
+Auf 0102 (Tagwerk). Neu: src/Ai/World/Rpg/SwLebensglutSpieler.{h,cpp} (Beschreibung im Kopf der .h), die Bot-Logik
+in SwLebensglut bleibt unberührt (nur die Konsole reicht echte Spieler weiter):
+- Glut 0–100 je echtem Spieler, Verbrauch wie bei Bots (Kämpfe, Quests, Tode, Wege, Grundverbrauch – rastend in
+  Gasthaus/Stadt keiner), davon Lebensglut.Spieler.VerbrauchProzent (60).
+- Essen/Trinken aus der Tasche (OnPlayerSpellCast, Zauberkategorie 11/59, kein Alkohol) facht an: 30 Punkte,
+  jede Mahlzeit seit dem Schlaf schwächer (100/60/35/20/10 %), Trinken 60 %.
+- Schlaf = ausgeloggt: Gasthaus oder Hauptstadt (Rast-Bereich) → 100, draußen → halbe Erholung; ganz nach
+  Spieler.SchlafStunden (6), kürzer anteilig.
+- Bonus (OnPlayerGiveXP): ab Spieler.BonusAb (75) +Spieler.BonusProzent (5) % Erfahrung aus allen Quellen.
+- Meldungen beim Einloggen, nach jeder Mahlzeit, beim Über-/Unterschreiten der Bonusgrenze; Befehl „.glut“.
+- Speicher acore_characters.sw_lg_spieler (Tabelle beim Start angelegt).
+
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index 196b8dd..137d2fd 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "SwLebensglut.h"
++#include "SwLebensglutSpieler.h"
+ 
+ #include "AuctionHouseMgr.h"
+ #include "Bag.h"
+@@ -1517,6 +1518,9 @@ namespace SwLebensglut
+             LOG_INFO("playerbots", "SW Lebensglut: {} ist nicht im Spiel.", name);
+             return false;
+         }
++        // SW 0103 (SW-395): echte Spieler haben ihre eigene Glut
++        if (!sRandomPlayerbotMgr.IsRandomBot(bot) && SwLebensglutSpieler::Konsole(bot, was, wert))
++            return true;
+         if (was == "takt")
+             g_naechsterTakt = 0;
+         std::lock_guard<std::mutex> lock(g_mx);
+diff --git a/src/Ai/World/Rpg/SwLebensglutSpieler.cpp b/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
+new file mode 100644
+index 0000000..0e2c643
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
+@@ -0,0 +1,414 @@
++/*
++ * SW 0103 Lebensglut für echte Spieler (SW-395) – Beschreibung im Kopf von SwLebensglutSpieler.h
++ */
++
++#include "SwLebensglutSpieler.h"
++
++#include "Chat.h"
++#include "CommandScript.h"
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "SwBotAuction.h"
++#include "SwLebensglut.h"
++#include "Item.h"
++#include "Log.h"
++#include "ObjectAccessor.h"
++#include "Player.h"
++#include "PlayerScript.h"
++#include "Playerbots.h"
++#include "ScriptMgr.h"
++#include "Spell.h"
++#include "SpellInfo.h"
++#include <algorithm>
++#include <cmath>
++#include <mutex>
++#include <sstream>
++#include <unordered_map>
++#include <vector>
++
++using namespace Acore::ChatCommands;
++
++namespace
++{
++    uint32 U(char const* key, uint32 def)
++    {
++        return SwBotAuction::Einstellung((std::string("Lebensglut.") + key).c_str(), def);
++    }
++    uint32 S(char const* key, uint32 def) { return U((std::string("Spieler.") + key).c_str(), def); }
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++
++    constexpr char const* FARBE = "|cffff8a1f";  // Glut-Orange
++
++    struct Glut
++    {
++        float glut = 100.0f;
++        uint8 mahlzeiten = 0;       // seit dem letzten Schlaf
++        uint32 letzteMahlzeit = 0;
++        uint32 letzterSchlaf = 0;
++        uint8 schlafOrt = 0;        // zuletzt: 1 Gasthaus/Stadt, 2 draußen
++        uint32 kills = 0, quests = 0, tode = 0;
++        uint32 taktZeit = 0;
++        uint32 lmap = 0xFFFFFFFF;
++        float lx = 0, ly = 0;
++        bool bonus = true;          // zuletzt gemeldeter Stand (über BonusAb)
++        bool geaendert = true;
++        int32 wGlut = -1;           // zuletzt geschrieben
++    };
++
++    std::mutex g_mx;
++    std::unordered_map<uint32, Glut> g_sp;  // Low-GUID → Glut der eingeloggten echten Spieler (unter g_mx)
++    uint32 g_naechsterTakt = 0;
++
++    float BonusAb() { return float(S("BonusAb", 75)); }
++
++    void Melden(Player* p, std::string const& text)
++    {
++        if (p && p->GetSession() && S("Meldungen", 1))
++            ChatHandler(p->GetSession()).SendSysMessage(std::string(FARBE) + "Lebensglut|r: " + text);
++    }
++
++    std::string Wirkung(uint8 mahlzeiten)
++    {
++        static uint32 const wirkung[] = {100, 60, 35, 20, 10};
++        return std::to_string(wirkung[std::min<uint32>(mahlzeiten, 4)]) + " %";
++    }
++
++    std::string BonusText()
++    {
++        return "ab " + std::to_string(S("BonusAb", 75)) + " gibt es +" + std::to_string(S("BonusProzent", 5)) +
++               " % Erfahrung";
++    }
++
++    void Schreiben(uint32 guid, Glut const& g, uint32 ausgeloggt)
++    {
++        std::ostringstream q;
++        q << "REPLACE INTO sw_lg_spieler (guid, glut, mahlzeiten, letzte_mahlzeit, letzter_schlaf, schlaf_ort, "
++             "ausgeloggt, ts) VALUES ("
++          << guid << "," << g.glut << "," << uint32(g.mahlzeiten) << "," << g.letzteMahlzeit << ","
++          << g.letzterSchlaf << "," << uint32(g.schlafOrt) << "," << ausgeloggt << ",UNIX_TIMESTAMP())";
++        CharacterDatabase.Execute(q.str());
++    }
++
++    // Grenze BonusAb über-/unterschritten → melden (unter g_mx)
++    void BonusPruefen(Player* p, Glut& g)
++    {
++        bool const jetzt = g.glut >= BonusAb();
++        if (jetzt == g.bonus)
++            return;
++        g.bonus = jetzt;
++        if (jetzt)
++            Melden(p, "Deine Glut lodert wieder (" + std::to_string(int32(std::lround(g.glut))) + ") – +" +
++                          std::to_string(S("BonusProzent", 5)) + " % Erfahrung.");
++        else
++            Melden(p, "Deine Glut sinkt unter " + std::to_string(S("BonusAb", 75)) +
++                          " – der Erfahrungsbonus ruht. Essen facht sie an, Schlaf im Gasthaus entzündet sie neu.");
++    }
++
++    // Welt-Thread: Verbrauch der eingeloggten echten Spieler
++    void Takt()
++    {
++        uint32 const now = Now();
++        if (now < g_naechsterTakt)
++            return;
++        g_naechsterTakt = now + std::max<uint32>(10, U("TaktSekunden", 60));
++        float const anteil = S("VerbrauchProzent", 60) / 100.0f;
++        std::lock_guard<std::mutex> lock(g_mx);
++        for (auto& [guid, g] : g_sp)
++        {
++            Player* p = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(guid));
++            if (!p || !p->IsInWorld() || p->IsBeingTeleported())
++                continue;
++            uint32 const dt = g.taktZeit ? std::min<uint32>(now - g.taktZeit, 600) : 0;
++            g.taktZeit = now;
++            float weg = 0;
++            if (g.lmap == p->GetMapId() && !p->IsInFlight())
++            {
++                float const dx = p->GetPositionX() - g.lx, dy = p->GetPositionY() - g.ly;
++                weg = std::sqrt(dx * dx + dy * dy);
++                if (weg > 800.0f)  // Teleport, Schiff, Ruhestein – kein Fußweg
++                    weg = 0;
++            }
++            g.lmap = p->GetMapId();
++            g.lx = p->GetPositionX();
++            g.ly = p->GetPositionY();
++            // im Gasthaus/in der Stadt rastend kein Grundverbrauch
++            bool const rastet = p->HasRestFlag(REST_FLAG_IN_TAVERN) || p->HasRestFlag(REST_FLAG_IN_CITY);
++            float d = g.kills * U("Verbrauch.KillZehntel", 6) / 10.0f + g.quests * U("Verbrauch.Quest", 3) +
++                      g.tode * U("Verbrauch.Tod", 10) + weg / 100.0f * U("Verbrauch.WegZehntelJe100", 4) / 10.0f +
++                      (rastet ? 0.0f : dt / 60.0f * U("Verbrauch.GrundHundertstelProMin", 5) / 100.0f);
++            g.kills = g.quests = g.tode = 0;
++            g.glut = std::max(0.0f, g.glut - d * anteil);
++            BonusPruefen(p, g);
++            int32 const w = int32(std::lround(g.glut));
++            if (g.geaendert || std::abs(w - g.wGlut) >= 2)
++            {
++                g.geaendert = false;
++                g.wGlut = w;
++                Schreiben(guid, g, 0);
++            }
++        }
++    }
++
++    // Essen/Trinken aus der Tasche: Verbrauchsgut „Essen“ mit Zauberkategorie 11/59, kein Alkohol
++    bool IstMahlzeit(Spell* spell, bool& trinken)
++    {
++        Item* it = spell ? spell->m_CastItem : nullptr;
++        ItemTemplate const* t = it ? it->GetTemplate() : nullptr;
++        if (!t || t->Class != ITEM_CLASS_CONSUMABLE || t->SubClass != ITEM_SUBCLASS_FOOD)
++            return false;
++        uint32 const z = t->Spells[0].SpellId;
++        if (z == 11007 || z == 11008 || z == 11009 || z == 11629 || z == 50986)
++            return false;
++        uint32 const k = t->Spells[0].SpellCategory;
++        trinken = k == 59;
++        return k == 11 || k == 59;
++    }
++
++    bool HandleGlutCommand(ChatHandler* handler)
++    {
++        Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
++        if (!SwLebensglutSpieler::Betrifft(p))
++        {
++            handler->SendSysMessage("Lebensglut ist gerade nicht aktiv.");
++            return true;
++        }
++        Glut g;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            auto it = g_sp.find(p->GetGUID().GetCounter());
++            if (it == g_sp.end())
++            {
++                handler->SendSysMessage("Lebensglut: noch kein Stand – bitte neu einloggen.");
++                return true;
++            }
++            g = it->second;
++        }
++        int32 const glut = int32(std::lround(g.glut));
++        bool const bonus = g.glut >= BonusAb();
++        std::string const stufe = glut >= 90   ? "lodernd"
++                                  : glut >= 75 ? "hell"
++                                  : glut >= 50 ? "warm"
++                                  : glut >= 25 ? "glimmend"
++                                               : "fast erloschen";
++        handler->SendSysMessage(std::string(FARBE) + "Lebensglut " + std::to_string(glut) + "/100|r – " + stufe +
++                                (bonus ? ": +" + std::to_string(S("BonusProzent", 5)) + " % Erfahrung."
++                                       : ". Kein Bonus – " + BonusText() + "."));
++        handler->SendSysMessage("Mahlzeiten seit dem Schlaf: " + std::to_string(g.mahlzeiten) +
++                                " – die nächste wirkt " + Wirkung(g.mahlzeiten) + ".");
++        if (g.letzterSchlaf)
++        {
++            uint32 const std_ = (Now() - g.letzterSchlaf) / HOUR;
++            char const* ort = g.schlafOrt == 1 ? "im Gasthaus" : g.schlafOrt == 2 ? "draußen" : "kurz";
++            handler->SendSysMessage(std::string("Zuletzt geschlafen: ") + ort + ", vor " + std::to_string(std_) +
++                                    (std_ == 1 ? " Stunde." : " Stunden."));
++        }
++        handler->SendSysMessage("Kämpfe, Quests, Wege und Tode zehren an der Glut. Essen facht sie an (jede Mahlzeit "
++                                "schwächer), Ausloggen im Gasthaus oder in einer Hauptstadt entzündet sie neu.");
++        return true;
++    }
++
++    class LebensglutSpielerScript : public PlayerScript
++    {
++    public:
++        LebensglutSpielerScript()
++            : PlayerScript("SwLebensglutSpielerScript",
++                           {PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_BEFORE_LOGOUT, PLAYERHOOK_ON_CREATURE_KILL,
++                            PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST, PLAYERHOOK_ON_PLAYER_JUST_DIED,
++                            PLAYERHOOK_ON_SPELL_CAST, PLAYERHOOK_ON_GIVE_EXP})
++        {
++        }
++
++        // Welt-Thread: Stand laden, Schlaf anrechnen
++        void OnPlayerLogin(Player* p) override
++        {
++            if (!SwLebensglutSpieler::Betrifft(p))
++                return;
++            uint32 const guid = p->GetGUID().GetCounter();
++            uint32 const now = Now();
++            Glut g;
++            g.letzterSchlaf = now;
++            std::string wie = "frisch und ausgeruht";
++            QueryResult r = CharacterDatabase.Query(
++                "SELECT glut, mahlzeiten, letzte_mahlzeit, schlaf_ort, ausgeloggt FROM sw_lg_spieler WHERE guid = {}",
++                guid);
++            if (r)
++            {
++                Field* f = r->Fetch();
++                g.glut = f[0].Get<float>();
++                g.mahlzeiten = f[1].Get<uint8>();
++                g.letzteMahlzeit = f[2].Get<uint32>();
++                uint8 const ort = f[3].Get<uint8>();
++                uint32 const aus = f[4].Get<uint32>();
++                // Schlaf: Gasthaus/Stadt → 100, draußen → halbe Erholung; ganz erst nach SchlafStunden
++                float const stunden = aus && now > aus ? float(now - aus) / HOUR : 0.0f;
++                float const ganz = std::min(1.0f, stunden / float(std::max<uint32>(1, S("SchlafStunden", 6))));
++                float const draussen = U("DraussenErholungProzent", 50) / 100.0f;
++                float const ziel = ort == 1 ? 100.0f : g.glut + (100.0f - g.glut) * draussen;
++                g.glut = std::clamp(g.glut + (ziel - g.glut) * ganz, 0.0f, 100.0f);
++                if (ganz >= 0.5f)
++                    g.mahlzeiten = 0;
++                g.schlafOrt = ganz >= 1.0f ? ort : 0;
++                wie = ganz >= 1.0f ? (ort == 1 ? "ausgeschlafen im Gasthaus" : "unruhig draußen geschlafen")
++                                   : ganz > 0.05f ? "kurz gerastet" : "weiter wach";
++            }
++            g.bonus = g.glut >= BonusAb();
++            Melden(p, std::to_string(int32(std::lround(g.glut))) + "/100 (" + wie + ") – " +
++                          (g.bonus ? "+" + std::to_string(S("BonusProzent", 5)) + " % Erfahrung." : BonusText() + ".") +
++                          " Mehr mit .glut");
++            std::lock_guard<std::mutex> lock(g_mx);
++            g_sp[guid] = g;
++        }
++
++        // Welt-Thread: Schlafort merken, Stand schreiben
++        void OnPlayerBeforeLogout(Player* p) override
++        {
++            uint32 const guid = p->GetGUID().GetCounter();
++            std::lock_guard<std::mutex> lock(g_mx);
++            auto it = g_sp.find(guid);
++            if (it == g_sp.end())
++                return;
++            Glut g = it->second;
++            g_sp.erase(it);
++            g.schlafOrt = p->HasRestFlag(REST_FLAG_IN_TAVERN) || p->HasRestFlag(REST_FLAG_IN_CITY) ? 1 : 2;
++            g.letzterSchlaf = Now();
++            Schreiben(guid, g, Now());
++        }
++
++        void OnPlayerCreatureKill(Player* p, Creature* /*killed*/) override { Zaehlen(p, 0); }
++        void OnPlayerCompleteQuest(Player* p, Quest const* /*quest*/) override { Zaehlen(p, 1); }
++        void OnPlayerJustDied(Player* p) override { Zaehlen(p, 2); }
++
++        // Map-Thread: Essen/Trinken aus der Tasche
++        void OnPlayerSpellCast(Player* p, Spell* spell, bool /*skipCheck*/) override
++        {
++            bool trinken = false;
++            if (!IstMahlzeit(spell, trinken))
++                return;
++            uint32 const now = Now();
++            std::lock_guard<std::mutex> lock(g_mx);
++            auto it = g_sp.find(p->GetGUID().GetCounter());
++            if (it == g_sp.end())
++                return;
++            Glut& g = it->second;
++            // Essen und Trinken kurz hintereinander sind eine Mahlzeit
++            if (g.letzteMahlzeit && now < g.letzteMahlzeit + U("Mahlzeit.AbstandSekunden", 600))
++                return;
++            static uint32 const wirkung[] = {100, 60, 35, 20, 10};
++            float const vorher = g.glut;
++            g.glut = std::min(100.0f, g.glut + U("Mahlzeit.Punkte", 30) * wirkung[std::min<uint32>(g.mahlzeiten, 4)] /
++                                                   100.0f * (trinken ? 0.6f : 1.0f));
++            ++g.mahlzeiten;
++            g.letzteMahlzeit = now;
++            g.geaendert = true;
++            Melden(p, std::string(trinken ? "Der Trank" : "Die Mahlzeit") + " facht deine Glut an: " +
++                          std::to_string(int32(std::lround(vorher))) + " → " +
++                          std::to_string(int32(std::lround(g.glut))) + " (die nächste wirkt " + Wirkung(g.mahlzeiten) +
++                          ").");
++            BonusPruefen(p, g);
++        }
++
++        // Map-Thread: Bonus ab BonusAb
++        void OnPlayerGiveXP(Player* p, uint32& amount, Unit* /*victim*/, uint8 /*xpSource*/) override
++        {
++            if (!amount)
++                return;
++            uint32 const prozent = S("BonusProzent", 5);
++            if (!prozent)
++                return;
++            std::lock_guard<std::mutex> lock(g_mx);
++            auto it = g_sp.find(p->GetGUID().GetCounter());
++            if (it != g_sp.end() && it->second.glut >= BonusAb())
++                amount += std::max<uint32>(1, amount * prozent / 100);
++        }
++
++    private:
++        static void Zaehlen(Player* p, uint8 was)
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            auto it = g_sp.find(p->GetGUID().GetCounter());
++            if (it == g_sp.end())
++                return;
++            (was == 0 ? it->second.kills : was == 1 ? it->second.quests : it->second.tode)++;
++        }
++    };
++
++    class LebensglutSpielerWorldScript : public WorldScript
++    {
++    public:
++        LebensglutSpielerWorldScript()
++            : WorldScript("SwLebensglutSpielerWorldScript", {WORLDHOOK_ON_STARTUP, WORLDHOOK_ON_UPDATE})
++        {
++        }
++
++        void OnStartup() override
++        {
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS sw_lg_spieler (guid INT UNSIGNED NOT NULL PRIMARY KEY, "
++                "glut FLOAT NOT NULL DEFAULT 100, mahlzeiten TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++                "letzte_mahlzeit INT UNSIGNED NOT NULL DEFAULT 0, letzter_schlaf INT UNSIGNED NOT NULL DEFAULT 0, "
++                "schlaf_ort TINYINT UNSIGNED NOT NULL DEFAULT 0, ausgeloggt INT UNSIGNED NOT NULL DEFAULT 0, "
++                "ts INT UNSIGNED NOT NULL DEFAULT 0) ENGINE=InnoDB "
++                "DEFAULT CHARSET=utf8mb4 COMMENT='SW 0103 Lebensglut echter Spieler (SW-395)'");
++        }
++
++        void OnUpdate(uint32 /*diff*/) override
++        {
++            if (SwLebensglut::An() && S("Enable", 1))
++                Takt();
++        }
++    };
++
++    class LebensglutSpielerCommandScript : public CommandScript
++    {
++    public:
++        LebensglutSpielerCommandScript() : CommandScript("SwLebensglutSpielerCommandScript") {}
++
++        ChatCommandTable GetCommands() const override
++        {
++            static ChatCommandTable commandTable = {
++                {"glut", HandleGlutCommand, SEC_PLAYER, Console::No},
++            };
++            return commandTable;
++        }
++    };
++}
++
++namespace SwLebensglutSpieler
++{
++    bool Betrifft(Player* player)
++    {
++        return player && player->GetSession() && !GET_PLAYERBOT_AI(player) && SwLebensglut::An() && S("Enable", 1);
++    }
++
++    bool Konsole(Player* player, std::string const& was, uint32 wert)
++    {
++        if (!player || GET_PLAYERBOT_AI(player))
++            return false;
++        std::lock_guard<std::mutex> lock(g_mx);
++        auto it = g_sp.find(player->GetGUID().GetCounter());
++        if (it == g_sp.end())
++        {
++            LOG_INFO("playerbots",
++                     "SW Lebensglut: {} ist ein echter Spieler ohne Glut-Stand (aus oder nicht eingeloggt).",
++                     player->GetName());
++            return true;
++        }
++        Glut& g = it->second;
++        if (was == "glut")
++        {
++            g.glut = float(std::min<uint32>(wert, 100));
++            g.geaendert = true;
++            BonusPruefen(player, g);
++        }
++        LOG_INFO("playerbots", "SW Lebensglut: {} (echter Spieler) Glut {:.1f}, Mahlzeiten seit Schlaf {}, Bonus {}",
++                 player->GetName(), g.glut, uint32(g.mahlzeiten), g.glut >= BonusAb() ? "ja" : "nein");
++        return true;
++    }
++
++    void AddScripts()
++    {
++        new LebensglutSpielerScript();
++        new LebensglutSpielerWorldScript();
++        new LebensglutSpielerCommandScript();
++    }
++}
+diff --git a/src/Ai/World/Rpg/SwLebensglutSpieler.h b/src/Ai/World/Rpg/SwLebensglutSpieler.h
+new file mode 100644
+index 0000000..780e7b3
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwLebensglutSpieler.h
+@@ -0,0 +1,36 @@
++/*
++ * SW 0103 Lebensglut für echte Spieler (SW-395): kleiner Erfahrungsbonus bei voller Glut, keine Strafe
++ *
++ * Echte Spieler (ohne Playerbot-KI) haben dieselbe Glut 0–100 wie die Zufallsbots (0100): Kämpfe, Quests, Tode, Wege
++ * und ein Grundverbrauch je Minute zehren an ihr (nur Lebensglut.Spieler.VerbrauchProzent davon). Essen und Trinken aus
++ * der Tasche fachen sie an – jede Mahlzeit seit dem Schlaf schwächer (100/60/35/20/10 %), erkannt am Zauber des
++ * Gegenstands. Schlaf = ausgeloggt: im Gasthaus oder in einer Hauptstadt (Rast-Bereich) volle Glut, draußen halbe
++ * Erholung; ganz erst nach Spieler.SchlafStunden, kürzere Pausen anteilig.
++ * Ab Spieler.BonusAb gibt es Spieler.BonusProzent mehr Erfahrung (alle Quellen). Darunter nichts – keine Strafe.
++ * Sichtbar: Systemmeldungen beim Einloggen, bei jeder Mahlzeit und beim Über-/Unterschreiten der Bonusgrenze,
++ * Befehl „.glut“. Speicher: acore_characters.sw_lg_spieler (auch für die Website).
++ * Rechnen im Welt-Thread (WorldScript::OnUpdate), Haken aus den Map-Threads zählen unter einem eigenen Mutex.
++ * Schalter (sw_bot_einstellung bzw. Playerbots.BotAuction.Lebensglut.Spieler.*): Enable, VerbrauchProzent, BonusAb,
++ * BonusProzent, SchlafStunden, Meldungen. Braucht Lebensglut.Enable.
++ */
++
++#ifndef SW_LEBENSGLUT_SPIELER_H
++#define SW_LEBENSGLUT_SPIELER_H
++
++#include "Define.h"
++
++#include <string>
++
++class Player;
++
++namespace SwLebensglutSpieler
++{
++    // echter Spieler mit Lebensglut (Lebensglut und Spieler.Enable an, keine Playerbot-KI)?
++    bool Betrifft(Player* player);
++    // Konsole „rndbot lebensglut <Spieler> glut <n>“ – true, wenn der Name ein echter Spieler war
++    bool Konsole(Player* player, std::string const& was, uint32 wert);
++
++    void AddScripts();
++}
++
++#endif
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index 313a057..386aba3 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "Playerbots.h"
+ #include "SwLebensglut.h"
++#include "SwLebensglutSpieler.h"
+ #include "SwBotWaechter.h"
+ #include "BattleGroundTactics.h"
+ #include "BattlefieldScript.h"
+@@ -668,6 +669,7 @@ void AddPlayerbotsScripts()
+     new PlayerbotsDatabaseScript();
+     new PlayerbotsPlayerScript();
+     SwLebensglut::AddScripts();  // SW 0100
++    SwLebensglutSpieler::AddScripts();  // SW 0103 (SW-395)
+     SwBotWaechter::AddScripts();  // SW 0101 (SW-404)
+     new PlayerbotsMiscScript();
+     new PlayerbotsServerScript();

@@ -1,0 +1,240 @@
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 9927e71..97d6179 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -33,8 +33,14 @@
+ #include "TravelMgr.h"
+ #include "WaypointMovementGenerator.h"
+ #include "G3D/Vector2.h"
++#include "Config.h"
++#include "GameTime.h"
++#include "MapMgr.h"
++#include <algorithm>
+ #include <cmath>
+ #include <cstdlib>
++#include <mutex>
++#include <unordered_map>
+ 
+ void TellRpgStatusAction::WhisperStatusChange(Player* owner, std::string const& statusName)
+ {
+@@ -246,6 +252,170 @@ bool StartRpgDoQuestAction::Execute(Event event)
+     return false;
+ }
+ 
++// ---------------------------------------------------------------------------------------------
++// SW Stadtleben: Random-Bots verbringen ab und zu 15–30 Minuten in einer Hauptstadt ihrer
++// Fraktion (Bank, Händler, Lehrer, Gasthaus – über WANDER_NPC, dazwischen REST). Pro Stadt
++// höchstens Playerbots.CityLife.MaxPerCity Bots gleichzeitig, damit die Welt nicht leer wird.
++// Ziele: Bankierplätze aus TravelMgr::GetCityLocations (Gewichte Playerbots.TeleTo<Stadt>Weight).
++// ---------------------------------------------------------------------------------------------
++namespace
++{
++    std::mutex gCityLifeMutex;
++    // Zone -> (Bot-GUID -> Ende des Aufenthalts in Unix-Sekunden)
++    std::unordered_map<uint32, std::unordered_map<ObjectGuid::LowType, uint32>> gCityLifeBots;
++
++    uint32 CityLifeNow() { return uint32(GameTime::GetGameTime().count()); }
++
++    // Aufrufer hält gCityLifeMutex
++    uint32 CityLifeCountLocked(uint32 zone, uint32 now)
++    {
++        auto itr = gCityLifeBots.find(zone);
++        if (itr == gCityLifeBots.end())
++            return 0;
++        for (auto b = itr->second.begin(); b != itr->second.end();)
++            b = (b->second <= now) ? itr->second.erase(b) : std::next(b);
++        return uint32(itr->second.size());
++    }
++
++    void CityLifeEnd(Player* bot, NewRpgInfo& info)
++    {
++        if (!info.cityStayUntil)
++            return;
++        {
++            std::lock_guard<std::mutex> lock(gCityLifeMutex);
++            auto itr = gCityLifeBots.find(info.cityStayZone);
++            if (itr != gCityLifeBots.end())
++                itr->second.erase(bot->GetGUID().GetCounter());
++        }
++        info.cityStayUntil = 0;
++        info.cityStayZone = 0;
++    }
++
++    bool IsOwnCapital(Player* bot, uint32 zoneId)
++    {
++        AreaTableEntry const* zone = sAreaTableStore.LookupEntry(zoneId);
++        if (!zone || !(zone->flags & AREA_FLAG_CAPITAL))
++            return false;
++        // team: 2 = Allianz, 4 = Horde (wie RandomPlayerbotMgr::RandomTeleport)
++        if (zone->team == 4 && bot->GetTeamId() == TEAM_ALLIANCE)
++            return false;
++        if (zone->team == 2 && bot->GetTeamId() == TEAM_HORDE)
++            return false;
++        return true;
++    }
++
++    // Wechselt innerhalb eines laufenden Aufenthalts zwischen NPCs besuchen und Pause.
++    // false: Aufenthalt vorbei (oder Bot hat die Stadt verlassen) -> normaler Ablauf.
++    bool CityLifeContinue(Player* bot, NewRpgInfo& info)
++    {
++        if (!info.cityStayUntil)
++            return false;
++        if (CityLifeNow() >= info.cityStayUntil || bot->GetZoneId() != info.cityStayZone)
++        {
++            CityLifeEnd(bot, info);
++            return false;
++        }
++        if (roll_chance_i(sConfigMgr->GetOption<int32>("Playerbots.CityLife.RestChance", 25)))
++        {
++            info.ChangeToRest();
++            bot->SetStandState(UNIT_STAND_STATE_SIT);
++        }
++        else
++            info.ChangeToWanderNpc();
++        return true;
++    }
++
++    bool CityLifeTryStart(Player* bot, PlayerbotAI* botAI, NewRpgInfo& info)
++    {
++        // laufender Aufenthalt (z. B. nach Teleport/KI-Reset wieder IDLE) einfach fortsetzen
++        if (info.cityStayUntil)
++            return CityLifeContinue(bot, info);
++
++        if (!sConfigMgr->GetOption<bool>("Playerbots.CityLife.Enable", true))
++            return false;
++        if (bot->GetLevel() < sConfigMgr->GetOption<uint32>("Playerbots.CityLife.MinLevel", 10))
++            return false;
++        if (!roll_chance_i(sConfigMgr->GetOption<int32>("Playerbots.CityLife.Chance", 20)))
++            return false;
++        if (!bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported() || bot->IsRooted() ||
++            bot->GetGroup() || bot->InBattleground() || bot->InArena() || bot->InBattlegroundQueue() ||
++            !bot->GetMap() || bot->GetMap()->Instanceable())
++            return false;
++
++        uint32 const maxPerCity = sConfigMgr->GetOption<uint32>("Playerbots.CityLife.MaxPerCity", 8);
++        uint32 const stayMin = sConfigMgr->GetOption<uint32>("Playerbots.CityLife.StayMinMinutes", 15);
++        uint32 const stayMax = std::max(stayMin, sConfigMgr->GetOption<uint32>("Playerbots.CityLife.StayMaxMinutes", 30));
++        uint32 const now = CityLifeNow();
++        uint32 const until = now + urand(stayMin, stayMax) * MINUTE;
++
++        auto reserve = [&](uint32 zone) -> bool
++        {
++            std::lock_guard<std::mutex> lock(gCityLifeMutex);
++            if (CityLifeCountLocked(zone, now) >= maxPerCity)
++                return false;
++            gCityLifeBots[zone][bot->GetGUID().GetCounter()] = until;
++            return true;
++        };
++
++        // schon in einer eigenen Hauptstadt (z. B. per Flug angekommen): ohne Teleport bleiben
++        if (IsOwnCapital(bot, bot->GetZoneId()))
++        {
++            if (!reserve(bot->GetZoneId()))
++                return false;
++            info.cityStayUntil = until;
++            info.cityStayZone = bot->GetZoneId();
++            info.ChangeToWanderNpc();
++            return true;
++        }
++
++        // Teleport nur, wenn ihn kein echter Spieler sieht (wie RandomTeleport)
++        if (botAI->HasPlayerNearby(150.0f))
++            return false;
++
++        std::vector<WorldLocation> locs = sTravelMgr.GetCityLocations(bot);
++        locs.erase(std::remove_if(locs.begin(), locs.end(), [](WorldLocation const& l)
++                   {
++                       auto const& maps = sPlayerbotAIConfig.RandomBotMaps;
++                       return std::find(maps.begin(), maps.end(), l.GetMapId()) == maps.end();
++                   }), locs.end());
++        std::shuffle(locs.begin(), locs.end(), RandomEngine::Instance());
++
++        for (WorldLocation const& loc : locs)
++        {
++            Map* map = sMapMgr->FindMap(loc.GetMapId(), 0);
++            if (!map)
++                continue;
++            float x = loc.GetPositionX(), y = loc.GetPositionY(), z = loc.GetPositionZ();
++            uint32 zone = map->GetZoneId(bot->GetPhaseMask(), x, y, z);
++            if (!IsOwnCapital(bot, zone))
++                continue;
++            if (map->IsInWater(bot->GetPhaseMask(), x, y, z, bot->GetCollisionHeight()))
++                continue;
++            float ground = map->GetHeight(bot->GetPhaseMask(), x, y, z + 0.5f);
++            if (ground <= INVALID_HEIGHT)
++                continue;
++            if (!reserve(zone))
++                continue;
++
++            bot->GetMotionMaster()->Clear();
++            bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++            if (!bot->TeleportTo(loc.GetMapId(), x, y, ground + 0.05f, loc.GetOrientation()))
++            {
++                std::lock_guard<std::mutex> lock(gCityLifeMutex);
++                gCityLifeBots[zone].erase(bot->GetGUID().GetCounter());
++                return false;
++            }
++            info.cityStayUntil = until;
++            info.cityStayZone = zone;
++            info.ChangeToWanderNpc();
++            LOG_DEBUG("playerbots", "[CityLife] {} (Stufe {}) -> Zone {} für {} min", bot->GetName(), bot->GetLevel(),
++                      zone, (until - now) / MINUTE);
++            return true;
++        }
++        return false;
++    }
++}
++
+ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+ {
+     // SW: Bots echter Spieler (Gefaehrten, Gruppen-Bots) wechseln den RPG-Status nie selbst,
+@@ -258,6 +428,8 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+     switch (status)
+     {
+         case RPG_IDLE:
++            if (CityLifeTryStart(bot, botAI, info))
++                return true;
+             return RandomChangeStatus({RPG_GO_CAMP, RPG_GO_GRIND, RPG_WANDER_RANDOM, RPG_WANDER_NPC, RPG_DO_QUEST,
+                                        RPG_TRAVEL_FLIGHT, RPG_REST, RPG_OUTDOOR_PVP, RPG_DO_GATHER});
+ 
+@@ -301,6 +473,8 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+         {
+             if (info.HasStatusPersisted(statusWanderNpcDuration))
+             {
++                if (CityLifeContinue(bot, info))
++                    return true;
+                 info.ChangeToIdle();
+                 return true;
+             }
+@@ -329,9 +503,13 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+         }
+         case RPG_REST:
+         {
+-            // REST -> IDLE
+-            if (info.HasStatusPersisted(statusRestDuration))
++            // REST -> IDLE (in der Stadt länger sitzen bleiben)
++            if (info.HasStatusPersisted(info.cityStayUntil
++                    ? sConfigMgr->GetOption<int32>("Playerbots.CityLife.RestSeconds", 90) * IN_MILLISECONDS
++                    : statusRestDuration))
+             {
++                if (CityLifeContinue(bot, info))
++                    return true;
+                 info.ChangeToIdle();
+                 return true;
+             }
+diff --git a/src/Ai/World/Rpg/NewRpgInfo.h b/src/Ai/World/Rpg/NewRpgInfo.h
+index e120f32..fd58059 100644
+--- a/src/Ai/World/Rpg/NewRpgInfo.h
++++ b/src/Ai/World/Rpg/NewRpgInfo.h
+@@ -92,6 +92,11 @@ struct NewRpgInfo
+ 
+     uint32 startT{0};  // start timestamp of the current status
+ 
++    // SW Stadtleben: Aufenthalt in einer Hauptstadt (Unix-Sekunden bis wann, Zone der Stadt).
++    // Bleibt bei ChangeTo*/Reset erhalten; 0 = kein Aufenthalt.
++    uint32 cityStayUntil{0};
++    uint32 cityStayZone{0};
++
+     // MOVE_FAR
+     float nearestMoveFarDis{FLT_MAX};
+     uint32 stuckTs{0};

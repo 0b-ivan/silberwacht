@@ -1,0 +1,131 @@
+diff -ru a/packages/client/src/interface/navigation/channels/ServerSidebar.tsx b/packages/client/src/interface/navigation/channels/ServerSidebar.tsx
+--- a/packages/client/src/interface/navigation/channels/ServerSidebar.tsx
++++ b/packages/client/src/interface/navigation/channels/ServerSidebar.tsx
+@@ -337,7 +337,8 @@
+       <ServerName onClick={props.openServerInfo}>
+         <TextWithEmoji content={props.server.name} />
+       </ServerName>
+-      <Show when={props.canManageServer}>
++      {/* Silberwacht (SW-819), User 13.12.: kein Zahnrad im Kopf der Halle – verwaltet wird in der Verwaltung */}
++      <Show when={false && props.canManageServer}>
+         <IconButton
+           size="xs"
+           width="narrow"
+diff -ru a/packages/client/src/interface/channels/ChannelHeader.tsx b/packages/client/src/interface/channels/ChannelHeader.tsx
+--- a/packages/client/src/interface/channels/ChannelHeader.tsx
++++ b/packages/client/src/interface/channels/ChannelHeader.tsx
+@@ -157,7 +157,8 @@
+ 
+       <Show
+         when={
+-          (props.channel.type === "Group" || props.channel.serverId) &&
++          // Silberwacht (SW-819): Hallenkanäle werden in der Verwaltung eingestellt, kein Zahnrad im Kanalkopf
++          props.channel.type === "Group" &&
+           props.channel.orPermission("ManageChannel", "ManagePermissions")
+         }
+       >
+diff -ru a/packages/client/src/interface/Sidebar.tsx b/packages/client/src/interface/Sidebar.tsx
+--- a/packages/client/src/interface/Sidebar.tsx
++++ b/packages/client/src/interface/Sidebar.tsx
+@@ -120,6 +120,10 @@
+   // User 12.12.: auch für die Spielleitung keine Server-Leiste – es gibt nur die eine Halle; verwalten geht über ⚙ im Kopf der Halle
+   const spielleitung = () => false;
+   const halle = createMemo(() => [...client()!.servers.values()][0]);
++  const letzteUnterhaltung = () => {
++    const c = state.ordering.orderedConversations(client())[0];
++    return c ? `/channel/${c.id}` : "/friends";
++  };
+   const ungelesen = createMemo(
+     () =>
+       state.ordering
+@@ -176,7 +180,8 @@
+                 <Symbol>forum</Symbol>
+                 Halle
+               </A>
+-              <A href="/app" data-aktiv={params.server ? "nein" : "ja"}>
++              {/* SW-819: /app führt seit 0037 in die Halle – Nachrichten öffnen die letzte Unterhaltung bzw. die Freunde */}
++              <A href={letzteUnterhaltung()} data-aktiv={params.server ? "nein" : "ja"}>
+                 <Symbol>mail</Symbol>
+                 Nachrichten
+                 <Show when={ungelesen()}>
+@@ -185,17 +190,17 @@
+               </A>
+               <button
+                 type="button"
+-                title="Sprache & Video (weitere Einstellungen im selben Fenster)"
+-                aria-label="Sprache & Video"
++                title="Einstellungen"
++                aria-label="Einstellungen"
+                 onClick={() =>
+                   openModal({
+                     type: "settings",
+                     config: "user",
+-                    context: { page: "voice" },
++                    context: { page: "appearance" },
+                   })
+                 }
+               >
+-                <Symbol>mic</Symbol>
++                <Symbol>settings</Symbol>
+               </button>
+             </SwLeiste>
+           </Show>
+diff -ru a/packages/client/components/app/interface/settings/UserSettings.tsx b/packages/client/components/app/interface/settings/UserSettings.tsx
+--- a/packages/client/components/app/interface/settings/UserSettings.tsx
++++ b/packages/client/components/app/interface/settings/UserSettings.tsx
+@@ -29,7 +29,7 @@
+ import pkg from "../../../../../../package.json";
+ 
+ import { SettingsConfiguration } from ".";
+-import { AccountCard, BackCard } from "./user/_AccountCard";
++import { BackCard } from "./user/_AccountCard";
+ import { MyAccount } from "./user/Account";
+ import AdvancedSettings from "./user/Advanced";
+ import { AppearanceMenu } from "./user/appearance";
+@@ -120,7 +120,7 @@
+       prepend: (
+         <Column gap="s">
+           <BackCard onClose={onClose} />
+-          <AccountCard />
++          {/* SW-819: kein „Mein Konto“ – angemeldet wird über die Website */}
+           <div />
+         </Column>
+       ),
+@@ -202,6 +202,8 @@
+       entries: [
+         {
+           title: <Trans>User Settings</Trans>,
++          // SW-819, User 13.12.: Konto, Profil, Sitzungen im Web-Chat nicht nötig (Konto = Website-Konto)
++          hidden: true,
+           entries: [
+             {
+               id: "account",
+@@ -255,6 +257,7 @@
+             // },
+             {
+               id: "voice",
++              hidden: true, // SW-819: Sprache & Video stellt man im Anruf selbst ein
+               icon: <MdMic {...iconSize(20)} />,
+               title: limits().video ? (
+                 <Trans>Voice & Video</Trans>
+@@ -280,6 +283,7 @@
+             // },
+             {
+               id: "notifications",
++              hidden: true, // SW-819
+               icon: <MdNotifications {...iconSize(20)} />,
+               title: <Trans>Notifications</Trans>,
+             },
+diff -ru a/packages/client/components/app/interface/settings/user/Advanced.tsx b/packages/client/components/app/interface/settings/user/Advanced.tsx
+--- a/packages/client/components/app/interface/settings/user/Advanced.tsx
++++ b/packages/client/components/app/interface/settings/user/Advanced.tsx
+@@ -48,7 +48,8 @@
+         </Checkbox>
+       </Column>
+       <CategoryButton.Group>
+-        <For each={AVAILABLE_EXPERIMENTS}>
++        {/* SW-819: keine Experiment-Platzhalter („GIF Picker Placeholder“, „Plugins v2 Placeholder“) */}
++        <For each={[] as typeof AVAILABLE_EXPERIMENTS}>
+           {(key) => (
+             <CategoryButton
+               action={

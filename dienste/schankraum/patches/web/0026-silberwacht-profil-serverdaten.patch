@@ -1,0 +1,168 @@
+diff -ru a/packages/client/components/ui/components/features/profiles/ProfileCharaktere.tsx b/packages/client/components/ui/components/features/profiles/ProfileCharaktere.tsx
+--- a/packages/client/components/ui/components/features/profiles/ProfileCharaktere.tsx	2026-12-12 22:12:36
++++ b/packages/client/components/ui/components/features/profiles/ProfileCharaktere.tsx	2026-12-12 22:12:36
+@@ -26,10 +26,30 @@
+   link: string;
+   main: boolean;
+   verborgen?: boolean;
++  fraktion?: string;
++  wappen?: string;
+ };
+ 
+-type Profil = { spieler: string; charaktere: Charakter[]; einstellung: string };
++/** SW-772: Server-Daten (features/schankraum.php sw_sr_profil_mehr) – jedes Feld kann fehlen. */
++type Silberwacht = {
++  ruhm?: number;
++  ruhm_name?: string;
++  abzeichen?: { name: string; bild: string; stufe: number }[];
++  abzeichen_link?: string;
++  spielzeit_std?: number;
++  online?: boolean;
++  zuletzt?: string;
++  erfolge?: number;
++  erfolgspunkte?: number;
++  realm_firsts?: { erfolg: string; charakter: string }[];
++  glut?: { charakter: string; wert: number; wort: string; lage: string };
++  steckbrief?: { text: string; link: string };
++};
+ 
++type Profil = { spieler: string; charaktere: Charakter[]; einstellung: string; silberwacht?: Silberwacht };
++
++const zahl = (n: number) => n.toLocaleString("de-DE");
++
+ export function ProfileCharaktere(props: { user: User; full?: boolean }) {
+   const query = useQuery(() => ({
+     queryKey: ["sw-charaktere", props.user.id],
+@@ -46,7 +66,68 @@
+   // In der Seitenleiste der Website öffnen Links die Seite drumherum, sonst einen neuen Tab
+   const ziel = window.top !== window.self ? "_top" : "_blank";
+ 
++  const sw = () => query.data?.silberwacht;
++
+   return (
++    <>
++    <Show when={sw() && (sw()!.ruhm !== undefined || sw()!.erfolge !== undefined)}>
++      <ProfileCard width={props.full ? 3 : 2}>
++        <Text class="title" size="large">
++          Silberwacht
++        </Text>
++        <Werte>
++          <Show when={sw()!.ruhm !== undefined}>
++            <Wert>
++              <b>{zahl(sw()!.ruhm!)}</b>
++              <span>{sw()!.ruhm_name ?? "Ruhmespunkte"}</span>
++            </Wert>
++          </Show>
++          <Show when={sw()!.erfolge !== undefined}>
++            <Wert>
++              <b>{zahl(sw()!.erfolge!)}</b>
++              <span>Erfolge ({zahl(sw()!.erfolgspunkte ?? 0)} Punkte)</span>
++            </Wert>
++          </Show>
++          <Show when={sw()!.spielzeit_std !== undefined}>
++            <Wert>
++              <b>{zahl(sw()!.spielzeit_std!)} Std.</b>
++              <span>
++                <Show when={sw()!.online} fallback={sw()!.zuletzt ? `zuletzt ${sw()!.zuletzt}` : "gespielt"}>
++                  <Online>●</Online> gerade im Spiel
++                </Show>
++              </span>
++            </Wert>
++          </Show>
++        </Werte>
++        <Show when={sw()!.abzeichen?.length}>
++          <Abzeichen href={sw()!.abzeichen_link} target={ziel} rel="noopener" title="Abzeichen ansehen">
++            <For each={sw()!.abzeichen}>
++              {(a) => <img src={a.bild} alt={a.name} title={a.name} data-stufe={a.stufe} loading="lazy" />}
++            </For>
++          </Abzeichen>
++        </Show>
++        <Show when={sw()!.realm_firsts?.length}>
++          <Text class="label">
++            Realm-First:{" "}
++            {sw()!.realm_firsts!.map((f) => (f.charakter ? `${f.erfolg} (${f.charakter})` : f.erfolg)).join(" · ")}
++          </Text>
++        </Show>
++        <Show when={sw()!.glut}>
++          <Glut title={`Lebensglut von ${sw()!.glut!.charakter}`}>
++            <span class="balken"><span style={{ width: `${sw()!.glut!.wert}%` }} /></span>
++            <span>
++              Lebensglut {sw()!.glut!.wert} · {sw()!.glut!.wort}
++              {sw()!.glut!.lage ? ` · ${sw()!.glut!.lage}` : ""}
++            </span>
++          </Glut>
++        </Show>
++        <Show when={sw()!.steckbrief}>
++          <Steckbrief href={sw()!.steckbrief!.link} target={ziel} rel="noopener">
++            ⚠ {sw()!.steckbrief!.text} · Steckbrief →
++          </Steckbrief>
++        </Show>
++      </ProfileCard>
++    </Show>
+     <Show when={query.data?.charaktere?.length}>
+       <ProfileCard width={props.full ? 3 : 2}>
+         <Text class="title" size="large">
+@@ -59,6 +140,9 @@
+                 <Bild src={c.bild} alt="" loading="lazy" />
+                 <Angaben>
+                   <Name style={{ color: c.farbe }}>
++                    <Show when={c.wappen}>
++                      <Wappen src={c.wappen} alt={c.fraktion ?? ""} title={c.fraktion} />
++                    </Show>
+                     {c.name}
+                     <Show when={c.main}>
+                       <Marke>Main</Marke>
+@@ -88,8 +172,53 @@
+         </Show>
+       </ProfileCard>
+     </Show>
++    </>
+   );
+ }
++
++const Werte = styled("div", {
++  base: { display: "flex", flexWrap: "wrap", gap: "var(--gap-md)" },
++});
++
++const Wert = styled("div", {
++  base: {
++    display: "flex",
++    flexDirection: "column",
++    minWidth: "96px",
++    "& b": { fontSize: "18px", fontWeight: 600 },
++    "& span": { fontSize: "12px", opacity: 0.8 },
++  },
++});
++
++const Abzeichen = styled("a", {
++  base: {
++    display: "flex",
++    flexWrap: "wrap",
++    gap: "6px",
++    "& img": { width: "28px", height: "28px", borderRadius: "6px", border: "2px solid #8c6239" },
++    "& img[data-stufe='2']": { borderColor: "#c0c6cf" },
++    "& img[data-stufe='3']": { borderColor: "#e2b04a" },
++  },
++});
++
++const Glut = styled("div", {
++  base: {
++    display: "flex",
++    alignItems: "center",
++    gap: "var(--gap-sm)",
++    fontSize: "12px",
++    "& .balken": { width: "80px", height: "6px", borderRadius: "3px", background: "rgba(255,255,255,.12)", overflow: "hidden", flexShrink: 0 },
++    "& .balken span": { display: "block", height: "100%", background: "linear-gradient(90deg, #a5522c, #e2b04a)" },
++  },
++});
++
++const Steckbrief = styled("a", {
++  base: { fontSize: "12px", color: "#e07a5f", textDecoration: "none", "&:hover": { textDecoration: "underline" } },
++});
++
++const Wappen = styled("img", {
++  base: { width: "16px", height: "16px", flexShrink: 0 },
++});
+ 
+ const Liste = styled("div", {
+   base: { display: "flex", flexDirection: "column", gap: "var(--gap-sm)" },

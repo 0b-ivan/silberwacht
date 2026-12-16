@@ -1,0 +1,43 @@
+Silberwacht SW-631: Trunksucht – Städte ohne Bots (Volk im Zeitalter nicht freigeschaltet, z. B. Exodar/Silbermond vor TBC) nicht in Status und Log
+
+diff --git a/src/Ai/World/Rpg/SwTrunksucht.cpp b/src/Ai/World/Rpg/SwTrunksucht.cpp
+index 8265012..c593af3 100644
+--- a/src/Ai/World/Rpg/SwTrunksucht.cpp
++++ b/src/Ai/World/Rpg/SwTrunksucht.cpp
+@@ -116,6 +116,7 @@ namespace
+     std::array<float, STAEDTE> g_elend{};
+     std::array<uint32, STAEDTE> g_deckel{};
+     std::array<uint32, STAEDTE> g_neuHeute{};
++    std::array<uint32, STAEDTE> g_bots{};  // Bots je Heimatstadt (0 = Volk im Zeitalter noch nicht da, z. B. Exodar/Silbermond vor TBC)
+     uint32 g_neuTag = 0;
+ 
+     void Schreiben(uint32 guid, Sucht const& s)
+@@ -211,6 +212,7 @@ namespace
+         uint32 const proArm = U("ProArmProzent", 25);
+         float const min = U("AnteilMinPromille", 5) / 1000.0f, max = U("AnteilMaxPromille", 60) / 1000.0f;
+         std::string log;
++        g_bots = bots;
+         for (uint8 h = 0; h < STAEDTE; ++h)
+         {
+             int32 const m = std::clamp(markt[h >= 4 ? 1 : 0], -50, 100);
+@@ -218,7 +220,9 @@ namespace
+             g_elend[h] = arm * (1.0f + m / 100.0f) * bel[h];
+             float const anteil = std::clamp(g_elend[h] * proArm / 100.0f, min, max);
+             g_deckel[h] = uint32(anteil * float(std::max<uint32>(bots[h], 20)) + 0.5f);
+-            log += std::string(h ? ", " : "") + STADT[h] + " " + std::to_string(int32(g_elend[h] * 100)) + " % → " +
++            if (!bots[h])
++                continue;  // Stadt im Zeitalter noch nicht freigeschaltet
++            log += std::string(log.empty() ? "" : ", ") + STADT[h] + " " + std::to_string(int32(g_elend[h] * 100)) + " % → " +
+                    std::to_string(suechtig[h]) + "/" + std::to_string(g_deckel[h]);
+         }
+         LOG_INFO("playerbots", "[SW Trunksucht] Elend je Stadt (Süchtige/Deckel): {}", log);
+@@ -552,7 +556,8 @@ namespace
+             handler->PSendSysMessage("[SW Trunksucht] {}: gefährdet {}, Trinker {}, Penner {}, Endstadium {}, Entzug {}",
+                                      g_an ? "an" : "aus", n[1], n[2], n[3], n[4], n[5]);
+             for (uint8 h = 0; h < STAEDTE; ++h)
+-                handler->PSendSysMessage("[SW Trunksucht] {}: Elend {} %, Deckel {}", STADT[h],
++                if (g_bots[h])  // nur Städte, deren Volk es im Zeitalter gibt
++                    handler->PSendSysMessage("[SW Trunksucht] {}: Elend {} %, Deckel {}", STADT[h],
+                                          int32(g_elend[h] * 100), g_deckel[h]);
+             return true;
+         }

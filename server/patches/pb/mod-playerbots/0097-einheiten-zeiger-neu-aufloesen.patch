@@ -1,0 +1,105 @@
+mod-playerbots (nur pb), Silberwacht SW-295: gemerkte Einheiten über die GUID neu auflösen statt Zeiger zu behalten
+
+Befund 02.12. 22:17 (Core-Dump live, Backtrace): SIGSEGV in ThreatManager::GetThreat(mainTank) aus
+LowTankThreatTrigger::IsActive. UnitCalculatedValue (z. B. „main tank“, Prüfabstand 2 s) behielt den rohen Zeiger
+zwischen zwei Berechnungen; verlässt die Einheit in der Zeit die Welt (Bots melden sich ab, Schlachtfeld-Ende),
+zeigt er auf freigegebenen Speicher – auch die IsInWorld()-Prüfung las ihn schon. Jetzt wird nur die GUID gemerkt
+und bei jedem Zugriff per ObjectAccessor::GetUnit auf der Karte des Bots neu aufgelöst. Gilt für alle
+UnitCalculatedValue (auch SSC-/Raid-Werte des Absturzes vom 25./30.11.).
+
+diff --git a/src/Bot/Engine/Value/Value.cpp b/src/Bot/Engine/Value/Value.cpp
+index 9fea17e..d7c9ae5 100644
+--- a/src/Bot/Engine/Value/Value.cpp
++++ b/src/Bot/Engine/Value/Value.cpp
+@@ -5,6 +5,8 @@
+  */
+ 
+ #include "Value.h"
++
++#include "ObjectAccessor.h"
+ #include "PerfMonitor.h"
+ #include "Playerbots.h"
+ #include "Timer.h"
+@@ -121,11 +123,13 @@ std::string const ObjectGuidListCalculatedValue::Format()
+ 
+ Unit* UnitCalculatedValue::Get()
+ {
++    bool neu = false;
+     if (checkInterval < 2)
+     {
+         PerfMonitorOperation* pmo = sPerfMonitor.start(
+             PERF_MON_VALUE, this->getName(), this->context ? &this->context->performanceStack : nullptr);
+         value = Calculate();
++        neu = true;
+         if (pmo)
+             pmo->finish();
+     }
+@@ -138,16 +142,49 @@ Unit* UnitCalculatedValue::Get()
+             PerfMonitorOperation* pmo = sPerfMonitor.start(
+                 PERF_MON_VALUE, this->getName(), this->context ? &this->context->performanceStack : nullptr);
+             value = Calculate();
++            neu = true;
+             if (pmo)
+                 pmo->finish();
+         }
+     }
++    // SW 0097 (SW-295): frisch berechnet ist der Zeiger gültig – GUID merken; sonst über die GUID neu auflösen,
++    // statt einen womöglich freigegebenen Zeiger anzufassen (auch IsInWorld() las vorher freigegebenen Speicher).
++    if (neu)
++        valueGuid = value ? value->GetGUID() : ObjectGuid::Empty;
++    else
++        value = Aufloesen();
+     // Prevent crashing by InWorld check
+     if (value && value->IsInWorld())
+         return value;
+     return nullptr;
+ }
+ 
++Unit* UnitCalculatedValue::LazyGet()
++{
++    if (!lastCheckTime)
++        return Get();
++    value = Aufloesen();
++    if (value && value->IsInWorld())
++        return value;
++    return nullptr;
++}
++
++void UnitCalculatedValue::Set(Unit* val)
++{
++    value = val;
++    valueGuid = val ? val->GetGUID() : ObjectGuid::Empty;
++}
++
++Unit* UnitCalculatedValue::Aufloesen()
++{
++    if (!valueGuid)
++        return nullptr;
++    if (!bot)
++        return nullptr;
++    // Nur auf der Karte des Bots (läuft im Map-Update-Thread dieser Karte) – Einheiten anderer Karten gelten als weg.
++    return ObjectAccessor::GetUnit(*bot, valueGuid);
++}
++
+ Unit* UnitManualSetValue::Get()
+ {
+     // Prevent crashing by InWorld check
+diff --git a/src/Bot/Engine/Value/Value.h b/src/Bot/Engine/Value/Value.h
+index 11081d6..afb2192 100644
+--- a/src/Bot/Engine/Value/Value.h
++++ b/src/Bot/Engine/Value/Value.h
+@@ -306,6 +306,14 @@ public:
+ 
+     std::string const Format() override;
+     Unit* Get() override;
++    // SW 0097 (SW-295): zwischen zwei Berechnungen nur die GUID merken und die Einheit bei jedem Zugriff neu
++    // auflösen – der gemerkte Zeiger kann inzwischen freigegeben sein (Absturz 02.12. 22:17 in LowTankThreatTrigger).
++    Unit* LazyGet() override;
++    void Set(Unit* val) override;
++
++protected:
++    Unit* Aufloesen();
++    ObjectGuid valueGuid;
+ };
+ 
+ class CDPairCalculatedValue : public CalculatedValue<CreatureData const*>

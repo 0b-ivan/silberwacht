@@ -1,0 +1,13 @@
+--- a/src/server/game/Chat/Channels/Channel.h
++++ b/src/server/game/Chat/Channels/Channel.h
+@@ -187,6 +187,10 @@
+     [[nodiscard]] uint32 GetNumPlayers() const { return playersStore.size(); }
+     [[nodiscard]] uint8 GetFlags() const { return _flags; }
+     [[nodiscard]] bool HasFlag(uint8 flag) const { return _flags & flag; }
++    // mod-voicechat: Sprachkanal an diesem Chat-Kanal (CHANNEL_FLAG_VOICE), wie CMaNGOS PR #668
++    void SetVoice(bool on) { _flags = on ? (_flags | CHANNEL_FLAG_VOICE) : (_flags & ~CHANNEL_FLAG_VOICE); }
++    // mod-voicechat: Mitgliedschaft prüfen, ohne JoinChannel (das meldet sonst „schon Mitglied“)
++    [[nodiscard]] bool HasMember(ObjectGuid who) const { return IsOn(who); }
+ 
+     void JoinChannel(Player* player, std::string const& pass);
+     void LeaveChannel(Player* player, bool send = true);

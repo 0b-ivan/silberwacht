@@ -1,0 +1,444 @@
+/* Funktion „wissen“ – Wissensdatenbank (/wissen/) und Editor-Vorschau im wp-admin (Präfix sw-wdb-) */
+
+.sw-wdb {
+	--wdb-gold: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1));
+	--wdb-red: var(--wp--preset--color--accent-2, #8F1D14);
+	--wdb-leather: var(--wp--preset--color--accent-3, var(--wp--preset--color--accent-3));
+	--wdb-text: var(--wp--preset--color--accent-4, #CDBFA4);
+	--wdb-card: var(--wp--preset--color--accent-5, var(--wp--preset--color--accent-5));
+	--wdb-line: var(--wp--preset--color--accent-6, rgba(var(--sw-pergament-rgb), .13));
+	--wdb-ink: var(--wp--preset--color--contrast, #F1E6CF);
+	--wdb-base: var(--wp--preset--color--base, var(--wp--preset--color--base));
+	--wdb-serif: var(--wp--preset--font-family--vollkorn, Vollkorn, Georgia, serif);
+	--wdb-mono: var(--wp--preset--font-family--fira-code, "Fira Code", ui-monospace, monospace);
+	--wdb-cmd: #7cc8f0;
+	min-width: 0;
+	overflow-wrap: break-word;
+}
+.sw-wdb [hidden] { display: none !important; }
+.sw-wdb a { color: var(--wdb-gold); }
+.sw-wdb-sr { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Symbole aus dem Spiel */
+.sw-wdb-ico, .sw-wdb-ico-lg, .sw-wdb-ico-h, .sw-wdb-ico-xs { flex: none; border: 1px solid #0b0907; background: #0b0907;
+	box-shadow: 0 0 0 1px rgba(var(--sw-akzent-rgb), .45), inset 0 0 0 1px rgba(255, 255, 255, .1); }
+.sw-wdb-ico { width: 36px; height: 36px; border-radius: 5px; }
+.sw-wdb-ico-lg { width: 56px; height: 56px; border-radius: 7px; box-shadow: 0 0 0 1px rgba(var(--sw-akzent-rgb), .6), 0 6px 20px rgba(0, 0, 0, .45); }
+.sw-wdb-ico-h { width: 28px; height: 28px; border-radius: 4px; }
+.sw-wdb-ico-xs { width: 18px; height: 18px; border-radius: 3px; box-shadow: 0 0 0 1px rgba(var(--sw-akzent-rgb), .35); vertical-align: -3px; }
+.sw-wdb-flame { margin-right: .4rem; }
+
+/* Kopf: Begrüßung (motd) und Suche */
+/* SW-639: minmax(0, 1fr) statt 1fr – sonst wächst die Spalte auf die Mindestbreite von Suchfeld + Goldknopf und ragt auf dem Handy über den Rahmen */
+.sw-wdb-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .9rem 1rem; align-items: center; padding: 1.2rem 1.25rem 1.3rem;
+	border: 1px solid var(--wdb-leather); border-radius: 10px; margin: 0 0 1.4rem;
+	background: radial-gradient(ellipse 80% 120% at 0% 0%, rgba(var(--sw-akzent-rgb), .12), transparent 60%), var(--wdb-card);
+	box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+.sw-wdb-hero-t { min-width: 0; }
+.sw-wdb-kicker { margin: 0; font-size: .75rem; letter-spacing: .12em; text-transform: uppercase; color: var(--wdb-gold); }
+.sw-wdb-motd { margin: .15rem 0 0; font-family: var(--wdb-serif); font-size: 1.3rem; line-height: 1.3; color: var(--wdb-ink); }
+.sw-wdb-hero .sw-wdb-search, .sw-wdb-tipps { grid-column: 1 / -1; }
+.sw-wdb-tipps { margin: -.3rem 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; font-size: .85rem; color: var(--wdb-text); }
+.sw-wdb-tipps a { text-decoration: none; padding: .1rem .6rem; border-radius: 999px; border: 1px solid rgba(205, 191, 164, .3); color: var(--wdb-ink); }
+.sw-wdb-tipps a:hover, .sw-wdb-tipps a:focus-visible { border-color: var(--wdb-gold); color: var(--wdb-gold); }
+
+.sw-wdb-search { display: flex; gap: .5rem; margin: 0; }
+.sw-wdb-search input[type=search] { flex: 1; min-width: 0; padding: .7rem .85rem; font: inherit; font-size: 1.02rem; color: var(--wdb-ink);
+	background: rgba(var(--sw-grund-rgb), .85); border: 1px solid rgba(205, 191, 164, .35); border-radius: 7px; }
+.sw-wdb-search input[type=search]::placeholder { color: var(--wdb-text); opacity: .6; }
+.sw-wdb-search input[type=search]:focus { outline: none; border-color: var(--wdb-gold); box-shadow: 0 0 0 1px var(--wdb-gold); }
+.sw-wdb-search button { flex: none; padding: .7rem 1.1rem; font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: 7px;
+	background: var(--wdb-gold); color: var(--wdb-base); }
+.sw-wdb-search button:hover, .sw-wdb-search button:focus-visible { background: var(--wdb-ink); }
+.sw-wdb-search.is-small input[type=search] { padding: .5rem .7rem; font-size: .95rem; }
+.sw-wdb-search.is-small button { padding: .5rem .9rem; }
+
+.sw-wdb-hinweis { margin: 0 0 1.4rem; padding: .7rem 1rem; border-radius: 7px; border: 1px solid rgba(var(--sw-blut-rgb), .7);
+	border-left: 4px solid var(--wdb-red); background: rgba(var(--sw-blut-rgb), .14); }
+.sw-wdb-hinweis strong { color: var(--wdb-gold); }
+.sw-wdb-admin-note { margin: 0 0 1rem; padding: .6rem .9rem; border: 1px dashed var(--wdb-gold); border-radius: 6px; background: rgba(var(--sw-akzent-rgb), .08); font-size: .92rem; }
+
+/* Abschnitte */
+.sw-wdb-sec { margin: 0 0 2rem; }
+.sw-wdb-sec > h2, .sw-wdb-more h3 { display: flex; align-items: center; gap: .55rem; font-family: var(--wdb-serif); color: var(--wdb-gold);
+	font-size: 1.45rem; line-height: 1.25; margin: 0 0 .8rem; }
+
+/* Oft gefragt */
+.sw-wdb-oft { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); }
+.sw-wdb-oft li { margin: 0; }
+.sw-wdb-oft a { display: flex; flex-direction: column; gap: .25rem; height: 100%; box-sizing: border-box; padding: .75rem .9rem .8rem 2.6rem; position: relative;
+	text-decoration: none; color: inherit; background: var(--wdb-card); border: 1px solid var(--wdb-line); border-radius: 8px;
+	transition: border-color .15s, transform .15s; }
+.sw-wdb-oft .sw-wdb-oft-ico { position: absolute; left: .85rem; top: .95rem; }
+.sw-wdb-oft a:hover, .sw-wdb-oft a:focus-visible { border-color: var(--wdb-gold); transform: translateY(-1px); }
+.sw-wdb-oft strong { font-family: var(--wdb-serif); font-size: 1.08rem; line-height: 1.3; color: var(--wdb-ink); }
+.sw-wdb-oft a:hover strong { color: var(--wdb-gold); }
+.sw-wdb-teaser { font-size: .88rem; line-height: 1.45; color: var(--wdb-text); opacity: .9; }
+.sw-wdb-oft .sw-wdb-badge { align-self: flex-start; }
+
+/* Kategorien */
+.sw-wdb-cats { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.sw-wdb-cat { background: var(--wdb-card); border: 1px solid var(--wdb-line); border-radius: 9px; padding: .9rem 1rem 1rem; scroll-margin-top: 7.5rem; min-width: 0; }
+.sw-wdb-cat:target { border-color: var(--wdb-gold); box-shadow: 0 0 0 1px var(--wdb-gold); }
+.sw-wdb-cat > header { display: flex; align-items: center; gap: .7rem; margin: 0 0 .5rem; }
+.sw-wdb-cat h3 { flex: 1; min-width: 0; margin: 0; font-family: var(--wdb-serif); font-size: 1.2rem; color: var(--wdb-gold); line-height: 1.25; }
+.sw-wdb-n { flex: none; font-size: .75rem; font-weight: 600; color: var(--wdb-base); background: var(--wdb-text); border-radius: 999px; padding: .05rem .5rem; }
+.sw-wdb-cat h4 { margin: .75rem 0 .25rem; font-size: .72rem; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--wdb-text); opacity: .8; }
+.sw-wdb-cat ul, .sw-wdb-more ul { list-style: none; margin: 0; padding: 0; }
+.sw-wdb-cat li, .sw-wdb-more li { margin: 0; padding: .32rem 0; border-bottom: 1px solid rgba(205, 191, 164, .1); line-height: 1.4; }
+.sw-wdb-cat li:last-child, .sw-wdb-more li:last-child { border-bottom: 0; }
+.sw-wdb-cat li a, .sw-wdb-more li a { color: var(--wdb-ink); text-decoration: none; }
+.sw-wdb-cat li a:hover, .sw-wdb-more li a:hover, .sw-wdb-cat li a:focus-visible { color: var(--wdb-gold); text-decoration: underline; }
+
+/* Kennzeichen */
+.sw-wdb-badge { display: inline-flex; align-items: center; gap: .3rem; margin-left: .45rem; padding: .05rem .45rem .05rem .2rem; vertical-align: .1em;
+	font-size: .7rem; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; line-height: 1.6; white-space: nowrap;
+	border-radius: 999px; background: rgba(124, 200, 240, .12); color: #a9dcf5; border: 1px solid rgba(124, 200, 240, .3); }
+.sw-wdb-badge .sw-wdb-ico-xs { width: 14px; height: 14px; vertical-align: 0; }
+.sw-wdb-badge.is-oft { background: rgba(var(--sw-akzent-rgb), .12); color: var(--wdb-gold); border-color: rgba(var(--sw-akzent-rgb), .35); }
+
+/* Suchergebnisse */
+.sw-wdb-results { margin: 0 0 2rem; }
+.sw-wdb-count { margin: 0 0 .6rem; color: var(--wdb-text); font-size: .92rem; }
+.sw-wdb-none { padding: .8rem 1rem; border: 1px solid var(--wdb-line); border-left: 3px solid var(--wdb-gold); border-radius: 6px; background: var(--wdb-card); }
+.sw-wdb-hits { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.sw-wdb-hits li { margin: 0; }
+.sw-wdb-hits a { display: block; padding: .7rem .9rem; background: var(--wdb-card); border: 1px solid var(--wdb-line); border-radius: 8px;
+	color: inherit; text-decoration: none; transition: border-color .15s; }
+.sw-wdb-hits a:hover, .sw-wdb-hits a:focus-visible { border-color: var(--wdb-gold); }
+.sw-wdb-hit-t { font-family: var(--wdb-serif); font-size: 1.1rem; color: var(--wdb-ink); }
+.sw-wdb-hits a:hover .sw-wdb-hit-t { color: var(--wdb-gold); }
+.sw-wdb-hit-p { display: block; font-size: .78rem; letter-spacing: .04em; color: var(--wdb-text); opacity: .75; margin-top: .1rem; }
+.sw-wdb-hit-s { display: block; font-size: .9rem; line-height: 1.45; color: var(--wdb-text); margin-top: .3rem; }
+.sw-wdb mark { background: rgba(var(--sw-akzent-rgb), .28); color: inherit; border-radius: 2px; padding: 0; }
+
+/* Artikel */
+.sw-wdb-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .45rem; margin: 0 0 1rem; font-size: .88rem; color: var(--wdb-text); }
+.sw-wdb-crumbs a { text-decoration: none; }
+.sw-wdb-crumbs a:hover { text-decoration: underline; }
+.sw-wdb-crumbs span[aria-hidden] { opacity: .5; }
+.sw-wdb-art { background: var(--wdb-card); border: 1px solid var(--wdb-leather); border-radius: 10px; padding: 1.2rem 1.35rem 1.35rem; box-shadow: 0 10px 30px rgba(0, 0, 0, .3); }
+.sw-wdb-art-head { display: flex; gap: 1rem; align-items: center; padding-bottom: .9rem; margin-bottom: .4rem; border-bottom: 1px solid var(--wdb-line); }
+.sw-wdb-art-head > div { min-width: 0; }
+.sw-wdb-art-head h2 { margin: 0; font-family: var(--wdb-serif); font-size: clamp(1.4rem, 4.6vw, 1.85rem); line-height: 1.2; color: var(--wdb-ink); }
+.sw-wdb-flags { margin: .45rem 0 0; display: flex; flex-wrap: wrap; gap: .35rem; }
+.sw-wdb-flags .sw-wdb-badge { margin-left: 0; }
+.sw-wdb-edit { margin: .5rem 0 0; font-size: .85rem; text-align: right; }
+
+/* Formatierter Text (auch Vorschau im Editor) */
+.sw-wdb-body { line-height: 1.65; color: var(--wdb-ink); }
+.sw-wdb-body h3 { font-family: var(--wdb-serif); color: var(--wdb-gold); font-size: 1.2rem; line-height: 1.3; margin: 1.3rem 0 .35rem; }
+.sw-wdb-body > h3:first-child { margin-top: .6rem; }
+.sw-wdb-body p { margin: .5rem 0; }
+.sw-wdb-body ul { list-style: none; margin: .4rem 0 .7rem; padding: 0; }
+.sw-wdb-body li { position: relative; margin: .25rem 0; padding-left: 1.25rem; }
+.sw-wdb-body li::before { content: ""; position: absolute; left: .3rem; top: .68em; width: 6px; height: 6px; transform: rotate(45deg); background: var(--wdb-gold); }
+code.sw-wdb-cmd { font-family: var(--wdb-mono); font-size: .9em; color: var(--wdb-cmd); background: rgba(124, 200, 240, .08);
+	border: 1px solid rgba(124, 200, 240, .22); border-radius: 4px; padding: .05em .4em; overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.sw-wdb-copy { display: inline-flex; align-items: center; justify-content: center; width: 1.65em; height: 1.65em; margin: 0 .15em 0 .2em; padding: 0;
+	vertical-align: -.35em; cursor: pointer; border: 1px solid rgba(205, 191, 164, .28); border-radius: 4px; background: transparent; color: var(--wdb-text); position: relative; }
+.sw-wdb-copy svg { width: .95em; height: .95em; }
+.sw-wdb-copy:hover, .sw-wdb-copy:focus-visible { color: var(--wdb-gold); border-color: var(--wdb-gold); outline: none; }
+.sw-wdb-copy.is-ok { color: #8fd18f; border-color: #8fd18f; }
+.sw-wdb-copy[data-tip]::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+	white-space: nowrap; font: 600 .72rem/1.4 system-ui, sans-serif; padding: .15rem .45rem; border-radius: 4px; background: var(--wdb-ink); color: var(--wdb-base); pointer-events: none; }
+
+/* Mehr zum Thema, Fuß */
+.sw-wdb-more { margin: 1.6rem 0 0; }
+.sw-wdb-more h3 { font-size: 1.2rem; }
+.sw-wdb-foot { display: flex; flex-wrap: wrap; gap: .8rem 1.2rem; align-items: center; justify-content: space-between; margin: 1.6rem 0 0; }
+.sw-wdb-foot .sw-wdb-search { flex: 1 1 16rem; max-width: 26rem; }
+.sw-wdb-back { text-decoration: none; font-weight: 600; }
+
+/* Hinweis „Auch im Spiel“ */
+.sw-wdb-ingame { display: flex; gap: .85rem; align-items: center; margin: 2rem 0 0; padding: .85rem 1rem; border: 1px dashed rgba(205, 191, 164, .3);
+	border-radius: 8px; background: rgba(42, 35, 27, .45); }
+.sw-wdb-ingame p { margin: 0; font-size: .93rem; line-height: 1.5; color: var(--wdb-text); }
+.sw-wdb-ingame strong { color: var(--wdb-ink); }
+.sw-wdb-stand { margin: .9rem 0 0; font-size: .8rem; color: var(--wdb-text); opacity: .7; text-align: right; }
+
+/* Handy */
+@media (max-width: 480px) {
+	.sw-wdb-hero { padding: 1rem .9rem 1.05rem; grid-template-columns: minmax(0, 1fr); }
+	.sw-wdb-hero > .sw-wdb-ico-lg { display: none; }
+	.sw-wdb-motd { font-size: 1.15rem; }
+	.sw-wdb-search button { padding-inline: .85rem; }
+	.sw-wdb-art { padding: 1rem .9rem 1.1rem; }
+	.sw-wdb-art-head { gap: .75rem; }
+	.sw-wdb-art-head .sw-wdb-ico-lg { width: 44px; height: 44px; }
+	.sw-wdb-cat { padding: .8rem .85rem .9rem; }
+}
+
+/* ---------------------------------------------------------------- wp-admin: Editor */
+.sw-wdb-admin .sw-wdb-status { background: #fff; border: 1px solid #c3c4c7; border-left: 4px solid var(--wp--preset--color--accent-1); padding: .3rem 1rem; margin: 1rem 0; }
+.sw-wdb-admin .sw-wdb-status p { margin: .45rem 0; }
+.sw-wdb-admin fieldset[disabled] { opacity: .65; }
+.sw-wdb-admin .nav-tab-wrapper { margin-bottom: 1rem; }
+.sw-wdb-admin .sw-wdb-ico-xs { width: 16px; height: 16px; vertical-align: -3px; margin-right: .3rem; box-shadow: none; border: 0; border-radius: 3px; }
+.sw-wdb-admin .sw-wdb-list .col-pos { width: 9.5rem; white-space: nowrap; }
+.sw-wdb-admin .sw-wdb-list .col-len { width: 5rem; text-align: right; color: #646970; }
+.sw-wdb-admin .sw-wdb-move { display: inline-flex; gap: 2px; margin-right: .35rem; vertical-align: middle; }
+.sw-wdb-admin .sw-wdb-move .button { min-width: 1.9rem; padding: 0 .3rem; line-height: 1.6; }
+.sw-wdb-admin .sw-wdb-list input[type=number] { width: 3.6rem; }
+.sw-wdb-admin .sw-wdb-tag { display: inline-flex; align-items: center; white-space: nowrap; font-size: .8rem; margin-right: .5rem; }
+.sw-wdb-admin .sw-wdb-warn { color: #b32d2e; }
+.sw-wdb-admin .sw-wdb-dirty { color: #996800; font-weight: 600; margin-left: .5rem; }
+.sw-wdb-admin tr.is-moved td { background: #fcf9e8; }
+.sw-wdb-admin .sw-wdb-editor { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+@media (max-width: 1200px) { .sw-wdb-admin .sw-wdb-editor { grid-template-columns: 1fr; } }
+.sw-wdb-admin .sw-wdb-checks label { display: inline-block; margin: .15rem 0; }
+.sw-wdb-admin .sw-wdb-tools { display: flex; flex-wrap: wrap; gap: .3rem; margin: .35rem 0; }
+.sw-wdb-admin .sw-wdb-tools .button { font-family: Consolas, Monaco, monospace; }
+.sw-wdb-admin textarea[data-wdb-text] { font-family: Consolas, Monaco, monospace; font-size: 13px; line-height: 1.55; tab-size: 4; }
+.sw-wdb-admin .sw-wdb-previewbox { position: sticky; top: 46px; }
+.sw-wdb-admin .sw-wdb-previewhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: .4rem; }
+.sw-wdb-admin .sw-wdb-modes { display: inline-flex; gap: .25rem; }
+.sw-wdb-admin .sw-wdb-modes .button[aria-pressed=true] { background: #2c3338; border-color: #2c3338; color: #fff; }
+.sw-wdb-admin .sw-wdb-preview { background: var(--wp--preset--color--base); color: #F1E6CF; border-radius: 8px; padding: .4rem 1.1rem 1rem; max-height: 75vh; overflow: auto;
+	font-family: "Fira Sans", system-ui, sans-serif; font-size: 15px; }
+.sw-wdb-admin .sw-wdb-preview .sw-wdb-body.is-spiel { white-space: pre-wrap; font-family: "Friz Quadrata TT", Georgia, serif; font-size: 13px; line-height: 1.5;
+	color: #fff; padding-top: .7rem; }
+.sw-wdb-admin .sw-wdb-preview .is-spiel .wdb-gold { color: #ffd100; }
+.sw-wdb-admin .sw-wdb-preview .is-spiel .wdb-blue { color: #66ccff; }
+.sw-wdb-admin .sw-wdb-delete { margin-top: 1.5rem; }
+.sw-wdb-admin .sw-wdb-scroll { overflow-x: auto; }
+.sw-wdb-admin .sw-wdb-cattable { min-width: 760px; }
+.sw-wdb-admin .sw-wdb-list { min-width: 640px; }
+.sw-wdb-admin .sw-wdb-cattable td { vertical-align: top; }
+.sw-wdb-admin .sw-wdb-cattable input[type=text], .sw-wdb-admin .sw-wdb-cattable textarea { width: 100%; min-width: 9rem; box-sizing: border-box; }
+.sw-wdb-admin .sw-wdb-cattable .col-pos { width: 5rem; }
+.sw-wdb-admin .sw-wdb-cattable input[type=number] { width: 3.6rem; }
+.sw-wdb-admin .sw-wdb-symcell { white-space: nowrap; }
+.sw-wdb-admin .sw-wdb-symcell img { width: 30px; height: 30px; vertical-align: middle; margin-right: .4rem; border-radius: 4px; background: #0b0907; }
+.sw-wdb-admin .sw-wdb-symcell input { width: calc(100% - 2.6rem) !important; min-width: 8rem; }
+.sw-wdb-admin .sw-wdb-newrow td { background: #f6f7f7; }
+
+/* Quest- & Item-Hilfe (?quest=, ?item=) und Treffer aus Quests/Gegenständen */
+.sw-wdb-hilfe .sw-wdb-body li.is-sub { margin-left: 1.4rem; font-size: .95em; color: var(--wdb-text); }
+.sw-wdb-hilfe .sw-wdb-body li.is-sub::before { width: 4px; height: 4px; background: rgba(var(--sw-akzent-rgb), .6); }
+.sw-wdb a.sw-wdb-link { text-decoration: none; white-space: nowrap; }
+.sw-wdb a.sw-wdb-link:hover, .sw-wdb a.sw-wdb-link:focus-visible { text-decoration: underline; }
+.sw-wdb a.sw-wdb-link.is-quest { color: #ffd100; }
+.sw-wdb a.sw-wdb-link .sw-wdb-ico-xs { margin-right: .1rem; }
+.sw-wdb-npc { color: #8fe08f; }
+.sw-wdb-obj { color: #e6c87a; }
+.sw-wdb-koord { color: var(--wdb-cmd); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sw-wdb-dbhits a { display: grid; grid-template-columns: auto 1fr; column-gap: .75rem; align-items: center; }
+.sw-wdb-dbhits .sw-wdb-hit-ico { grid-row: span 2; width: 32px; height: 32px; }
+.sw-wdb-count-db { margin-top: 1.2rem; }
+.sw-wdb-tippliste { margin-top: 1.4rem; padding-top: .9rem; border-top: 1px solid var(--wdb-line); }
+.sw-wdb-tippliste h3 { margin: 0 0 .6rem; font-family: var(--wdb-serif); color: var(--wdb-gold); font-size: 1.2rem; }
+.sw-wdb-tippliste ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.sw-wdb-tippliste li { margin: 0; padding: .65rem .85rem; border: 1px solid var(--wdb-line); border-radius: 8px; background: rgba(var(--sw-grund-rgb), .55); }
+.sw-wdb-tippliste li.is-ki { border-left: 3px solid rgba(124, 200, 240, .55); }
+.sw-wdb-tippliste li.is-spieler { border-left: 3px solid var(--wdb-gold); }
+.sw-wdb-tippliste li p { margin: 0; line-height: 1.55; color: var(--wdb-ink); }
+.sw-wdb-tippliste li .sw-wdb-tipp-kopf { margin-bottom: .25rem; font-size: .82rem; color: var(--wdb-text); display: flex; gap: .6rem; flex-wrap: wrap; }
+.sw-wdb-tipp-wer { color: var(--wdb-gold); font-weight: 600; }
+.sw-wdb-badge.is-ki { color: var(--wdb-cmd); border-color: rgba(124, 200, 240, .4); }
+.sw-wdb-tipp-neu { margin: .8rem 0 0; font-size: .88rem; color: var(--wdb-text); }
+@media (max-width: 480px) {
+	.sw-wdb a.sw-wdb-link { white-space: normal; }
+	.sw-wdb-hilfe .sw-wdb-body li.is-sub { margin-left: .8rem; }
+}
+
+/* Börse & Auktionshaus auf Gegenstandsseiten */
+.sw-wdb-markt { margin: 1.2rem 0; padding: .8rem 1rem; border: 1px solid var(--wp--preset--color--accent-6); border-left: 3px solid var(--wp--preset--color--accent-1);
+  border-radius: 8px; background: var(--wp--preset--color--accent-5); }
+.sw-wdb-markt h3 { margin: 0 0 .4rem; font-size: 1.05rem; }
+.sw-wdb-markt p { margin: .25rem 0; }
+
+/* Gegenstandsseite: Werte wie der Tooltip im Spiel, Verkaufspreis mit Münzen und Link ins Auktionshaus */
+.sw-wdb-werte { max-width: 22rem; margin: .4rem 0 .6rem; padding: .7rem .9rem; border: 1px solid #5a5a6e; border-radius: 6px;
+  background: #070a14; color: #fff; font-size: .95rem; line-height: 1.45; box-shadow: 0 2px 10px rgba(0, 0, 0, .45); }
+.sw-wdb-werte .n { font-weight: 700; font-size: 1.05rem; margin-bottom: .1rem; }
+.sw-wdb-werte .row { display: flex; justify-content: space-between; gap: 1rem; }
+.sw-wdb-werte .g { color: #1eff00; }
+.sw-wdb-werte .y { color: #ffd100; }
+.sw-wdb-werte a { color: inherit; }
+.sw-wdb-werte-hinweis { max-width: 40rem; margin: 0 0 1rem; font-size: .9rem; color: var(--wdb-text); opacity: .85; }
+.sw-wdb-preis .coin { font-size: 1.02em; }
+.sw-wdb a.sw-wdb-preis-ah { color: var(--wdb-gold); white-space: nowrap; }
+.sw-wdb a.sw-wdb-preis-ah .coin { font-weight: 600; }
+
+/* Verlinkung zur Website: Pfade im Artikeltext, Kasten „Auf der Website“, Shop-Kasten auf Gegenstandsseiten */
+.sw-wdb a.sw-wdb-web { white-space: nowrap; font-variant-ligatures: none; }
+.sw-wdb-webbox { margin: 1.4rem 0 0; padding: .7rem 1rem; border: 1px solid var(--wp--preset--color--accent-6); border-radius: 8px; }
+.sw-wdb-webbox h3 { margin: 0 0 .35rem; font-size: 1rem; }
+.sw-wdb-webbox ul { display: flex; flex-wrap: wrap; gap: .3rem 1.2rem; margin: 0; padding: 0; list-style: none; }
+.sw-wdb-webbox li { margin: 0; }
+.sw-wdb-webbox li a::after { content: " →"; }
+.sw-wdb-markt.sw-wdb-shop { border-left-color: #a335ee; }
+
+/* Gegner-, Gebiets- und Kartenlinks in der Quest- & Item-Hilfe (Spalte links aus tools/wdb_seiten.py) */
+.sw-wdb a.sw-wdb-link.sw-wdb-npc { color: #8fe08f; }
+.sw-wdb a.sw-wdb-link.is-gebiet { color: inherit; text-decoration: underline dotted rgba(255, 255, 255, .35); text-underline-offset: .2em; }
+.sw-wdb a.sw-wdb-link.is-gebiet:hover, .sw-wdb a.sw-wdb-link.is-gebiet:focus-visible { text-decoration: underline; }
+.sw-wdb a.sw-wdb-koord { color: var(--wdb-cmd); text-decoration: none; }
+.sw-wdb a.sw-wdb-koord:hover, .sw-wdb a.sw-wdb-koord:focus-visible { text-decoration: underline; }
+.sw-wdb-karte { margin: 0 0 .8rem; }
+.sw-wdb a.sw-wdb-karte-btn { display: inline-block; padding: .35rem .8rem; border: 1px solid var(--wdb-leather); border-radius: 8px;
+	background: var(--wdb-card); color: var(--wdb-ink); text-decoration: none; }
+.sw-wdb a.sw-wdb-karte-btn:hover, .sw-wdb a.sw-wdb-karte-btn:focus-visible { border-color: var(--wdb-gold); color: var(--wdb-gold); }
+
+/* Karten mit Punkten und Azeroth-Atlas (/wissen/?atlas) */
+.sw-wdb-atlas { margin: 0 0 1.3rem; }
+.sw-wdb-atlas-tabs { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 .5rem; }
+.sw-wdb-atlas-tabs button { font: inherit; font-size: .88rem; padding: .3rem .7rem; border: 1px solid var(--wdb-leather); border-radius: 999px;
+	background: var(--wdb-card); color: var(--wdb-text); cursor: pointer; }
+.sw-wdb-atlas-tabs button span { opacity: .65; font-variant-numeric: tabular-nums; }
+.sw-wdb-atlas-tabs button[aria-selected="true"] { border-color: var(--wdb-gold); color: var(--wdb-gold); }
+.sw-wdb-atlas-leg { display: flex; flex-wrap: wrap; gap: .3rem 1rem; margin: 0 0 .5rem; font-size: .88rem; color: var(--wdb-text); }
+.sw-wdb-atlas-leg label, .sw-wdb-atlas-leg span { display: inline-flex; align-items: center; gap: .35rem; cursor: pointer; }
+.sw-wdb-atlas-leg input { accent-color: var(--wdb-gold); margin: 0; }
+.sw-wdb-atlas-leg i { width: .7rem; height: .7rem; border-radius: 50%; background: var(--pin); box-shadow: 0 0 0 2px rgba(0, 0, 0, .6); }
+.sw-wdb-atlas-karte { position: relative; aspect-ratio: 1002 / 668; border: 1px solid var(--wdb-leather); border-radius: 8px; overflow: hidden; background: #0d0b09; }
+.sw-wdb-atlas-karte img { display: block; width: 100%; height: 100%; }
+.sw-wdb-pin { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--pin);
+	border: 2px solid rgba(0, 0, 0, .8); box-shadow: 0 0 0 1px rgba(255, 255, 255, .45); transition: transform .12s; }
+a.sw-wdb-pin:hover, a.sw-wdb-pin:focus-visible { transform: scale(1.7); z-index: 3; outline: none; }
+.sw-wdb-pin[hidden] { display: none; }
+.sw-wdb-pin.is-start, .sw-wdb-pin.is-ende { width: 16px; height: 16px; margin: -8px 0 0 -8px; z-index: 2; }
+.sw-wdb-pin.is-start::after, .sw-wdb-pin.is-ende::after { position: absolute; inset: 0; display: grid; place-items: center; font: 700 11px/1 sans-serif; color: #1a1306; }
+.sw-wdb-pin.is-start::after { content: "!"; }
+.sw-wdb-pin.is-ende::after { content: "?"; }
+.is-spawn, .is-drop, .is-ziel { --pin: #ff5a3c; }
+.is-start, .is-questgeber { --pin: #ffd100; }
+.is-ende { --pin: #ffb000; }
+.is-objekt { --pin: #5fb4ff; }
+.is-haendler { --pin: #7cd67c; }
+.is-lehrer { --pin: #8f9dff; }
+.is-flug { --pin: #4fd6d6; }
+.is-gastwirt { --pin: #e2a35a; }
+.is-selten { --pin: #d38cff; }
+.sw-wdb-atlas-fuss { margin: .45rem 0 0; font-size: .9rem; color: var(--wdb-text); }
+.sw-wdb-atlas-teaser { display: flex; align-items: center; gap: .8rem; margin: 0 0 2rem; padding: .8rem 1rem; border: 1px solid var(--wdb-leather);
+	border-radius: 9px; background: var(--wdb-card); color: var(--wdb-ink); text-decoration: none; }
+.sw-wdb-atlas-teaser:hover, .sw-wdb-atlas-teaser:focus-visible { border-color: var(--wdb-gold); }
+.sw-wdb-atlas-teaser > span:nth-child(2) { flex: 1; display: grid; gap: .1rem; }
+.sw-wdb-atlas-teaser strong { color: var(--wdb-gold); font-family: var(--wdb-serif); font-size: 1.15rem; }
+.sw-wdb-atlas-teaser span span { font-size: .9rem; color: var(--wdb-text); }
+.sw-wdb-atlas-kopf h2 { font-family: var(--wdb-serif); color: var(--wdb-gold); margin: 0 0 .3rem; }
+.sw-wdb-atlas-kopf p { margin: 0 0 1.2rem; color: var(--wdb-text); }
+/* Almanach-Startseite: Bild des Wanderers und Deckard Cains neben der Einleitung (SW-376) */
+.sw-wdb-almanach-kopf { display: flex; align-items: center; gap: 1.6rem; }
+.sw-wdb-almanach-kopf > div { flex: 1 1 auto; min-width: 0; }
+.sw-wdb-almanach-bild { flex: 0 0 auto; width: clamp(170px, 24vw, 280px); height: auto; filter: drop-shadow(0 8px 16px rgba(0, 0, 0, .5)); }
+@media (max-width: 640px) {
+	.sw-wdb-almanach-kopf { flex-direction: column; align-items: stretch; gap: .4rem; }
+	.sw-wdb-almanach-bild { order: -1; align-self: center; width: min(230px, 70vw); }
+}
+.sw-wdb-atlas-kont { margin: 0 0 1.4rem; }
+.sw-wdb-atlas-kont > summary { display: flex; align-items: baseline; gap: .7rem; cursor: pointer; margin: 0 0 .7rem; list-style: none; }
+.sw-wdb-atlas-kont > summary::-webkit-details-marker { display: none; }
+.sw-wdb-atlas-kont > summary::before { content: "▸"; color: var(--wdb-gold); transition: transform .15s; }
+.sw-wdb-atlas-kont[open] > summary::before { transform: rotate(90deg); }
+.sw-wdb-atlas-kont > summary h3 { margin: 0; font-family: var(--wdb-serif); color: var(--wdb-gold); font-size: 1.35rem; }
+.sw-wdb-atlas-kont > summary span { color: var(--wdb-text); font-size: .9rem; }
+.sw-wdb-atlas-grid { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); }
+.sw-wdb a.sw-wdb-atlas-gebiet { display: grid; gap: .15rem; padding: 0 0 .6rem; border: 1px solid var(--wdb-line); border-radius: 9px; overflow: hidden;
+	background: var(--wdb-card); color: var(--wdb-ink); text-decoration: none; }
+.sw-wdb a.sw-wdb-atlas-gebiet:hover, .sw-wdb a.sw-wdb-atlas-gebiet:focus-visible { border-color: var(--wdb-gold); }
+.sw-wdb-atlas-gebiet img, .sw-wdb-atlas-ohne { display: grid; place-items: center; width: 100%; height: auto; aspect-ratio: 1002 / 668; object-fit: cover; background: #0d0b09; margin: 0 0 .35rem; }
+.sw-wdb-atlas-gebiet strong { padding: 0 .7rem; font-family: var(--wdb-serif); color: var(--wdb-gold); }
+.sw-wdb-atlas-gebiet > span:last-child { padding: 0 .7rem; font-size: .85rem; color: var(--wdb-text); }
+.sw-wdb-atlas-inst { columns: 2 260px; margin: 0; padding: 0; list-style: none; }
+.sw-wdb-atlas-inst li { padding: .25rem 0; break-inside: avoid; }
+.sw-wdb-atlas-inst span { color: var(--wdb-text); font-size: .85rem; }
+.sw-wdb-atlas-quelle { opacity: .6; font-size: .85em; }
+.sw-wdb-atlas-instanz .sw-wdb-atlas-karte { background: #000; }
+.sw-wdb-almanach-hilfe { margin: 0; padding-left: 1.2rem; color: var(--wdb-text); line-height: 1.7; }
+.is-eingang { --pin: #ff8a3d; }
+.is-reparatur { --pin: #b9b9b9; }
+.is-bank { --pin: #f2d36b; }
+.is-auktion { --pin: #f0a6ff; }
+.is-stall { --pin: #c79a6b; }
+.is-kraeuter { --pin: #6bd16b; }
+.is-erz { --pin: #c9905a; }
+.sw-wdb-pin.is-eingang { width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 3px; z-index: 2; }
+.sw-wdb-pin.is-kraeuter, .sw-wdb-pin.is-erz { width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-width: 1px; }
+.sw-wdb-atlas-leg b { font-weight: 600; opacity: .65; font-variant-numeric: tabular-nums; }
+.sw-wdb-atlas-leg.is-panel { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: .35rem;
+	padding: .6rem .7rem; border: 1px solid var(--wdb-leather); border-radius: 8px; background: var(--wdb-card); }
+.sw-wdb-atlas-leg-kopf { grid-column: 1 / -1; margin: 0 0 .1rem; font-family: var(--wdb-serif); color: var(--wdb-gold); font-size: 1.05rem; }
+.sw-wdb-gebietswahl { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0 0 .7rem; font-size: .92rem; color: var(--wdb-text); }
+.sw-wdb-gebietswahl select { font: inherit; padding: .3rem .5rem; border: 1px solid var(--wdb-leather); border-radius: 6px; background: var(--wdb-card); color: var(--wdb-ink); max-width: 100%; }
+.sw-wdb-gebietswahl button { font: inherit; padding: .3rem .8rem; border: 1px solid var(--wdb-leather); border-radius: 6px; background: var(--wdb-card); color: var(--wdb-gold); cursor: pointer; }
+.sw-wdb-wiki { margin: 1rem 0 0; font-size: .9rem; color: var(--wdb-text); }
+.sw-wdb-quelle { margin: .35rem 0 .9rem; font-size: .8rem; font-style: italic; opacity: .75; }
+.sw-wdb-quelle a { color: inherit; text-decoration: underline; }
+
+/* Karten zoomen/verschieben (wissen.js: zoomKarte) */
+.sw-wdb-atlas-karte.is-zoombar { touch-action: auto; user-select: none; -webkit-user-select: none; outline: none; }
+.sw-wdb-atlas-karte.is-zoombar.is-aktiv { touch-action: none; cursor: grab; box-shadow: 0 0 0 2px rgba(255, 209, 0, .35); }
+.sw-wdb-atlas-karte.is-zoombar:focus-visible { box-shadow: 0 0 0 2px var(--wdb-gold); }
+.sw-wdb-atlas-karte.is-ziehen { cursor: grabbing; }
+.sw-wdb-zoom-buehne { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; }
+.sw-wdb-zoom-buehne.is-bewegt { will-change: transform; }
+.sw-wdb-zoom-buehne img { -webkit-user-drag: none; pointer-events: none; }
+.sw-wdb-zoom-buehne .sw-wdb-pin { scale: var(--zs, 1); }
+.sw-wdb-zoom-ui { position: absolute; top: .6rem; right: .6rem; z-index: 5; display: flex; flex-direction: column; gap: .3rem; }
+.sw-wdb-zoom-ui button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid var(--wdb-leather); border-radius: 7px;
+	background: rgba(18, 14, 10, .82); color: var(--wdb-gold); cursor: pointer; backdrop-filter: blur(3px); }
+.sw-wdb-zoom-ui button:hover:not(:disabled), .sw-wdb-zoom-ui button:focus-visible { border-color: var(--wdb-gold); outline: none; }
+.sw-wdb-zoom-ui button:disabled { opacity: .4; cursor: default; }
+.sw-wdb-zoom-stufe { position: absolute; left: .6rem; bottom: .6rem; z-index: 5; padding: .15rem .5rem; border-radius: 6px; background: rgba(18, 14, 10, .82);
+	color: var(--wdb-gold); font-size: .85rem; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .25s; pointer-events: none; }
+.sw-wdb-zoom-stufe.is-an { opacity: 1; }
+.sw-wdb-zoom-tipp { position: absolute; left: 50%; top: 50%; z-index: 5; margin: 0; padding: .55rem .9rem; transform: translate(-50%, -50%); border-radius: 8px;
+	background: rgba(10, 8, 6, .86); color: #f3e7cf; font-size: .95rem; text-align: center; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 90%; }
+.sw-wdb-zoom-tipp.is-an { opacity: 1; }
+.sw-wdb-atlas-karte.is-vollbild { aspect-ratio: auto; width: 100vw; height: 100vh; border: 0; border-radius: 0; background: #000; }
+.sw-wdb-atlas-karte.is-fenster { position: fixed; inset: 0; z-index: 100000; height: 100dvh; }
+html.sw-wdb-zoom-fenster, html.sw-wdb-zoom-fenster body { overflow: hidden; }
+@media (max-width: 600px) { .sw-wdb-zoom-ui button { width: 30px; height: 30px; } .sw-wdb-zoom-ui { top: .4rem; right: .4rem; } }
+
+/* Bilder unter einem Artikel (bilder = { … } in Artikel.lua, nur Website) */
+.sw-wdb-bilder { display: grid; gap: 1rem; margin: 1.2rem 0 .4rem; }
+.sw-wdb-bild { margin: 0; }
+.sw-wdb-bild img { display: block; max-width: 100%; height: auto; border: 1px solid var(--wdb-line); border-radius: 6px; background: rgba(0, 0, 0, .25); }
+.sw-wdb-bild figcaption { margin-top: .4rem; font-size: .88rem; line-height: 1.45; color: var(--wdb-text); }
+.sw-wdb-bild-quelle { opacity: .8; white-space: nowrap; }
+/* „Lesen als“ über Questtexten mit Platzhaltern (sw_wdb_held_html) */
+.sw-wdb-als { display: flex; justify-content: flex-end; margin: 0 0 .6rem; font-size: .85rem; }
+.sw-wdb-als label { display: inline-flex; align-items: center; gap: .45rem; opacity: .85; flex-wrap: wrap; }
+.sw-wdb-als select { max-width: 100%; padding: .25rem .45rem; font: inherit; color: inherit; background: transparent;
+  border: 1px solid color-mix(in srgb, var(--wp--preset--color--accent-1, #d6b25e) 35%, transparent); border-radius: 5px; }
+.sw-wdb-als select option { background: var(--wp--preset--color--accent-5); }
+/* Eingesetzter Charaktername in Questtexten (sw_wdb_held_link) */
+.sw-wdb-held { padding: 0 .2em; border-radius: 3px; font-weight: 600; text-decoration: none; color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1));
+  background: color-mix(in srgb, var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)) 14%, transparent); box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)) 60%, transparent); }
+.sw-wdb-held:hover, .sw-wdb-held:focus-visible { background: color-mix(in srgb, var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)) 26%, transparent); }
+
+/* „Weitere anzeigen“ unter langen Listen (wissen.js) */
+.sw-wdb-mehr-leiste { display: flex; flex-wrap: wrap; gap: .4rem; margin: -.2rem 0 1rem 1.4rem; }
+.sw-wdb-mehr { padding: .3rem .85rem; font: inherit; font-size: .88rem; cursor: pointer;
+	color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); background: transparent; border: 1px solid color-mix(in srgb, var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)) 45%, transparent); border-radius: 999px; }
+.sw-wdb-mehr:hover, .sw-wdb-mehr:focus-visible { background: color-mix(in srgb, var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)) 12%, transparent); }
+.sw-wdb-mehr.is-alle { border-style: dashed; opacity: .85; }
+
+/* ---------------------------------------------------------------- Kapitel der Geschichte (21.11.2026)
+   Seiten späterer Kapitel (Spalte ab, tools/wdb_seiten.py): ausgegraut mit „ab Kapitel …“; Kapitel-Übersicht und -Seiten im Almanach */
+.sw-wdb-kommt { margin: 0 0 1rem; padding: .7rem .9rem; border: 1px dashed var(--wdb-gold); border-radius: 6px; background: rgba(var(--sw-akzent-rgb), .08); }
+.sw-wdb-kommt a { color: var(--wdb-gold); font-weight: 600; }
+.sw-wdb-hilfe.is-kommt .sw-wdb-art-head, .sw-wdb-hilfe.is-kommt .sw-wdb-body { opacity: .72; }
+.sw-wdb-kommt-schild { display: inline-block; margin-left: .45rem; padding: 0 .4rem; border: 1px solid rgba(var(--sw-akzent-rgb), .55); border-radius: 4px;
+	font-size: .78rem; line-height: 1.5; color: var(--wdb-gold); white-space: nowrap; }
+.sw-wdb-dbhits li.is-kommt .sw-wdb-hit-ico, .sw-wdb-dbhits li.is-kommt .sw-wdb-hit-t { opacity: .55; filter: grayscale(.6); }
+.sw-wdb-atlas-gebiet.is-kommt { position: relative; }
+.sw-wdb-atlas-gebiet.is-kommt img, .sw-wdb-atlas-gebiet.is-kommt .sw-wdb-atlas-ohne, .sw-wdb-atlas-gebiet.is-kommt strong { opacity: .5; filter: grayscale(.8); }
+.sw-wdb-atlas-gebiet.is-kommt .sw-wdb-kommt-schild { position: absolute; top: .5rem; left: .5rem; margin: 0; z-index: 1; background: rgba(20, 16, 12, .85); }
+.sw-wdb-kapitel-kopf { margin-bottom: .8rem; }
+.sw-wdb-kapitel-akt { margin: 0; font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--wdb-gold); }
+.sw-wdb-kapitel-kopf h2 { margin: .2rem 0 .3rem; }
+.sw-wdb-kapitel-st { display: inline-block; padding: 0 .45rem; border-radius: 4px; font-size: .78rem; border: 1px solid currentColor; }
+.sw-wdb-kapitel-st.is-jetzt { color: #8fd14f; }
+.sw-wdb-kapitel-st.is-vorbei { color: var(--wdb-text); opacity: .7; }
+.sw-wdb-kapitel-st.is-bald { color: var(--wdb-gold); }
+.sw-wdb-kapitel-akte { display: grid; gap: 1rem; padding: .8rem 0; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); }
+.sw-wdb-kapitel-akt-box h4 { margin: 0 0 .4rem; color: var(--wdb-gold); font-family: var(--wdb-serif); }
+.sw-wdb-kapitel-akt-box ol { margin: 0; padding-left: 0; list-style: none; display: grid; gap: .45rem; }   /* Nummer steht schon im Titel */
+.sw-wdb-kapitel-akt-box li > .sw-muted { display: block; font-size: .85rem; }
+.sw-wdb-kapitel-akt-box li.is-bald > a { opacity: .75; }
+.sw-wdb-kapitel-quests { columns: 2 18rem; }
+.sw-wdb-kapitel-nav { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-top: 1.4rem; }

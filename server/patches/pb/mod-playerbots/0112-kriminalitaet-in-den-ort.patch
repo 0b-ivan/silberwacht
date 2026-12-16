@@ -1,0 +1,116 @@
+SW 0112 Kriminalität: Diebe ohne Opfer gehen in den nächsten Ort (SW-411)
+
+Auf 0111. Messung mit 0109: Bots in Not, die stehlen wollen, stehen meist allein (Landstreicher leben draußen).
+Neu: Findet ein Taschendieb (nicht Wegezoll) außerhalb eines Ortes kein Opfer, geht er zum nächsten nicht feindlichen
+Gastwirt (höchstens Krimi.OrtUmkreis Meter, Vorgabe 500; SwBotAuction::NaechsterGastwirt über die vorhandene
+Gastwirt-Liste) und sucht dort, sobald er bis auf 40 m heran ist, sofort ein Opfer. Nach Krimi.OrtMinuten (15)
+gibt er auf. Schalter Krimi.InDenOrt. Zähler: krimi_in_den_ort, krimi_ort_coup, krimi_ort_kein_opfer,
+krimi_ort_aufgegeben. Dazu in der Konfiguration Krimi.DiebstahlProzent 100 → 300 (dreifache Chance).
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 22c78dc..9cdc770 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -6634,6 +6634,18 @@ namespace SwBotAuction
+ {
+     bool Enabled() { return Opt<bool>("Enable", true); }
+ 
++    bool NaechsterGastwirt(Player* bot, float maxDistanz, uint32& map, float& x, float& y, float& z)
++    {
++        Inn const* inn = bot ? NearestInn(bot) : nullptr;
++        if (!inn || bot->GetExactDist2d(inn->x, inn->y) > maxDistanz)
++            return false;
++        map = inn->map;
++        x = inn->x;
++        y = inn->y;
++        z = inn->z;
++        return true;
++    }
++
+     bool IsEligible(Player* bot, PlayerbotAI* botAI)
+     {
+         if (!Enabled() || !bot || !botAI || botAI->HasGameClientMaster())
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+index cd62856..c271c58 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -38,6 +38,8 @@ class PlayerbotAI;
+ namespace SwBotAuction
+ {
+     bool Enabled();
++    // SW 0112 (SW-411): nächster nicht feindlicher Gastwirt höchstens maxDistanz Meter entfernt (Welt-Thread)
++    bool NaechsterGastwirt(Player* bot, float maxDistanz, uint32& map, float& x, float& y, float& z);
+     // SW 0033 Essen und Trinken (Playerbots.BotAuction.Food.*): Vorrat beim Händler kaufen statt geschenkt,
+     // Notration aus dem Nichts nur, wenn nichts in der Tasche ist (gezählt in sw_bot_essen)
+     bool FoodNeeds();
+diff --git a/src/Ai/World/Rpg/SwKriminalitaet.cpp b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+index a23aa46..c11a156 100644
+--- a/src/Ai/World/Rpg/SwKriminalitaet.cpp
++++ b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+@@ -126,6 +126,13 @@ namespace
+     std::unordered_map<uint32, uint32> g_pruefAb;    // Bot → nächste Prüfung
+     std::unordered_map<uint32, uint32> g_wacheAb;    // gesuchter Bot → nächste Wachen-Prüfung
+     std::unordered_map<uint32, uint32> g_unfreiAb;   // Bot → nächste Zählung „in Not, aber nicht frei“ (SW-411)
++    // SW 0112: Dieb ohne Opfer geht in den nächsten Ort (Gastwirt) und sucht dort (nur Welt-Thread, wie g_pruefAb)
++    struct OrtGang
++    {
++        uint32 bis;
++        float x, y;
++    };
++    std::unordered_map<uint32, OrtGang> g_ortGang;
+     bool g_geladen = false;
+ 
+     void AkteSchreiben(uint32 guid, Akte const& a)
+@@ -656,6 +663,33 @@ namespace
+                         continue;
+                     }
+             }
++            // SW 0112: unterwegs in den Ort – angekommen sofort Opfer suchen, sonst nach Krimi.OrtMinuten aufgeben
++            if (auto og = g_ortGang.find(guid); og != g_ortGang.end())
++            {
++                if (now > og->second.bis)
++                {
++                    g_ortGang.erase(og);
++                    SwLebensglut::Zaehle("krimi_ort_aufgegeben", 1, 0);
++                    continue;
++                }
++                if (bot->GetExactDist2d(og->second.x, og->second.y) > 40.0f)
++                    continue;
++                g_ortGang.erase(og);
++                Player* o = OpferSuchen(bot, 0);
++                if (!o)
++                {
++                    SwLebensglut::Zaehle("krimi_ort_kein_opfer", 1, 0);
++                    continue;
++                }
++                SwLebensglut::Zaehle("krimi_ort_coup", 1, 0);
++                Coup c;
++                c.dieb = bot->GetGUID();
++                c.opfer = o->GetGUID();
++                c.art = 0;
++                c.start = c.naechster = now;
++                g_coups.push_back(c);
++                continue;
++            }
+             uint32& ab = g_pruefAb[guid];
+             if (!ab)
+                 ab = now + urand(0, pruefen);
+@@ -685,6 +719,18 @@ namespace
+             if (!o)
+             {
+                 SwLebensglut::Zaehle("krimi_kein_opfer", 1, 0);
++                // SW 0112: draußen niemand – zum nächsten Gastwirt gehen und dort stehlen
++                uint32 map = 0;
++                float x = 0, y = 0, z = 0;
++                if (art == 0 && U("Krimi.InDenOrt", 1) && !InOrt(bot) &&
++                    SwBotAuction::NaechsterGastwirt(bot, float(std::clamp<uint32>(U("Krimi.OrtUmkreis", 500), 50, 1500)),
++                                                     map, x, y, z))
++                    if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
++                    {
++                        ai->rpgInfo.ChangeToGoCamp(WorldPosition(map, x, y, z));
++                        g_ortGang[guid] = {now + std::max<uint32>(2, U("Krimi.OrtMinuten", 15)) * MINUTE, x, y};
++                        SwLebensglut::Zaehle("krimi_in_den_ort", 1, 0);
++                    }
+                 continue;
+             }
+             SwLebensglut::Zaehle(art ? "krimi_coup_zoll" : "krimi_coup", 1, 0);

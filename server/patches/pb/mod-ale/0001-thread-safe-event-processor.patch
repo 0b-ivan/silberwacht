@@ -1,0 +1,71 @@
+diff --git a/src/LuaEngine/ALEEventMgr.cpp b/src/LuaEngine/ALEEventMgr.cpp
+index f90cee3..153b9ca 100644
+--- a/src/LuaEngine/ALEEventMgr.cpp
++++ b/src/LuaEngine/ALEEventMgr.cpp
+@@ -42,10 +42,19 @@ ALEEventProcessor::~ALEEventProcessor()
+ void ALEEventProcessor::Update(uint32 diff)
+ {
+     m_time += diff;
++
++    // Called from map threads (MapUpdate.Threads > 1). Running and removing events touches the
++    // single shared lua_State (OnTimedEvent, luaL_unref in RemoveEvent), so take the global ALE
++    // lock - but only when something is scheduled, to keep the per-object fast path lock-free.
++    if (!pendingEvents.load(std::memory_order_acquire))
++        return;
++
++    LOCK_ALE;
+     for (EventList::iterator it = eventList.begin(); it != eventList.end() && it->first <= m_time; it = eventList.begin())
+     {
+         LuaEvent* luaEvent = it->second;
+         eventList.erase(it);
++        pendingEvents.store(eventList.size(), std::memory_order_release);
+ 
+         if (luaEvent->state != LUAEVENT_STATE_ERASE)
+             eventMap.erase(luaEvent->funcRef);
+@@ -91,6 +100,7 @@ void ALEEventProcessor::RemoveEvents_internal()
+ 
+     eventList.clear();
+     eventMap.clear();
++    pendingEvents.store(0, std::memory_order_release);
+ }
+ 
+ void ALEEventProcessor::SetState(int eventId, LuaEventState state)
+@@ -106,6 +116,7 @@ void ALEEventProcessor::AddEvent(LuaEvent* luaEvent)
+     luaEvent->GenerateDelay();
+     eventList.insert(std::pair<uint64, LuaEvent*>(m_time + luaEvent->delay, luaEvent));
+     eventMap[luaEvent->funcRef] = luaEvent;
++    pendingEvents.store(eventList.size(), std::memory_order_release);
+ }
+ 
+ void ALEEventProcessor::AddEvent(int funcRef, uint32 min, uint32 max, uint32 repeats)
+@@ -118,7 +129,8 @@ void ALEEventProcessor::RemoveEvent(LuaEvent* luaEvent)
+     // Unreference if should and if ALE was not yet uninitialized and if the lua state still exists
+     if (luaEvent->state != LUAEVENT_STATE_ERASE && ALE::IsInitialized() && (*E)->HasLuaState())
+     {
+-        // Free lua function ref
++        // Free lua function ref; the lua_State is shared by all map threads (recursive lock)
++        LOCK_ALE;
+         luaL_unref((*E)->L, LUA_REGISTRYINDEX, luaEvent->funcRef);
+     }
+     delete luaEvent;
+diff --git a/src/LuaEngine/ALEEventMgr.h b/src/LuaEngine/ALEEventMgr.h
+index 5302ece..53b1f85 100644
+--- a/src/LuaEngine/ALEEventMgr.h
++++ b/src/LuaEngine/ALEEventMgr.h
+@@ -11,6 +11,7 @@
+ #include "Common.h"
+ #include "Util.h"
+ #include <map>
++#include <atomic>
+ 
+ #include "Define.h"
+ 
+@@ -76,6 +77,8 @@ private:
+     void AddEvent(LuaEvent* luaEvent);
+     void RemoveEvent(LuaEvent* luaEvent);
+     EventList eventList;
++    // eventList.size(), readable without the ALE lock (fast path in Update on map threads)
++    std::atomic<size_t> pendingEvents{0};
+     uint64 m_time;
+     WorldObject* obj;
+     ALE** E;

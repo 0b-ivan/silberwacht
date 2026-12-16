@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sun, 6 Dec 2026 12:00:00 +0100
+Subject: [PATCH] Seelenfaden: Lebensziel im Gemüt-Block (SW-468)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Silberwacht SW-468 (Seelenfaden Stufe 3, zu mod-playerbots 0140, auf 0017): der [GEMÜT]-Block nennt das aktive
+Lebensziel mit grobem Stand (noch am Anfang … fast geschafft) und ein Wochenziel aus sw_bot_ziel/sw_zielkatalog.
+Tabellen werden eigens träge geprüft (kommen erst mit 0140); ohne aktives Ziel bleibt der Block wie bisher.
+---
+ src/character/pbc_gemuet.cpp | 57 ++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 57 insertions(+)
+
+diff --git a/src/character/pbc_gemuet.cpp b/src/character/pbc_gemuet.cpp
+index 79bfede..0c5d105 100644
+--- a/src/character/pbc_gemuet.cpp
++++ b/src/character/pbc_gemuet.cpp
+@@ -1,4 +1,5 @@
+ // Silberwacht SW-466: [GEMÜT]-Block. See pbc_gemuet.h.
++// SW-468: plus active life goal / weekly goal (sw_bot_ziel, sw_zielkatalog).
+ 
+ #include "pbc_gemuet.h"
+ #include "pbc_config.h"
+@@ -38,6 +39,61 @@ namespace
+         return g_TabellenDa;
+     }
+ 
++    // SW-468: Lebensziele (sw_bot_ziel + sw_zielkatalog) – eigene träge Prüfung, kommen mit 0140
++    std::atomic<bool>    g_ZieleDa{false};
++    std::atomic<int64_t> g_ZielePruefung{0};
++
++    bool ZieleDa()
++    {
++        if (g_ZieleDa)
++            return true;
++        const int64_t now = static_cast<int64_t>(std::time(nullptr));
++        if (now < g_ZielePruefung)
++            return false;
++        g_ZielePruefung = now + 600;
++        QueryResult r = CharacterDatabase.Query(
++            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
++            "AND TABLE_NAME IN ('sw_bot_ziel', 'sw_zielkatalog')");
++        g_ZieleDa = r && r->Fetch()[0].Get<uint64_t>() == 2;
++        return g_ZieleDa;
++    }
++
++    std::string Kontinent(const std::string& p)
++    {
++        return p == "0" ? " (Östliche Königreiche)" : p == "1" ? " (Kalimdor)"
++             : p == "530" ? " (Scherbenwelt)" : p == "571" ? " (Nordend)" : "";
++    }
++
++    // " Dein Lebensziel: … Diese Woche willst du: …" (leer ohne aktives Ziel)
++    std::string ZielZeile(uint32_t guid)
++    {
++        if (!ZieleDa())
++            return std::string();
++        QueryResult r = CharacterDatabase.Query(fmt::format(
++            "SELECT b.ebene, k.name, b.fortschritt, b.katalog, b.param FROM sw_bot_ziel b "
++            "JOIN sw_zielkatalog k ON k.id = b.katalog WHERE b.guid = {} AND b.stand = 'aktiv' ORDER BY b.ebene",
++            guid));
++        if (!r)
++            return std::string();
++        std::string s;
++        do
++        {
++            Field* f = r->Fetch();
++            const std::string ebene = f[0].Get<std::string>();
++            std::string name = f[1].Get<std::string>();
++            if (f[3].Get<std::string>() == "E1")
++                name += Kontinent(f[4].Get<std::string>());
++            const uint32_t pz = f[2].Get<uint8_t>();
++            const char* stand = pz >= 75 ? "fast geschafft" : pz >= 50 ? "gut die Hälfte geschafft"
++                              : pz >= 20 ? "auf dem Weg" : "noch am Anfang";
++            if (ebene == "leben")
++                s += fmt::format(" Dein Lebensziel: {} ({}).", name, stand);
++            else
++                s += fmt::format(" Diese Woche willst du: {}.", name);
++        } while (r->NextRow());
++        return s;
++    }
++
+     const char* Wert(uint32_t w)
+     {
+         static const char* const n[] = {"Ehre", "Freiheit", "deine Gilde und Gemeinschaft", "Wissen", "Reichtum",
+@@ -133,6 +189,7 @@ std::string PBC_Gemuet_Block(const PBC_CharacterSnapshot& snap)
+         block += zuege.empty() ? std::string("ausgeglichen") : Liste(zuege);
+         block += fmt::format("; am wichtigsten ist dir {}.", Wert(f[11].Get<uint8_t>()));
+     }
++    block += ZielZeile(snap.charGuidRaw);
+     block += " Lass das nur in Ton und Wortwahl spürbar werden, sprich es nicht aus.\n";
+     if (g_Log)
+         PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Gemüt: {} → {}", snap.charName, block);

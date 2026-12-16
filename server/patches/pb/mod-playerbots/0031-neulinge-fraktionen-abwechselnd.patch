@@ -1,0 +1,93 @@
+diff --git a/src/Bot/SwRetire.cpp b/src/Bot/SwRetire.cpp
+--- a/src/Bot/SwRetire.cpp
++++ b/src/Bot/SwRetire.cpp
+@@ -981,28 +981,40 @@ namespace SwRetire
+                 out.push_back({guid, p->second.account, p->second.race, p->second.cls});
+         }
+ 
+-        // 2) neu aus dem Vorrat, je Fraktion nach Bedarf (größter Fehlbestand zuerst)
++        // 2) neu aus dem Vorrat, je Fraktion nach Bedarf (größter Fehlbestand zuerst). Die Fraktionen wechseln sich ab –
++        //    sonst bekäme die Allianz (zuerst geprüft) bei großem Bedarf jeden Platz und die Horde nie einen Neuling.
+         static std::mt19937 rng(std::random_device{}());
++        static int beginn = 0;                      // wer beim letzten Mal zuerst dran war, ist diesmal Zweiter
+         uint32 const now = Now();
+-        for (TeamId team : {TEAM_ALLIANCE, TEAM_HORDE})
++        std::vector<uint32> vorrat[2];
++        std::size_t naechster[2] = {0, 0};
++        for (int t = 0; t < 2; ++t)
+         {
+-            int const t = team == TEAM_ALLIANCE ? 0 : 1;
+-            std::vector<int>& b = bedarf[t];
+-            if (b.empty() || std::all_of(b.begin(), b.end(), [](int v) { return v <= 0; }))
+-                continue;
+-            std::vector<uint32> vorrat;
++            TeamId const team = t == 0 ? TEAM_ALLIANCE : TEAM_HORDE;
+             for (auto const& [guid, pc] : pool)
+                 if (pc.team == team && IsVorratLocked(guid, pc) &&
+                     !(sPlayerbotAIConfig.DisableDeathKnightLogin && pc.cls == CLASS_DEATH_KNIGHT))
+-                    vorrat.push_back(guid);
+-            std::shuffle(vorrat.begin(), vorrat.end(), rng);
+-            for (uint32 guid : vorrat)
++                    vorrat[t].push_back(guid);
++            std::shuffle(vorrat[t].begin(), vorrat[t].end(), rng);
++        }
++        auto hatBedarf = [&](int t) {
++            std::vector<int> const& b = bedarf[t];
++            return !b.empty() && std::any_of(b.begin(), b.end(), [](int v) { return v > 0; });
++        };
++        beginn = 1 - beginn;
++        bool weiter = true;
++        while (weiter && out.size() < max && heuteNeulinge < cfg.neulingMaxPerDay)
++        {
++            weiter = false;
++            for (int k = 0; k < 2 && out.size() < max && heuteNeulinge < cfg.neulingMaxPerDay; ++k)
+             {
+-                if (out.size() >= max || heuteNeulinge >= cfg.neulingMaxPerDay)
+-                    return out;
++                int const t = (beginn + k) % 2;
++                if (!hatBedarf(t) || naechster[t] >= vorrat[t].size())
++                    continue;
++                TeamId const team = t == 0 ? TEAM_ALLIANCE : TEAM_HORDE;
++                std::vector<int>& b = bedarf[t];
++                uint32 const guid = vorrat[t][naechster[t]++];
+                 int r = int(std::max_element(b.begin(), b.end()) - b.begin());
+-                if (b[r] <= 0)
+-                    break;
+                 PoolChar const& pc = pool.at(guid);
+                 auto const& sp = spannen[t][r];
+                 Neuling n;
+@@ -1020,16 +1032,18 @@ namespace SwRetire
+                 LOG_INFO("playerbots", "Ruhestand: Neuling {} (#{}, {}) vorgemerkt für Stufe {} (Bereich {}–{}).", pc.name,
+                          guid, TeamName(team), uint32(n.ziel), uint32(sp.first), uint32(sp.second));
+                 out.push_back({guid, pc.account, pc.race, pc.cls});
++                weiter = true;
+             }
+-            static uint32 letzteMeldung[2] = {0, 0};
+-            if (vorrat.empty() && now - letzteMeldung[t] >= 10 * MINUTE)
++        }
++        static uint32 letzteMeldung[2] = {0, 0};
++        for (int t = 0; t < 2; ++t)
++            if (hatBedarf(t) && vorrat[t].empty() && now - letzteMeldung[t] >= 10 * MINUTE)
+             {
+                 letzteMeldung[t] = now;
+                 LOG_INFO("playerbots", "Ruhestand: Neulings-Bedarf {} ({}), aber kein Vorrat – sw erhöht beim nächsten "
+                          "Start Playerbots.RandomBotAccountCount.",
+-                         std::accumulate(b.begin(), b.end(), 0), TeamName(team));
++                         std::accumulate(bedarf[t].begin(), bedarf[t].end(), 0), TeamName(t == 0 ? TEAM_ALLIANCE : TEAM_HORDE));
+             }
+-        }
+         return out;
+     }
+ 
+@@ -1067,8 +1081,9 @@ namespace SwRetire
+         }
+         CharacterDatabase.Execute("UPDATE sw_bot_neuling SET platziert = {}, stufe = {} WHERE guid = {}", Now(),
+                                   uint32(bot->GetLevel()), guid);
+-        LOG_INFO("playerbots", "Ruhestand: Neuling {} (#{}, {}) beginnt auf Stufe {} in Zone {}.", bot->GetName(), guid,
+-                 TeamName(bot->GetTeamId()), uint32(bot->GetLevel()), bot->GetZoneId());
++        LOG_INFO("playerbots", "Ruhestand: Neuling {} (#{}, {}) beginnt auf Stufe {} (eingeloggt in Zone {}; ab Stufe {} folgt "
++                 "der Teleport ins Gebiet seiner Stufe).", bot->GetName(), guid, TeamName(bot->GetTeamId()),
++                 uint32(bot->GetLevel()), bot->GetZoneId(), uint32(cfg.neulingStartZoneUpTo) + 1);
+         Feed("neuling", guid, pc, bot->GetLevel(), "Neuling auf Stufe " + std::to_string(bot->GetLevel()));
+     }
+ 

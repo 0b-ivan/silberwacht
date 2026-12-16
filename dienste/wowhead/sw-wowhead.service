@@ -1,0 +1,22 @@
+# Wowhead-Abgleich der Wissensdatenbank (tools/wowhead_holen.py): holt ~64.000 Wowhead-Seiten, eine alle ~4 s (~3 Tage),
+# pausiert bei Sperren selbst, Stand in data/wowhead/status.json, Zwischenberichte alle 6 h (data/wowhead/bericht.txt).
+# Einrichten: sudo cp docker/wowhead/sw-wowhead.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#             sudo systemctl enable --now sw-wowhead      Stoppen: sudo systemctl stop sw-wowhead (fortsetzbar)
+[Unit]
+Description=SW Wowhead-Abgleich der Wissensdatenbank
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=wow
+Group=wow
+WorkingDirectory=/srv/sw/repo
+ExecStart=/usr/bin/python3 -I tools/wowhead_holen.py
+Restart=on-failure
+RestartSec=600
+Nice=10
+StandardOutput=append:/srv/sw/wowhead-holen.log
+StandardError=append:/srv/sw/wowhead-holen.log
+
+[Install]
+WantedBy=multi-user.target

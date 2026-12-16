@@ -1,0 +1,890 @@
+# Klassen-Register für Stunde null, Werkzustand und Auslieferung (SW-496, Epic SW-493, Konzept KONZEPT-Werkzustand.md)
+#
+# Jede Tabelle der sieben Datenbanken, jedes Volume des Compose-Projekts und jeder Ordner unter data/ und pbc/ steht hier
+# mit genau einer Klasse. docker/sw-stunde-null.sh bricht ab, wenn etwas fehlt (Prüfung: tools/werkzustand.py pruefen,
+# bequem: docker/sw-stunde-null.sh register). Neue Tabelle → hier eintragen, im selben Commit wie das CREATE TABLE.
+# Namen stehen ausgeschrieben, ohne Muster – ein Muster würde neue Tabellen still mitnehmen (so ging SW-494 durch).
+#
+# Klassen                Stunde null           Werkzustand              Auslieferung
+#   software    (A)      bleibt                bleibt                   im Paket (Schema-Stand der DB)
+#   stamm       (B)      bleibt                bleibt                   im Paket
+#   ki          (C)      bleibt                bleibt                   Zusatzpaket (bezahlte KI-Vorräte)
+#   spiel       (D)      weg                   weg                      leer
+#   geschichte  (E)      weg                   weg                      leer
+#   erbe        (E+)     bleibt                weg                      leer   (Ehrenhalle, Spieler hinter den Bots)
+#   betrieb     (F)      bleibt                weg (vorher als Datei)   leer   (Arbeitsbrett, Meldungen, Kosten, Tests)
+#   einstellung (G)      bleibt                bleibt                   Vorgabe aus der Einrichtung (Identität, Schalter)
+#   zeitalter   (H)      Startphase            Startphase               Startphase
+#   gemischt             nach Liste im Skript  aus Website-Vorlage neu  aus Website-Vorlage (SW-503)
+#
+# docker/sw-stunde-null.sh liest dieses Register (SW-497): Was es leert, hängt allein an der Klasse. Sonderfälle im Skript:
+# Zeilen behaltener Charaktere/Konten (CH_GUID …), KI-Tipps (sw_wdb_tipp nur quelle=ki), Konten/WP-Nutzer, sw_spieler.
+# Spalten (Tab): art  ort  name  klasse  notiz      art = tabelle (ort = Datenbank) | volume (ohne Projekt-Präfix) | ordner (im Repo)
+
+# ---------------------------------------------------------------- acore_auth
+tabelle	acore_auth	autobroadcast	einstellung
+tabelle	acore_auth	autobroadcast_locale	einstellung
+tabelle	acore_auth	motd	einstellung
+tabelle	acore_auth	motd_localized	einstellung
+tabelle	acore_auth	realmlist	einstellung
+tabelle	acore_auth	secret_digest	einstellung
+tabelle	acore_auth	logs	geschichte
+tabelle	acore_auth	logs_ip_actions	geschichte
+tabelle	acore_auth	uptime	geschichte
+tabelle	acore_auth	updates	software	Schema-Stand der Datenbank
+tabelle	acore_auth	updates_include	software	Schema-Stand der Datenbank
+tabelle	acore_auth	account	spiel	Werkzustand: nur je ein Admin bleibt
+tabelle	acore_auth	account_access	spiel	Werkzustand: nur je ein Admin bleibt
+tabelle	acore_auth	account_banned	spiel
+tabelle	acore_auth	account_muted	spiel
+tabelle	acore_auth	acore_cms_subscriptions	spiel
+tabelle	acore_auth	ip_banned	spiel
+tabelle	acore_auth	rbac_account_permissions	spiel
+tabelle	acore_auth	realmcharacters	spiel
+tabelle	acore_auth	smartstone_account_settings	spiel
+tabelle	acore_auth	smartstone_account_tokens	spiel
+tabelle	acore_auth	build_info	stamm
+tabelle	acore_auth	rbac_default_permissions	stamm
+tabelle	acore_auth	rbac_linked_permissions	stamm
+tabelle	acore_auth	rbac_permissions	stamm
+tabelle	acore_auth	sw_schalter	einstellung	Schalter aus/beta/an (Kern 0015, SW-592)
+tabelle	acore_auth	sw_baumeister	erbe	Baumeister-Kreis je Konto, bleibt wie das Konto (Kern 0015, SW-592)
+tabelle	acore_auth	sw_schalter_verlauf	betrieb	wer wann welchen Schalter umgelegt hat (Kern 0015, SW-592)
+
+# ---------------------------------------------------------------- acore_characters
+tabelle	acore_characters	gm_ticket	betrieb	Quelle des Arbeitsbretts (SW-494)
+tabelle	acore_characters	sw_bot_meldung	betrieb	Quelle des Arbeitsbretts (SW-494)
+tabelle	acore_characters	sw_cain_ereignis	geschichte	Cains Sätze über die Welt
+tabelle	acore_characters	sw_cain_gesehen	spiel	letzter Besuch je Konto
+tabelle	acore_characters	sw_meldung	betrieb	Quelle des Arbeitsbretts (SW-494)
+tabelle	acore_characters	sw_ticket_meta	betrieb	Quelle des Arbeitsbretts (SW-494)
+tabelle	acore_characters	sw_ahbot_schalter	einstellung	.ahbot meldungen an|aus
+tabelle	acore_characters	sw_bot_einstellung	einstellung	Bot-Wirtschaft (Dashboard)
+tabelle	acore_characters	sw_gilde_befehl	spiel	Gildenbefehle (playerbots 0020)
+tabelle	acore_characters	sw_turnier	geschichte	Turnierläufe
+tabelle	acore_characters	sw_wdb_stand	geschichte	aus Aufrufen berechnet (wissen.php)
+tabelle	acore_characters	warden_action	einstellung
+tabelle	acore_characters	bugreport	geschichte
+tabelle	acore_characters	characters_npcbot_logs	geschichte
+tabelle	acore_characters	gm_subsurvey	geschichte
+tabelle	acore_characters	gm_survey	geschichte
+tabelle	acore_characters	sw_anmeldungen	geschichte
+tabelle	acore_characters	sw_boerse_meldung	geschichte
+tabelle	acore_characters	sw_chronik_bonus	geschichte
+tabelle	acore_characters	sw_chronik_brief	geschichte
+tabelle	acore_characters	sw_chronik_runde	geschichte
+tabelle	acore_characters	sw_chronik_stimme	geschichte
+tabelle	acore_characters	sw_chronik_waage	geschichte
+tabelle	acore_characters	sw_gebiete	geschichte
+tabelle	acore_characters	sw_legion_kill	geschichte
+tabelle	acore_characters	sw_lg_ereignis	geschichte
+tabelle	acore_characters	sw_lg_verlauf	geschichte
+tabelle	acore_characters	sw_livemap_events	geschichte
+tabelle	acore_characters	sw_livemap_feed	geschichte
+tabelle	acore_characters	sw_livemap_siege_history	geschichte
+tabelle	acore_characters	sw_pfad	geschichte
+tabelle	acore_characters	sw_pfad_grob	geschichte
+tabelle	acore_characters	sw_pfad_stand	geschichte
+tabelle	acore_characters	sw_sensenmann	geschichte
+tabelle	acore_characters	sw_stufenaufstieg	geschichte
+tabelle	acore_characters	sw_wache_log	geschichte
+tabelle	acore_characters	sw_wdb_nutzung	geschichte
+tabelle	acore_characters	sw_wdb_suche	geschichte
+tabelle	acore_characters	lag_reports	geschichte
+tabelle	acore_characters	log_arena_fights	geschichte
+tabelle	acore_characters	log_arena_memberstats	geschichte
+tabelle	acore_characters	log_encounter	geschichte
+tabelle	acore_characters	log_money	geschichte
+tabelle	acore_characters	mod_lore_codex_bot_seen	geschichte
+tabelle	acore_characters	mod_ollama_chat_bot_player_sentiments	geschichte
+tabelle	acore_characters	mod_ollama_chat_history	geschichte
+tabelle	acore_characters	mod_ollama_chat_memories	geschichte
+tabelle	acore_characters	mod_ollama_chat_relationships	geschichte
+tabelle	acore_characters	mod_pbc_bot_bonds	geschichte
+tabelle	acore_characters	mod_pbc_chronicle	geschichte
+tabelle	acore_characters	mod_pbc_data	geschichte
+tabelle	acore_characters	mod_pbc_history	geschichte
+tabelle	acore_characters	mod_pbc_history_owners	geschichte
+tabelle	acore_characters	mod_pbc_memories	geschichte
+tabelle	acore_characters	mod_pbc_relationships	geschichte
+tabelle	acore_characters	pvpstats_battlegrounds	geschichte
+tabelle	acore_characters	pvpstats_players	geschichte
+tabelle	acore_characters	spam_reports	geschichte
+tabelle	acore_characters	sw_navi_kante	geschichte	SW-611 Navi-Gedächtnis, wie Trampelpfade
+tabelle	acore_characters	sw_wdb_tipp	ki	Zeilen quelle=ki bleiben, quelle=spieler gehen mit den Konten
+tabelle	acore_characters	updates	software	Schema-Stand der Datenbank
+tabelle	acore_characters	updates_include	software	Schema-Stand der Datenbank
+tabelle	acore_characters	account_data	spiel
+tabelle	acore_characters	account_instance_times	spiel
+tabelle	acore_characters	account_tutorial	spiel
+tabelle	acore_characters	addons	spiel
+tabelle	acore_characters	arena_team	spiel
+tabelle	acore_characters	arena_team_member	spiel
+tabelle	acore_characters	auctionhouse	spiel
+tabelle	acore_characters	battleground_deserters	spiel
+tabelle	acore_characters	calendar_events	spiel
+tabelle	acore_characters	calendar_invites	spiel
+tabelle	acore_characters	channels	spiel
+tabelle	acore_characters	channels_bans	spiel
+tabelle	acore_characters	channels_rights	spiel
+tabelle	acore_characters	character_account_data	spiel
+tabelle	acore_characters	character_achievement	spiel
+tabelle	acore_characters	character_achievement_offline_updates	spiel
+tabelle	acore_characters	character_achievement_progress	spiel
+tabelle	acore_characters	character_action	spiel
+tabelle	acore_characters	character_arena_stats	spiel
+tabelle	acore_characters	character_aura	spiel
+tabelle	acore_characters	character_banned	spiel
+tabelle	acore_characters	character_battleground_random	spiel
+tabelle	acore_characters	character_battlepet	spiel
+tabelle	acore_characters	character_battlepet_team	spiel
+tabelle	acore_characters	character_battlepet_trainer	spiel
+tabelle	acore_characters	character_brew_of_the_month	spiel
+tabelle	acore_characters	character_declinedname	spiel
+tabelle	acore_characters	character_entry_point	spiel
+tabelle	acore_characters	character_equipmentsets	spiel
+tabelle	acore_characters	character_gifts	spiel
+tabelle	acore_characters	character_glyphs	spiel
+tabelle	acore_characters	character_homebind	spiel
+tabelle	acore_characters	character_instance	spiel
+tabelle	acore_characters	character_inventory	spiel
+tabelle	acore_characters	character_nemesis	spiel
+tabelle	acore_characters	character_nemesis_contract	spiel
+tabelle	acore_characters	character_nemesis_kill_log	spiel
+tabelle	acore_characters	character_nemesis_monthly_kills	spiel
+tabelle	acore_characters	character_pet	spiel
+tabelle	acore_characters	character_pet_declinedname	spiel
+tabelle	acore_characters	character_queststatus	spiel
+tabelle	acore_characters	character_queststatus_daily	spiel
+tabelle	acore_characters	character_queststatus_monthly	spiel
+tabelle	acore_characters	character_queststatus_rewarded	spiel
+tabelle	acore_characters	character_queststatus_seasonal	spiel
+tabelle	acore_characters	character_queststatus_weekly	spiel
+tabelle	acore_characters	character_reforging	spiel
+tabelle	acore_characters	character_reputation	spiel
+tabelle	acore_characters	character_settings	spiel
+tabelle	acore_characters	character_skills	spiel
+tabelle	acore_characters	character_social	spiel
+tabelle	acore_characters	character_spell	spiel
+tabelle	acore_characters	character_spell_cooldown	spiel
+tabelle	acore_characters	character_stats	spiel
+tabelle	acore_characters	character_talent	spiel
+tabelle	acore_characters	characters	spiel
+tabelle	acore_characters	characters_npcbot	spiel
+tabelle	acore_characters	characters_npcbot_gear_set	spiel
+tabelle	acore_characters	characters_npcbot_gear_set_item	spiel
+tabelle	acore_characters	characters_npcbot_gear_storage	spiel
+tabelle	acore_characters	characters_npcbot_group_member	spiel
+tabelle	acore_characters	characters_npcbot_settings	spiel
+tabelle	acore_characters	characters_npcbot_stats	spiel
+tabelle	acore_characters	characters_npcbot_transmog	spiel
+tabelle	acore_characters	corpse	spiel
+tabelle	acore_characters	creature_respawn	spiel
+tabelle	acore_characters	custom_transmogrification	spiel
+tabelle	acore_characters	custom_transmogrification_sets	spiel
+tabelle	acore_characters	custom_unlocked_appearances	spiel
+tabelle	acore_characters	gameobject_respawn	spiel
+tabelle	acore_characters	group_member	spiel
+tabelle	acore_characters	groups	spiel
+tabelle	acore_characters	sw_ah_verkauf	spiel
+tabelle	acore_characters	sw_boerse_handel	spiel
+tabelle	acore_characters	sw_boerse_kurs	spiel
+tabelle	acore_characters	sw_boerse_nachfrage	spiel
+tabelle	acore_characters	sw_boerse_spek	spiel
+tabelle	acore_characters	sw_boerse_woelfe	spiel
+tabelle	acore_characters	sw_bot_abgeschaltet	spiel
+tabelle	acore_characters	sw_bot_absicht	spiel
+tabelle	acore_characters	sw_bot_ankunft	spiel
+tabelle	acore_characters	sw_bot_erlebnis	spiel
+tabelle	acore_characters	sw_bot_essen	spiel
+tabelle	acore_characters	sw_bot_gemuet	spiel
+tabelle	acore_characters	sw_bot_kredit	spiel
+tabelle	acore_characters	sw_bot_neuling	spiel
+tabelle	acore_characters	sw_bot_ruhestand	spiel
+tabelle	acore_characters	sw_bot_spieler	spiel
+tabelle	acore_characters	sw_bot_spieler_stand	spiel
+tabelle	acore_characters	sw_bot_wesen	spiel
+tabelle	acore_characters	sw_bot_zaehler	spiel
+tabelle	acore_characters	sw_bot_ziel	spiel
+tabelle	acore_characters	sw_expedition_stand	spiel
+tabelle	acore_characters	sw_gold_vor_kappen_20261121	spiel	alte Sicherungstabelle, kann weg
+tabelle	acore_characters	sw_kapitel_gesehen	spiel
+tabelle	acore_characters	sw_laufstrecke	spiel
+tabelle	acore_characters	sw_laufstrecke_gebiet	spiel
+tabelle	acore_characters	sw_laufstrecke_tag	spiel
+tabelle	acore_characters	sw_legion	spiel
+tabelle	acore_characters	sw_legion_stand	spiel
+tabelle	acore_characters	sw_lg_gold	spiel
+tabelle	acore_characters	sw_lg_kopfgeld	spiel
+tabelle	acore_characters	sw_lg_pfand	spiel
+tabelle	acore_characters	sw_lg_spieler	spiel
+tabelle	acore_characters	sw_lg_tag	spiel
+tabelle	acore_characters	sw_lg_tat	spiel
+tabelle	acore_characters	sw_lg_zustand	spiel
+tabelle	acore_characters	sw_lg_zimmer	spiel	bezahlte Gasthauszimmer bis morgens (Playerbots 0167, SW-727)
+tabelle	acore_characters	sw_livemap	spiel
+tabelle	acore_characters	sw_livemap_transport	spiel
+tabelle	acore_characters	sw_mail_vor_sw230	spiel	alte Sicherungstabelle, kann weg
+tabelle	acore_characters	sw_navi_route	spiel
+tabelle	acore_characters	sw_pfad_grob_vor_sw391	spiel	alte Sicherungstabelle, kann weg
+tabelle	acore_characters	sw_pfad_vor_sw391	spiel	alte Sicherungstabelle, kann weg
+tabelle	acore_characters	sw_phase_entfernt	spiel
+tabelle	acore_characters	sw_schatzmeister	spiel
+tabelle	acore_characters	sw_schatzmeister_auftrag	spiel
+tabelle	acore_characters	sw_schatzmeister_auktion	spiel
+tabelle	acore_characters	sw_schnitt_20261121	spiel	alte Sicherungstabelle, kann weg
+tabelle	acore_characters	sw_turnier_einladung	spiel
+tabelle	acore_characters	sw_turnier_kaempfer	spiel
+tabelle	acore_characters	sw_turnier_preis	spiel
+tabelle	acore_characters	sw_turnier_spiel	spiel
+tabelle	acore_characters	sw_turnier_team	spiel
+tabelle	acore_characters	guild	spiel
+tabelle	acore_characters	guild_bank_eventlog	spiel
+tabelle	acore_characters	guild_bank_item	spiel
+tabelle	acore_characters	guild_bank_right	spiel
+tabelle	acore_characters	guild_bank_tab	spiel
+tabelle	acore_characters	guild_eventlog	spiel
+tabelle	acore_characters	guild_member	spiel
+tabelle	acore_characters	guild_member_withdraw	spiel
+tabelle	acore_characters	guild_rank	spiel
+tabelle	acore_characters	instance	spiel
+tabelle	acore_characters	instance_saved_go_state_data	spiel
+tabelle	acore_characters	item_instance	spiel
+tabelle	acore_characters	item_loot_storage	spiel
+tabelle	acore_characters	item_refund_instance	spiel
+tabelle	acore_characters	item_soulbound_trade_data	spiel
+tabelle	acore_characters	lfg_data	spiel
+tabelle	acore_characters	mail	spiel
+tabelle	acore_characters	mail_items	spiel
+tabelle	acore_characters	mail_server_character	spiel
+tabelle	acore_characters	mod_beast_box	spiel
+tabelle	acore_characters	mod_beast_dex	spiel
+tabelle	acore_characters	mod_beast_reward_claim	spiel
+tabelle	acore_characters	mod_beast_seen	spiel
+tabelle	acore_characters	mod_hard_modes	spiel
+tabelle	acore_characters	mod_improved_bank	spiel
+tabelle	acore_characters	mod_lore_codex_discovered	spiel
+tabelle	acore_characters	mod_lore_codex_discovered_part	spiel
+tabelle	acore_characters	mod_ollama_chat_personality	spiel
+tabelle	acore_characters	mod_ollama_chat_voice	spiel
+tabelle	acore_characters	mod_ress_scroll_accounts	spiel
+tabelle	acore_characters	mythic_plus_char_level	spiel
+tabelle	acore_characters	mythic_plus_dungeon	spiel
+tabelle	acore_characters	mythic_plus_dungeon_snapshot	spiel
+tabelle	acore_characters	mythic_plus_keystone_timer	spiel
+tabelle	acore_characters	pet_aura	spiel
+tabelle	acore_characters	pet_spell	spiel
+tabelle	acore_characters	pet_spell_cooldown	spiel
+tabelle	acore_characters	petition	spiel
+tabelle	acore_characters	petition_sign	spiel
+tabelle	acore_characters	quest_tracker	spiel
+tabelle	acore_characters	recovery_item	spiel
+tabelle	acore_characters	recovery_item_loot	spiel
+tabelle	acore_characters	smartstone_char_temp_services	spiel
+tabelle	acore_characters	wareffort	zeitalter	Zeilen bleiben, Zähler nullt aq_null_sql (mod-war-effort schreibt nur per UPDATE)
+tabelle	acore_characters	wareffort_bot	geschichte	Abgaben der Bots
+tabelle	acore_characters	banned_addons	stamm
+tabelle	acore_characters	chat_filter	stamm
+tabelle	acore_characters	sw_livemap_gameevents	stamm
+tabelle	acore_characters	sw_wache_posten	stamm	schreibt Wachdienst.lua beim Laden neu
+tabelle	acore_characters	sw_wache_trupp	spiel	Wachtrupps der Spieler
+tabelle	acore_characters	sw_zielkatalog	stamm	füllt playerbots 0140 beim Start per REPLACE
+tabelle	acore_characters	mail_server_template	stamm
+tabelle	acore_characters	mail_server_template_conditions	stamm
+tabelle	acore_characters	mail_server_template_items	stamm
+tabelle	acore_characters	mod_ollama_chat_personality_templates	stamm
+tabelle	acore_characters	playerbots_arena_team_names	stamm
+tabelle	acore_characters	playerbots_guild_names	stamm
+tabelle	acore_characters	playerbots_names	stamm
+tabelle	acore_characters	profanity_name	stamm
+tabelle	acore_characters	reserved_name	stamm
+tabelle	acore_characters	active_arena_season	zeitalter
+tabelle	acore_characters	game_event_condition_save	zeitalter
+tabelle	acore_characters	game_event_save	zeitalter
+tabelle	acore_characters	sw_erweiterung_gesperrt	zeitalter	wird bei jedem Laden neu gefüllt (SW_Erweiterungssperre.lua)
+tabelle	acore_characters	instance_reset	zeitalter
+tabelle	acore_characters	pool_quest_save	zeitalter
+tabelle	acore_characters	world_state	zeitalter
+tabelle	acore_characters	worldstates	zeitalter
+tabelle	acore_characters	sw_bot_geruecht	spiel	Gerüchteküche (playerbots 0149, SW-548)
+tabelle	acore_characters	sw_bot_lernen	spiel	Seelenfaden: Lernen aus Erfahrung je Bot (playerbots 0145, SW-461)
+tabelle	acore_characters	sw_chronik_sieg	geschichte	sql/characters/2026-12-02-chronik.sql
+tabelle	acore_characters	sw_verbindlichkeit	spiel	Bots Verbindlichkeiten (mod-sw-verbindlichkeiten, SW-585)
+tabelle	acore_characters	sw_bot_jetzt	spiel	Jetzt-Blatt je Bot (playerbots 0163, SW-651)
+tabelle	acore_characters	sw_bot_sucht	spiel	Trunksucht je Bot (playerbots 0158, SW-631)
+tabelle	acore_characters	sw_cain_frage	spiel	Fragen aus dem Spiel an Cain (FragtCain.lua → fragt_cain.php, SW-602)
+tabelle	acore_characters	sw_echtheit_kennzahl	betrieb	Echtheitswächter: Kennzahlen je Lauf (tools/echtheitswaechter.py, SW-648)
+tabelle	acore_characters	sw_echtheit_eingriff	betrieb	Echtheitswächter: Eingriffe (tools/echtheitswaechter.py, SW-648)
+tabelle	acore_characters	sw_wirtschaft_kennzahl	betrieb	Wirtschaftswächter: Kennzahlen (tools/wirtschaftswaechter.py, SW-645)
+tabelle	acore_characters	sw_wirtschaft_eingriff	betrieb	Wirtschaftswächter: Eingriffe (tools/wirtschaftswaechter.py, SW-645)
+
+# ---------------------------------------------------------------- acore_playerbots
+tabelle	acore_playerbots	updates	software	Schema-Stand der Datenbank
+tabelle	acore_playerbots	updates_include	software	Schema-Stand der Datenbank
+tabelle	acore_playerbots	version_db_playerbots	software
+tabelle	acore_playerbots	playerbots_account_keys	spiel
+tabelle	acore_playerbots	playerbots_account_links	spiel
+tabelle	acore_playerbots	playerbots_account_type	spiel
+tabelle	acore_playerbots	playerbots_buddy	spiel	fehlt in der Leerliste der Stunde null (SW-497)
+tabelle	acore_playerbots	playerbots_db_store	spiel
+tabelle	acore_playerbots	playerbots_equip_cache	spiel
+tabelle	acore_playerbots	playerbots_guild_tasks	spiel
+tabelle	acore_playerbots	playerbots_item_info_cache	spiel
+tabelle	acore_playerbots	playerbots_preferred_mounts	spiel
+tabelle	acore_playerbots	playerbots_random_bots	spiel
+tabelle	acore_playerbots	playerbots_rarity_cache	spiel
+tabelle	acore_playerbots	playerbots_rnditem_cache	spiel
+tabelle	acore_playerbots	playerbots_tele_cache	spiel
+tabelle	acore_playerbots	ai_playerbot_texts	stamm
+tabelle	acore_playerbots	ai_playerbot_texts_chance	stamm
+tabelle	acore_playerbots	playerbots_bis_gear	stamm
+tabelle	acore_playerbots	playerbots_custom_strategy	stamm
+tabelle	acore_playerbots	playerbots_dungeon_suggestion_abbrevation	stamm
+tabelle	acore_playerbots	playerbots_dungeon_suggestion_definition	stamm
+tabelle	acore_playerbots	playerbots_dungeon_suggestion_strategy	stamm
+tabelle	acore_playerbots	playerbots_enchants	stamm
+tabelle	acore_playerbots	playerbots_travelnode	stamm
+tabelle	acore_playerbots	playerbots_travelnode_link	stamm
+tabelle	acore_playerbots	playerbots_travelnode_path	stamm
+tabelle	acore_playerbots	playerbots_weightscale_data	stamm
+tabelle	acore_playerbots	playerbots_weightscales	stamm
+
+# ---------------------------------------------------------------- acore_dashboard
+tabelle	acore_dashboard	sw_plan_auftrag	betrieb
+tabelle	acore_dashboard	sw_plan_log	betrieb
+tabelle	acore_dashboard	sw_spuk_ergebnis	betrieb
+tabelle	acore_dashboard	sw_spuk_fund	betrieb
+tabelle	acore_dashboard	sw_spuk_fundstelle	betrieb
+tabelle	acore_dashboard	sw_spuk_lauf	betrieb
+tabelle	acore_dashboard	sw_spuk_quest_befund	betrieb
+tabelle	acore_dashboard	sw_spuk_quest_probe	betrieb
+tabelle	acore_dashboard	sw_spuk_test	betrieb
+tabelle	acore_dashboard	sw_spuk_zeit	betrieb
+tabelle	acore_dashboard	calendar_events	einstellung	Kalender des Dashboards
+tabelle	acore_dashboard	sw_plan_settings	einstellung
+tabelle	acore_dashboard	scheduled_tasks	einstellung
+tabelle	acore_dashboard	settings	einstellung
+tabelle	acore_dashboard	active_sessions	geschichte
+tabelle	acore_dashboard	alerts	geschichte
+tabelle	acore_dashboard	analytics_history	geschichte
+tabelle	acore_dashboard	audit_logs	geschichte
+tabelle	acore_dashboard	sw_ereignis_lauf	geschichte
+tabelle	acore_dashboard	sw_ereignis_online	geschichte
+tabelle	acore_dashboard	sw_welt_bot	geschichte
+tabelle	acore_dashboard	sw_welt_statistik	geschichte
+
+# ---------------------------------------------------------------- acore_cms
+tabelle	acore_cms	wp_actionscheduler_actions	betrieb
+tabelle	acore_cms	wp_actionscheduler_claims	betrieb
+tabelle	acore_cms	wp_actionscheduler_groups	betrieb
+tabelle	acore_cms	wp_sw_ag	betrieb
+tabelle	acore_cms	wp_sw_ag_datei	betrieb
+tabelle	acore_cms	wp_sw_ag_log	betrieb
+tabelle	acore_cms	wp_sw_cb_bericht	betrieb
+tabelle	acore_cms	wp_sw_cb_client	betrieb
+tabelle	acore_cms	wp_sw_cb_datei	betrieb
+tabelle	acore_cms	wp_sw_cb_gruppe	betrieb
+tabelle	acore_cms	wp_sw_cb_ki	betrieb
+tabelle	acore_cms	wp_sw_cb_ort	betrieb
+tabelle	acore_cms	wp_sw_tk_log	betrieb
+tabelle	acore_cms	wp_sw_tor_nutzung	betrieb
+tabelle	acore_cms	wp_sw_umfrage	einstellung	vom Admin angelegte Umfragen
+tabelle	acore_cms	wp_wc_admin_note_actions	einstellung
+tabelle	acore_cms	wp_wc_admin_notes	einstellung
+tabelle	acore_cms	wp_wc_category_lookup	einstellung	Shop-Aufbau
+tabelle	acore_cms	wp_wc_product_attributes_lookup	einstellung	Shop-Aufbau
+tabelle	acore_cms	wp_wc_product_download_directories	einstellung	Shop-Aufbau
+tabelle	acore_cms	wp_wc_product_meta_lookup	einstellung	Shop-Aufbau
+tabelle	acore_cms	wp_wc_tax_rate_classes	einstellung	Shop-Aufbau
+tabelle	acore_cms	wp_wc_webhooks	einstellung
+tabelle	acore_cms	wp_woocommerce_api_keys	einstellung
+tabelle	acore_cms	wp_woocommerce_attribute_taxonomies	einstellung	Shop-Aufbau
+tabelle	acore_cms	wp_woocommerce_shipping_zone_locations	einstellung	Shop-Aufbau
+tabelle	acore_cms	wp_woocommerce_shipping_zone_methods	einstellung	Shop-Aufbau
+tabelle	acore_cms	wp_woocommerce_shipping_zones	einstellung	Shop-Aufbau
+tabelle	acore_cms	wp_woocommerce_tax_rate_locations	einstellung	Shop-Aufbau
+tabelle	acore_cms	wp_woocommerce_tax_rates	einstellung	Shop-Aufbau
+tabelle	acore_cms	wp_sw_eh_abenteurer	erbe	Ehrenhalle (SW-338)
+tabelle	acore_cms	wp_sw_eh_baumeister	erbe	Ehrenhalle (SW-338)
+tabelle	acore_cms	wp_sw_eh_belagerung	erbe	Ehrenhalle (SW-338)
+tabelle	acore_cms	wp_sw_eh_gast	erbe	Ehrenhalle (SW-338)
+tabelle	acore_cms	wp_sw_eh_held	erbe	Ehrenhalle (SW-338)
+tabelle	acore_cms	wp_sw_eh_tafel	erbe	Ehrenhalle (SW-338)
+tabelle	acore_cms	wp_sw_eh_titel	erbe	Ehrenhalle (SW-338)
+tabelle	acore_cms	wp_links	gemischt	Werkzustand: aus der Website-Vorlage neu (SW-503); Stunde null trennt per Liste
+tabelle	acore_cms	wp_options	gemischt	Werkzustand: aus der Website-Vorlage neu (SW-503); Stunde null trennt per Liste
+tabelle	acore_cms	wp_postmeta	gemischt	Werkzustand: aus der Website-Vorlage neu (SW-503); Stunde null trennt per Liste
+tabelle	acore_cms	wp_posts	gemischt	Werkzustand: aus der Website-Vorlage neu (SW-503); Stunde null trennt per Liste
+tabelle	acore_cms	wp_term_relationships	gemischt	Werkzustand: aus der Website-Vorlage neu (SW-503); Stunde null trennt per Liste
+tabelle	acore_cms	wp_term_taxonomy	gemischt	Werkzustand: aus der Website-Vorlage neu (SW-503); Stunde null trennt per Liste
+tabelle	acore_cms	wp_termmeta	gemischt	Werkzustand: aus der Website-Vorlage neu (SW-503); Stunde null trennt per Liste
+tabelle	acore_cms	wp_terms	gemischt	Werkzustand: aus der Website-Vorlage neu (SW-503); Stunde null trennt per Liste
+tabelle	acore_cms	wp_usermeta	gemischt	Werkzustand: aus der Website-Vorlage neu (SW-503); Stunde null trennt per Liste
+tabelle	acore_cms	wp_users	gemischt	Werkzustand: aus der Website-Vorlage neu (SW-503); Stunde null trennt per Liste
+tabelle	acore_cms	wp_acore_login_history	geschichte
+tabelle	acore_cms	wp_actionscheduler_logs	geschichte
+tabelle	acore_cms	wp_commentmeta	geschichte
+tabelle	acore_cms	wp_comments	geschichte
+tabelle	acore_cms	wp_sw_abz	geschichte
+tabelle	acore_cms	wp_sw_bo_geld	geschichte
+tabelle	acore_cms	wp_sw_bo_haeuser	geschichte
+tabelle	acore_cms	wp_sw_bo_hours	geschichte
+tabelle	acore_cms	wp_sw_bo_hours_alt	geschichte
+tabelle	acore_cms	wp_sw_bo_kurs	geschichte
+tabelle	acore_cms	wp_sw_bo_prices	geschichte
+tabelle	acore_cms	wp_sw_bo_prices_alt	geschichte
+tabelle	acore_cms	wp_sw_botpost	geschichte
+tabelle	acore_cms	wp_sw_bs_kills	geschichte
+tabelle	acore_cms	wp_sw_fk_woche	geschichte
+tabelle	acore_cms	wp_sw_gd_tode	geschichte
+tabelle	acore_cms	wp_sw_gd_zaehler	geschichte
+tabelle	acore_cms	wp_sw_kg_nemesis	geschichte
+tabelle	acore_cms	wp_sw_sb_story	geschichte
+tabelle	acore_cms	wp_sw_ss_samples	geschichte
+tabelle	acore_cms	wp_sw_st_zeit	geschichte
+tabelle	acore_cms	wp_sw_tipp	geschichte
+tabelle	acore_cms	wp_sw_umfrage_stimme	geschichte
+tabelle	acore_cms	wp_sw_wa_done	geschichte
+tabelle	acore_cms	wp_sw_wa_feed	geschichte
+tabelle	acore_cms	wp_sw_wa_kredit	geschichte
+tabelle	acore_cms	wp_sw_wa_siege	geschichte
+tabelle	acore_cms	wp_sw_wa_stand	geschichte
+tabelle	acore_cms	wp_sw_wk_stand	geschichte
+tabelle	acore_cms	wp_sw_zs_events	geschichte
+tabelle	acore_cms	wp_mycred_log	geschichte
+tabelle	acore_cms	wp_woocommerce_log	geschichte
+tabelle	acore_cms	wp_wc_customer_lookup	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_wc_download_log	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_wc_order_addresses	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_wc_order_coupon_lookup	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_wc_order_operational_data	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_wc_order_product_lookup	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_wc_order_stats	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_wc_order_tax_lookup	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_wc_orders	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_wc_orders_meta	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_wc_rate_limits	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_wc_reserved_stock	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_wc_stock_notificationmeta	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_wc_stock_notifications	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_woocommerce_downloadable_product_permissions	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_woocommerce_order_itemmeta	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_woocommerce_order_items	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_woocommerce_payment_tokenmeta	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_woocommerce_payment_tokens	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_woocommerce_sessions	spiel	Shop-Bestellungen
+tabelle	acore_cms	wp_sw_eh_erprobt	erbe	Ehrenhalle: Baumeister, die eine Neuerung erprobt haben (SW-598)
+
+# ---------------------------------------------------------------- sw_spieler
+tabelle	sw_spieler	kosten	betrieb
+tabelle	sw_spieler	beziehung	erbe	Spieler hinter den Bots (SW-87)
+tabelle	sw_spieler	echt	erbe	Spieler hinter den Bots (SW-87)
+tabelle	sw_spieler	gedaechtnis	erbe	Spieler hinter den Bots (SW-87)
+tabelle	sw_spieler	spieler	erbe	Spieler hinter den Bots (SW-87)
+tabelle	sw_spieler	stand	erbe	Spieler hinter den Bots (SW-87)
+tabelle	sw_spieler	zustand	erbe	Spieler hinter den Bots (SW-87)
+tabelle	sw_spieler	post	geschichte
+tabelle	sw_spieler	zwischenspeicher	geschichte
+tabelle	sw_spieler	karten_pool	ki
+tabelle	sw_spieler	heute	geschichte	Tagesplan der Hüter, verweist auf Charakter-GUIDs (spieler-hueter.php, SW-470)
+tabelle	sw_spieler	plan_vorlage	ki	Lebensstil-Vorlagen gegen KI-Kosten (spieler-hueter.php, SW-470)
+tabelle	sw_spieler	tagebuch	geschichte	Tagebuch der Bots (seelenfaden-tagebuch.php, SW-471); Einstufung offen: Spalte name ist für die Zeit nach Stunde null gedacht
+
+# ---------------------------------------------------------------- acore_world
+tabelle	acore_world	sw_belagerung_portal	einstellung	Orte der Belagerungsportale, setzt der GM im Spiel (SW-508)
+tabelle	acore_world	sw_chronik_kapitel	stamm	Cain-Briefe der Waage je Kapitel (36 Zeilen, waage-chronik) – Stammdaten, nicht Geschichte (SW-733)
+tabelle	acore_world	updates	software	Schema-Stand der Datenbank
+tabelle	acore_world	updates_include	software	Schema-Stand der Datenbank
+tabelle	acore_world	achievement_category_dbc	stamm
+tabelle	acore_world	achievement_criteria_data	stamm
+tabelle	acore_world	achievement_criteria_dbc	stamm
+tabelle	acore_world	achievement_dbc	stamm
+tabelle	acore_world	achievement_reward	stamm
+tabelle	acore_world	achievement_reward_locale	stamm
+tabelle	acore_world	acore_string	stamm
+tabelle	acore_world	antidos_opcode_policies	stamm
+tabelle	acore_world	areagroup_dbc	stamm
+tabelle	acore_world	areapoi_dbc	stamm
+tabelle	acore_world	areatable_dbc	stamm
+tabelle	acore_world	areatrigger	stamm
+tabelle	acore_world	areatrigger_involvedrelation	stamm
+tabelle	acore_world	areatrigger_scripts	stamm
+tabelle	acore_world	areatrigger_tavern	stamm
+tabelle	acore_world	areatrigger_teleport	stamm
+tabelle	acore_world	arena_season_reward	stamm
+tabelle	acore_world	arena_season_reward_group	stamm
+tabelle	acore_world	auctionhouse_dbc	stamm
+tabelle	acore_world	backup_script_fix_2025	stamm
+tabelle	acore_world	bankbagslotprices_dbc	stamm
+tabelle	acore_world	barbershopstyle_dbc	stamm
+tabelle	acore_world	battleground_template	stamm
+tabelle	acore_world	battlemaster_entry	stamm
+tabelle	acore_world	battlemasterlist_dbc	stamm
+tabelle	acore_world	broadcast_text	stamm
+tabelle	acore_world	broadcast_text_locale	stamm
+tabelle	acore_world	charsections_dbc	stamm
+tabelle	acore_world	charstartoutfit_dbc	stamm
+tabelle	acore_world	chartitles_dbc	stamm
+tabelle	acore_world	chatchannels_dbc	stamm
+tabelle	acore_world	chrclasses_dbc	stamm
+tabelle	acore_world	chrraces_dbc	stamm
+tabelle	acore_world	cinematiccamera_dbc	stamm
+tabelle	acore_world	cinematicsequences_dbc	stamm
+tabelle	acore_world	command	stamm
+tabelle	acore_world	conditions	stamm
+tabelle	acore_world	creature	stamm
+tabelle	acore_world	creature_addon	stamm
+tabelle	acore_world	creature_classlevelstats	stamm
+tabelle	acore_world	creature_default_trainer	stamm
+tabelle	acore_world	creature_equip_template	stamm
+tabelle	acore_world	creature_formations	stamm
+tabelle	acore_world	creature_immunities	stamm
+tabelle	acore_world	creature_loot_template	stamm
+tabelle	acore_world	creature_model_info	stamm
+tabelle	acore_world	creature_movement_override	stamm
+tabelle	acore_world	creature_multispawn	stamm
+tabelle	acore_world	creature_onkill_reputation	stamm
+tabelle	acore_world	creature_questender	stamm
+tabelle	acore_world	creature_questitem	stamm
+tabelle	acore_world	creature_queststarter	stamm
+tabelle	acore_world	creature_sparring	stamm
+tabelle	acore_world	creature_summon_groups	stamm
+tabelle	acore_world	creature_template	stamm
+tabelle	acore_world	creature_template_addon	stamm
+tabelle	acore_world	creature_template_locale	stamm
+tabelle	acore_world	creature_template_model	stamm
+tabelle	acore_world	creature_template_movement	stamm
+tabelle	acore_world	creature_template_npcbot_appearance	stamm
+tabelle	acore_world	creature_template_npcbot_disabled_items	stamm
+tabelle	acore_world	creature_template_npcbot_extras	stamm
+tabelle	acore_world	creature_template_npcbot_wander_nodes	stamm
+tabelle	acore_world	creature_template_outfits	stamm
+tabelle	acore_world	creature_template_resistance	stamm
+tabelle	acore_world	creature_template_spell	stamm
+tabelle	acore_world	creature_text	stamm
+tabelle	acore_world	creature_text_locale	stamm
+tabelle	acore_world	creature_text_option_sets	stamm
+tabelle	acore_world	creature_text_options	stamm
+tabelle	acore_world	creaturedisplayinfo_dbc	stamm
+tabelle	acore_world	creaturedisplayinfoextra_dbc	stamm
+tabelle	acore_world	creaturefamily_dbc	stamm
+tabelle	acore_world	creaturemodeldata_dbc	stamm
+tabelle	acore_world	creaturespelldata_dbc	stamm
+tabelle	acore_world	creaturetype_dbc	stamm
+tabelle	acore_world	currencytypes_dbc	stamm
+tabelle	acore_world	destructiblemodeldata_dbc	stamm
+tabelle	acore_world	disables	stamm
+tabelle	acore_world	disenchant_loot_template	stamm
+tabelle	acore_world	dungeon_access_requirements	stamm
+tabelle	acore_world	dungeon_access_template	stamm
+tabelle	acore_world	dungeonencounter_dbc	stamm
+tabelle	acore_world	durabilitycosts_dbc	stamm
+tabelle	acore_world	durabilityquality_dbc	stamm
+tabelle	acore_world	emotes_dbc	stamm
+tabelle	acore_world	emotestext_dbc	stamm
+tabelle	acore_world	emotestextsound_dbc	stamm
+tabelle	acore_world	event_scripts	stamm
+tabelle	acore_world	exploration_basexp	stamm
+tabelle	acore_world	faction_dbc	stamm
+tabelle	acore_world	factiontemplate_dbc	stamm
+tabelle	acore_world	fishing_loot_template	stamm
+tabelle	acore_world	game_event	stamm
+tabelle	acore_world	game_event_arena_seasons	stamm
+tabelle	acore_world	game_event_battleground_holiday	stamm
+tabelle	acore_world	game_event_condition	stamm
+tabelle	acore_world	game_event_creature	stamm
+tabelle	acore_world	game_event_creature_quest	stamm
+tabelle	acore_world	game_event_gameobject	stamm
+tabelle	acore_world	game_event_gameobject_quest	stamm
+tabelle	acore_world	game_event_model_equip	stamm
+tabelle	acore_world	game_event_npc_vendor	stamm
+tabelle	acore_world	game_event_npcflag	stamm
+tabelle	acore_world	game_event_pool	stamm
+tabelle	acore_world	game_event_prerequisite	stamm
+tabelle	acore_world	game_event_quest_condition	stamm
+tabelle	acore_world	game_event_seasonal_questrelation	stamm
+tabelle	acore_world	game_graveyard	stamm
+tabelle	acore_world	game_tele	stamm
+tabelle	acore_world	game_weather	stamm
+tabelle	acore_world	gameobject	stamm
+tabelle	acore_world	gameobject_addon	stamm
+tabelle	acore_world	gameobject_loot_template	stamm
+tabelle	acore_world	gameobject_questender	stamm
+tabelle	acore_world	gameobject_questitem	stamm
+tabelle	acore_world	gameobject_queststarter	stamm
+tabelle	acore_world	gameobject_summon_groups	stamm
+tabelle	acore_world	gameobject_template	stamm
+tabelle	acore_world	gameobject_template_addon	stamm
+tabelle	acore_world	gameobject_template_locale	stamm
+tabelle	acore_world	gameobjectartkit_dbc	stamm
+tabelle	acore_world	gameobjectdisplayinfo_dbc	stamm
+tabelle	acore_world	gemproperties_dbc	stamm
+tabelle	acore_world	glyphproperties_dbc	stamm
+tabelle	acore_world	glyphslot_dbc	stamm
+tabelle	acore_world	gossip_menu	stamm
+tabelle	acore_world	gossip_menu_option	stamm
+tabelle	acore_world	gossip_menu_option_locale	stamm
+tabelle	acore_world	graveyard_zone	stamm
+tabelle	acore_world	gtbarbershopcostbase_dbc	stamm
+tabelle	acore_world	gtchancetomeleecrit_dbc	stamm
+tabelle	acore_world	gtchancetomeleecritbase_dbc	stamm
+tabelle	acore_world	gtchancetospellcrit_dbc	stamm
+tabelle	acore_world	gtchancetospellcritbase_dbc	stamm
+tabelle	acore_world	gtcombatratings_dbc	stamm
+tabelle	acore_world	gtnpcmanacostscaler_dbc	stamm
+tabelle	acore_world	gtoctclasscombatratingscalar_dbc	stamm
+tabelle	acore_world	gtoctregenhp_dbc	stamm
+tabelle	acore_world	gtregenhpperspt_dbc	stamm
+tabelle	acore_world	gtregenmpperspt_dbc	stamm
+tabelle	acore_world	sw_totenpforte_punkt	stamm
+tabelle	acore_world	sw_wdb_seite	stamm
+tabelle	acore_world	sw_wdb_web	stamm
+tabelle	acore_world	sw_wissen	stamm
+tabelle	acore_world	sw_wissen_extra	stamm
+tabelle	acore_world	sw_wissen_namen	stamm
+tabelle	acore_world	sw_wissen_zonen	stamm
+tabelle	acore_world	sw_zeitalter_npc	stamm
+tabelle	acore_world	sw_zeitalter_quest	stamm
+tabelle	acore_world	holidays_dbc	stamm
+tabelle	acore_world	instance_encounters	stamm
+tabelle	acore_world	instance_template	stamm
+tabelle	acore_world	item_dbc	stamm
+tabelle	acore_world	item_enchantment_template	stamm
+tabelle	acore_world	item_loot_template	stamm
+tabelle	acore_world	item_set_names	stamm
+tabelle	acore_world	item_set_names_locale	stamm
+tabelle	acore_world	item_template	stamm
+tabelle	acore_world	item_template_locale	stamm
+tabelle	acore_world	itembagfamily_dbc	stamm
+tabelle	acore_world	itemdisplayinfo_dbc	stamm
+tabelle	acore_world	itemextendedcost_dbc	stamm
+tabelle	acore_world	itemlimitcategory_dbc	stamm
+tabelle	acore_world	itemrandomproperties_dbc	stamm
+tabelle	acore_world	itemrandomsuffix_dbc	stamm
+tabelle	acore_world	itemset_dbc	stamm
+tabelle	acore_world	lfg_dungeon_rewards	stamm
+tabelle	acore_world	lfg_dungeon_template	stamm
+tabelle	acore_world	lfgdungeons_dbc	stamm
+tabelle	acore_world	light_dbc	stamm
+tabelle	acore_world	linked_respawn	stamm
+tabelle	acore_world	liquidtype_dbc	stamm
+tabelle	acore_world	lock_dbc	stamm
+tabelle	acore_world	mail_level_reward	stamm
+tabelle	acore_world	mail_loot_template	stamm
+tabelle	acore_world	mailtemplate_dbc	stamm
+tabelle	acore_world	map_dbc	stamm
+tabelle	acore_world	mapdifficulty_dbc	stamm
+tabelle	acore_world	milling_loot_template	stamm
+tabelle	acore_world	mod_beast_collection_reward	stamm
+tabelle	acore_world	mod_lore_codex_entry	stamm
+tabelle	acore_world	mod_lore_codex_part	stamm
+tabelle	acore_world	mod_lore_codex_related	stamm
+tabelle	acore_world	mod_lore_codex_trigger	stamm
+tabelle	acore_world	mod_lore_codex_zone_name	stamm
+tabelle	acore_world	module_string	stamm
+tabelle	acore_world	module_string_locale	stamm
+tabelle	acore_world	movie_dbc	stamm
+tabelle	acore_world	mythic_plus_affix	stamm
+tabelle	acore_world	mythic_plus_capable_dungeon	stamm
+tabelle	acore_world	mythic_plus_ignore_multiply_affix	stamm
+tabelle	acore_world	mythic_plus_level	stamm
+tabelle	acore_world	mythic_plus_level_rewards	stamm
+tabelle	acore_world	mythic_plus_map_scale	stamm
+tabelle	acore_world	mythic_plus_spell_override	stamm
+tabelle	acore_world	namesprofanity_dbc	stamm
+tabelle	acore_world	namesreserved_dbc	stamm
+tabelle	acore_world	npc_spellclick_spells	stamm
+tabelle	acore_world	npc_text	stamm
+tabelle	acore_world	npc_text_locale	stamm
+tabelle	acore_world	npc_vendor	stamm
+tabelle	acore_world	outdoorpvp_template	stamm
+tabelle	acore_world	overridespelldata_dbc	stamm
+tabelle	acore_world	page_text	stamm
+tabelle	acore_world	page_text_locale	stamm
+tabelle	acore_world	pet_levelstats	stamm
+tabelle	acore_world	pet_name_generation	stamm
+tabelle	acore_world	pet_name_generation_locale	stamm
+tabelle	acore_world	petbattle_ability	stamm
+tabelle	acore_world	petbattle_ability_effect	stamm
+tabelle	acore_world	petbattle_aura	stamm
+tabelle	acore_world	petbattle_breed	stamm
+tabelle	acore_world	petbattle_family	stamm
+tabelle	acore_world	petbattle_species	stamm
+tabelle	acore_world	petbattle_trainer	stamm
+tabelle	acore_world	petbattle_trainer_pet	stamm
+tabelle	acore_world	pickpocketing_loot_template	stamm
+tabelle	acore_world	player_class_stats	stamm
+tabelle	acore_world	player_factionchange_achievement	stamm
+tabelle	acore_world	player_factionchange_items	stamm
+tabelle	acore_world	player_factionchange_quests	stamm
+tabelle	acore_world	player_factionchange_reputations	stamm
+tabelle	acore_world	player_factionchange_spells	stamm
+tabelle	acore_world	player_factionchange_titles	stamm
+tabelle	acore_world	player_loot_template	stamm
+tabelle	acore_world	player_race_stats	stamm
+tabelle	acore_world	player_shapeshift_model	stamm
+tabelle	acore_world	player_totem_model	stamm
+tabelle	acore_world	player_xp_for_level	stamm
+tabelle	acore_world	playerbots_rpg_races	stamm
+tabelle	acore_world	playercreateinfo	stamm
+tabelle	acore_world	playercreateinfo_action	stamm
+tabelle	acore_world	playercreateinfo_cast_spell	stamm
+tabelle	acore_world	playercreateinfo_item	stamm
+tabelle	acore_world	playercreateinfo_skills	stamm
+tabelle	acore_world	playercreateinfo_spell_custom	stamm
+tabelle	acore_world	points_of_interest	stamm
+tabelle	acore_world	points_of_interest_locale	stamm
+tabelle	acore_world	pool_creature	stamm
+tabelle	acore_world	pool_gameobject	stamm
+tabelle	acore_world	pool_pool	stamm
+tabelle	acore_world	pool_quest	stamm
+tabelle	acore_world	pool_template	stamm
+tabelle	acore_world	powerdisplay_dbc	stamm
+tabelle	acore_world	prospecting_loot_template	stamm
+tabelle	acore_world	pvpdifficulty_dbc	stamm
+tabelle	acore_world	quest_details	stamm
+tabelle	acore_world	quest_greeting	stamm
+tabelle	acore_world	quest_greeting_locale	stamm
+tabelle	acore_world	quest_mail_sender	stamm
+tabelle	acore_world	quest_money_reward	stamm
+tabelle	acore_world	quest_offer_reward	stamm
+tabelle	acore_world	quest_offer_reward_locale	stamm
+tabelle	acore_world	quest_poi	stamm
+tabelle	acore_world	quest_poi_points	stamm
+tabelle	acore_world	quest_request_items	stamm
+tabelle	acore_world	quest_request_items_locale	stamm
+tabelle	acore_world	quest_template	stamm
+tabelle	acore_world	quest_template_addon	stamm
+tabelle	acore_world	quest_template_locale	stamm
+tabelle	acore_world	questfactionreward_dbc	stamm
+tabelle	acore_world	questsort_dbc	stamm
+tabelle	acore_world	questxp_dbc	stamm
+tabelle	acore_world	randproppoints_dbc	stamm
+tabelle	acore_world	reference_loot_template	stamm
+tabelle	acore_world	reputation_reward_rate	stamm
+tabelle	acore_world	reputation_spillover_template	stamm
+tabelle	acore_world	scalingstatdistribution_dbc	stamm
+tabelle	acore_world	scalingstatvalues_dbc	stamm
+tabelle	acore_world	script_waypoint	stamm
+tabelle	acore_world	skill_discovery_template	stamm
+tabelle	acore_world	skill_extra_item_template	stamm
+tabelle	acore_world	skill_fishing_base_level	stamm
+tabelle	acore_world	skill_perfect_item_template	stamm
+tabelle	acore_world	skillline_dbc	stamm
+tabelle	acore_world	skilllineability_dbc	stamm
+tabelle	acore_world	skillraceclassinfo_dbc	stamm
+tabelle	acore_world	skilltiers_dbc	stamm
+tabelle	acore_world	skinning_loot_template	stamm
+tabelle	acore_world	smart_scripts	stamm
+tabelle	acore_world	smartstone_auras	stamm
+tabelle	acore_world	smartstone_categories	stamm
+tabelle	acore_world	smartstone_costume_sound	stamm
+tabelle	acore_world	smartstone_costumes	stamm
+tabelle	acore_world	smartstone_mounts	stamm
+tabelle	acore_world	smartstone_perks	stamm
+tabelle	acore_world	smartstone_pets	stamm
+tabelle	acore_world	smartstone_services	stamm
+tabelle	acore_world	smartstone_vehicles	stamm
+tabelle	acore_world	soundentries_dbc	stamm
+tabelle	acore_world	spawn_group	stamm
+tabelle	acore_world	spawn_group_template	stamm
+tabelle	acore_world	spell_area	stamm
+tabelle	acore_world	spell_bonus_data	stamm
+tabelle	acore_world	spell_cone	stamm
+tabelle	acore_world	spell_cooldown_overrides	stamm
+tabelle	acore_world	spell_custom_attr	stamm
+tabelle	acore_world	spell_dbc	stamm
+tabelle	acore_world	spell_enchant_proc_data	stamm
+tabelle	acore_world	spell_group	stamm
+tabelle	acore_world	spell_group_stack_rules	stamm
+tabelle	acore_world	spell_jump_distance	stamm
+tabelle	acore_world	spell_linked_spell	stamm
+tabelle	acore_world	spell_loot_template	stamm
+tabelle	acore_world	spell_mixology	stamm
+tabelle	acore_world	spell_pet_auras	stamm
+tabelle	acore_world	spell_proc	stamm
+tabelle	acore_world	spell_ranks	stamm
+tabelle	acore_world	spell_required	stamm
+tabelle	acore_world	spell_script_names	stamm
+tabelle	acore_world	spell_scripts	stamm
+tabelle	acore_world	spell_target_position	stamm
+tabelle	acore_world	spell_threat	stamm
+tabelle	acore_world	spellcasttimes_dbc	stamm
+tabelle	acore_world	spellcategory_dbc	stamm
+tabelle	acore_world	spelldifficulty_dbc	stamm
+tabelle	acore_world	spellduration_dbc	stamm
+tabelle	acore_world	spellfocusobject_dbc	stamm
+tabelle	acore_world	spellitemenchantment_dbc	stamm
+tabelle	acore_world	spellitemenchantmentcondition_dbc	stamm
+tabelle	acore_world	spellradius_dbc	stamm
+tabelle	acore_world	spellrange_dbc	stamm
+tabelle	acore_world	spellrunecost_dbc	stamm
+tabelle	acore_world	spellshapeshiftform_dbc	stamm
+tabelle	acore_world	spellvisual_dbc	stamm
+tabelle	acore_world	stableslotprices_dbc	stamm
+tabelle	acore_world	summonproperties_dbc	stamm
+tabelle	acore_world	talent_dbc	stamm
+tabelle	acore_world	talenttab_dbc	stamm
+tabelle	acore_world	taxinodes_dbc	stamm
+tabelle	acore_world	taxipath_dbc	stamm
+tabelle	acore_world	taxipathnode_dbc	stamm
+tabelle	acore_world	teamcontributionpoints_dbc	stamm
+tabelle	acore_world	totemcategory_dbc	stamm
+tabelle	acore_world	trainer	stamm
+tabelle	acore_world	trainer_locale	stamm
+tabelle	acore_world	trainer_spell	stamm
+tabelle	acore_world	transportanimation_dbc	stamm
+tabelle	acore_world	transportrotation_dbc	stamm
+tabelle	acore_world	transports	stamm
+tabelle	acore_world	vehicle_accessory	stamm
+tabelle	acore_world	vehicle_dbc	stamm
+tabelle	acore_world	vehicle_seat_addon	stamm
+tabelle	acore_world	vehicle_template_accessory	stamm
+tabelle	acore_world	vehicleseat_dbc	stamm
+tabelle	acore_world	version	stamm
+tabelle	acore_world	warden_checks	stamm
+tabelle	acore_world	waypoint_data	stamm
+tabelle	acore_world	waypoint_data_addon	stamm
+tabelle	acore_world	waypoint_scripts	stamm
+tabelle	acore_world	waypoints	stamm
+tabelle	acore_world	wmoareatable_dbc	stamm
+tabelle	acore_world	worldmaparea_dbc	stamm
+tabelle	acore_world	worldmapoverlay_dbc	stamm
+tabelle	acore_world	sw_instanz_sperre	stamm	sql/world/2026-12-03-instanzsperre.sql
+tabelle	acore_world	sw_transports_ruhe	zeitalter	folgt der Phase (sw phase_sql)
+tabelle	acore_world	sw_zeitalter_ruhe	zeitalter	folgt der Phase (sw phase_sql)
+tabelle	acore_world	sw_szene	stamm	Szenen-Editor: Szenen sind Daten wie Inhalte (SW_Editor.lua, SW-515)
+tabelle	acore_world	sw_szene_pfad	stamm	Szenen-Editor (SW-515)
+tabelle	acore_world	sw_szene_teil	stamm	Szenen-Editor (SW-515)
+tabelle	acore_world	sw_szene_version	stamm	Szenen-Editor (SW-515)
+tabelle	acore_world	sw_szene_weg	stamm	Szenen-Editor (SW-515)
+
+# ---------------------------------------------------------------- Volumes (<projekt>_<name>)
+volume	-	db	software	enthält die Datenbanken – deren Tabellen stehen oben
+volume	-	caddy	einstellung	Zertifikate
+volume	-	cms	gemischt	WordPress-Dateien: Theme/Plugins (Vorlage) + Uploads (Zeitung, Taverne, Anhänge)
+volume	-	dashboard-web	software
+volume	-	logs	geschichte	Server-Logs, Weltlog welt.jsonl
+volume	-	pbc	einstellung	Begleiter-Schlüssel
+volume	-	clientberichte	betrieb	Client-Berichte samt Dateien
+volume	-	llm	stamm	lokales Sprachmodell (nur Staging)
+volume	-	auftraege-go	software	Go-Bau-Cache des Auftragsläufers (kein Verlauf)
+volume	-	otel	geschichte	OpenTelemetry-Sammler alle.jsonl, wie logs (SW-562)
+volume	-	ki	ki	KI-Weiche: gesammelte Beispiele, Trainingsdaten fürs eigene Netz (SW-542, SW-656)
+volume	-	schankraum-db	geschichte	Schankraum-Chat (MongoDB): Nachrichten, Server/Kanäle, Konten – Skript fasst es nicht an (SW-698, SW-718)
+volume	-	schankraum-rabbit	software	Schankraum-Nachrichtenwarteschlange, kein Verlauf (SW-718)
+volume	-	schankraum-clamav	software	Schankraum-Virensignaturen (ClamAV, lädt sich selbst nach) (SW-709)
+volume	-	schankraum-s3	geschichte	Schankraum-Uploads (Bilder, Dateien) – Skript fasst es nicht an (SW-718)
+
+# ---------------------------------------------------------------- Ordner im Repo
+ordner	-	data/schankraum	betrieb	Laufzustand des Schankraum-Abgleichs zustand.json (SW-717, SW-718) – Skript fasst es nicht an
+ordner	-	data/schankraum-src	software	Stoat-Quellen für den Schankraum-Bau (SW-699, SW-718)
+ordner	-	data/livemap-tiles	stamm	Kartenkacheln
+ordner	-	data/stream	stamm	Client-Stream/MPQ
+ordner	-	data/wdb-lore	stamm
+ordner	-	data/wdb-wiki	stamm
+ordner	-	data/wowhead	stamm	Zwischenspeicher, neu ladbar
+ordner	-	data/zam-cache	stamm	Zwischenspeicher, neu ladbar
+ordner	-	data/zam-lokal	stamm
+ordner	-	pbc/characters	ki	Begleiterkarten (über OpenRouter bezahlt)
+ordner	-	pbc/pool	ki	Kartenpool

@@ -1,0 +1,61 @@
+{
+  "_hinweis": "Probe für wp sw-spieler probe (features/spieler.php, SW-87). Drei Test-Spieler mit eigenem Gedächtnis; die Fälle prüfen Treffer, Bezug, Schwelle, alte Welt und dass nie eine Erinnerung eines anderen Spielers auftaucht. tage = wie alt, welt_alt = aus der Welt vor dem Neustart.",
+  "spieler": {
+    "leni": {
+      "typ": 2,
+      "erinnerungen": [
+        {"art": "wissen", "text": "Kupfererz kostete im Auktionshaus von Orgrimmar 12 Silber je Stück, Tendenz steigend.", "stichworte": "Kupfererz Auktionshaus Börse", "wichtig": 6, "tage": 0.2, "kanal": "werkzeug"},
+        {"art": "ziel", "text": "Ich will bis Sonntag 40 Stück Kupfererz zusammenhaben, für die Schmiedekunst meines Mains.", "stichworte": "Kupfererz Schmiedekunst Ziel", "wichtig": 7, "tage": 1, "guid": 101},
+        {"art": "erlebnis", "text": "Bei der Belagerung von Orgrimmar habe ich mit Narok am Tor gestanden, wir haben gehalten, aber ich bin zweimal gestorben.", "stichworte": "Orgrimmar Belagerung Narok", "wichtig": 8, "tage": 2, "guid": 101, "ort": 1637},
+        {"art": "erlebnis", "text": "Im Sumpfland hat mich ein Krokilisk mit meinem Main Narala dreimal erwischt.", "stichworte": "Sumpfland Krokilisk Narala", "wichtig": 5, "tage": 3, "guid": 101, "ort": 11},
+        {"art": "erlebnis", "text": "Mit meinem Twink Zirri bin ich im Sumpfland endlich bis zum Dun Modr gekommen, ohne zu sterben.", "stichworte": "Sumpfland Zirri Twink", "wichtig": 5, "tage": 2.5, "guid": 102, "ort": 11},
+        {"art": "erlebnis", "text": "Die Karawane nach Goldhain wurde von Räubern überfallen, ich habe zugesehen.", "stichworte": "Karawane Goldhain Räuber", "wichtig": 5, "tage": 1.5},
+        {"art": "gespraech", "text": "Brummbart meinte in der Taverne, Leder lohnt sich gerade mehr als Kräuter.", "stichworte": "Leder Kräuter Taverne Brummbart", "wichtig": 4, "tage": 4, "kanal": "taverne", "von": "Brummbart84"},
+        {"art": "gefuehl", "text": "Heute genervt, das Auktionshaus war voller Unterbieter.", "stichworte": "Auktionshaus Unterbieter", "wichtig": 3, "tage": 0.5},
+        {"art": "wissen", "text": "Im Azeroth-Build stand, Erz sei so teuer wie nie – laut Börse stimmt das, plus 40 Prozent in sieben Tagen.", "stichworte": "Build Zeitung Erz Börse", "wichtig": 5, "tage": 0.8, "kanal": "zeitung"},
+        {"art": "erlebnis", "text": "Narala hat Stufe 32 erreicht, in Tausend Nadeln.", "stichworte": "Narala Stufe Tausend Nadeln", "wichtig": 4, "tage": 6, "guid": 101, "ort": 400}
+      ]
+    },
+    "brummbart": {
+      "typ": 3,
+      "erinnerungen": [
+        {"art": "gespraech", "text": "Gnomzauber hat mir in den Todesminen beim Schurken van Cleef den Hintern gerettet, netter Kerl, redet gern über seine Nachtschicht.", "stichworte": "Gnomzauber Todesminen van Cleef Nachtschicht", "wichtig": 7, "tage": 3, "kanal": "gruppe", "von": "Gnomzauber"},
+        {"art": "erlebnis", "text": "Todesminen mit einer Zufallsgruppe: zweimal gewipt am Schiff, dann hat es geklappt.", "stichworte": "Todesminen Schiff Wipe", "wichtig": 5, "tage": 5},
+        {"art": "erlebnis", "text": "Donnerwetter, bei der Belagerung von Orgrimmar habe ich als Kriegsherr die Allianz angeführt und wir sind am Tor gescheitert.", "stichworte": "Orgrimmar Belagerung Kriegsherr Donnerwetter", "wichtig": 8, "tage": 2, "ort": 1637},
+        {"art": "erlebnis", "text": "Im Arathihochland habe ich drei Duelle gegen Krieger gewonnen.", "stichworte": "Arathihochland Duell", "wichtig": 4, "tage": 1},
+        {"art": "gespraech", "text": "In der Taverne habe ich Leni gesagt, dass Leder sich mehr lohnt als Kräuter.", "stichworte": "Leni Leder Kräuter Taverne", "wichtig": 3, "tage": 4, "kanal": "taverne", "von": "Leni"},
+        {"art": "erlebnis", "text": "Onyxia haben wir mit der Gilde Eisenfaust als Erste auf dem Server gelegt, das war ein Abend.", "stichworte": "Onyxia Eisenfaust Gilde Realm-First", "wichtig": 9, "tage": 40, "welt_alt": true},
+        {"art": "ziel", "text": "Ich will diese Woche im Wochenturnier mindestens ins Viertelfinale.", "stichworte": "Wochenturnier Arena Ziel", "wichtig": 6, "tage": 1}
+      ]
+    },
+    "kiki": {
+      "typ": 1,
+      "erinnerungen": [
+        {"art": "ziel", "text": "Ich spare auf das Reittier mit Stufe 40, mir fehlen noch 30 Gold.", "stichworte": "Reittier Gold sparen", "wichtig": 7, "tage": 2},
+        {"art": "gefuehl", "text": "Diese Woche Prüfungen, ich komme kaum zum Spielen.", "stichworte": "Prüfung Woche", "wichtig": 6, "tage": 1, "kanal": "leben"},
+        {"art": "erlebnis", "text": "Die Karawane nach Goldhain wurde von Räubern überfallen, ich habe zugesehen.", "stichworte": "Karawane Goldhain Räuber", "wichtig": 5, "tage": 1.5},
+        {"art": "erlebnis", "text": "Mein Jäger hat im Wald von Elwynn einen Wolf gezähmt.", "stichworte": "Jäger Wolf zähmen Elwynn", "wichtig": 4, "tage": 7, "ort": 12},
+        {"art": "geruecht", "text": "Hat mir Leni erzählt: In Orgrimmar soll es bei der Belagerung ziemlich knapp gewesen sein.", "stichworte": "Orgrimmar Belagerung Leni", "wichtig": 3, "tage": 1, "kanal": "fluesterpost", "von": "Leni"}
+      ]
+    }
+  },
+  "faelle": [
+    {"spieler": "leni", "frage": "Was kostet Kupfererz gerade?", "erwartet": "12 Silber"},
+    {"spieler": "leni", "frage": "Wie war die Belagerung von Orgrimmar?", "erwartet": "mit Narok am Tor", "nie": ["Donnerwetter", "Kriegsherr"]},
+    {"spieler": "leni", "frage": "Wie läuft es im Sumpfland?", "bezug": {"charakter": 102}, "erwartet": "Zirri"},
+    {"spieler": "leni", "frage": "Wie läuft es im Sumpfland?", "bezug": {"charakter": 101}, "erwartet": "Krokilisk"},
+    {"spieler": "leni", "frage": "Was hat Brummbart über Leder gesagt?", "bezug": {"von": "Brummbart84"}, "erwartet": "Leder lohnt"},
+    {"spieler": "leni", "frage": "Hast du von der Karawane nach Goldhain gehört?", "erwartet": "Karawane nach Goldhain"},
+    {"spieler": "leni", "frage": "Hallo, wie geht es dir?", "erwartet": "-"},
+    {"spieler": "brummbart", "frage": "Warst du schon in den Todesminen?", "bezug": {"von": "Gnomzauber"}, "erwartet": "Gnomzauber"},
+    {"spieler": "brummbart", "frage": "Wie war die Belagerung von Orgrimmar?", "erwartet": "Kriegsherr", "nie": ["Narok"]},
+    {"spieler": "brummbart", "frage": "Habt ihr schon mal Onyxia gelegt?", "erwartet": "Onyxia"},
+    {"spieler": "brummbart", "frage": "Was hast du dir fürs Wochenturnier vorgenommen?", "erwartet": "Viertelfinale"},
+    {"spieler": "brummbart", "frage": "Was kostet Kupfererz?", "erwartet": "-"},
+    {"spieler": "kiki", "frage": "Wann holst du dir dein Reittier?", "erwartet": "30 Gold"},
+    {"spieler": "kiki", "frage": "Warum bist du so selten online, Prüfungen?", "erwartet": "Prüfungen"},
+    {"spieler": "kiki", "frage": "Hast du von der Karawane nach Goldhain gehört?", "erwartet": "Karawane nach Goldhain"},
+    {"spieler": "kiki", "frage": "Was weißt du über die Belagerung von Orgrimmar?", "erwartet": "Hat mir Leni erzählt", "nie": ["Narok", "Kriegsherr"]},
+    {"spieler": "kiki", "frage": "Wie lief Onyxia?", "erwartet": "-"}
+  ]
+}

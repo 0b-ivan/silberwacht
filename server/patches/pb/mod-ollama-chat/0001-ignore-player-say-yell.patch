@@ -1,0 +1,72 @@
+diff --git a/conf/mod_ollama_chat.conf.dist b/conf/mod_ollama_chat.conf.dist
+index ae54d2d..273fd1d 100644
+--- a/conf/mod_ollama_chat.conf.dist
++++ b/conf/mod_ollama_chat.conf.dist
+@@ -359,6 +359,13 @@ OllamaChat.DisableForCustomChannels = 0
+ #     Default:     0 (false)
+ OllamaChat.DisableForSayYell = 0
+ 
++# OllamaChat.IgnorePlayerSayYell
++#     Description: When enabled (1), bots do not answer Say/Yell lines from real players,
++#                  e.g. because mod-pbc already answers them. Bot-to-bot replies, random
++#                  chatter and event chatter in Say/Yell are not affected.
++#     Default:     0 (false)
++OllamaChat.IgnorePlayerSayYell = 0
++
+ # OllamaChat.DisableForGuild
+ #     Description: When enabled (1), disables Ollama bot replies, random chatter, and events in Guild and Officer channels.
+ #                  Useful for keeping guild chat focused without bot chatter.
+diff --git a/src/mod-ollama-chat_config.cpp b/src/mod-ollama-chat_config.cpp
+index 2a08577..9d1aec8 100644
+--- a/src/mod-ollama-chat_config.cpp
++++ b/src/mod-ollama-chat_config.cpp
+@@ -459,6 +459,7 @@ uint32_t g_EventCooldownTime = 10;
+ // --------------------------------------------
+ bool g_DisableForCustomChannels = false;
+ bool g_DisableForSayYell = false;
++bool g_IgnorePlayerSayYell = false;
+ bool g_DisableForGuild = false;
+ bool g_DisableForParty = false;
+ 
+@@ -1134,6 +1135,7 @@ void LoadOllamaChatConfig()
+     // Channel disable settings
+     g_DisableForCustomChannels = sConfigMgr->GetOption<bool>("OllamaChat.DisableForCustomChannels", false);
+     g_DisableForSayYell = sConfigMgr->GetOption<bool>("OllamaChat.DisableForSayYell", false);
++    g_IgnorePlayerSayYell = sConfigMgr->GetOption<bool>("OllamaChat.IgnorePlayerSayYell", false);
+     g_DisableForGuild = sConfigMgr->GetOption<bool>("OllamaChat.DisableForGuild", false);
+     g_DisableForParty = sConfigMgr->GetOption<bool>("OllamaChat.DisableForParty", false);
+ 
+diff --git a/src/mod-ollama-chat_config.h b/src/mod-ollama-chat_config.h
+index eb01fa7..3ec90f0 100644
+--- a/src/mod-ollama-chat_config.h
++++ b/src/mod-ollama-chat_config.h
+@@ -461,6 +461,7 @@ extern uint32_t g_EventCooldownTime;
+ // --------------------------------------------
+ extern bool g_DisableForCustomChannels;
+ extern bool g_DisableForSayYell;
++extern bool g_IgnorePlayerSayYell;
+ extern bool g_DisableForGuild;
+ extern bool g_DisableForParty;
+ 
+diff --git a/src/mod-ollama-chat_handler.cpp b/src/mod-ollama-chat_handler.cpp
+index a03d8a3..048d1c7 100644
+--- a/src/mod-ollama-chat_handler.cpp
++++ b/src/mod-ollama-chat_handler.cpp
+@@ -1175,6 +1175,17 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
+     PlayerbotAI* senderAI = PlayerbotsMgr::instance().GetPlayerbotAI(player);
+     bool senderIsBot = (senderAI && senderAI->IsBotAI());
+ 
++    // Say/Yell from a real player is answered by another module (mod-pbc);
++    // replying here as well would give every line two different answers.
++    // Bot lines, random chatter and events in Say/Yell stay untouched.
++    if (!senderIsBot && g_IgnorePlayerSayYell &&
++        (sourceLocal == SRC_SAY_LOCAL || sourceLocal == SRC_YELL_LOCAL))
++    {
++        if (g_DebugEnabled)
++            LOG_INFO("module.ollamachat", "[Ollama Chat] Player Say/Yell left to another module, skipping");
++        return;
++    }
++
+     // --- conversation governor -------------------------------------------
+     // One key per conversation space so cooldowns, rate limits and repetition
+     // history are tracked per channel rather than globally.

@@ -1,0 +1,178 @@
+diff -ru a/packages/client/src/interface/channels/text/MemberSidebar.tsx b/packages/client/src/interface/channels/text/MemberSidebar.tsx
+--- a/packages/client/src/interface/channels/text/MemberSidebar.tsx
++++ b/packages/client/src/interface/channels/text/MemberSidebar.tsx
+@@ -13,6 +13,7 @@
+ import { Channel, ServerMember, User } from "stoat.js";
+ import { styled } from "styled-system/jsx";
+ import { useNavigate } from "@solidjs/router";
++import { swBotFluestern } from "../../SwBotFluestern";
+ 
+ import { floatingUserMenus } from "@revolt/app/menus/UserContextMenu";
+ import { useClient } from "@revolt/client";
+@@ -632,6 +633,11 @@
+       } catch {
+         /* weiter über die Website */
+       }
++    }
++    // SW-826: Bots im Chat selbst anflüstern (kleines Fenster), nicht auf die Website springen
++    if (props.e.b) {
++      swBotFluestern({ guid: props.e.g, name: props.e.n });
++      return;
+     }
+     window.open(
+       `${location.origin}/#sw-fluestern=${props.e.g}:${encodeURIComponent(props.e.n)}`,
+diff -ru a/packages/client/src/interface/Sidebar.tsx b/packages/client/src/interface/Sidebar.tsx
+--- a/packages/client/src/interface/Sidebar.tsx
++++ b/packages/client/src/interface/Sidebar.tsx
+@@ -16,6 +16,7 @@
+ import { LAYOUT_SECTIONS } from "@revolt/state/stores/Layout";
+ 
+ import { HomeSidebar, ServerList, ServerSidebar } from "./navigation";
++import { SwBotFluestern } from "./SwBotFluestern";
+ 
+ const MainBar = styled("div", {
+   base: {
+@@ -206,6 +207,8 @@
+           </Show>
+         </SwSpalte>
+       </Show>
++      {/* SW-826: Flüstern mit Bots */}
++      <SwBotFluestern />
+     </MainBar>
+   );
+ };
+diff -ruN a/packages/client/src/interface/SwBotFluestern.tsx b/packages/client/src/interface/SwBotFluestern.tsx
+--- /dev/null
++++ b/packages/client/src/interface/SwBotFluestern.tsx
+@@ -0,0 +1,131 @@
++/**
++ * Silberwacht (SW-826): Flüstern mit Bots im vollen Chat – kleines Fenster unten rechts, statt auf die Website zu springen.
++ * Weg wie im Chatfenster der Website: sw/v1/schankraum-botfluestern (GET Verlauf + REST-Nonce, POST {guid, name, text})
++ * → Welt (mod-sw-schankraum) → Antwort des Bots über die Brücke zurück in die Liste des Kontos.
++ */
++import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
++import { Portal } from "solid-js/web";
++
++type Ziel = { guid: number; name: string };
++type Zeile = { t: number; von: "ich" | "bot"; guid: number; name?: string; ich?: string; text: string };
++
++const [ziel, setZiel] = createSignal<Ziel | null>(null);
++
++/** Öffnet das Flüsterfenster für einen Bot */
++export function swBotFluestern(z: Ziel) {
++  setZiel(z);
++}
++
++const api = () => `${location.origin}/wp-json/sw/v1/schankraum-botfluestern`;
++
++export function SwBotFluestern() {
++  const [zeilen, setZeilen] = createSignal<Zeile[]>([]);
++  const [fehler, setFehler] = createSignal("");
++  const [text, setText] = createSignal("");
++  const [senden, setSenden] = createSignal(false);
++  let nonce = "";
++  let liste: HTMLDivElement | undefined;
++  let feld: HTMLInputElement | undefined;
++
++  async function holen() {
++    try {
++      const r = await fetch(api(), { credentials: "same-origin", cache: "no-store" });
++      const d = await r.json();
++      if (!r.ok) return setFehler(d?.fehler ?? d?.message ?? "Flüstern geht gerade nicht.");
++      nonce = d.nonce ?? nonce;
++      setZeilen(d.zeilen ?? []);
++      setFehler("");
++    } catch {
++      setFehler("Gerade keine Verbindung.");
++    }
++  }
++
++  createEffect(() => {
++    if (!ziel()) return;
++    holen();
++    const uhr = setInterval(holen, 3000);
++    setTimeout(() => feld?.focus(), 50);
++    onCleanup(() => clearInterval(uhr));
++  });
++
++  const meine = () => zeilen().filter((z) => z.guid === ziel()?.guid);
++  createEffect(() => {
++    meine();
++    queueMicrotask(() => liste && (liste.scrollTop = liste.scrollHeight));
++  });
++
++  async function schicken(e: Event) {
++    e.preventDefault();
++    const z = ziel();
++    const t = text().trim();
++    if (!z || !t || senden()) return;
++    setSenden(true);
++    try {
++      if (!nonce) await holen();
++      const fd = new FormData();
++      fd.set("guid", String(z.guid));
++      fd.set("name", z.name);
++      fd.set("text", t);
++      const r = await fetch(api(), { method: "POST", body: fd, credentials: "same-origin", headers: { "X-WP-Nonce": nonce } });
++      const d = await r.json().catch(() => null);
++      if (!r.ok) throw new Error(d?.fehler ?? d?.message ?? `Fehler ${r.status}`);
++      setText("");
++      setZeilen([...zeilen(), d.zeile]);
++      setFehler("");
++    } catch (err) {
++      setFehler((err as Error).message);
++    } finally {
++      setSenden(false);
++    }
++  }
++
++  return (
++    <Show when={ziel()}>
++      <Portal>
++        <div
++          role="dialog"
++          aria-label={`Flüstern mit ${ziel()!.name}`}
++          style={{
++            position: "fixed", right: "16px", bottom: "16px", width: "min(360px, calc(100vw - 32px))", height: "420px",
++            display: "flex", "flex-direction": "column", "z-index": 50, "border-radius": "12px", overflow: "hidden",
++            background: "var(--md-sys-color-surface-container-high, #241d16)", color: "var(--md-sys-color-on-surface, #eee)",
++            border: "1px solid var(--md-sys-color-outline-variant, #5a4a30)", "box-shadow": "0 12px 32px rgba(0,0,0,.5)",
++          }}
++        >
++          <div style={{ display: "flex", "align-items": "center", gap: "8px", padding: "10px 12px", "border-bottom": "1px solid var(--md-sys-color-outline-variant, #5a4a30)" }}>
++            <b style={{ flex: 1, color: "#da70d6" }}>Flüstern mit {ziel()!.name}</b>
++            <button type="button" aria-label="Schließen" onClick={() => setZiel(null)}
++              style={{ background: "none", border: 0, color: "inherit", "font-size": "20px", cursor: "pointer", "line-height": 1 }}>×</button>
++          </div>
++          <div ref={liste} style={{ flex: 1, overflow: "auto", padding: "10px 12px", display: "flex", "flex-direction": "column", gap: "6px", "font-size": "14px" }}>
++            <Show when={meine().length === 0}>
++              <div style={{ opacity: 0.7 }}>
++                {ziel()!.name} ist ein Bot in der Welt. Was du hier schreibst, flüstert dein Charakter ihm im Spiel zu – die Antwort kommt hierher.
++              </div>
++            </Show>
++            <For each={meine()}>
++              {(z) => (
++                <div style={{ color: "#da70d6" }}>
++                  {z.von === "ich" ? `An [${ziel()!.name}]: ` : `[${z.name ?? ziel()!.name}] flüstert: `}
++                  <span style={{ color: "var(--md-sys-color-on-surface, #eee)" }}>{z.text}</span>
++                </div>
++              )}
++            </For>
++          </div>
++          <Show when={fehler()}>
++            <div style={{ padding: "4px 12px", color: "var(--md-sys-color-error, #f88)", "font-size": "13px" }}>{fehler()}</div>
++          </Show>
++          <form onSubmit={schicken} style={{ display: "flex", gap: "8px", padding: "10px 12px", "border-top": "1px solid var(--md-sys-color-outline-variant, #5a4a30)" }}>
++            <input ref={feld} value={text()} onInput={(e) => setText(e.currentTarget.value)} maxLength={240}
++              placeholder={`An ${ziel()!.name} flüstern …`} disabled={senden()}
++              style={{ flex: 1, padding: "8px 10px", "border-radius": "8px", border: "1px solid var(--md-sys-color-outline, #7a6540)",
++                background: "var(--md-sys-color-surface-container-highest, #2e251c)", color: "inherit" }} />
++            <button type="submit" disabled={senden() || !text().trim()}
++              style={{ padding: "8px 12px", "border-radius": "8px", border: 0, cursor: "pointer",
++                background: "var(--md-sys-color-primary, #e2b04a)", color: "var(--md-sys-color-on-primary, #222)" }}>Senden</button>
++          </form>
++        </div>
++      </Portal>
++    </Show>
++  );
++}

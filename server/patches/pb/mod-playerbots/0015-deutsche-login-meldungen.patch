@@ -1,0 +1,19 @@
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -159,15 +159,2 @@
+-            if (sPlayerbotAIConfig.Enabled)
+-            {
+-                ChatHandler(player->GetSession()).SendSysMessage(
+-                    "|cff00ff00This server runs with |cff00ccffmod-playerbots|r "
+-                    "|cffcccccchttps://github.com/mod-playerbots/mod-playerbots|r");
+-            }
+-
+-            if (sPlayerbotAIConfig.Enabled || sPlayerbotAIConfig.RandomBotAutologin)
+-            {
+-                std::string maxAllowedBotCount = std::to_string(sRandomPlayerbotMgr.GetMaxAllowedBotCount());
+-
+-                ChatHandler(player->GetSession()).SendSysMessage(
+-                    "|cff00ff00Playerbots:|r The server is configured with " + maxAllowedBotCount + " bots.");
+-            }
++            // SW SW-453 (6.12.): keine Technik-Hinweise beim Einloggen (mod-playerbots-Link, Bot-Zahl) – für niemanden
+         }

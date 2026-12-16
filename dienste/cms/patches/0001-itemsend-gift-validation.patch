@@ -1,0 +1,21 @@
+--- a/src/Hooks/WooCommerce/CartValidation.php	2026-11-07 12:16:51
++++ b/src/Hooks/WooCommerce/CartValidation.php	2026-11-07 12:16:51
+@@ -73,6 +73,18 @@
+             }
+         }
+ 
++        // Gegenstände als Geschenk: Empfängername statt eigener Charakter (die Produktseite bietet das an)
++        if ($activeSku === 'itemsend') {
++            $destName = isset($_REQUEST['acore_char_dest']) ? trim((string) $_REQUEST['acore_char_dest']) : '';
++            if ($destName !== '') {
++                if ($charRepo->findOneByName($destName)) {
++                    return true;
++                }
++                \wc_add_notice(sprintf('Einen Charakter namens „%s“ gibt es nicht.', esc_html($destName)), 'error');
++                return false;
++            }
++        }
++
+         if (in_array('acore_char_sel', self::$skuList[$activeSku])) {
+             $guid = intval($_REQUEST['acore_char_sel'] ?? 0);
+ 

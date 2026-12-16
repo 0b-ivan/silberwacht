@@ -1,0 +1,616 @@
+From 4248ad99e5c55498cdf8783d8e1009b5526d63ca Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sun, 6 Dec 2026 11:27:52 +0100
+Subject: [PATCH] =?UTF-8?q?Belagerungsportal:=20Heerportale=20in=20den=20H?=
+ =?UTF-8?q?auptst=C3=A4dten=20der=20Angreifer,=20Durchgang=20ab=20Stufe,?=
+ =?UTF-8?q?=20Bots=20laufen=20selbst=20hin=20(SW-480)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@silberwacht.invalid>
+---
+ conf/mod_city_siege.conf.dist |  20 ++
+ src/mod-city-siege.cpp        | 457 +++++++++++++++++++++++++++++++++-
+ 2 files changed, 474 insertions(+), 3 deletions(-)
+
+diff --git a/conf/mod_city_siege.conf.dist b/conf/mod_city_siege.conf.dist
+index ad93cee..c5f0ecb 100644
+--- a/conf/mod_city_siege.conf.dist
++++ b/conf/mod_city_siege.conf.dist
+@@ -49,6 +49,26 @@ CitySiege.Sw.Portal.GoAlliance = 950652
+ CitySiege.Sw.Portal.SpellChannel = 23017
+ CitySiege.Sw.Portal.SpellArrive = 19484
+ CitySiege.Sw.Portal.SpellOpen = 26638
++#    Heerportale (SW Patch 0017, SW-480): in jeder Hauptstadt der Angreifer steht ein Heerportal mit Herold, solange Vorwarnung
++#    und Belagerung laufen. Hineinlaufen (PassRadius) bringt Angreifer ab MinLevel vor die belagerte Stadt (im Prolog,
++#    Höchststufe < MinLevel: MinLevelPrologue). Bots in RecruitRange folgen dem Ruf je Spielertyp (JoinChance.*, Prozent)
++#    und laufen selbst hin; wer nach WalkMinutes nicht durch ist, wird wieder frei. Angreifer werden nicht mehr
++#    hingesprungen, Verteidiger nur aus der Stadt angeworben (laufen auf ihre Posten).
++#    Ort je Stadt: CitySiege.<Stadt>.Portal.From = "karte x y z o" (leer = Teleportpunkt der Stadt, "0" = kein Heerportal)
++CitySiege.Sw.Portal.MinLevel = 20
++CitySiege.Sw.Portal.MinLevelPrologue = 15
++CitySiege.Sw.Portal.PassRadius = 3.0
++CitySiege.Sw.Portal.RecruitRange = 250
++CitySiege.Sw.Portal.WalkMinutes = 4
++CitySiege.Sw.Portal.HeraldSeconds = 90
++CitySiege.Sw.Portal.HeraldHorde = 9520103
++CitySiege.Sw.Portal.HeraldAlliance = 9520104
++CitySiege.Sw.Portal.JoinChance.Unbekannt = 35
++CitySiege.Sw.Portal.JoinChance.Gelegenheit = 25
++CitySiege.Sw.Portal.JoinChance.Stamm = 40
++CitySiege.Sw.Portal.JoinChance.Viel = 60
++CitySiege.Sw.Portal.JoinChance.Twink = 40
++CitySiege.Sw.Portal.JoinChance.Abbrecher = 50
+ 
+ #
+ #    CitySiege.EventDuration
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index d6a0f1f..8475d81 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -264,6 +264,17 @@ static uint32 g_SwPortalSpellChannel = 23017; // Arcane Channeling (Classic)
+ static uint32 g_SwPortalSpellArrive = 19484;  // Majordomo Teleport Visual (Classic)
+ static uint32 g_SwPortalSpellOpen = 26638;    // Twin Teleport Visual (Classic)
+ static std::string g_SwPortalOverride[8];     // CitySiege.<Stadt>.Portal = "x y z o" (leer = berechnet)
++// SW (Patch 0017, SW-480): Heerportale in den Hauptstädten der Angreifer, Durchgang ab Stufe, Bots laufen selbst hin
++static uint32 g_SwPortalMinLevel = 20;          // Durchgang ab Stufe ...
++static uint32 g_SwPortalMinLevelPrologue = 15;  // ... solange die Höchststufe der Welt darunter liegt (Kapitel 1_19)
++static float g_SwPortalPassRadius = 3.0f;       // hineinlaufen: so nah an die Portalmitte
++static float g_SwPortalRecruitRange = 250.0f;   // Bots in dieser Laufweite eines Heerportals werden gefragt
++static uint32 g_SwPortalWalkSeconds = 240;      // wer bis dahin nicht durch ist, wird wieder frei
++static uint32 g_SwPortalHeroldSeconds = 90;
++static uint32 g_SwPortalHeroldHorde = 9520103;
++static uint32 g_SwPortalHeroldAlliance = 9520104;
++static uint32 g_SwPortalJoinChance[6] = { 35, 25, 40, 60, 40, 50 }; // unbekannt, Gelegenheit, Stamm, Viel, Twink, Abbrecher
++static std::string g_SwPortalFrom[8];           // CitySiege.<Stadt>.Portal.From = "karte x y z o" ("0" = kein Heerportal)
+ 
+ #ifdef MOD_PLAYERBOTS
+ // Playerbot Integration
+@@ -559,6 +570,7 @@ static uint32 SwStadtAnfuehrer(CityData const& city)
+ static std::unordered_map<ObjectGuid, uint8> g_SwSiegeAll; // GUID -> Stadt
+ static void SwPortalClose(int cityId); // SW (Patch 0016)
+ static void SwPortalOpen(SiegeEvent& event);
++static uint32 SwPortalMinLevel(); // SW (Patch 0017)
+ static void SwSiegeRegister(ObjectGuid const& guid, uint32 cityId) { g_SwSiegeAll[guid] = uint8(cityId); }
+ // SW (Patch 0011): siehe g_SwSiegeAll
+ static uint32 SwSiegeSweep(int cityId)
+@@ -1096,6 +1108,24 @@ void LoadCitySiegeConfiguration()
+     for (CityData const& c : g_Cities)
+         if (c.id < 8)
+             g_SwPortalOverride[c.id] = sConfigMgr->GetOption<std::string>("CitySiege." + c.name + ".Portal", "");
++    // SW (Patch 0017)
++    g_SwPortalMinLevel = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.MinLevel", 20);
++    g_SwPortalMinLevelPrologue = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.MinLevelPrologue", 15);
++    g_SwPortalPassRadius = sConfigMgr->GetOption<float>("CitySiege.Sw.Portal.PassRadius", 3.0f);
++    g_SwPortalRecruitRange = sConfigMgr->GetOption<float>("CitySiege.Sw.Portal.RecruitRange", 250.0f);
++    g_SwPortalWalkSeconds = 60 * sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.WalkMinutes", 4);
++    g_SwPortalHeroldSeconds = std::max(20u, sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.HeraldSeconds", 90));
++    g_SwPortalHeroldHorde = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.HeraldHorde", 9520103);
++    g_SwPortalHeroldAlliance = sConfigMgr->GetOption<uint32>("CitySiege.Sw.Portal.HeraldAlliance", 9520104);
++    {
++        char const* typ[6] = { "Unbekannt", "Gelegenheit", "Stamm", "Viel", "Twink", "Abbrecher" };
++        uint32 const std_[6] = { 35, 25, 40, 60, 40, 50 };
++        for (uint32 i = 0; i < 6; ++i)
++            g_SwPortalJoinChance[i] = std::min(100u, sConfigMgr->GetOption<uint32>(std::string("CitySiege.Sw.Portal.JoinChance.") + typ[i], std_[i]));
++    }
++    for (CityData const& c : g_Cities)
++        if (c.id < 8)
++            g_SwPortalFrom[c.id] = sConfigMgr->GetOption<std::string>("CitySiege." + c.name + ".Portal.From", "");
+ 
+ #ifdef MOD_PLAYERBOTS
+     // Playerbot Integration
+@@ -2622,7 +2652,7 @@ std::vector<ObjectGuid> RecruitDefendingPlayerbots(CityData const& city, SiegeEv
+         }
+             
+         // Check level requirement
+-        if (bot->GetLevel() < g_PlayerbotsMinLevel)
++        if (bot->GetLevel() < (g_SwPortalEnabled ? SwPortalMinLevel() : g_PlayerbotsMinLevel) /* SW 0017 */)
+         {
+             tooLowLevel++;
+             continue;
+@@ -2649,6 +2679,10 @@ std::vector<ObjectGuid> RecruitDefendingPlayerbots(CityData const& city, SiegeEv
+             continue;
+         }
+ 
++        // SW (Patch 0017): mit Belagerungsportal nur Bots, die schon in der Stadt sind - sie laufen auf ihre Posten
++        if (g_SwPortalEnabled && (bot->GetMapId() != city.mapId || bot->GetZoneId() != kSwCityZone[city.id]))
++            continue;
++
+         // Skip bots that are in a party or raid (we want free random bots, not alts)
+         if (Group* group = bot->GetGroup())
+         {
+@@ -2732,7 +2766,8 @@ std::vector<ObjectGuid> RecruitDefendingPlayerbots(CityData const& city, SiegeEv
+         float defenderZ = city.leaderZ; // Keep same Z as leader (will be adjusted by server)
+         
+         // Teleport to randomized position near city leader (throne room)
+-        bot->TeleportTo(city.mapId, defenderX, defenderY, defenderZ, 0.0f);
++        if (!g_SwPortalEnabled) // SW (Patch 0017): Verteidiger laufen aus der Stadt auf ihre Posten
++            bot->TeleportTo(city.mapId, defenderX, defenderY, defenderZ, 0.0f);
+         recruitedBots.push_back(bot->GetGUID());
+         
+         if (g_DebugMode)
+@@ -3008,6 +3043,9 @@ void DeactivatePlayerbotsFromSiege(SiegeEvent& event)
+         return;
+     }
+     
++    // SW (Patch 0017): mit Portal kamen die Verteidiger zu Fuß aus der Stadt und bleiben dort
++    std::unordered_set<ObjectGuid> const swVerteidiger(event.defenderBots.begin(), event.defenderBots.end());
++
+     // Teleport all bots back to their original positions
+     for (const auto& returnPos : event.botReturnPositions)
+     {
+@@ -3064,6 +3102,8 @@ void DeactivatePlayerbotsFromSiege(SiegeEvent& event)
+         // SW (Patch 0003): RPG-Strategie kommt schon ueber ResetStrategies() oben zurueck
+ 
+         // Teleport back to original position
++        if (g_SwPortalEnabled && swVerteidiger.count(returnPos.botGuid))
++            continue;
+         bot->TeleportTo(returnPos.mapId, returnPos.x, returnPos.y, returnPos.z, returnPos.o);
+         
+         if (g_DebugMode)
+@@ -3349,7 +3389,8 @@ void StartSiegeEvent(int targetCityId = -1, bool skipWarning = false)
+         }
+         else
+             g_ActiveSieges.back().defenderBots = RecruitDefendingPlayerbots(*city, g_ActiveSieges.back());
+-        g_ActiveSieges.back().attackerBots = RecruitAttackingPlayerbots(*city, g_ActiveSieges.back());
++        if (!g_SwPortalEnabled) // SW (Patch 0017): mit Portal kommen Angreifer zu Fuß durchs Heerportal
++            g_ActiveSieges.back().attackerBots = RecruitAttackingPlayerbots(*city, g_ActiveSieges.back());
+     }
+ #endif
+     {
+@@ -3986,6 +4027,17 @@ struct SwPortalState
+     std::vector<Pending> queue;           // noch im Portal (unsichtbar), Reihenfolge = Heraustreten
+     size_t next = 0;
+     uint32 waveSize = 1, interval = 12, nextWave = 0, lastChannel = 0;
++
++    // SW (Patch 0017): Heerportale in den Hauptstädten der Angreifer
++    struct Quelle { uint32 cityId = 0; uint32 mapId = 0; Position pos; ObjectGuid go, herold; };
++    std::vector<Quelle> quellen;
++    struct Laeufer { uint8 quelle = 0; uint32 bis = 0; bool pvp = false; };
++    std::unordered_map<ObjectGuid, Laeufer> laeufer;               // angeworbene Bots auf dem Weg zum Heerportal
++    std::unordered_set<ObjectGuid> gewuerfelt;                     // schon gefragt (je Belagerung einmal)
++    std::unordered_map<ObjectGuid, uint8> durch;                   // durchgekommen (Spieler und Bots) -> Heerportal
++    std::vector<SiegeEvent::BotReturnPosition> wartend;            // Bots, die schon in der Vorwarnung durch sind
++    std::unordered_map<ObjectGuid, uint32> abgewiesen;             // letzte Meldung "zu unerfahren"
++    uint32 lastPass = 0, lastLaeufer = 0, lastWerben = 0, lastHerold = 0;
+ };
+ static std::unordered_map<uint32, SwPortalState> g_SwPortals; // Stadt -> Portal
+ 
+@@ -4053,6 +4105,349 @@ static void SwPortalChannel(Map* map, SwPortalState& st)
+ }
+ 
+ // Ritual: Ritualkreis, unsichtbares Ziel, Portalwirker im Kreis darum. Stufe 1: nicht angreifbar (zerstörbar ab SW-482).
++// ---------------------------------------------------------------- SW (Patch 0017, SW-480): Heerportale in den Hauptstädten
++// Während Vorwarnung und Belagerung steht in jeder Hauptstadt der Angreifer (Zeitalter-Filter wie 0013) ein Heerportal mit
++// Herold. Wer hineinläuft (Angreifer-Fraktion, ab Stufe g_SwPortalMinLevel, im Prolog ab .MinLevelPrologue), steht danach am
++// Zielportal vor der belagerten Stadt. Bots werden nicht mehr hingesprungen: Wer in Laufweite eines Heerportals ist, folgt dem
++// Ruf je nach Spielertyp (sw_bot_spieler, Playerbots 0046) und läuft selbst hin. Vorbeilaufende Bots, die nicht angeworben
++// sind, gehen nie hindurch. Takt: Durchgang 1 s (Zellsuche nur um die Portale), Läufer 2 s, Anwerben 60 s.
++static uint32 SwPortalMinLevel()
++{
++    return sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL) < g_SwPortalMinLevel ? g_SwPortalMinLevelPrologue : g_SwPortalMinLevel;
++}
++
++// Standard: Teleportpunkte der Städte (game_tele), überschreibbar: CitySiege.<Stadt>.Portal.From = "karte x y z o", "0" = keins
++static bool SwPortalQuellOrt(uint32 cityId, uint32& mapId, Position& pos)
++{
++    static float const kOrt[CITY_MAX][5] = {
++        { 0.0f,   -8833.38f,    628.62f,   94.01f, 0.0f }, // Sturmwind, Handelsdistrikt
++        { 0.0f,   -4918.88f,   -940.41f,  501.56f, 0.0f }, // Eisenschmiede, Die Allerlei
++        { 1.0f,    9949.56f,   2284.21f, 1341.40f, 0.0f }, // Darnassus, Terrasse der Händler
++        { 530.0f, -3965.70f, -11653.60f, -138.84f, 0.0f }, // Die Exodar
++        { 1.0f,    1602.00f,  -4388.00f,   10.13f, 0.5f }, // Orgrimmar, Tal der Stärke (Boden vor der Bank, nicht auf dem Dach)
++        { 0.0f,    1562.00f,    240.00f,  -43.18f, 0.0f }, // Unterstadt, Handelsviertel (oberer Ring, frei sichtbar)
++        { 1.0f,   -1277.37f,    124.80f,  131.29f, 0.0f }, // Donnerfels
++        { 530.0f,  9487.69f,  -7279.20f,   14.29f, 0.0f }, // Silbermond
++    };
++    if (cityId >= CITY_MAX)
++        return false;
++    float m = kOrt[cityId][0], x = kOrt[cityId][1], y = kOrt[cityId][2], z = kOrt[cityId][3], o = kOrt[cityId][4];
++    std::string const& ov = g_SwPortalFrom[cityId];
++    if (ov == "0")
++        return false;
++    if (!ov.empty() && sscanf(ov.c_str(), "%f %f %f %f %f", &m, &x, &y, &z, &o) != 5)
++        LOG_ERROR("server.loading", "[City Siege] Portal: CitySiege.{}.Portal.From = \"{}\" unlesbar (karte x y z o) - Standardort",
++            g_Cities[cityId].name, ov);
++    mapId = uint32(m);
++    pos.Relocate(x, y, z, o);
++    return true;
++}
++
++static void SwPortalAnAngreifer(CityData const& city, std::string const& msg)
++{
++    TeamId const team = city.id <= CITY_EXODAR ? TEAM_HORDE : TEAM_ALLIANCE;
++    for (auto const& [id, session] : sWorldSessionMgr->GetAllSessions())
++    {
++        Player* p = session ? session->GetPlayer() : nullptr;
++        if (!p || !p->IsInWorld() || p->GetTeamId() != team)
++            continue;
++#ifdef MOD_PLAYERBOTS
++        if (PlayerbotsMgr::instance().GetPlayerbotAI(p))
++            continue;
++#endif
++        ChatHandler(session).SendSysMessage(msg);
++    }
++}
++
++static void SwPortalQuellenOeffnen(CityData const& city, SwPortalState& st)
++{
++    bool const hordeGreiftAn = city.id <= CITY_EXODAR;
++    uint32 const goEntry = hordeGreiftAn ? g_SwPortalGoHorde : g_SwPortalGoAlliance;
++    uint32 const heroldEntry = hordeGreiftAn ? g_SwPortalHeroldHorde : g_SwPortalHeroldAlliance;
++    std::string namen;
++    for (uint32 id = 0; id < CITY_MAX; ++id)
++    {
++        bool const hordeStadt = id >= CITY_ORGRIMMAR;
++        if (hordeStadt != hordeGreiftAn || !SwStadtImZeitalter(id) || g_SwPortals.count(id)) // belagerte Stadt sendet nicht
++            continue;
++        uint32 mapId = 0;
++        Position pos;
++        if (!SwPortalQuellOrt(id, mapId, pos))
++            continue;
++        Map* map = sMapMgr->FindMap(mapId, 0);
++        if (!map)
++            continue;
++        float const gz = map->GetHeight(pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ() + 5.0f, true, 20.0f);
++        if (gz > INVALID_HEIGHT && std::fabs(gz - pos.GetPositionZ()) < 5.0f)
++            pos.m_positionZ = gz;
++
++        SwPortalState::Quelle q;
++        q.cityId = id;
++        q.mapId = mapId;
++        q.pos = pos;
++        if (GameObject* go = SwPortalSummonGo(map, goEntry, pos))
++        {
++            go->setActive(true); // Zelle bleibt geladen, auch wenn gerade niemand in der Nähe ist
++            q.go = go->GetGUID();
++        }
++        if (!sObjectMgr->GetCreatureTemplate(heroldEntry))
++            LOG_ERROR("server.loading", "[City Siege] Portal: Herold {} fehlt (sql/world/2026-12-06-belagerungsportal-herold.sql)", heroldEntry);
++        else
++        {
++            float const a = pos.GetOrientation() + float(M_PI) / 2.0f;
++            float const hx = pos.GetPositionX() + 5.0f * std::cos(a), hy = pos.GetPositionY() + 5.0f * std::sin(a);
++            float hz = map->GetHeight(hx, hy, pos.GetPositionZ() + 5.0f, true, 20.0f);
++            if (hz <= INVALID_HEIGHT || std::fabs(hz - pos.GetPositionZ()) > 5.0f)
++                hz = pos.GetPositionZ();
++            if (Creature* h = map->SummonCreature(heroldEntry, Position(hx, hy, hz + 0.2f, pos.GetOrientation())))
++            {
++                h->SetFaction(hordeGreiftAn ? 85 : 12); // Orgrimmar / Sturmwind
++                h->SetReactState(REACT_PASSIVE);
++                h->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
++                h->SetHomePosition(h->GetPosition());
++                h->setActive(true);
++                q.herold = h->GetGUID();
++            }
++        }
++        if (!namen.empty())
++            namen += ", ";
++        namen += DisplayCityName(g_Cities[id].name);
++        st.quellen.push_back(q);
++        LOG_INFO("server.loading", "[City Siege] Portal: Heerportal nach {} in {} (Karte {} bei {:.1f} {:.1f} {:.1f})", city.name,
++            g_Cities[id].name, mapId, pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ());
++    }
++    if (!st.quellen.empty())
++        SwPortalAnAngreifer(city, SwSiegeFill("|cffff0000[Stadtbelagerung]|r Das Heer der {FEIND} zieht gegen {STADT}! "
++            "Heerportale stehen in " + namen + ". Wer mitkämpfen will (ab Stufe " + std::to_string(SwPortalMinLevel()) +
++            "), tritt hindurch.", city));
++}
++
++static void SwPortalHerold(SwPortalState& st, CityData const& city)
++{
++    std::string const stufe = std::to_string(SwPortalMinLevel());
++    std::string const text = SwSiegeFill(st.open
++        ? "Das Heer der {FEIND} kämpft vor {STADT}! Wer ab Stufe " + stufe + " ist, tritt durchs Portal und stößt dazu!"
++        : "Das Portal nach {STADT} ist offen! Wer mit dem Heer ziehen will, tritt hindurch - ab Stufe " + stufe + "!", city);
++    for (SwPortalState::Quelle const& q : st.quellen)
++        if (Map* m = sMapMgr->FindMap(q.mapId, 0))
++            if (Creature* h = m->GetCreature(q.herold))
++                h->Yell(text, LANG_UNIVERSAL);
++}
++
++#ifdef MOD_PLAYERBOTS
++static void SwPortalBotFrei(Player* bot, bool pvp)
++{
++    bot->GetMotionMaster()->Clear();
++    if (PlayerbotAI* ai = PlayerbotsMgr::instance().GetPlayerbotAI(bot))
++        ai->ResetStrategies();
++    bot->SetPvP(pvp);
++}
++
++static void SwPortalBotEinreihen(SiegeEvent& event, SiegeEvent::BotReturnPosition const& rp)
++{
++    if (std::find(event.attackerBots.begin(), event.attackerBots.end(), rp.botGuid) != event.attackerBots.end())
++        return;
++    event.attackerBots.push_back(rp.botGuid);
++    event.botReturnPositions.push_back(rp);
++    event.creatureWaypointProgress[rp.botGuid] = 0;
++}
++
++// Anteil je Spielertyp (0 unbekannt, 1 Gelegenheit, 2 Stamm, 3 Viel, 4 Twink, 5 Abbrecher)
++static uint32 SwPortalJoinChanceFor(Player* bot)
++{
++    static std::unordered_map<uint32, uint8> typen;
++    static uint32 geladen = 0;
++    uint32 const now = time(nullptr);
++    if (now - geladen > 600)
++    {
++        geladen = now;
++        typen.clear();
++        if (QueryResult r = CharacterDatabase.Query("SELECT account, typ FROM sw_bot_spieler"))
++            do
++            {
++                Field* f = r->Fetch();
++                typen[f[0].Get<uint32>()] = f[1].Get<uint8>();
++            } while (r->NextRow());
++    }
++    auto it = typen.find(bot->GetSession()->GetAccountId());
++    uint8 const typ = it == typen.end() || it->second > 5 ? 0 : it->second;
++    return g_SwPortalJoinChance[typ];
++}
++
++static void SwPortalWerben(SiegeEvent& event, SwPortalState& st, uint32 now)
++{
++    if (!g_PlayerbotsEnabled || st.quellen.empty())
++        return;
++    CityData const& city = g_Cities[event.cityId];
++    TeamId const team = city.id <= CITY_EXODAR ? TEAM_HORDE : TEAM_ALLIANCE;
++    uint32 const minLevel = SwPortalMinLevel();
++    size_t const schon = st.laeufer.size() + st.wartend.size() + (event.warning ? 0 : event.attackerBots.size());
++    if (schon >= g_PlayerbotsMaxAttackers)
++        return;
++
++    uint32 gefragt = 0;
++    std::vector<std::pair<Player*, uint8>> folgen;
++    for (auto const& [g, bot] : sRandomPlayerbotMgr.GetAllBots())
++    {
++        if (!bot || !bot->IsInWorld() || bot->GetTeamId() != team || bot->GetLevel() < minLevel || !bot->IsAlive() ||
++            bot->IsInCombat() || bot->IsBeingTeleported() || bot->IsInFlight() || bot->GetGroup() || bot->GetMap()->Instanceable())
++            continue;
++        ObjectGuid const guid = bot->GetGUID();
++        if (st.gewuerfelt.count(guid) || st.durch.count(guid))
++            continue;
++        int best = -1;
++        float bestD = g_SwPortalRecruitRange;
++        for (size_t qi = 0; qi < st.quellen.size(); ++qi)
++            if (st.quellen[qi].mapId == bot->GetMapId())
++            {
++                float const d = bot->GetExactDist(st.quellen[qi].pos);
++                if (d < bestD)
++                {
++                    best = int(qi);
++                    bestD = d;
++                }
++            }
++        if (best < 0)
++            continue;
++        st.gewuerfelt.insert(guid); // jeder Bot wird je Belagerung nur einmal gefragt
++        ++gefragt;
++        if (urand(1, 100) <= SwPortalJoinChanceFor(bot))
++            folgen.emplace_back(bot, uint8(best));
++    }
++    if (folgen.empty())
++        return;
++    std::shuffle(folgen.begin(), folgen.end(), std::mt19937(std::random_device{}()));
++    if (folgen.size() > g_PlayerbotsMaxAttackers - schon)
++        folgen.resize(g_PlayerbotsMaxAttackers - schon);
++    for (auto const& [bot, qi] : folgen)
++    {
++        SwPortalState::Laeufer l;
++        l.quelle = qi;
++        l.bis = now + g_SwPortalWalkSeconds;
++        l.pvp = bot->IsPvP();
++        st.laeufer[bot->GetGUID()] = l;
++        if (PlayerbotAI* ai = PlayerbotsMgr::instance().GetPlayerbotAI(bot))
++            SwSiegeStripStrategies(ai);
++        bot->GetMotionMaster()->Clear();
++        Position const& p = st.quellen[qi].pos;
++        SwSiegeMoveBot(bot, Waypoint{ p.GetPositionX(), p.GetPositionY(), p.GetPositionZ() });
++    }
++    LOG_INFO("server.loading", "[City Siege] Portal: {} von {} Bots in Laufweite folgen dem Ruf nach {}", folgen.size(), gefragt, city.name);
++}
++
++static void SwPortalLaeuferTakt(SwPortalState& st, uint32 now)
++{
++    for (auto it = st.laeufer.begin(); it != st.laeufer.end();)
++    {
++        Player* bot = ObjectAccessor::FindPlayer(it->first);
++        SwPortalState::Quelle const& q = st.quellen[it->second.quelle];
++        if (!bot || !bot->IsInWorld() || !bot->IsAlive() || now > it->second.bis || bot->GetMapId() != q.mapId)
++        {
++            if (bot && bot->IsInWorld())
++                SwPortalBotFrei(bot, it->second.pvp); // nicht angekommen -> wieder frei
++            it = st.laeufer.erase(it);
++            continue;
++        }
++        if (SwSiegeHoldBot(bot) && bot->GetExactDist2d(q.pos.GetPositionX(), q.pos.GetPositionY()) > 1.0f)
++            SwSiegeMoveBot(bot, Waypoint{ q.pos.GetPositionX(), q.pos.GetPositionY(), q.pos.GetPositionZ() });
++        ++it;
++    }
++    for (SiegeEvent::BotReturnPosition const& rp : st.wartend) // in der Vorwarnung durchgekommen: beim Ritual warten
++        if (Player* bot = ObjectAccessor::FindPlayer(rp.botGuid))
++            if (SwSiegeHoldBot(bot))
++                bot->StopMoving();
++}
++#endif
++
++static void SwPortalDurchgang(SiegeEvent& event, SwPortalState& st, uint32 now)
++{
++    CityData const& city = g_Cities[event.cityId];
++    Map* ziel = sMapMgr->FindMap(city.mapId, 0);
++    if (!ziel)
++        return;
++    TeamId const team = city.id <= CITY_EXODAR ? TEAM_HORDE : TEAM_ALLIANCE;
++    uint32 const minLevel = SwPortalMinLevel();
++    for (size_t qi = 0; qi < st.quellen.size(); ++qi)
++    {
++        SwPortalState::Quelle const& q = st.quellen[qi];
++        Map* map = sMapMgr->FindMap(q.mapId, 0);
++        GameObject* go = map ? map->GetGameObject(q.go) : nullptr;
++        if (!go)
++            continue;
++        std::list<Player*> nah;
++        Acore::AnyPlayerInObjectRangeCheck check(go, g_SwPortalPassRadius);
++        Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> searcher(go, nah, check);
++        Cell::VisitObjects(go, searcher, g_SwPortalPassRadius);
++        for (Player* p : nah)
++        {
++            ObjectGuid const guid = p->GetGUID();
++            if (!p->IsAlive() || p->IsBeingTeleported() || p->IsInFlight() || p->IsGameMaster() || p->IsInCombat() ||
++                p->GetTransport() || st.durch.count(guid))
++                continue;
++            bool bot = false;
++#ifdef MOD_PLAYERBOTS
++            bot = PlayerbotsMgr::instance().GetPlayerbotAI(p) != nullptr;
++            if (bot && !st.laeufer.count(guid))
++                continue; // nur angeworbene Bots, nie zufällig vorbeilaufende
++#endif
++            if (p->GetTeamId() != team || p->GetLevel() < minLevel)
++            {
++                uint32& zuletzt = st.abgewiesen[guid];
++                if (!bot && now - zuletzt >= 8)
++                {
++                    zuletzt = now;
++                    ChatHandler(p->GetSession()).SendSysMessage(p->GetTeamId() != team
++                        ? std::string("Das Portal lässt dich nicht hindurch - es führt das Heer deiner Feinde.")
++                        : "Das Portal stößt dich zurück. Du bist noch zu unerfahren (ab Stufe " + std::to_string(minLevel) + ").");
++                    p->KnockbackFrom(go->GetPositionX(), go->GetPositionY(), 8.0f, 5.0f);
++                }
++                continue;
++            }
++
++            // Landeplatz vor dem Zielportal, Richtung Stadt
++            float const o = st.pos.GetOrientation();
++            float const vor = frand(6.0f, 11.0f), seit = frand(-5.0f, 5.0f);
++            float const x = st.pos.GetPositionX() + vor * std::cos(o) - seit * std::sin(o);
++            float const y = st.pos.GetPositionY() + vor * std::sin(o) + seit * std::cos(o);
++            float z = ziel->GetHeight(x, y, st.pos.GetPositionZ() + 10.0f, true, 40.0f);
++            if (z <= INVALID_HEIGHT || std::fabs(z - st.pos.GetPositionZ()) > 15.0f)
++                z = st.pos.GetPositionZ();
++
++            // Rückweg (bis Stufe 3 / SW-481: Rücksprung zum Heerportal, ein paar Meter daneben)
++            SiegeEvent::BotReturnPosition rp;
++            rp.botGuid = guid;
++            rp.mapId = q.mapId;
++            float const ra = q.pos.GetOrientation() - float(M_PI) / 2.0f;
++            rp.x = q.pos.GetPositionX() + 6.0f * std::cos(ra);
++            rp.y = q.pos.GetPositionY() + 6.0f * std::sin(ra);
++            rp.z = q.pos.GetPositionZ();
++            rp.o = q.pos.GetOrientation();
++            rp.wasPvPFlagged = p->IsPvP();
++#ifdef MOD_PLAYERBOTS
++            if (bot)
++                rp.wasPvPFlagged = st.laeufer[guid].pvp;
++#endif
++            if (!p->TeleportTo(city.mapId, x, y, z + 0.5f, o))
++                continue;
++            st.durch[guid] = uint8(qi);
++            LOG_INFO("server.loading", "[City Siege] Portal: Durchgang {} ({}, Stufe {}) von {} nach {}", p->GetName(),
++                bot ? "Bot" : "Spieler", p->GetLevel(), g_Cities[q.cityId].name, city.name);
++            if (!bot)
++            {
++                ChatHandler(p->GetSession()).SendSysMessage(SwSiegeFill("Du trittst durch das Heerportal und stehst vor den Toren von {STADT}.", city));
++                continue;
++            }
++#ifdef MOD_PLAYERBOTS
++            st.laeufer.erase(guid);
++            if (event.warning)
++                st.wartend.push_back(rp); // übernimmt SwPortalOpen beim Start
++            else
++                SwPortalBotEinreihen(event, rp);
++#endif
++        }
++    }
++}
++
+ static void SwPortalRitual(CityData const& city)
+ {
+     if (g_SwPortals.count(city.id))
+@@ -4100,6 +4495,7 @@ static void SwPortalRitual(CityData const& city)
+             }
+         }
+     SwPortalChannel(map, st);
++    SwPortalQuellenOeffnen(city, st); // SW (Patch 0017)
+     LOG_INFO("server.loading", "[City Siege] Portal: Ritual vor {} bei {:.1f} {:.1f} {:.1f} ({} Portalwirker)", city.name,
+         st.pos.GetPositionX(), st.pos.GetPositionY(), st.pos.GetPositionZ(), st.casters.size());
+ }
+@@ -4142,6 +4538,11 @@ static void SwPortalOpen(SiegeEvent& event)
+                 st.pos.GetPositionZ() + 0.5f, st.pos.GetOrientation());
+             st.queue.push_back({ c->GetGUID(), target });
+         }
++#ifdef MOD_PLAYERBOTS
++    for (SiegeEvent::BotReturnPosition const& rp : st.wartend) // SW (Patch 0017)
++        SwPortalBotEinreihen(event, rp);
++    st.wartend.clear();
++#endif
+     uint32 const waves = std::min<uint32>(g_SwPortalWaves, std::max<size_t>(1, st.queue.size()));
+     st.waveSize = uint32((st.queue.size() + waves - 1) / waves);
+     // alle Wellen vor Schlachtbeginn draußen (20 s Luft für den Weg in die Formation)
+@@ -4204,6 +4605,32 @@ static void SwPortalUpdate(SiegeEvent& event, uint32 now)
+         SwPortalChannel(map, st);
+     }
+ 
++    if (!st.quellen.empty()) // SW (Patch 0017): Heerportale
++    {
++        if (now != st.lastPass)
++        {
++            st.lastPass = now;
++            SwPortalDurchgang(event, st, now);
++        }
++#ifdef MOD_PLAYERBOTS
++        if (now - st.lastLaeufer >= 2)
++        {
++            st.lastLaeufer = now;
++            SwPortalLaeuferTakt(st, now);
++        }
++        if (now - st.lastWerben >= 60)
++        {
++            st.lastWerben = now;
++            SwPortalWerben(event, st, now);
++        }
++#endif
++        if (now - st.lastHerold >= g_SwPortalHeroldSeconds)
++        {
++            st.lastHerold = now;
++            SwPortalHerold(st, g_Cities[event.cityId]);
++        }
++    }
++
+     if (!st.open || st.next >= st.queue.size())
+         return;
+     bool const all = !event.cinematicPhase; // Schlacht begonnen: wer noch drin ist, kommt sofort
+@@ -4237,6 +4664,30 @@ static void SwPortalClose(int cityId)
+                 if (Creature* c = map->GetCreature(p.guid))
+                     c->SetVisible(true);
+         }
++        // SW (Patch 0017): Heerportale und Herolde weg, unterwegs befindliche Bots frei, Wartende (abgebrochene Vorwarnung) zurück
++        for (SwPortalState::Quelle& q : it->second.quellen)
++            if (Map* m = sMapMgr->FindMap(q.mapId, 0))
++            {
++                SwPortalDespawnGo(m, q.go);
++                if (Creature* h = m->GetCreature(q.herold))
++                    h->DespawnOrUnsummon();
++            }
++#ifdef MOD_PLAYERBOTS
++        for (auto const& [guid, l] : it->second.laeufer)
++            if (Player* bot = ObjectAccessor::FindPlayer(guid))
++                if (bot->IsInWorld())
++                    SwPortalBotFrei(bot, l.pvp);
++        for (SiegeEvent::BotReturnPosition const& rp : it->second.wartend)
++            if (Player* bot = ObjectAccessor::FindPlayer(rp.botGuid))
++                if (bot->IsInWorld())
++                {
++                    SwPortalBotFrei(bot, rp.wasPvPFlagged);
++                    bot->CombatStop(true);
++                    if (!bot->IsAlive())
++                        bot->ResurrectPlayer(1.0f);
++                    bot->TeleportTo(rp.mapId, rp.x, rp.y, rp.z, rp.o);
++                }
++#endif
+         it = g_SwPortals.erase(it);
+     }
+ }
+-- 
+2.56.0
+

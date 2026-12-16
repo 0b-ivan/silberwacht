@@ -1,0 +1,162 @@
+SW 0123 Zeitfremde Bots räumen sich beim Start selbst auf (SW-428)
+
+Auf 0122. Läuft Staging nach einem Zeitalter-Durchlauf (Nachttest 1.12.) zurück auf Classic, blieben Zufallsbots übrig,
+die es im Zeitalter noch nicht gibt: 9 Draenei/Blutelfen, 8 davon in der Exodar, auf der Azurmythosinsel und im
+Immersangwald. Die Fabrik selbst beachtet das Zeitalter, sie räumt aber nicht hinter einem Rückwechsel auf.
+Neu beim Weltstart (CreateRandomBots, nach dem Recyceln, vor dem Auffüllen), nur unter Classic/TBC:
+- Zufallsbots mit Rasse/Klasse, die es noch nicht gibt (Draenei/Blutelfen vor TBC, Todesritter vor WotLK), werden
+  gelöscht; die Fabrik legt im selben Start neue an. Ein für einen Todesritter abgeschalteter Charakter (0043) kommt zurück.
+- Zufallsbots auf einer Karte (oder mit Ruhestein auf einer Karte), deren Erweiterung neuer ist (Scherbenwelt, Nordend,
+  deren Instanzen), gehen an den Startpunkt ihrer Rasse/Klasse.
+Charaktere echter Spieler werden nie angefasst. Log „SW Zeitalter: …“. Schalter Playerbots.Sw.Zeitalter.Aufraeumen (1).
+
+diff --git a/src/Bot/Factory/RandomPlayerbotFactory.cpp b/src/Bot/Factory/RandomPlayerbotFactory.cpp
+index 78048bc..004878a 100644
+--- a/src/Bot/Factory/RandomPlayerbotFactory.cpp
++++ b/src/Bot/Factory/RandomPlayerbotFactory.cpp
+@@ -29,6 +29,7 @@
+ #include "Timer.h"
+ #include "World.h"
+ #include "Config.h"
++#include <algorithm>
+ #include <random>
+ #include <unordered_set>
+ 
+@@ -544,6 +545,115 @@ void RandomPlayerbotFactory::SwSpielerRecyceln()
+         std::this_thread::sleep_for(std::chrono::milliseconds(200));
+ }
+ 
++// SW 0123 (SW-428): Zeitfremde Bots räumen sich beim Start selbst auf. Läuft die Welt nach einem Zeitalterwechsel
++// zurück (Nachttest, Rücksprung), blieben sonst Draenei/Blutelfen in Classic, Todesritter vor WotLK und Bots auf Karten,
++// die es noch nicht gibt (Scherbenwelt, Nordend, deren Instanzen). Unpassende Zufallsbots werden gelöscht – die Fabrik
++// legt danach neue an, die das Zeitalter beachten; ein für einen Todesritter abgeschalteter Charakter (0043) kommt zurück.
++// Bots auf einer zu neuen Karte (oder mit Ruhestein dort) gehen an den Startpunkt ihrer Rasse. Nur Zufallsbot-Konten,
++// Charaktere echter Spieler werden nie angefasst. Läuft vor dem Einloggen der Bots, also ohne geladene Spieler.
++void RandomPlayerbotFactory::SwZeitfremdeAufraeumen()
++{
++    if (!sConfigMgr->GetOption<bool>("Playerbots.Sw.Zeitalter.Aufraeumen", true))
++        return;
++    uint32 const exp = sWorld->getIntConfig(CONFIG_EXPANSION);
++    if (exp >= EXPANSION_WRATH_OF_THE_LICH_KING)
++        return;
++
++    std::string konten;
++    if (QueryResult a = LoginDatabase.Query("SELECT id FROM account WHERE username LIKE '{}%%'",
++                                            sPlayerbotAIConfig.RandomBotAccountPrefix))
++        do
++        {
++            if (!konten.empty())
++                konten += ",";
++            konten += std::to_string(a->Fetch()[0].Get<uint32>());
++        } while (a->NextRow());
++    if (konten.empty())
++        return;
++
++    // 1. Rassen und Klassen, die es im laufenden Zeitalter noch nicht gibt → löschen
++    std::string fremd = "class = " + std::to_string(CLASS_DEATH_KNIGHT);
++    if (exp < EXPANSION_THE_BURNING_CRUSADE)
++        fremd += " OR race IN (" + std::to_string(RACE_BLOODELF) + "," + std::to_string(RACE_DRAENEI) + ")";
++    bool const abgeschaltet = [] {
++        QueryResult t = CharacterDatabase.Query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = "
++                                                "DATABASE() AND table_name = 'sw_bot_abgeschaltet'");
++        return t && t->Fetch()[0].Get<uint64>();
++    }();
++    uint32 geloescht = 0, zurueck = 0;
++    if (QueryResult r = CharacterDatabase.Query("SELECT guid, account, name, race, class FROM characters "
++                                                "WHERE account IN ({}) AND ({})", konten, fremd))
++    {
++        do
++        {
++            Field* f = r->Fetch();
++            uint32 const guid = f[0].Get<uint32>();
++            if (ObjectAccessor::FindPlayerByLowGUID(guid))
++                continue;    // geladen (z. B. Konfig neu geladen) – nicht unter einem lebenden Spieler löschen
++            LOG_INFO("playerbots", "SW Zeitalter: {} (Rasse {}, Klasse {}) gibt es in diesem Zeitalter noch nicht – gelöscht",
++                     f[2].Get<std::string>(), f[3].Get<uint32>(), f[4].Get<uint32>());
++            if (abgeschaltet)
++            {
++                if (QueryResult z = CharacterDatabase.Query("SELECT COUNT(*) FROM sw_bot_abgeschaltet WHERE ersatz = {}", guid))
++                    zurueck += z->Fetch()[0].Get<uint64>();
++                CharacterDatabase.DirectExecute("DELETE FROM sw_bot_abgeschaltet WHERE ersatz = {} OR guid = {}", guid, guid);
++            }
++            Player::DeleteFromDB(guid, f[1].Get<uint32>(), true, true);
++            ++geloescht;
++        } while (r->NextRow());
++    }
++
++    // 2. Bots auf Karten (oder mit Ruhestein auf Karten), die es noch nicht gibt → an den Startpunkt ihrer Rasse
++    std::vector<uint32> zuNeu;
++    for (char const* sql : {"SELECT DISTINCT map FROM characters WHERE account IN ({})",
++                            "SELECT DISTINCT h.mapId FROM character_homebind h JOIN characters c ON c.guid = h.guid "
++                            "WHERE c.account IN ({})"})
++        if (QueryResult m = CharacterDatabase.Query(sql, konten))
++            do
++            {
++                uint32 const map = m->Fetch()[0].Get<uint32>();
++                MapEntry const* e = sMapStore.LookupEntry(map);
++                if (e && e->Expansion() > exp && std::find(zuNeu.begin(), zuNeu.end(), map) == zuNeu.end())
++                    zuNeu.push_back(map);
++            } while (m->NextRow());
++    uint32 versetzt = 0;
++    for (uint32 map : zuNeu)
++    {
++        QueryResult r = CharacterDatabase.Query(
++            "SELECT c.guid, c.race, c.class, c.map = {}, h.mapId = {} FROM characters c "
++            "LEFT JOIN character_homebind h ON h.guid = c.guid WHERE c.account IN ({}) AND (c.map = {} OR h.mapId = {})",
++            map, map, konten, map, map);
++        if (!r)
++            continue;
++        do
++        {
++            Field* f = r->Fetch();
++            uint32 const guid = f[0].Get<uint32>();
++            PlayerInfo const* info = sObjectMgr->GetPlayerInfo(f[1].Get<uint8>(), f[2].Get<uint8>());
++            if (!info || ObjectAccessor::FindPlayerByLowGUID(guid))
++                continue;
++            if (f[3].Get<uint32>())
++                CharacterDatabase.DirectExecute(
++                    "UPDATE characters SET map = {}, zone = {}, position_x = {}, position_y = {}, position_z = {}, "
++                    "orientation = {}, instance_id = 0, transguid = 0 WHERE guid = {}",
++                    info->mapId, info->areaId, info->positionX, info->positionY, info->positionZ, info->orientation, guid);
++            if (f[4].Get<uint32>())
++                CharacterDatabase.DirectExecute(
++                    "UPDATE character_homebind SET mapId = {}, zoneId = {}, posX = {}, posY = {}, posZ = {} WHERE guid = {}",
++                    info->mapId, info->areaId, info->positionX, info->positionY, info->positionZ, guid);
++            ++versetzt;
++        } while (r->NextRow());
++    }
++
++    if (geloescht || versetzt)
++    {
++        LOG_INFO("playerbots", "SW Zeitalter (Erweiterung {}): {} zeitfremde Bots gelöscht ({} abgeschaltete Charaktere "
++                 "zurück), {} Bots von zu neuen Karten an ihren Startpunkt versetzt", exp, geloescht, zurueck, versetzt);
++        while (CharacterDatabase.QueueSize() || LoginDatabase.QueueSize())
++            std::this_thread::sleep_for(std::chrono::milliseconds(200));
++    }
++}
++
+ // SW 0043: Todesritter auf alten Konten (siehe CreateRandomBots)
+ uint32 RandomPlayerbotFactory::SwTodesritterAnlegen(std::vector<WorldSession*>& sessions)
+ {
+@@ -874,6 +984,9 @@ void RandomPlayerbotFactory::CreateRandomBots()
+     // unten frische Charaktere (Stufe 1) und beim Laden einen neuen Spielertyp: frisches Blut statt toter Konten
+     SwSpielerRecyceln();
+ 
++    // SW 0123 (SW-428): nach einem Zeitalterwechsel zurück räumen sich zeitfremde Bots selbst auf (vor dem Auffüllen)
++    SwZeitfremdeAufraeumen();
++
+     LOG_INFO("playerbots", "Creating random bot characters...");
+     uint32 totalRandomBotChars = 0;
+     std::vector<std::pair<Player*, uint32>> playerBots;
+diff --git a/src/Bot/Factory/RandomPlayerbotFactory.h b/src/Bot/Factory/RandomPlayerbotFactory.h
+index cd5ecef..b3c6741 100644
+--- a/src/Bot/Factory/RandomPlayerbotFactory.h
++++ b/src/Bot/Factory/RandomPlayerbotFactory.h
+@@ -59,6 +59,7 @@ public:
+     static uint32 CalculateAvailableCharsPerAccount();
+     static uint32 SwTodesritterAnlegen(std::vector<WorldSession*>& sessions);  // SW 0043
+     static void SwSpielerRecyceln();                                            // SW 0046
++    static void SwZeitfremdeAufraeumen();                                       // SW 0123 (SW-428)
+     static void LoadLocalizedNameColumns();
+     static std::string GetGuildNameSelector(std::string const& column);
+     static std::string GetArenaTeamNameSelector(std::string const& column);

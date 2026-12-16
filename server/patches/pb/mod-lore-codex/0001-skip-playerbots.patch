@@ -1,0 +1,45 @@
+diff --git a/src/LoreCodex.cpp b/src/LoreCodex.cpp
+index ec1bec4..606fb92 100644
+--- a/src/LoreCodex.cpp
++++ b/src/LoreCodex.cpp
+@@ -268,7 +268,10 @@ public:
+ 
+     void OnPlayerLogin(Player* player) override
+     {
+-        if (GetConfig().enabled)
++        // Playerbots run in sessions without a socket. Hundreds of them would each cost two queries,
++        // a backfill over every trigger and a database row per discovery, for a codex nobody reads.
++        // Without an entry in the discovery cache every later hook returns early for them.
++        if (GetConfig().enabled && player->GetSession() && !player->GetSession()->IsSocketClosed())
+             Data::OnLogin(player);
+     }
+ 
+@@ -288,7 +291,8 @@ public:
+     // and isn't on a flight path. Never stops the exploration itself.
+     bool OnPlayerCanAreaExploreAndOutdoor(Player* player) override
+     {
+-        if (GetConfig().enabled)
++        // Runs very often for every bot on every map thread: skip them before the shared lock.
++        if (GetConfig().enabled && player->GetSession() && !player->GetSession()->IsSocketClosed())
+             Data::OnExplore(player);
+         return true;
+     }
+diff --git a/src/LoreCodexData.cpp b/src/LoreCodexData.cpp
+index 53c29cb..8166758 100644
+--- a/src/LoreCodexData.cpp
++++ b/src/LoreCodexData.cpp
+@@ -620,6 +620,14 @@ namespace LoreCodex::Data
+         if (!GetConfig().backfill)
+             return 0;
+ 
++        // Only characters with a discovery cache (not bots, see OnPlayerLogin) can be credited;
++        // skip the walk over every trigger for the others (.codex reload visits every session).
++        {
++            std::lock_guard<std::mutex> guard(sPlayersLock);
++            if (!sPlayers.count(player->GetGUID().GetCounter()))
++                return 0;
++        }
++
+         std::shared_ptr<Content const> content = Snapshot();
+         uint32 added = 0;
+         for (auto const& [target, triggers] : content->triggersOf)

@@ -1,0 +1,737 @@
+diff --git a/src/Ai/Base/Actions/SellAction.cpp b/src/Ai/Base/Actions/SellAction.cpp
+index 9ba195a..d509fdc 100644
+--- a/src/Ai/Base/Actions/SellAction.cpp
++++ b/src/Ai/Base/Actions/SellAction.cpp
+@@ -14,6 +14,7 @@
+ #include "ItemUsageValue.h"
+ #include "ItemVisitors.h"
+ #include "Playerbots.h"
++#include "SwBotAuction.h"
+ 
+ class SellItemsVisitor : public IterateItemsVisitor
+ {
+@@ -77,15 +78,22 @@ private:
+ class SellVendorItemsVisitor : public SellItemsVisitor
+ {
+ public:
+-    SellVendorItemsVisitor(SellAction* action, AiObjectContext* con) : SellItemsVisitor(action) { context = con; }
++    SellVendorItemsVisitor(SellAction* action, AiObjectContext* con, bool keepAuctionItems = false)
++        : SellItemsVisitor(action), keepAuctionItems(keepAuctionItems)
++    {
++        context = con;
++    }
+ 
+     AiObjectContext* context;
++    bool keepAuctionItems;  // SW Bot-Auktionen: Auktionsware fürs Auktionshaus behalten
+ 
+     bool Visit(Item* item) override
+     {
+         ItemUsage usage = context->GetValue<ItemUsage>("item usage", item->GetEntry())->Get();
+         if (usage != ITEM_USAGE_VENDOR && usage != ITEM_USAGE_AH)
+             return true;
++        if (usage == ITEM_USAGE_AH && keepAuctionItems)
++            return true;
+ 
+         return SellItemsVisitor::Visit(item);
+     }
+@@ -103,7 +111,7 @@ bool SellAction::Execute(Event event)
+ 
+     if (text == "vendor")
+     {
+-        SellVendorItemsVisitor visitor(this, context);
++        SellVendorItemsVisitor visitor(this, context, SwBotAuction::KeepForAuction(bot, botAI));
+         IterateItems(&visitor);
+         return true;
+     }
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 97d6179..91bfff1 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -34,6 +34,7 @@
+ #include "WaypointMovementGenerator.h"
+ #include "G3D/Vector2.h"
+ #include "Config.h"
++#include "SwBotAuction.h"
+ #include "GameTime.h"
+ #include "MapMgr.h"
+ #include <algorithm>
+@@ -424,6 +425,7 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+         return false;
+ 
+     NewRpgInfo& info = botAI->rpgInfo;
++    SwBotAuction::ProcessPending(bot, botAI);
+     NewRpgStatus status = info.GetStatus();
+     switch (status)
+     {
+@@ -631,6 +633,10 @@ bool NewRpgWanderNpcAction::Execute(Event /*event*/)
+ 
+                 if (creature->HasNpcFlag(UNIT_NPC_FLAG_REPAIR) && AI_VALUE(bool, "can repair"))
+                     botAI->DoSpecificAction("repair", Event("repair"), true);
++
++                // SW Bot-Auktionen: Besuch für den World-Thread einreihen
++                if (creature->HasNpcFlag(UNIT_NPC_FLAG_AUCTIONEER))
++                    SwBotAuction::OnAuctioneerReached(bot, botAI, creature);
+             }
+ 
+             return true;
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index b557943..f3ada78 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -5,6 +5,8 @@
+  */
+ 
+ #include "NewRpgBaseAction.h"
++
++#include "SwBotAuction.h"
+ #include "BroadcastHelper.h"
+ #include "ChatHelper.h"
+ #include "Creature.h"
+@@ -791,6 +793,21 @@ ObjectGuid NewRpgBaseAction::ChooseNpcOrGameObjectToInteract(bool questgiverOnly
+     if (possibleTargets.empty())
+         return ObjectGuid();
+ 
++    // SW Bot-Auktionen: ab und zu gezielt einen Auktionator in der Nähe ansteuern
++    if (SwBotAuction::WantsVisit(bot, botAI))
++    {
++        GuidVector auctioneers;
++        for (ObjectGuid const& guid : possibleTargets)
++        {
++            Creature* creature = ObjectAccessor::GetCreature(*bot, guid);
++            if (creature && creature->IsInWorld() && creature->HasNpcFlag(UNIT_NPC_FLAG_AUCTIONEER) &&
++                (!distanceLimit || bot->GetDistance(creature) <= distanceLimit))
++                auctioneers.push_back(guid);
++        }
++        if (!auctioneers.empty())
++            return auctioneers[urand(0, auctioneers.size() - 1)];
++    }
++
+     int idx = urand(0, possibleTargets.size() - 1);
+     ObjectGuid guid = possibleTargets[idx];
+     WorldObject* object = ObjectAccessor::GetCreatureOrPetOrVehicle(*bot, guid);
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+new file mode 100644
+index 0000000..9a5caaa
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -0,0 +1,553 @@
++/*
++ * SW Bot-Auktionen – siehe SwBotAuction.h
++ */
++
++#include "SwBotAuction.h"
++
++#include <algorithm>
++#include <memory>
++#include <string>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
++
++#include "AuctionHouseMgr.h"
++#include "Bag.h"
++#include "BudgetValues.h"
++#include "CharacterCache.h"
++#include "Config.h"
++#include "Creature.h"
++#include "Event.h"
++#include "GameTime.h"
++#include "Item.h"
++#include "ItemUsageValue.h"
++#include "Log.h"
++#include "Mail.h"
++#include "NewRpgInfo.h"
++#include "ObjectAccessor.h"
++#include "ObjectMgr.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "PlayerbotAIConfig.h"
++#include "PlayerbotOperation.h"
++#include "PlayerbotWorldThreadProcessor.h"
++#include "Playerbots.h"
++#include "Random.h"
++#include "RandomPlayerbotMgr.h"
++#include "WorldPacket.h"
++#include "WorldSession.h"
++
++namespace
++{
++    constexpr uint32 SW_GOLD = 10000;
++
++    template <class T>
++    T Opt(char const* key, T def)
++    {
++        return sConfigMgr->GetOption<T>(std::string("Playerbots.BotAuction.") + key, def, false);
++    }
++
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++
++    bool Verbose() { return Opt<bool>("Log", false); }
++
++    ItemUsage UsageOf(PlayerbotAI* botAI, uint32 entry, int32 randomPropertyId)
++    {
++        std::string q = std::to_string(entry);
++        if (randomPropertyId)
++            q += "," + std::to_string(randomPropertyId);
++        return botAI->GetAiObjectContext()->GetValue<ItemUsage>("item usage", q)->Get();
++    }
++
++    // wie StoreLootAction::RoundPrice: krumme Kupferbeträge glätten
++    uint32 RoundPrice(uint64 price)
++    {
++        if (price < 100)
++            return uint32(std::max<uint64>(price, 1));
++        if (price < 10000)
++            return uint32(price / 100 * 100);
++        if (price < 100000)
++            return uint32(price / 1000 * 1000);
++        return uint32(std::min<uint64>(price / 10000 * 10000, MAX_MONEY_AMOUNT));
++    }
++
++    // SW: wie RoundPrice, aber aufrunden – für Untergrenzen (Preisboden, Händlerpreis). Abrunden nach dem
++    // Boden machte aus 166c für 3× Bear Flank glatte 100c, also weniger als der Händler zahlt (111c).
++    uint32 RoundPriceUp(uint64 price)
++    {
++        uint64 step = price < 100 ? 1 : price < 10000 ? 100 : price < 100000 ? 1000 : 10000;
++        return uint32(std::min<uint64>((std::max<uint64>(price, 1) + step - 1) / step * step, MAX_MONEY_AMOUNT));
++    }
++
++    std::vector<Item*> BagItems(Player* bot)
++    {
++        std::vector<Item*> items;
++        for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
++            if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
++                items.push_back(item);
++        for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
++            if (Bag* bag = bot->GetBagByPos(bagSlot))
++                for (uint32 j = 0; j < bag->GetBagSize(); ++j)
++                    if (Item* item = bag->GetItemByPos(uint8(j)))
++                        items.push_back(item);
++        return items;
++    }
++
++    // Bieter ist ein echter Spieler (kein Konto aus der Random-Bot-Liste, auch nicht der Eluna-AH-Bot)
++    bool IsRealPlayerGuid(ObjectGuid guid)
++    {
++        if (!guid)
++            return false;
++        uint32 account = sCharacterCache->GetCharacterAccountIdByGuid(guid);
++        return account && !sPlayerbotAIConfig.IsInRandomAccountList(account);
++    }
++
++    uint8 BuyPriority(ItemUsage usage)
++    {
++        switch (usage)
++        {
++            case ITEM_USAGE_EQUIP:
++            case ITEM_USAGE_REPLACE:
++                return 3;
++            case ITEM_USAGE_SKILL:
++                return 2;
++            case ITEM_USAGE_USE:
++            case ITEM_USAGE_AMMO:
++                return 1;
++            default:
++                return 0;
++        }
++    }
++
++    NeedMoneyFor MoneyFor(ItemUsage usage)
++    {
++        switch (usage)
++        {
++            case ITEM_USAGE_EQUIP:
++            case ITEM_USAGE_REPLACE:
++                return NeedMoneyFor::gear;
++            case ITEM_USAGE_AMMO:
++                return NeedMoneyFor::ammo;
++            case ITEM_USAGE_USE:
++                return NeedMoneyFor::consumables;
++            case ITEM_USAGE_SKILL:
++                return NeedMoneyFor::tradeskill;
++            default:
++                return NeedMoneyFor::anything;
++        }
++    }
++
++    bool IsGear(ItemUsage usage) { return usage == ITEM_USAGE_EQUIP || usage == ITEM_USAGE_REPLACE; }
++
++    // grobe Vorauswahl, bevor die teure Bewertung ("item usage") läuft
++    bool WorthEvaluating(Player* bot, ItemTemplate const* proto)
++    {
++        switch (proto->Class)
++        {
++            case ITEM_CLASS_WEAPON:
++            case ITEM_CLASS_ARMOR:
++                // nichts, was weit unter der eigenen Stufe liegt
++                if (proto->RequiredLevel + 10 < bot->GetLevel())
++                    return false;
++                return bot->CanUseItem(proto) == EQUIP_ERR_OK;
++            case ITEM_CLASS_CONSUMABLE:
++            case ITEM_CLASS_TRADE_GOODS:
++            case ITEM_CLASS_REAGENT:
++            case ITEM_CLASS_PROJECTILE:
++                return true;
++            default:
++                return false;
++        }
++    }
++
++    struct VisitResult
++    {
++        uint32 sold = 0;
++        uint64 soldValue = 0;
++        uint32 bought = 0;
++        uint32 bids = 0;
++        uint64 spent = 0;
++        uint64 moneyTaken = 0;
++        uint32 itemsTaken = 0;
++        uint32 mailsDeleted = 0;
++        bool gearTaken = false;
++        std::vector<std::string> notes;
++
++        bool Changed() const { return sold || bought || bids || moneyTaken || itemsTaken || mailsDeleted; }
++    };
++
++    // Auktionspost abholen: Gold (Verkäufe, überbotene Gebote), Ware (ersteigert, abgelaufen),
++    // leere Benachrichtigungen löschen. Wie HandleMailTakeMoney/-Item, aber ohne Briefkasten;
++    // gespeichert wird zusammen mit Inventar und Gold im SaveToDB am Ende des Besuchs.
++    void CollectMail(Player* bot, PlayerbotAI* botAI, VisitResult& r)
++    {
++        time_t const now = GameTime::GetGameTime().count();
++        std::vector<Mail*> mails(bot->GetMails().begin(), bot->GetMails().end());
++        for (Mail* m : mails)
++        {
++            if (!m || m->state == MAIL_STATE_DELETED || m->deliver_time > now || m->messageType != MAIL_AUCTION ||
++                m->COD)
++                continue;
++
++            bool changed = false;
++            if (m->money)
++            {
++                if (!bot->ModifyMoney(int32(m->money), false))
++                    continue;
++                r.moneyTaken += m->money;
++                m->money = 0;
++                changed = true;
++            }
++
++            std::vector<ObjectGuid::LowType> guids;
++            for (MailItemInfo const& info : m->items)
++                guids.push_back(info.item_guid);
++
++            for (ObjectGuid::LowType itemGuid : guids)
++            {
++                Item* item = bot->GetMItem(itemGuid);
++                if (!item)
++                    continue;
++                ItemPosCountVec dest;
++                if (bot->CanStoreItem(NULL_BAG, NULL_SLOT, dest, item, false) != EQUIP_ERR_OK)
++                    break;
++
++                uint32 const entry = item->GetEntry();
++                int32 const prop = item->GetItemRandomPropertyId();
++                m->RemoveItem(itemGuid);
++                m->removedItems.push_back(itemGuid);
++                bot->RemoveMItem(itemGuid);
++                item->SetState(ITEM_UNCHANGED);
++                bot->MoveItemToInventory(dest, item, true);
++                ++r.itemsTaken;
++                changed = true;
++                if (IsGear(UsageOf(botAI, entry, prop)))
++                    r.gearTaken = true;
++            }
++
++            if (!m->money && m->items.empty())
++            {
++                m->state = MAIL_STATE_DELETED;
++                ++r.mailsDeleted;
++                changed = true;
++            }
++            else if (changed)
++                m->state = MAIL_STATE_CHANGED;
++
++            if (changed)
++                bot->m_mailsUpdated = true;
++        }
++    }
++
++    void SellItems(Player* bot, PlayerbotAI* botAI, Creature* auctioneer, AuctionHouseObject* house, VisitResult& r)
++    {
++        uint32 const maxSell = Opt<uint32>("MaxSellPerVisit", 4);
++        if (!maxSell)
++            return;
++        uint32 const minPct = Opt<uint32>("SellMinPercent", 300);
++        uint32 const maxPct = std::max(minPct, Opt<uint32>("SellMaxPercent", 800));
++        uint32 const floorPct = Opt<uint32>("SellFloorPercent", 150);
++        uint32 const bidMinPct = Opt<uint32>("BidStartMinPercent", 60);
++        uint32 const bidMaxPct = std::max(bidMinPct, Opt<uint32>("BidStartMaxPercent", 90));
++
++        // Marktpreis anderer Verkäufer: Eintrag -> billigster Sofortkauf je Stück
++        std::unordered_map<uint32, uint64> market;
++        for (auto const& [id, a] : house->GetAuctions())
++        {
++            if (!a || !a->buyout || !a->itemCount || a->owner == bot->GetGUID())
++                continue;
++            uint64 const unit = a->buyout / a->itemCount;
++            auto itr = market.find(a->item_template);
++            if (itr == market.end() || unit < itr->second)
++                market[a->item_template] = unit;
++        }
++
++        std::vector<Item*> items = BagItems(bot);
++        std::shuffle(items.begin(), items.end(), RandomEngine::Instance());
++        for (Item* item : items)
++        {
++            if (r.sold >= maxSell)
++                break;
++            ItemTemplate const* proto = item->GetTemplate();
++            if (!proto || !proto->SellPrice || item->IsSoulBound() || item->IsNotEmptyBag() ||
++                item->GetUInt32Value(ITEM_FIELD_DURATION) || !item->CanBeTraded() ||
++                proto->Bonding == BIND_WHEN_PICKED_UP || proto->Bonding == BIND_QUEST_ITEM)
++                continue;
++            // Verbrauchsgüter, Reagenzien und Munition schenkt PlayerbotFactory bei jeder Auffrischung
++            // nach (Wetzsteine im 20er-Stapel, Essen, Trinken) – die nicht als Gratis-Ware einstellen
++            if (proto->Class == ITEM_CLASS_CONSUMABLE || proto->Class == ITEM_CLASS_REAGENT ||
++                proto->Class == ITEM_CLASS_PROJECTILE)
++                continue;
++            if (UsageOf(botAI, proto->ItemId, item->GetItemRandomPropertyId()) != ITEM_USAGE_AH)
++                continue;
++
++            uint32 const count = item->GetCount();
++            uint64 const vendor = uint64(proto->SellPrice) * count;
++            uint64 buyout = vendor * urand(minPct, maxPct) / 100;
++            auto itr = market.find(proto->ItemId);
++            if (itr != market.end())
++            {
++                // knapp unterbieten, aber nie über den eigenen Preis gehen (Eluna-AH-Bot-Mondpreise)
++                uint64 const competitor = itr->second * count * urand(95, 99) / 100;
++                buyout = std::min(buyout, competitor);
++            }
++            buyout = std::max(buyout, vendor * floorPct / 100);
++            // Sofortkauf nie unter den Boden runden; das Startgebot nie unter den Händlerpreis (sonst lohnt
++            // Ersteigern + Weiterverkaufen an den Händler) und nie über den Sofortkauf
++            uint32 const finalBuyout = RoundPriceUp(buyout);
++            uint32 const bid = std::min<uint32>(finalBuyout,
++                std::max<uint32>(RoundPriceUp(vendor),
++                                 RoundPrice(uint64(finalBuyout) * urand(bidMinPct, bidMaxPct) / 100)));
++            static uint32 const durations[] = {12 * 60, 24 * 60, 48 * 60};  // Minuten
++            uint32 const etime = durations[urand(0, 2)];
++
++            ObjectGuid const guid = item->GetGUID();
++            WorldPacket packet(CMSG_AUCTION_SELL_ITEM, 8 + 4 + 8 + 4 + 4 + 4 + 4);
++            packet << auctioneer->GetGUID() << uint32(1) << guid << count << bid << finalBuyout << etime;
++            bot->GetSession()->HandleAuctionSellItem(packet);
++
++            if (!bot->GetItemByGuid(guid))
++            {
++                ++r.sold;
++                r.soldValue += finalBuyout;
++                if (Verbose())
++                    r.notes.push_back("verkauft " + std::to_string(count) + "x " + proto->Name1 + " für " +
++                                      std::to_string(finalBuyout) + "c");
++            }
++        }
++    }
++
++    void BuyItems(Player* bot, PlayerbotAI* botAI, Creature* auctioneer, AuctionHouseObject* house, VisitResult& r)
++    {
++        uint32 const maxBuy = Opt<uint32>("MaxBuyPerVisit", 2);
++        if (!maxBuy)
++            return;
++        uint64 budget = std::min<uint64>(uint64(bot->GetMoney()) * Opt<uint32>("MaxSpendPercent", 15) / 100,
++                                         uint64(Opt<uint32>("MaxSpendGold", 50)) * SW_GOLD);
++        if (!budget)
++            return;
++
++        uint32 const maxEval = Opt<uint32>("MaxEvaluate", 150);
++        uint32 const buyMaxPct = Opt<uint32>("BuyMaxPercent", 1000);
++        int32 const bidChance = Opt<int32>("BidChance", 30);
++        bool const outbidPlayers = Opt<bool>("OutbidPlayers", false);
++        ObjectGuid const me = bot->GetGUID();
++
++        struct Candidate
++        {
++            uint32 auctionId;
++            uint32 price;
++            bool isBid;
++            uint8 prio;
++            ItemUsage usage;
++            uint32 entry;
++        };
++        std::vector<Candidate> candidates;
++        std::unordered_map<uint64, ItemUsage> usageCache;
++        uint32 evaluated = 0;
++
++        auto const& auctions = house->GetAuctions();
++        if (auctions.empty())
++            return;
++        // an zufälliger Stelle anfangen, damit nicht alle Bots dieselben Auktionen ansehen
++        auto itr = auctions.begin();
++        std::advance(itr, urand(0, uint32(auctions.size()) - 1));
++        for (size_t i = 0; i < auctions.size() && evaluated < maxEval; ++i, ++itr)
++        {
++            if (itr == auctions.end())
++                itr = auctions.begin();
++            AuctionEntry* a = itr->second;
++            if (!a || !a->itemCount || a->owner == me || a->bidder == me)
++                continue;
++            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(a->item_template);
++            if (!proto || !proto->SellPrice || proto->RequiredLevel > bot->GetLevel() || !WorthEvaluating(bot, proto))
++                continue;
++
++            uint64 const cap = uint64(proto->SellPrice) * a->itemCount * buyMaxPct / 100;
++            uint64 const nextBid = a->bid ? uint64(a->bid) + a->GetAuctionOutBid() : uint64(a->startbid);
++            bool const mayBid = !a->bidder || outbidPlayers || !IsRealPlayerGuid(a->bidder);
++            bool const bidCheaper = !a->buyout || nextBid < a->buyout;
++
++            uint64 price = 0;
++            bool isBid = false;
++            if (mayBid && bidCheaper && nextBid <= cap && (!a->buyout || a->buyout > cap || roll_chance_i(bidChance)))
++            {
++                price = nextBid;
++                isBid = true;
++            }
++            else if (a->buyout && a->buyout <= cap)
++                price = a->buyout;
++            if (!price || price > budget)
++                continue;
++
++            Item* auctionItem = sAuctionMgr->GetAItem(a->item_guid);
++            int32 const prop = auctionItem ? auctionItem->GetItemRandomPropertyId() : 0;
++            uint64 const key = (uint64(a->item_template) << 32) | uint32(prop);
++            ItemUsage usage;
++            auto cached = usageCache.find(key);
++            if (cached == usageCache.end())
++            {
++                usage = UsageOf(botAI, a->item_template, prop);
++                usageCache[key] = usage;
++                ++evaluated;
++            }
++            else
++                usage = cached->second;
++
++            if (uint8 prio = BuyPriority(usage))
++                candidates.push_back({a->Id, uint32(price), isBid, prio, usage, a->item_template});
++        }
++
++        std::sort(candidates.begin(), candidates.end(), [](Candidate const& x, Candidate const& y)
++                  { return x.prio != y.prio ? x.prio > y.prio : x.price < y.price; });
++
++        uint32 const account = bot->GetSession()->GetAccountId();
++        bool gearDone = false;
++        std::unordered_set<uint32> entriesDone;
++        for (Candidate const& c : candidates)
++        {
++            if (r.bought + r.bids >= maxBuy)
++                break;
++            bool const gear = IsGear(c.usage);
++            if ((gear && gearDone) || entriesDone.count(c.entry) || c.price > budget)
++                continue;
++            AuctionEntry* a = house->GetAuction(c.auctionId);
++            if (!a || sCharacterCache->GetCharacterAccountIdByGuid(a->owner) == account)
++                continue;
++            if (botAI->GetAiObjectContext()->GetValue<uint32>("free money for", int32(MoneyFor(c.usage)))->Get() <
++                c.price)
++                continue;
++            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(c.entry);
++
++            uint32 const before = bot->GetMoney();
++            WorldPacket packet(CMSG_AUCTION_PLACE_BID, 8 + 4 + 4);
++            packet << auctioneer->GetGUID() << c.auctionId << c.price;
++            bot->GetSession()->HandleAuctionPlaceBid(packet);
++            uint32 const after = bot->GetMoney();
++            if (after >= before)
++                continue;
++
++            budget -= std::min<uint64>(budget, before - after);
++            r.spent += before - after;
++            entriesDone.insert(c.entry);
++            if (gear)
++                gearDone = true;
++            if (c.isBid)
++                ++r.bids;
++            else
++                ++r.bought;
++            if (Verbose() && proto)
++                r.notes.push_back(std::string(c.isBid ? "bietet " : "kauft ") + proto->Name1 + " für " +
++                                  std::to_string(c.price) + "c");
++        }
++    }
++
++    class BotAuctionVisitOperation : public PlayerbotOperation
++    {
++    public:
++        BotAuctionVisitOperation(ObjectGuid bot, ObjectGuid auctioneer) : m_bot(bot), m_auctioneer(auctioneer) {}
++
++        bool Execute() override
++        {
++            Player* bot = ObjectAccessor::FindConnectedPlayer(m_bot);
++            if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported() || !bot->IsAlive() || bot->IsInCombat())
++                return false;
++            PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
++            if (!botAI || !SwBotAuction::IsEligible(bot, botAI))
++                return false;
++            Creature* auctioneer = bot->GetNPCIfCanInteractWith(m_auctioneer, UNIT_NPC_FLAG_AUCTIONEER);
++            if (!auctioneer)
++                return false;
++            AuctionHouseObject* house = sAuctionMgr->GetAuctionsMap(auctioneer->GetFaction());
++            if (!house)
++                return false;
++
++            VisitResult r;
++            CollectMail(bot, botAI, r);
++            if (Opt<bool>("Sell", true))
++                SellItems(bot, botAI, auctioneer, house, r);
++            if (Opt<bool>("Buy", true))
++                BuyItems(bot, botAI, auctioneer, house, r);
++            if (r.bought)
++                CollectMail(bot, botAI, r);  // Sofortkäufe kommen ohne Verzögerung per Post
++
++            if (r.Changed())
++                bot->SaveToDB(false, false);
++            if (r.gearTaken)
++                botAI->rpgInfo.auctionEquipPending = true;
++
++            if (Verbose() && r.Changed())
++            {
++                std::string notes;
++                for (std::string const& n : r.notes)
++                    notes += (notes.empty() ? "" : "; ") + n;
++                LOG_INFO("playerbots",
++                         "[BotAuction] {} (Stufe {}, {}g): {} eingestellt, {} gekauft, {} Gebote, {}c ausgegeben, "
++                         "Post: {}c / {} Gegenstände / {} gelöscht{}{}",
++                         bot->GetName(), bot->GetLevel(), bot->GetMoney() / SW_GOLD, r.sold, r.bought, r.bids,
++                         r.spent, r.moneyTaken, r.itemsTaken, r.mailsDeleted, notes.empty() ? "" : " – ", notes);
++            }
++            return true;
++        }
++
++        ObjectGuid GetBotGuid() const override { return m_bot; }
++        uint32 GetPriority() const override { return 5; }
++        std::string GetName() const override { return "SwBotAuctionVisit"; }
++        bool IsValid() const override { return ObjectAccessor::FindConnectedPlayer(m_bot) != nullptr; }
++
++    private:
++        ObjectGuid m_bot;
++        ObjectGuid m_auctioneer;
++    };
++}
++
++namespace SwBotAuction
++{
++    bool Enabled() { return Opt<bool>("Enable", true); }
++
++    bool IsEligible(Player* bot, PlayerbotAI* botAI)
++    {
++        if (!Enabled() || !bot || !botAI || botAI->HasGameClientMaster())
++            return false;
++        if (bot->GetLevel() < Opt<uint32>("MinLevel", 10))
++            return false;
++        return sRandomPlayerbotMgr.IsRandomBot(bot);
++    }
++
++    bool KeepForAuction(Player* bot, PlayerbotAI* botAI)
++    {
++        if (!Opt<bool>("Sell", true) || !IsEligible(bot, botAI))
++            return false;
++        uint8 const used = botAI->GetAiObjectContext()->GetValue<uint8>("bag space")->Get();
++        return used < Opt<uint32>("KeepBagSpacePercent", 70);
++    }
++
++    bool WantsVisit(Player* bot, PlayerbotAI* botAI)
++    {
++        if (!IsEligible(bot, botAI) || Now() < botAI->rpgInfo.auctionNextVisit)
++            return false;
++        return roll_chance_i(Opt<int32>("PreferChance", 35));
++    }
++
++    void OnAuctioneerReached(Player* bot, PlayerbotAI* botAI, Creature* auctioneer)
++    {
++        if (!auctioneer || !IsEligible(bot, botAI))
++            return;
++        NewRpgInfo& info = botAI->rpgInfo;
++        uint32 const now = Now();
++        if (now < info.auctionNextVisit)
++            return;
++        uint32 const cooldown = Opt<uint32>("VisitCooldownMinutes", 20) * MINUTE;
++        info.auctionNextVisit = now + urand(cooldown / 2, cooldown * 3 / 2);
++        PlayerbotWorldThreadProcessor::instance().QueueOperation(
++            std::make_unique<BotAuctionVisitOperation>(bot->GetGUID(), auctioneer->GetGUID()));
++    }
++
++    void ProcessPending(Player* /*bot*/, PlayerbotAI* botAI)
++    {
++        if (!botAI || !botAI->rpgInfo.auctionEquipPending)
++            return;
++        botAI->rpgInfo.auctionEquipPending = false;
++        botAI->DoSpecificAction("equip upgrades packet action", Event(), true);
++    }
++}
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+new file mode 100644
+index 0000000..f64a090
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -0,0 +1,45 @@
++/*
++ * SW Bot-Auktionen: Random-Bots nutzen das Auktionshaus selbst.
++ *
++ * Am Auktionator (RPG WANDER_NPC) stellen sie Auktionsware aus den eigenen Taschen ein
++ * (ITEM_USAGE_AH, sonst beim Händler verkauft), kaufen oder bieten auf Ausrüstung,
++ * Verbrauchsgüter und Handwerksmaterial, die sie brauchen, und holen ihre Auktionspost
++ * (Gold aus Verkäufen, ersteigerte und zurückgekommene Ware) ab. Da sie auch die Auktionen
++ * anderer Bots kaufen, handeln Bots darüber untereinander.
++ *
++ * Das Auktionshaus ist nicht thread-sicher, die Bot-KI läuft aber auf den Map-Threads
++ * (MapUpdate.Threads). Darum merkt sich der Map-Thread nur den Besuch und reiht eine
++ * PlayerbotOperation ein; die eigentliche Arbeit läuft im World-Thread über dieselben
++ * Handler wie bei einem echten Client (HandleAuctionSellItem / HandleAuctionPlaceBid).
++ *
++ * Schalter: Playerbots.BotAuction.* (siehe playerbots.conf).
++ */
++
++#ifndef SW_BOT_AUCTION_H
++#define SW_BOT_AUCTION_H
++
++class Creature;
++class Player;
++class PlayerbotAI;
++
++namespace SwBotAuction
++{
++    bool Enabled();
++
++    // Random-Bot ohne echten Spieler als Meister, ab Playerbots.BotAuction.MinLevel
++    bool IsEligible(Player* bot, PlayerbotAI* botAI);
++
++    // Händler-Verkauf: Auktionsware behalten, solange die Taschen nicht zu voll sind
++    bool KeepForAuction(Player* bot, PlayerbotAI* botAI);
++
++    // NPC-Auswahl beim Herumlaufen: Auktionator bevorzugen (Abklingzeit, Zufall)
++    bool WantsVisit(Player* bot, PlayerbotAI* botAI);
++
++    // Map-Thread: Bot steht am Auktionator -> Besuch für den World-Thread einreihen
++    void OnAuctioneerReached(Player* bot, PlayerbotAI* botAI, Creature* auctioneer);
++
++    // Map-Thread: Nacharbeit nach einem Besuch (ersteigerte Ausrüstung anlegen)
++    void ProcessPending(Player* bot, PlayerbotAI* botAI);
++}
++
++#endif
+diff --git a/src/Ai/World/Rpg/NewRpgInfo.h b/src/Ai/World/Rpg/NewRpgInfo.h
+index fd58059..f649e7e 100644
+--- a/src/Ai/World/Rpg/NewRpgInfo.h
++++ b/src/Ai/World/Rpg/NewRpgInfo.h
+@@ -97,6 +97,11 @@ struct NewRpgInfo
+     uint32 cityStayUntil{0};
+     uint32 cityStayZone{0};
+ 
++    // SW Bot-Auktionen: nächster Auktionator-Besuch frühestens (Unix-Sekunden);
++    // nach ersteigerter Ausrüstung im nächsten Tick anlegen. Bleibt bei ChangeTo*/Reset erhalten.
++    uint32 auctionNextVisit{0};
++    bool auctionEquipPending{false};
++
+     // MOVE_FAR
+     float nearestMoveFarDis{FLT_MAX};
+     uint32 stuckTs{0};

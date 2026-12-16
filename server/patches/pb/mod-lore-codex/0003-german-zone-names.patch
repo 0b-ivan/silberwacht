@@ -1,0 +1,78 @@
+diff --git a/data/sql/db-world/2026_11_07_00_lore_codex_zone_name.sql b/data/sql/db-world/2026_11_07_00_lore_codex_zone_name.sql
+new file mode 100644
+index 0000000..c9cd0e4
+--- /dev/null
++++ b/data/sql/db-world/2026_11_07_00_lore_codex_zone_name.sql
+@@ -0,0 +1,7 @@
++-- mod-lore-codex: zone names for the codex index in the players' language (filled by the server's
++-- translation, e.g. i18n/deDE/lore_codex.sql). Without a row the DBC name of the server is used.
++CREATE TABLE IF NOT EXISTS `mod_lore_codex_zone_name` (
++  `Zone` INT UNSIGNED NOT NULL COMMENT 'AreaTable zone id',
++  `Name` VARCHAR(100) NOT NULL,
++  PRIMARY KEY (`Zone`)
++) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='mod-lore-codex: localized zone names';
+diff --git a/src/LoreCodexData.cpp b/src/LoreCodexData.cpp
+index b618afe..49bee99 100644
+--- a/src/LoreCodexData.cpp
++++ b/src/LoreCodexData.cpp
+@@ -95,6 +95,9 @@ namespace LoreCodex::Data
+             std::map<Target, std::vector<Need>> needsOf;
+             // An area trigger and every area inside it, for crediting explored areas.
+             std::unordered_map<uint32, std::vector<uint32>> areaCovers;
++            // Zone names for the index in the players' language (mod_lore_codex_zone_name); the
++            // addon matches them against GetRealZoneText(), so they must be the client's names.
++            std::unordered_map<uint32, std::string> zoneNames;
+             uint32 stamp = 0;
+         };
+ 
+@@ -141,7 +144,7 @@ namespace LoreCodex::Data
+         // New entries one trigger may report for a bot; the rest come with later visits.
+         constexpr std::size_t MAX_BOT_ENTRIES_PER_TRIGGER = 3;
+ 
+-        char const* const KIND_NAMES[KIND_MAX] = { "Zone", "Place", "Person", "Story", "Peoples and Factions", "History" };
++        char const* const KIND_NAMES[KIND_MAX] = { "Gebiet", "Ort", "Person", "Erzählung", "Völker und Fraktionen", "Geschichte" };
+ 
+         // Areas nest at most a couple of levels below their zone.
+         constexpr uint32 MAX_AREA_DEPTH = 4;
+@@ -272,8 +275,8 @@ namespace LoreCodex::Data
+                 return;
+             }
+             if (GetConfig().chatFallback)
+-                ChatHandler(player->GetSession()).PSendSysMessage(isNew ? "|cffe6cc80Lore discovered:|r {} ({})"
+-                    : "|cffe6cc80Lore updated:|r {} ({})", e.title, KIND_NAMES[e.kind]);
++                ChatHandler(player->GetSession()).PSendSysMessage(isNew ? "|cffe6cc80Kodex-Eintrag entdeckt:|r {} ({})"
++                    : "|cffe6cc80Kodex-Eintrag ergänzt:|r {} ({})", e.title, KIND_NAMES[e.kind]);
+         }
+ 
+         // Records the entry, or one of its parts (and the entry with it), for the player; false
+@@ -612,6 +615,19 @@ namespace LoreCodex::Data
+             for (Part const& p : e.parts)
+                 h = Fnv(Fnv(Fnv(Fnv(Fnv(h, p.part), p.minState), p.maxState), uint32(p.earned)), p.body);
+         }
++        if (QueryResult result = WorldDatabase.Query("SELECT Zone, Name FROM mod_lore_codex_zone_name"))
++        {
++            do
++            {
++                Field* f = result->Fetch();
++                std::string name = f[1].Get<std::string>();
++                if (!name.empty())
++                    content->zoneNames[f[0].Get<uint32>()] = name;
++            } while (result->NextRow());
++        }
++        for (auto const& [zone, name] : content->zoneNames)
++            h = Fnv(Fnv(h, zone), name);
++
+         content->stamp = h;
+ 
+         LOG_INFO("module", ">> LoreCodex: loaded {} entries, {} parts and {} triggers.", content->entries.size(), parts, triggers);
+@@ -915,7 +931,9 @@ namespace LoreCodex::Data
+             uint32 mapId = area ? area->mapid : 0;
+             auto [continent, kind] = MapPlacement(mapId);
+             rows.push_back("Z," + std::to_string(e.zone) + "," + std::to_string(mapId) + ","
+-                + Escape(area ? area->area_name[locale] : "") + "," + std::to_string(continent) + "," + std::to_string(kind));
++                + Escape(content->zoneNames.count(e.zone) ? content->zoneNames.at(e.zone)
++                                                          : std::string(area ? area->area_name[locale] : ""))
++                + "," + std::to_string(continent) + "," + std::to_string(kind));
+         }
+         for (auto const& [id, e] : content->entries)
+             rows.push_back("E," + std::to_string(id) + "," + std::to_string(e.kind) + "," + std::to_string(e.zone) + ","

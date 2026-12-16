@@ -1,0 +1,19 @@
+diff -ru a/src/Manager/AcoreConnector/AcoreManager.php b/src/Manager/AcoreConnector/AcoreManager.php
+--- a/src/Manager/AcoreConnector/AcoreManager.php	2026-11-04 03:50:06
++++ b/src/Manager/AcoreConnector/AcoreManager.php	2026-12-12 11:27:53
+@@ -19,11 +19,14 @@
+     public function __construct() {}
+ 
+     public function configureEntities($paths, $devMode = false) {
++        // Silberwacht (SW-743): Cache ausdrücklich im Speicher. Ohne Angabe nimmt Doctrine bei geladener Redis-Erweiterung
++        // (seit SW-668 im Image) fest 127.0.0.1:6379 – im CMS-Container läuft dort kein Redis → „RedisException:
++        // Connection refused“, Fatal Error (u. a. /wp-json/wc/store/v1/cart mit 500). Vorher war es ebenfalls ein Array-Cache.
+         $this->config = Setup::createAnnotationMetadataConfiguration(
+             $paths,
+             $devMode,
+             null,
+-            null,
++            \Doctrine\Common\Cache\Psr6\DoctrineProvider::wrap(new \Symfony\Component\Cache\Adapter\ArrayAdapter()),
+             false
+         );
+     }

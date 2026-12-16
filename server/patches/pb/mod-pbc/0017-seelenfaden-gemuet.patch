@@ -1,0 +1,258 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sun, 6 Dec 2026 01:30:00 +0100
+Subject: [PATCH] Seelenfaden: Gemüt-Block im Bot-Chat (SW-466)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Silberwacht SW-466 (Seelenfaden Stufe 1, zu mod-playerbots 0138): PBC.Gemuet.Enable setzt vor den Spieler-Block
+einen kurzen [GEMÜT]-Block aus sw_bot_gemuet/sw_bot_wesen – Auffälliges an Laune, Zuversicht, Spaß und
+Geselligkeit, starke Wesenszüge, der wichtigste Wert und ein frischer Anlass (PBC.Gemuet.AnlassMinuten 30).
+Nur in Ton und Wortwahl spürbar machen. Tabellen werden träge geprüft (legt die Welt beim ersten Takt an).
+---
+diff --git a/conf/playerbots_characters.conf.dist b/conf/playerbots_characters.conf.dist
+index 129b134..c130df8 100644
+--- a/conf/playerbots_characters.conf.dist
++++ b/conf/playerbots_characters.conf.dist
+@@ -255,6 +255,24 @@ PBC.Spieler.Log = 0
+ #     Default: 1
+ PBC.Spieler.Echt = 1
+ 
++# PBC.Gemuet.Enable (Silberwacht SW-466, Seelenfaden Stufe 1)
++#     Wesen und Gemüt des Bots im Chat: mod-playerbots (Playerbots.BotAuction.Seelenfaden.Enable) führt je Zufallsbot
++#     ein festes Wesen (sw_bot_wesen) und ein wechselndes Gemüt (sw_bot_gemuet). Davor setzt pbc einen kurzen
++#     [GEMÜT]-Block: Auffälliges an Laune, Zuversicht, Spaß, Geselligkeit, starke Wesenszüge, der wichtigste Wert und
++#     ein frischer Anlass ("Eben: du bist eine Stufe aufgestiegen"). Nur in Ton und Wortwahl, nicht ausgesprochen.
++#     Default: 0
++PBC.Gemuet.Enable = 0
++
++# PBC.Gemuet.AnlassMinuten
++#     Wie lange ein Anlass im Block erwähnt wird (Minuten).
++#     Default: 30
++PBC.Gemuet.AnlassMinuten = 30
++
++# PBC.Gemuet.Log
++#     Jeden Gemüt-Block ins pbc-Log schreiben.
++#     Default: 0
++PBC.Gemuet.Log = 0
++
+ # PBC.BotBonds
+ #     Description: Relationships between random bots from game data, without any LLM call.
+ #                  Every PBC.BotBonds.IntervalSeconds the online random bots are checked: same
+diff --git a/src/character/pbc_character.cpp b/src/character/pbc_character.cpp
+index 8031daf..dfbc5d8 100644
+--- a/src/character/pbc_character.cpp
++++ b/src/character/pbc_character.cpp
+@@ -11,6 +11,7 @@
+ #include "pbc_log.h"
+ #include "pbc_wissen.h"
+ #include "pbc_spieler.h"
++#include "pbc_gemuet.h"
+ #include "WorldSession.h"
+ #include "DatabaseEnv.h"
+ #include "Player.h"
+@@ -1012,6 +1013,9 @@ std::string PBC_BuildUserPromptFromSnapshot(const PBC_CharacterSnapshot& snap,
+         // SW-84: the hint comes last, after the knowledge block – closest to the event, so small models follow it
+         wissen.block = sb + wissen.block + PBC_Spieler_Hinweis(snap, sb);
+     }
++    // SW-466 Seelenfaden: the bot's nature and mood – before everything else, so it colours the whole reply
++    if (PBC_Gemuet_Enabled())
++        wissen.block = PBC_Gemuet_Block(snap) + wissen.block;
+ 
+     // SW-18: the knowledge block goes right before the current event
+     if (!wissen.block.empty())
+diff --git a/src/character/pbc_gemuet.cpp b/src/character/pbc_gemuet.cpp
+new file mode 100644
+index 0000000..79bfede
+--- /dev/null
++++ b/src/character/pbc_gemuet.cpp
+@@ -0,0 +1,140 @@
++// Silberwacht SW-466: [GEMÜT]-Block. See pbc_gemuet.h.
++
++#include "pbc_gemuet.h"
++#include "pbc_config.h"
++#include "pbc_log.h"
++
++#include "Config.h"
++#include "DatabaseEnv.h"
++
++#include <atomic>
++#include <ctime>
++#include <fmt/core.h>
++#include <vector>
++
++namespace
++{
++    bool        g_Enable       = false;
++    uint32_t    g_AnlassMinuten = 30;   // a reason older than this is not mentioned any more
++    bool        g_Log          = false;
++
++    // The world module creates the tables on its first tick (maybe after our config load): check lazily, again
++    // every 10 minutes while they are missing.
++    std::atomic<bool>    g_TabellenDa{false};
++    std::atomic<int64_t> g_NaechstePruefung{0};
++
++    bool TabellenDa()
++    {
++        if (g_TabellenDa)
++            return true;
++        const int64_t now = static_cast<int64_t>(std::time(nullptr));
++        if (now < g_NaechstePruefung)
++            return false;
++        g_NaechstePruefung = now + 600;
++        QueryResult r = CharacterDatabase.Query(
++            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
++            "AND TABLE_NAME IN ('sw_bot_gemuet', 'sw_bot_wesen')");
++        g_TabellenDa = r && r->Fetch()[0].Get<uint64_t>() == 2;
++        return g_TabellenDa;
++    }
++
++    const char* Wert(uint32_t w)
++    {
++        static const char* const n[] = {"Ehre", "Freiheit", "deine Gilde und Gemeinschaft", "Wissen", "Reichtum",
++                                        "dein Glaube"};
++        return w < 6 ? n[w] : "Ehre";
++    }
++
++    // trait −3…+3: strong ones only (|v| >= 2)
++    void Zug(std::vector<std::string>& out, int v, const char* plus, const char* minus)
++    {
++        if (v >= 2)
++            out.emplace_back(v >= 3 ? std::string("sehr ") + plus : std::string(plus));
++        else if (v <= -2)
++            out.emplace_back(v <= -3 ? std::string("sehr ") + minus : std::string(minus));
++    }
++
++    std::string Liste(const std::vector<std::string>& teile)
++    {
++        std::string s;
++        for (size_t i = 0; i < teile.size(); ++i)
++            s += (i == 0 ? "" : i + 1 == teile.size() ? " und " : ", ") + teile[i];
++        return s;
++    }
++}
++
++void PBC_Gemuet_LoadConfig()
++{
++    g_Enable        = sConfigMgr->GetOption<bool>("PBC.Gemuet.Enable", false);
++    g_AnlassMinuten = sConfigMgr->GetOption<uint32_t>("PBC.Gemuet.AnlassMinuten", 30);
++    g_Log           = sConfigMgr->GetOption<bool>("PBC.Gemuet.Log", false);
++    if (g_Enable)
++        PBC_Log(PBC_LogLevel::PBC_DEFAULT,
++                "Gemüt (SW-466): Gemüt-Block an (sw_bot_gemuet/sw_bot_wesen, Anlass {} min)", g_AnlassMinuten);
++}
++
++bool PBC_Gemuet_Enabled() { return g_Enable; }
++
++std::string PBC_Gemuet_Block(const PBC_CharacterSnapshot& snap)
++{
++    if (!g_Enable || !snap.charGuidRaw || !TabellenDa())
++        return std::string();
++    QueryResult r = CharacterDatabase.Query(fmt::format(
++        "SELECT g.laune, g.zuversicht, g.spass, g.gesellig, g.anlass, "
++        "CAST(UNIX_TIMESTAMP() AS SIGNED) - CAST(g.anlass_ts AS SIGNED), "
++        "w.mut, w.gesellig, w.fleiss, w.gier, w.neugier, w.wert, w.guid IS NOT NULL "
++        "FROM sw_bot_gemuet g LEFT JOIN sw_bot_wesen w ON w.guid = g.guid WHERE g.guid = {}",
++        snap.charGuidRaw));
++    if (!r)
++        return std::string();
++    Field* f = r->Fetch();
++    const float laune = f[0].Get<float>(), zuversicht = f[1].Get<float>();
++    const float spass = f[2].Get<float>(), gesellig = f[3].Get<float>();
++    const std::string anlass = f[4].Get<std::string>();
++    const int64_t anlassAlter = f[5].Get<int64_t>();
++
++    std::vector<std::string> gemuet;
++    if (laune >= 6.0f)
++        gemuet.emplace_back("bester Laune");
++    else if (laune >= 2.5f)
++        gemuet.emplace_back("gut gelaunt");
++    else if (laune <= -6.0f)
++        gemuet.emplace_back("niedergeschlagen");
++    else if (laune <= -2.5f)
++        gemuet.emplace_back("schlecht gelaunt");
++    if (zuversicht >= 4.0f)
++        gemuet.emplace_back("zuversichtlich");
++    else if (zuversicht <= -4.0f)
++        gemuet.emplace_back("entmutigt");
++    if (spass < 20.0f)
++        gemuet.emplace_back("gelangweilt");
++    else if (spass > 85.0f)
++        gemuet.emplace_back("voller Tatendrang");
++    if (gesellig < 20.0f)
++        gemuet.emplace_back("einsam");
++
++    std::string block = "[GEMÜT] ";
++    if (gemuet.empty())
++        block += "Du bist gerade ausgeglichen.";
++    else
++        block += "Du bist gerade " + Liste(gemuet) + ".";
++    if (!anlass.empty() && anlassAlter >= 0 && anlassAlter <= int64_t(g_AnlassMinuten) * 60)
++        block += " Eben: " + anlass + ".";
++
++    if (f[12].Get<uint64_t>())
++    {
++        std::vector<std::string> zuege;
++        Zug(zuege, f[6].Get<int8_t>(), "mutig", "vorsichtig");
++        Zug(zuege, f[7].Get<int8_t>(), "gesellig", "eigenbrötlerisch");
++        Zug(zuege, f[8].Get<int8_t>(), "fleißig", "bequem");
++        Zug(zuege, f[9].Get<int8_t>(), "aufs Gold aus", "großzügig");
++        Zug(zuege, f[10].Get<int8_t>(), "neugierig", "bodenständig");
++        block += " Von Natur aus bist du ";
++        block += zuege.empty() ? std::string("ausgeglichen") : Liste(zuege);
++        block += fmt::format("; am wichtigsten ist dir {}.", Wert(f[11].Get<uint8_t>()));
++    }
++    block += " Lass das nur in Ton und Wortwahl spürbar werden, sprich es nicht aus.\n";
++    if (g_Log)
++        PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Gemüt: {} → {}", snap.charName, block);
++    return block;
++}
+diff --git a/src/character/pbc_gemuet.h b/src/character/pbc_gemuet.h
+new file mode 100644
+index 0000000..c7914d0
+--- /dev/null
++++ b/src/character/pbc_gemuet.h
+@@ -0,0 +1,22 @@
++#ifndef MOD_PBC_GEMUET_H
++#define MOD_PBC_GEMUET_H
++
++// Silberwacht SW-466 (Seelenfaden Stufe 1): Wesen und Gemüt des Bots im Chat.
++//
++// mod-playerbots (SwSeelenfaden, Patch 0138) führt je Zufallsbot ein festes Wesen (sw_bot_wesen: Mut,
++// Geselligkeit, Fleiß, Gier, Neugier −3…+3 und ein Wert) und ein wechselndes Gemüt (sw_bot_gemuet: Laune,
++// Zuversicht, Spaß, Geselligkeit, letzter erwähnenswerter Anlass). PBC.Gemuet.Enable setzt daraus vor dem
++// Spieler-Block einen kurzen [GEMÜT]-Block: nur Auffälliges, der Anlass nur, wenn er frisch ist. Das Modell soll es
++// in Ton und Wortwahl spüren lassen, nicht aussprechen.
++
++#include <string>
++
++struct PBC_CharacterSnapshot;
++
++void PBC_Gemuet_LoadConfig();
++bool PBC_Gemuet_Enabled();
++
++// Event thread (blocking database query). Empty if off, the tables are missing or the bot has no mood yet.
++std::string PBC_Gemuet_Block(const PBC_CharacterSnapshot& snap);
++
++#endif // MOD_PBC_GEMUET_H
+diff --git a/src/core/pbc_config.cpp b/src/core/pbc_config.cpp
+index 2e4416f..45d6faa 100644
+--- a/src/core/pbc_config.cpp
++++ b/src/core/pbc_config.cpp
+@@ -1,6 +1,7 @@
+ #include "pbc_config.h"
+ #include "pbc_wissen.h"
+ #include "pbc_spieler.h"
++#include "pbc_gemuet.h"
+ #include "pbc_character.h"
+ #include "pbc_database.h"
+ #include "pbc_llm.h"
+@@ -486,6 +487,7 @@ void PBC_LoadConfig(bool /*isStartup*/)
+     PBC_SetBlockedTerms(sConfigMgr->GetOption<std::string>("PBC.BlockedTerms", ""));
+     PBC_Wissen_LoadConfig();   // SW-18
+     PBC_Spieler_LoadConfig();  // SW-79
++    PBC_Gemuet_LoadConfig();   // SW-466
+ 
+     {
+         // PBC.Locale: overrides the DBC locale (e.g. enUS DBCs with German client/DB locales)

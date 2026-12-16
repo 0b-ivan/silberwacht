@@ -1,0 +1,263 @@
+Silberwacht SW-628: Lebensglut für Spieler – Glut steigt laufend, solange gegessen oder getrunken wird (Schalter glut-essen)
+
+- Bisher: jedes Essen/Trinken binnen Mahlzeit.AbstandSekunden (600) nach dem letzten wurde still verworfen, Wirkung
+  100/60/35/20/10 %. Für Spieler wirkte Essen deshalb oft gar nicht.
+- Neu bei Schalter „glut-essen“ (aus/beta/an, docs/schalter.md): Beim Essen/Trinken steigt die Glut jede Sekunde
+  (Ziel/Dauer der Aura), solange die Aura liegt; wer aufsteht, bekommt den Teil bis dahin. Essen und Trinken laufen
+  getrennt und gleichzeitig, keine 10-Minuten-Sperre. Mildere Abnahme 100/80/60/40/25 %; Essen und Trinken binnen
+  Mahlzeit.ZusammenSekunden (60) kosten zusammen eine Sättigungsstufe. Trinken weiter 60 %.
+- Meldungen: beim Beginn („bis +X in N s“), am Ende (aufgegessen / zu früh aufgestanden, Glut vorher → nachher).
+  Addon: GLUT jede Sekunde während der Mahlzeit, GLUTPLUS am Ende. .glut erklärt die neue Regel.
+- Bei „aus“ unverändert (alte Regel); der Sekundentakt kehrt ohne laufende Mahlzeit sofort zurück (atomic).
+
+diff --git a/src/Ai/World/Rpg/SwLebensglutSpieler.cpp b/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
+--- a/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
++++ b/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
+@@ -20,9 +20,12 @@
+ #include "ScriptMgr.h"
+ #include "Spell.h"
+ #include "SpellInfo.h"
++#include "SpellMgr.h"
++#include "SwSchalter.h"
+ #include "WorldPacket.h"
+ #include "WorldSession.h"
+ #include <algorithm>
++#include <atomic>
+ #include <cmath>
+ #include <mutex>
+ #include <sstream>
+@@ -63,12 +66,32 @@
+         uint32 loginZeit = 0;
+         int32 gesendet = -1;        // zuletzt ans Addon gemeldete Glut
+         uint32 gesendetZeit = 0;
++        // SW-628 (Schalter „glut-essen“): laufende Mahlzeit – die Glut steigt jede Sekunde, solange gegessen bzw.
++        // getrunken wird (wie Leben und Mana), Essen und Trinken getrennt, keine 10-Minuten-Sperre
++        struct Laufend
++        {
++            uint32 zauber = 0;      // Aura des Essens/Trinkens; 0 = keine laufende Mahlzeit
++            uint32 start = 0;
++            uint32 dauer = 30;      // Sekunden (volle Dauer der Aura)
++            uint32 zuletzt = 0;     // bis hierhin angerechnet
++            float ziel = 0;         // Punkte bei voller Dauer
++            float erhalten = 0;
++            float vorher = 0;       // Glut beim Beginn
++        };
++        Laufend essen, trinken;
++        uint32 letzteStufe = 0;     // Beginn der Mahlzeit, die zuletzt eine Sättigungsstufe kostete
+     };
+ 
+     std::mutex g_mx;
+     std::unordered_map<uint32, Glut> g_sp;  // Low-GUID → Glut der eingeloggten echten Spieler (unter g_mx)
+     uint32 g_naechsterTakt = 0;
+ 
++    // SW-628: Schalter „glut-essen“ (docs/schalter.md) – bei „aus“ bleibt die alte Mahlzeit-Regel (0103/0111)
++    constexpr char const* GLUT_ESSEN = "glut-essen";
++    bool EssenLaufend(Player const* p) { return SwSchalter::Gilt(GLUT_ESSEN, p); }
++    std::atomic<bool> g_essenLaeuft{false};  // irgendeine laufende Mahlzeit – sonst tut der Sekundentakt nichts
++    uint32 g_naechsterEssTakt = 0;
++
+     float BonusAb() { return float(S("BonusAb", 75)); }
+ 
+     void Melden(Player* p, std::string const& text)
+@@ -77,13 +100,18 @@
+             ChatHandler(p->GetSession()).SendSysMessage(std::string(FARBE) + "Lebensglut|r: " + text);
+     }
+ 
+-    uint32 WirkungProzent(uint8 mahlzeiten)
++    // laufend (SW-628, glut-essen): mildere Abnahme 100/80/60/40/25 %
++    uint32 WirkungProzent(uint8 mahlzeiten, bool laufend = false)
+     {
+         static uint32 const wirkung[] = {100, 60, 35, 20, 10};
+-        return wirkung[std::min<uint32>(mahlzeiten, 4)];
++        static uint32 const milder[] = {100, 80, 60, 40, 25};
++        return (laufend ? milder : wirkung)[std::min<uint32>(mahlzeiten, 4)];
+     }
+ 
+-    std::string Wirkung(uint8 mahlzeiten) { return std::to_string(WirkungProzent(mahlzeiten)) + " %"; }
++    std::string Wirkung(uint8 mahlzeiten, bool laufend = false)
++    {
++        return std::to_string(WirkungProzent(mahlzeiten, laufend)) + " %";
++    }
+ 
+     // 0111 (SW-414): Addon-Nachricht „SWN <text>“ an den Spieler selbst (wie Eluna SendAddonMessage, Kanal Flüstern).
+     // Das Silberwacht-Addon zeigt daraus Leiste und Tooltip; ohne Addon kommt nichts an.
+@@ -106,7 +134,7 @@
+         uint32 const nicker = !S("Nickerchen.Enable", 1) ? 99999 : (now < g.nickerchenAb ? g.nickerchenAb - now : 0);
+         std::ostringstream m;
+         m << "GLUT " << w << "~" << trend << "~" << uint32(std::min<uint8>(g.mahlzeiten, 5)) << "~"
+-          << WirkungProzent(g.mahlzeiten) << "~" << S("BonusAb", 75) << "~"
++          << WirkungProzent(g.mahlzeiten, EssenLaufend(p)) << "~" << S("BonusAb", 75) << "~"
+           << (g.glut >= BonusAb() ? S("BonusProzent", 5) : 0) << "~" << uint32(g.schlafOrt) << "~"
+           << (g.letzterSchlaf && now > g.letzterSchlaf ? now - g.letzterSchlaf : 0) << "~" << (rastort ? 1 : 0)
+           << "~" << nicker;
+@@ -256,6 +284,116 @@
+         return k == 11 || k == 59;
+     }
+ 
++    // SW-628: laufende Mahlzeit abschließen – aufgegessen oder abgebrochen (unter g_mx)
++    void MahlzeitAbschliessen(Player* p, Glut& g, bool trinken, uint32 now)
++    {
++        Glut::Laufend& l = trinken ? g.trinken : g.essen;
++        if (!l.zauber)
++            return;
++        bool const ganz = l.erhalten >= l.ziel - 0.05f;
++        float const plus = g.glut - l.vorher;
++        l = Glut::Laufend();
++        SwLebensglut::Zaehle(trinken ? "spieler_trinken" : "spieler_essen", 1, 0);
++        if (plus >= 0.5f)
++            PlusSenden(p, plus, trinken ? "trinken" : "essen");
++        Melden(p, std::string(trinken ? (ganz ? "Ausgetrunken" : "Zu früh abgesetzt")
++                                      : (ganz ? "Aufgegessen" : "Zu früh aufgestanden")) +
++                      " – die Glut stieg um " + std::to_string(int32(std::lround(plus))) + " auf " +
++                      std::to_string(int32(std::lround(g.glut))) + " (die nächste Mahlzeit wirkt " +
++                      Wirkung(g.mahlzeiten, true) + ").");
++        BonusPruefen(p, g);
++        GlutSenden(p, g, now);
++    }
++
++    // SW-628: Essen/Trinken beginnt (Map-Thread, unter g_mx). Essen und Trinken kurz nacheinander
++    // (Mahlzeit.ZusammenSekunden) kosten zusammen nur eine Sättigungsstufe.
++    void MahlzeitBeginnen(Player* p, Glut& g, Spell* spell, bool trinken, uint32 now)
++    {
++        uint32 const zauber = spell->m_CastItem->GetTemplate()->Spells[0].SpellId;
++        SpellInfo const* si = sSpellMgr->GetSpellInfo(zauber);
++        int32 const ms = si ? si->GetMaxDuration() : 0;
++        uint32 const dauer = ms > 0 ? std::clamp<uint32>(uint32(ms) / IN_MILLISECONDS, 5, 120) : 30;
++        Glut::Laufend& l = trinken ? g.trinken : g.essen;
++        if (l.zauber)  // neu angefangen, bevor die alte fertig war
++            MahlzeitAbschliessen(p, g, trinken, now);
++        bool const zusammen = g.letzteStufe && now < g.letzteStufe + U("Mahlzeit.ZusammenSekunden", 60);
++        uint8 const stufe = zusammen && g.mahlzeiten ? uint8(g.mahlzeiten - 1) : g.mahlzeiten;
++        if (!zusammen)
++        {
++            ++g.mahlzeiten;
++            g.letzteStufe = now;
++        }
++        l.zauber = zauber;
++        l.start = l.zuletzt = now;
++        l.dauer = dauer;
++        l.ziel = U("Mahlzeit.Punkte", 30) * WirkungProzent(stufe, true) / 100.0f * (trinken ? 0.6f : 1.0f);
++        l.erhalten = 0;
++        l.vorher = g.glut;
++        g.letzteMahlzeit = now;
++        g.verdauZeit = 0;
++        g.geaendert = true;
++        g_essenLaeuft = true;
++        Melden(p, std::string(trinken ? "Du trinkst" : "Du isst") + " – die Glut steigt, solange du sitzen bleibst (bis +" +
++                      std::to_string(int32(std::lround(l.ziel))) + " in " + std::to_string(dauer) + " s).");
++    }
++
++    // SW-628: Welt-Thread, einmal je Sekunde, nur solange jemand isst oder trinkt
++    void EssTakt()
++    {
++        if (!g_essenLaeuft)
++            return;
++        uint32 const now = Now();
++        if (now < g_naechsterEssTakt)
++            return;
++        g_naechsterEssTakt = now + 1;
++        bool noch = false;
++        std::lock_guard<std::mutex> lock(g_mx);
++        for (auto& [guid, g] : g_sp)
++        {
++            if (!g.essen.zauber && !g.trinken.zauber)
++                continue;
++            Player* p = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(guid));
++            if (!p || !p->IsInWorld())
++            {
++                g.essen = g.trinken = Glut::Laufend();
++                continue;
++            }
++            bool geaendert = false;
++            for (bool const trinken : {false, true})
++            {
++                Glut::Laufend& l = trinken ? g.trinken : g.essen;
++                if (!l.zauber)
++                    continue;
++                // die Aura kommt erst nach dem Zauber-Haken – zwei Sekunden Schonfrist
++                bool const aktiv = p->HasAura(l.zauber) || now < l.start + 2;
++                if (aktiv)
++                {
++                    uint32 const bis = std::min(now, l.start + l.dauer);
++                    if (bis > l.zuletzt)
++                    {
++                        float const plus =
++                            std::min(l.ziel - l.erhalten, l.ziel * float(bis - l.zuletzt) / float(l.dauer));
++                        l.zuletzt = bis;
++                        l.erhalten += plus;
++                        float const alt = g.glut;
++                        g.glut = std::min(100.0f, g.glut + plus);
++                        geaendert = geaendert || g.glut > alt;
++                    }
++                }
++                if (!aktiv || now >= l.start + l.dauer || l.erhalten >= l.ziel - 0.05f)
++                    MahlzeitAbschliessen(p, g, trinken, now);
++                else
++                    noch = true;
++            }
++            if (geaendert)
++            {
++                g.geaendert = true;
++                GlutSenden(p, g, now);  // Leiste im Addon steigt sichtbar mit
++            }
++        }
++        g_essenLaeuft = noch;
++    }
++
+     bool HandleGlutCommand(ChatHandler* handler)
+     {
+         Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+@@ -285,8 +423,9 @@
+         handler->SendSysMessage(std::string(FARBE) + "Lebensglut " + std::to_string(glut) + "/100|r – " + stufe +
+                                 (bonus ? ": +" + std::to_string(S("BonusProzent", 5)) + " % Erfahrung."
+                                        : ". Kein Bonus – " + BonusText() + "."));
++        bool const laufend = EssenLaufend(p);
+         handler->SendSysMessage("Mahlzeiten seit dem Schlaf: " + std::to_string(g.mahlzeiten) +
+-                                " – die nächste wirkt " + Wirkung(g.mahlzeiten) + ".");
++                                " – die nächste wirkt " + Wirkung(g.mahlzeiten, laufend) + ".");
+         if (g.letzterSchlaf)
+         {
+             uint32 const std_ = (Now() - g.letzterSchlaf) / HOUR;
+@@ -294,9 +433,15 @@
+             handler->SendSysMessage(std::string("Zuletzt geschlafen: ") + ort + ", vor " + std::to_string(std_) +
+                                     (std_ == 1 ? " Stunde." : " Stunden."));
+         }
+-        handler->SendSysMessage("Kämpfe, Quests, Wege und Tode zehren an der Glut. Essen facht sie an (jede Mahlzeit "
+-                                "schwächer, nach einer Stunde ohne Essen wieder stärker). Im Gasthaus oder in einer "
+-                                "Hauptstadt sitzen gibt ein Nickerchen, Ausloggen dort entzündet sie ganz.");
++        if (laufend)
++            handler->SendSysMessage("Kämpfe, Quests, Wege und Tode zehren an der Glut. Essen und Trinken fachen sie an, "
++                                    "solange du isst oder trinkst – wer zu früh aufsteht, bekommt weniger. Jede Mahlzeit "
++                                    "wirkt etwas schwächer, nach einer Stunde ohne Essen wieder stärker. Im Gasthaus oder "
++                                    "in einer Hauptstadt sitzen gibt ein Nickerchen, Ausloggen dort entzündet sie ganz.");
++        else
++            handler->SendSysMessage("Kämpfe, Quests, Wege und Tode zehren an der Glut. Essen facht sie an (jede Mahlzeit "
++                                    "schwächer, nach einer Stunde ohne Essen wieder stärker). Im Gasthaus oder in einer "
++                                    "Hauptstadt sitzen gibt ein Nickerchen, Ausloggen dort entzündet sie ganz.");
+         return true;
+     }
+ 
+@@ -384,6 +529,12 @@
+             if (it == g_sp.end())
+                 return;
+             Glut& g = it->second;
++            // SW-628 (glut-essen): Glut steigt, solange gegessen/getrunken wird
++            if (EssenLaufend(p))
++            {
++                MahlzeitBeginnen(p, g, spell, trinken, now);
++                return;
++            }
+             // Essen und Trinken kurz hintereinander sind eine Mahlzeit
+             if (g.letzteMahlzeit && now < g.letzteMahlzeit + U("Mahlzeit.AbstandSekunden", 600))
+                 return;
+@@ -451,7 +602,10 @@
+         void OnUpdate(uint32 /*diff*/) override
+         {
+             if (SwLebensglut::An() && S("Enable", 1))
++            {
+                 Takt();
++                EssTakt();  // SW-628: nur bei laufender Mahlzeit (Schalter glut-essen)
++            }
+         }
+     };
+ 

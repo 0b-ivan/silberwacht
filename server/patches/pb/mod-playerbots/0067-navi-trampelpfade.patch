@@ -1,0 +1,164 @@
+SW 0067: Navi – Bots bevorzugen ausgetretene Wege (Trampelpfade, SW-29)
+
+Wunsch des Users (25.11.2026): Oft gelaufene Wege sollen wie ausgetreten auf der Karte erscheinen und sich selbst
+verstärken. mod-sw-livemap zählt dazu, wo Bots und Spieler zu Fuß oder beritten laufen (sw_pfad, 8-yd-Gitter, und
+sw_pfad_grob, 32 yd; Zerfall mit Halbwertszeit 14 Tage).
+Hier: Alle 30 min bestimmt ein Hintergrundfaden je Fußweg des Navi-Netzes, wie ausgetreten er ist (0 … 1; Mittel über
+Proben alle 32 yd, je Probe die stärkste Grobzelle im 3 × 3-Umkreis, log-skaliert bis Trampel.Voll Durchgänge/Woche).
+Die Kosten des Fußwegs sinken um bis zu Trampel.Rabatt (25 %). A* bleibt zulässig (Schätzung mit Flugtempo 30 yd/s).
+Konsole „schiff plan“ zeigt je Kante „tNN%“.
+Schalter: Playerbots.Sw.Navi.Trampel.Enable (1), .Rabatt (0.25), .Voll (250), .Halbwertszeit (14, wie im Livemap-Modul).
+
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 725556d..49d551e 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -6,6 +6,9 @@
+ #include "SwTeleLog.h"
+ 
+ #include <algorithm>
++#include <atomic>
++#include <memory>
++#include <thread>
+ #include <cfloat>
+ #include <cmath>
+ #include <mutex>
+@@ -1174,6 +1177,99 @@ namespace
+ 
+     uint64 KantenSchluessel(uint32 a, uint32 b) { return (uint64(a) << 32) | b; }
+ 
++    // ------------------------------------------------------------------------------------------------ SW 0067 Trampelpfade
++    // Bots bevorzugen ausgetretene Wege (SW-29): mod-sw-livemap zählt, wo Bots und Spieler laufen (sw_pfad_grob, 32-yd-
++    // Raster, zerfällt mit Halbwertszeit). Alle 30 min bestimmt ein Hintergrundfaden je Fußweg des Netzes, wie ausgetreten er
++    // ist (0 … 1), und das Navi rechnet ihn bis zu Playerbots.Sw.Navi.Trampel.Rabatt (25 %) kürzer. Die Schätzung bleibt
++    // zulässig (A* rechnet mit Flugtempo), die Wege verstärken sich selbst wie echte Trampelpfade.
++    using TrampelKarte = std::unordered_map<uint64, float>;
++    std::mutex gTrampelLock;
++    std::shared_ptr<TrampelKarte const> gTrampel;
++    std::atomic<uint32> gTrampelStand{0};
++    std::atomic<bool> gTrampelLaeuft{false};
++
++    bool TrampelAn() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Navi.Trampel.Enable", true); }
++
++    void TrampelLaden()
++    {
++        uint32 const t0 = getMSTime();
++        // Grobraster laden: Zelle → n (Kantenübergänge im 8-yd-Gitter, zerfallen)
++        std::unordered_map<uint64, float> grob;
++        auto gk = [](uint32 m, int32 gx, int32 gy)
++        { return (uint64(m) << 40) | (uint64(uint32(gx + 100000)) << 20) | uint64(uint32(gy + 100000) & 0xFFFFF); };
++        if (QueryResult r = CharacterDatabase.Query("SELECT map, gx, gy, n FROM sw_pfad_grob WHERE n >= 2"))
++            do
++            {
++                Field* f = r->Fetch();
++                grob[gk(f[0].Get<uint32>(), f[1].Get<int32>(), f[2].Get<int32>())] = f[3].Get<float>();
++            } while (r->NextRow());
++        // n im Gleichgewicht ≈ Durchgänge/Woche × 4 Kanten je Grobzelle × Halbwertszeit/ln2/7 Tage
++        float const hwz = std::max(1.0f, sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Trampel.Halbwertszeit", 14.0f));
++        float const jeWoche = 4.0f * hwz / 0.6931f / 7.0f;
++        float const voll = std::max(1.0f, sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Trampel.Voll", 250.0f));
++        auto karte = std::make_shared<TrampelKarte>();
++        uint32 mit = 0;
++        float summe = 0;
++        if (!grob.empty())
++            for (uint32 a = 0; a < gK.size(); ++a)
++                for (NKante const& e : gA[a])
++                {
++                    if (e.art != E_GEHEN || e.fix > 0 || e.nach >= gK.size())
++                        continue;
++                    NKnoten const& ka = gK[a];
++                    NKnoten const& kb = gK[e.nach];
++                    float const d = std::hypot(kb.x - ka.x, kb.y - ka.y);
++                    uint32 const n = std::max<uint32>(1, uint32(d / 32.0f));
++                    float s = 0;
++                    for (uint32 i = 0; i <= n; ++i)
++                    {
++                        float const t = float(i) / float(n);
++                        int32 const gx = int32(std::floor((ka.x + (kb.x - ka.x) * t) / 32.0f));
++                        int32 const gy = int32(std::floor((ka.y + (kb.y - ka.y) * t) / 32.0f));
++                        float best = 0;   // der Weg weicht von der Geraden ab: Nachbarzellen mitnehmen
++                        for (int dx = -1; dx <= 1; ++dx)
++                            for (int dy = -1; dy <= 1; ++dy)
++                            {
++                                auto it = grob.find(gk(ka.map, gx + dx, gy + dy));
++                                if (it != grob.end())
++                                    best = std::max(best, it->second);
++                            }
++                        float const woche = best / jeWoche;
++                        s += std::min(1.0f, std::log1p(woche) / std::log1p(voll));
++                    }
++                    s /= float(n + 1);
++                    if (s >= 0.02f)
++                    {
++                        (*karte)[KantenSchluessel(a, e.nach)] = s;
++                        ++mit;
++                        summe += s;
++                    }
++                }
++        {
++            std::lock_guard<std::mutex> lock(gTrampelLock);
++            gTrampel = karte;
++        }
++        gTrampelStand = uint32(time(nullptr));
++        gTrampelLaeuft = false;
++        LOG_INFO("playerbots", "[SW Navi] Trampelpfade: {} Grobzellen, {} Fußwege ausgetreten (Ø {:.2f}) – {} ms", grob.size(), mit,
++                 mit ? summe / float(mit) : 0.0f, GetMSTimeDiffToNow(t0));
++    }
++
++    // aktuelle Werte holen; alle 30 min im Hintergrund neu berechnen (der erste Plan nach dem Start stößt es an)
++    std::shared_ptr<TrampelKarte const> TrampelWerte()
++    {
++        if (!TrampelAn())
++            return nullptr;
++        uint32 const jetzt = uint32(time(nullptr));
++        if (jetzt - gTrampelStand.load() > 1800 && !gTrampelLaeuft.exchange(true))
++        {
++            gTrampelStand = jetzt;   // auch bei Fehlern nicht jeden Plan neu anstoßen
++            std::thread(TrampelLaden).detach();
++        }
++        std::lock_guard<std::mutex> lock(gTrampelLock);
++        return gTrampel;
++    }
++
+     struct NaviErgebnis
+     {
+         std::vector<Leg> legs;
+@@ -1218,6 +1314,8 @@ namespace
+         float const bx = bot->GetPositionX(), by = bot->GetPositionY(), bz = bot->GetPositionZ();
+         uint32 const bm = bot->GetMapId();
+ 
++        std::shared_ptr<TrampelKarte const> const trampel = TrampelWerte();
++        float const rabatt = std::clamp(sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Trampel.Rabatt", 0.25f), 0.0f, 0.6f);
+         auto kosten = [&](NKante const& e, uint32 von) -> float
+         {
+             if (gesperrt.count(KantenSchluessel(von, e.nach)))
+@@ -1240,6 +1338,12 @@ namespace
+                         if (df > 0)
+                             t *= std::min(30.0f, 1.0f + 0.3f * float(df));
+                     }
++                    if (trampel && rabatt > 0)   // SW 0067: ausgetretene Wege sind „kürzer“
++                    {
++                        auto it = trampel->find(KantenSchluessel(von, e.nach));
++                        if (it != trampel->end())
++                            t *= 1.0f - rabatt * it->second;
++                    }
+                     return t + e.fix;
+                 }
+                 case E_FLUG:
+@@ -1414,8 +1518,14 @@ namespace
+                 det << "\n   " << (e ? char("GFSP"[e->art]) : '-') << " " << int32(vx) << "," << int32(vy) << "," << int32(vz)
+                     << (e ? " " + std::to_string(int32(e->dist)) + "yd m" + std::to_string(e->mob) + " a" +
+                                 std::to_string(e->wacheA) + " h" + std::to_string(e->wacheH)
+-                          : std::string(" Anschluss"))
+-                    << " → " << int32(g[v]) << "s";
++                          : std::string(" Anschluss"));
++                if (e && trampel)   // SW 0067: wie ausgetreten (0 … 100 %)
++                {
++                    auto it = trampel->find(KantenSchluessel(u, v));
++                    if (it != trampel->end())
++                        det << " t" << int32(it->second * 100.0f) << "%";
++                }
++                det << " → " << int32(g[v]) << "s";
+             }
+             if (!e || e->art == E_GEHEN)
+             {

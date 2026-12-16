@@ -1,0 +1,30 @@
+diff --git a/packages/client/src/pushWorker.ts b/packages/client/src/pushWorker.ts
+index 128b766..d17ca04 100644
+--- a/packages/client/src/pushWorker.ts
++++ b/packages/client/src/pushWorker.ts
+@@ -19,7 +19,9 @@ interface StoatPushNotification {
+ 
+ const scope = new URL(self.registration.scope),
+   root = scope.origin,
+-  userId = scope.search.slice(2);
++  userId = scope.search.slice(2),
++  // Silberwacht: Client unter einem Unterpfad (/schankraum/assets/?@… → /schankraum)
++  basis = scope.pathname.replace(/\/assets\/.*$/, "");
+ 
+ self.addEventListener("notificationclick", (event) => {
+   event.notification.close();
+@@ -36,11 +38,11 @@ self.addEventListener("push", (event) => {
+     ? notif.channel.channel_type === "DirectMessage"
+       ? notif.author || "Stoat"
+       : `${notif.author} in ${notif.channel.name}`
+-    : "Stoat";
++    : "Silberwacht";
+ 
+-  //Redirect instance URL
++  // Silberwacht: pushd schickt schon die volle Adresse unter /schankraum (hosts.app) – direkt öffnen, sonst die App
+   const url = notif.url && new URL(notif.url);
+-  notif.url = `${root}${url ? `/i/${url.host}${url.pathname}/` : "/app"}#uid=${userId}`;
++  notif.url = `${url && url.origin === root ? url.origin + url.pathname : `${root}${basis}/app`}#uid=${userId}`;
+ 
+   event.waitUntil(
+     self.registration.showNotification(notif.title, {

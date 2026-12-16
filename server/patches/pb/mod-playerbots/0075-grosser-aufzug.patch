@@ -1,0 +1,128 @@
+SW 0075: Bots fahren mit dem Großen Aufzug und am Freiwindposten (SW-102, Epic SW-46)
+
+SwElevator kannte nur Unterstadt und Donnerfels. In Tausend Nadeln fahren dieselben Mesa-Kabinen (11898/11899) an
+zwei Stellen: Großer Aufzug (Brachland oben ↔ Tausend Nadeln unten) und Freiwindposten (Tafelberg ↔ Talboden). Das Navi
+nahm deren Kanten aus dem Wegenetz bisher nicht – Bots liefen außen herum oder sprangen.
+- Vier Kabinen mit Warteplätzen (per Detour geprüft), Gruppen 2 und 3 mit Ebene nach Höhe (z < 20 = unten).
+- OutsideLow nach Lage: Großer Aufzug außerhalb des Gebiets unten nur südlich (Tausend Nadeln), Freiwindposten immer unten.
+- Gleiche Objektnummer an zwei Stellen: „steht schon auf der Plattform“ prüft auch die Mitte (Find() tat das schon).
+- Navi: die Aufzugskanten beider Stellen gelten jetzt automatisch (aufzug() prüft die Tabelle).
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index 9859413..190ddf8 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -1833,7 +1833,8 @@ bool NewRpgBaseAction::TryElevator(WorldPosition const& dest, bool& result)
+                 return false;
+             for (uint32 i = 0; i < Count(); ++i)
+             {
+-                if (Get(i).goEntry != t->GetEntry())
++                if (Get(i).goEntry != t->GetEntry() ||
++                    t->GetExactDist2d(Get(i).center.x, Get(i).center.y) > 5.0f)
+                     continue;
+                 float lowZ, highZ;
+                 if (!Levels(t->ToStaticTransport(), lowZ, highZ))
+@@ -1858,10 +1859,10 @@ bool NewRpgBaseAction::TryElevator(WorldPosition const& dest, bool& result)
+             uint32 const g = uint32(group >= 0 ? group : destGroup);
+             // außerhalb des Gruppengebiets gilt die Ebene der Gruppe (Unterstadt: oben, Donnerfels: unten)
+             bool const botLow = group >= 0 ? IsLow(bot, g, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ())
+-                                           : OutsideLow(g);
++                                           : OutsideLow(g, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+             bool const destLow = destGroup == int32(g)
+                                      ? IsLow(bot, g, dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ())
+-                                     : OutsideLow(g);
++                                     : OutsideLow(g, dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ());
+             if (botLow == destLow)
+                 return false;
+             if (info.elevFailUntil && now < info.elevFailUntil)
+diff --git a/src/Mgr/Travel/SwElevator.cpp b/src/Mgr/Travel/SwElevator.cpp
+index 0c46be1..a967f38 100644
+--- a/src/Mgr/Travel/SwElevator.cpp
++++ b/src/Mgr/Travel/SwElevator.cpp
+@@ -42,6 +42,16 @@ SwElevatorDef const kElevators[] = {
+     {"Donnerfels West 2", 1, 4171, {-1308.4f, 185.3f, 0.0f}, {-1316.2f, 180.8f, 68.82f}, {-1308.4f, 176.3f, 130.39f}, 4.8f},
+     {"Donnerfels Ost 1", 1, 47296, {-1028.0f, -28.4f, 0.0f}, {-1020.2f, -23.9f, 69.54f}, {-1036.5f, -26.5f, 141.1f}, 4.8f},
+     {"Donnerfels Ost 2", 1, 47297, {-1037.3f, -49.2f, 0.0f}, {-1037.3f, -58.2f, 69.66f}, {-1045.1f, -44.7f, 140.95f}, 4.8f},
++    // SW 0075 – Tausend Nadeln: dieselben Mesa-Kabinen (Takt 30 s, je 5 s Halt, ~10 s Fahrt, 129 yd Hub) an zwei
++    // Stellen mit denselben Objektnummern 11898/11899 – Find() unterscheidet sie über die Mitte.
++    // Großer Aufzug: oben Südrand des Brachlands z 85,4, unten Talboden z -44. Oben geht es nur nach Norden (+x) hinaus,
++    // unten liegt die Station auf einer Rampe; Warteplätze per Detour geprüft (Weg in die Kabine ≈ gerade Linie,
++    // Anschluss an den Geistheiler unten bzw. den Knoten „The Great Lift“ oben).
++    {"Großer Aufzug 1", 2, 11898, {-4665.4f, -1827.7f, 0.0f}, {-4659.3f, -1831.2f, -44.7f}, {-4656.4f, -1827.7f, 85.84f}, 4.8f},
++    {"Großer Aufzug 2", 2, 11899, {-4670.8f, -1849.6f, 0.0f}, {-4670.8f, -1858.6f, -46.18f}, {-4661.8f, -1849.6f, 85.81f}, 4.8f},
++    // Freiwindposten: oben Tafelberg z 89, unten Talboden z -40; oben zum Gasthaus hin (Südwest) hinaus.
++    {"Freiwindposten 1", 3, 11898, {-5399.2f, -2504.6f, 0.0f}, {-5403.2f, -2497.7f, -43.07f}, {-5405.6f, -2498.2f, 89.43f}, 4.8f},
++    {"Freiwindposten 2", 3, 11899, {-5382.5f, -2489.4f, 0.0f}, {-5376.1f, -2483.0f, -43.79f}, {-5388.9f, -2483.0f, 89.43f}, 4.8f},
+ };
+ 
+ struct GroupArea
+@@ -53,6 +63,8 @@ struct GroupArea
+ GroupArea const kGroups[] = {
+     {0, 1150.0f, 2000.0f, -250.0f, 750.0f, false},   // 0 = Unterstadt (unten) / Ruinen, Tirisfal (oben)
+     {1, -1700.0f, -700.0f, -500.0f, 600.0f, true},   // 1 = Donnerfels: Mulgore (unten) / Plateaus (oben)
++    {1, -4760.0f, -4560.0f, -1950.0f, -1700.0f, false},  // 2 = Großer Aufzug: Tausend Nadeln (unten) / Brachland (oben)
++    {1, -5560.0f, -5330.0f, -2600.0f, -2330.0f, true},   // 3 = Freiwindposten: Talboden (unten) / Tafelberg (oben)
+ };
+ 
+ constexpr uint32 kUndercityZone = 1497;
+@@ -86,12 +98,20 @@ bool IsLow(Player* bot, uint32 group, float x, float y, float z)
+     }
+     if (group == 1)
+         return z < 100.0f;  // Plateaus ab ~125, Boden von Mulgore und untere Stationen darunter
++    if (group == 2 || group == 3)
++        return z < 20.0f;   // oben 85–90, Talboden -40 bis -60
+     return false;
+ }
+ 
+-bool OutsideLow(uint32 group)
++bool OutsideLow(uint32 group, float x, float /*y*/, float z)
+ {
+-    return group < sizeof(kGroups) / sizeof(kGroups[0]) && kGroups[group].outsideLow;
++    if (group >= sizeof(kGroups) / sizeof(kGroups[0]))
++        return false;
++    // Großer Aufzug: südlich davon (x < -4700) und tief liegt Tausend Nadeln, sonst Brachland und Hügel
++    // (Hügel der Klingenhauer liegt oben auf Brachland-Höhe, z ~83)
++    if (group == 2)
++        return x < -4700.0f && z < 40.0f;
++    return kGroups[group].outsideLow;
+ }
+ 
+ StaticTransport* Find(Player* bot, SwElevatorDef const& def)
+diff --git a/src/Mgr/Travel/SwElevator.h b/src/Mgr/Travel/SwElevator.h
+index 1432b32..d8f6176 100644
+--- a/src/Mgr/Travel/SwElevator.h
++++ b/src/Mgr/Travel/SwElevator.h
+@@ -45,8 +45,9 @@ SwElevatorDef const& Get(uint32 idx);
+ int32 GroupAt(uint32 mapId, float x, float y);
+ // untere Ebene der Gruppe? (Unterstadt: Zone 1497 und z < 0)
+ bool IsLow(Player* bot, uint32 group, float x, float y, float z);
+-// Liegt alles außerhalb des Gruppengebiets auf der unteren Ebene? (Donnerfels: ja – Mulgore; Unterstadt: nein)
+-bool OutsideLow(uint32 group);
++// Liegt die Position außerhalb des Gruppengebiets auf der unteren Ebene? (Donnerfels, Freiwindposten: ja; Unterstadt:
++// nein; Großer Aufzug: nach Lage – Tausend Nadeln im Süden unten, Brachland oben)
++bool OutsideLow(uint32 group, float x, float y, float z);
+ 
+ StaticTransport* Find(Player* bot, SwElevatorDef const& def);
+ // Ebenen aus dem Fahrplan (TransportAnimation): stationäre Höhe + kleinste/größte Z-Verschiebung.
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index f8faa40..73d5b1f 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -812,7 +812,7 @@ namespace
+     // Routenplanung wie ein Navi: A* über das Wegenetz von Playerbots (playerbots_travelnode*, beim Start geladen:
+     // ~2600 Knoten auf den Kontinenten, Fußwege mit echter Länge, Schwimmanteil und höchster Gegnerstufe je Fraktion)
+     // plus eigene Knoten für Flugmeister (Flüge über FindTaxiPath), Kais der 16 Linien (Fahrplan) und das Mondportal.
+-    // Aufzüge (Unterstadt, Donnerfels) bleiben Fußwege – MoveFarTo fährt sie selbst (SwElevator).
++    // Aufzüge (Unterstadt, Donnerfels, Tausend Nadeln) bleiben Fußwege – MoveFarTo fährt sie selbst (SwElevator).
+     // Kosten = Zeit in Sekunden; Gefahr (Gegner deutlich über der eigenen Stufe, Wachen der anderen Fraktion) verlängert
+     // den Weg, statt ihn zu verbieten – so findet der Bot immer einen Weg, meidet aber, was ihn umbringen würde.
+     bool NaviAn() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Navi.Enable", true); }
+@@ -1196,7 +1196,7 @@ namespace
+                 idx[f[0].Get<uint32>()] = NeuerKnoten(k);
+             } while (res->NextRow());
+         }
+-        // Aufzüge, die SwElevator kennt (Unterstadt, Donnerfels): als Fußweg mit Wartezeit
++        // Aufzüge, die SwElevator kennt (Unterstadt, Donnerfels, Großer Aufzug, Freiwindposten): als Fußweg mit Wartezeit
+         auto aufzug = [](uint32 entry)
+         {
+             for (uint32 i = 0; i < SwElevator::Count(); ++i)

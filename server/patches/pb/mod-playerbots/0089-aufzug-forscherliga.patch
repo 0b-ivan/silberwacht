@@ -1,0 +1,39 @@
+SW 0089: Aufzug Forscherliga (Heulender Fjord) für Bots; Ivalds Ruine, Ausgrabung und Gegen-Gondel begründet ausgelassen (SW-131, Epic SW-46)
+
+Neu gemessen mit Detour (Suche zuerst auf Deckhöhe, mit und ohne Schwimmen): Bei der Forscherliga hält die Kabine unten
+15 yd über dem Boden. Der Warteplatz am Boden (421,0 / -6197,4 / 69,7) hat einen vollständigen Weg zur Ausgrabungsstätte
+Baelgun (438 yd), zu Fuß sind es von oben nach unten 1847 yd. Ein- und Aussteigen über Auf- und Abspringen (0085).
+Ivalds Ruine und Ausgrabung: unten nur schwimmend erreichbar (800–1000 yd bis zum nächsten Wegenetz-Knoten), kein Gewinn.
+Gegen-Gondel 190587: hält unten 26 yd neben dem Bahnsteig in der Luft (Navmesh endet bei x ≈ 597), oben stünde sie neben
+Gondel 1, die dieselbe Strecke fährt.
+
+diff --git a/src/Mgr/Travel/SwElevator.cpp b/src/Mgr/Travel/SwElevator.cpp
+index 56f85f7..8b46934 100644
+--- a/src/Mgr/Travel/SwElevator.cpp
++++ b/src/Mgr/Travel/SwElevator.cpp
+@@ -73,11 +73,15 @@ SwElevatorDef const kElevators[] = {
+     {"Gondel Kamagua – Uralter Aufzug", 18, 188360, {596.3f, -2893.1f, 0.0f}, {604.1f, -2897.6f, 57.99f}, {685.1f, -3824.2f, 269.99f}, 6.0f, 0.0f},
+     // SW 0087 Heulender Fjord (im Zeitalter-Test 29.11. geprüft): Wikinger-Aufzüge (Kabinenboden 99,8 yd über dem Objekt) und Baelguns Ausgrabungsstätte.
+     // Warteplätze auf erreichbarem Navmesh bis 22 yd neben der Kabine, teils ~9 yd unter der oberen Station bzw. ~8 yd unter
+-    // der unteren – den Höhenunterschied fangen Auf- und Abspringen (0085) ab. Ivalds Ruine, Forscherliga und Ausgrabung
+-    // fehlen: unten Boden, aber kein Weg ins Wegenetz.
++    // der unteren – den Höhenunterschied fangen Auf- und Abspringen (0085) ab.
++    // SW 0089 (SW-131): Forscherliga dazu – unten hält die Kabine 15 yd über dem Boden (Warteplatz am Boden, Weg zur
++    // Ausgrabungsstätte Baelgun 438 yd; zu Fuß von oben nach unten 1847 yd). Bewusst NICHT dabei: Ivalds Ruine und
++    // Ausgrabung (unten nur schwimmend erreichbar, 800–1000 yd bis zum nächsten Ziel) und die Gegen-Gondel 190587 (hält
++    // unten 26 yd neben dem Bahnsteig in der Luft; oben stünde sie neben Gondel 1).
+     {"Vergeltungsbucht", 19, 190118, {1680.1f, -5824.4f, 0.0f}, {1680.1f, -5812.0f, 29.33f}, {1664.5f, -5808.8f, 252.02f}, 5.5f, 99.8f},
+     {"Sorlofs Strand", 20, 190118, {394.8f, -3949.3f, 0.0f}, {408.8f, -3952.9f, 30.16f}, {410.4f, -3964.9f, 262.83f}, 5.5f, 99.8f},
+     {"Baelgun 1", 21, 186761, {148.6f, -5764.9f, 0.0f}, {158.3f, -5762.3f, 38.39f}, {133.2f, -5760.8f, 282.93f}, 7.0f, 0.0f},
++    {"Forscherliga", 23, 190118, {423.7f, -6182.1f, 0.0f}, {421.0f, -6197.4f, 69.7f}, {429.4f, -6160.9f, 309.6f}, 5.5f, 99.8f},
+     {"Baelgun 2", 22, 186762, {260.9f, -5906.4f, 0.0f}, {262.4f, -5900.6f, 75.33f}, {264.5f, -5892.9f, 255.74f}, 7.0f, 0.0f},
+     {"Narvirs Wiege 4", 17, 149046, {8026.7f, -337.7f, 0.0f}, {8031.6f, -331.8f, 898.87f}, {8034.4f, -337.9f, 925.97f}, 4.7f, 0.0f},
+ };
+@@ -115,6 +119,7 @@ GroupArea const kGroups[] = {
+     {571, 354.8f, 450.4f, -4004.9f, -3909.3f, false, 146.5f, false, true},  // 20 = Sorlofs Strand
+     {571, 93.2f, 198.3f, -5804.9f, -5720.8f, false, 160.7f, false, true},  // 21 = Baelgun 1
+     {571, 220.9f, 304.5f, -5946.4f, -5852.9f, false, 165.5f, false, true},  // 22 = Baelgun 2
++    {571, 381.0f, 469.4f, -6237.4f, -6120.9f, false, 189.7f, false, true},  // 23 = Forscherliga
+ };
+ constexpr uint32 kGroupCount = sizeof(kGroups) / sizeof(kGroups[0]);
+ 

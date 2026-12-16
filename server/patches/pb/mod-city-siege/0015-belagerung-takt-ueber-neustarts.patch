@@ -1,0 +1,72 @@
+From 9fc5ff73e2cb9ff77b629970f6b07fc47e444a73 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sat, 5 Dec 2026 13:05:35 +0100
+Subject: [PATCH] =?UTF-8?q?Belagerungs-Takt=20h=C3=A4ngt=20an=20der=20letz?=
+ =?UTF-8?q?ten=20Belagerung,=20nicht=20am=20Weltstart=20(SW-420)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Silberwacht SW-420: Beim Start zog mod-city-siege den ersten Termin neu (TimerMin–Max, live 12–24 Std).
+Jeder Neustart (Nachtneustart, Spielleitung, Abstürze) verschob die nächste Belagerung – vom 30.11. bis 5.12.
+gab es keine einzige, Börse (Panik, Krieg, Wiederaufbau) und Zeitung blieben ohne Belagerung.
+- Erster Termin = Ende der letzten Belagerung (sw_livemap_siege_history) + Zufall(TimerMin, TimerMax).
+- Überfällig: nach CitySiege.Sw.NachholenMin–NachholenMax Minuten (Standard 30–90).
+- Ohne Tabelle oder Verlauf wie bisher.
+---
+ src/mod-city-siege.cpp | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index 071fc75..8e63899 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -45,6 +45,7 @@
+ #include "DBCStores.h"
+ #include "Timer.h"
+ #include "Transport.h"
++#include "DatabaseEnv.h"
+ #include "TransportMgr.h"
+ #include <vector>
+ #include <array>
+@@ -5358,6 +5359,18 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+     }
+ }
+ 
++// SW (SW-420): Ende der letzten Belagerung aus sw_livemap_siege_history (legt mod-sw-livemap an).
++// Eine fehlende Tabelle brächte den Worldserver zum Absturz – darum erst über information_schema nachsehen.
++static uint32 SwLetzteBelagerung()
++{
++    QueryResult t = CharacterDatabase.Query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
++                                            "AND TABLE_NAME = 'sw_livemap_siege_history'");
++    if (!t || !t->Fetch()[0].Get<uint64>())
++        return 0;
++    QueryResult r = CharacterDatabase.Query("SELECT CAST(COALESCE(MAX(ended), 0) AS UNSIGNED) FROM sw_livemap_siege_history");
++    return r ? uint32(r->Fetch()[0].Get<uint64>()) : 0;
++}
++
+ // -----------------------------------------------------------------------------
+ // SCRIPT CLASSES
+ // -----------------------------------------------------------------------------
+@@ -5379,6 +5392,18 @@ public:
+         {
+             // Schedule first siege
+             uint32 firstDelay = urand(g_TimerMin, g_TimerMax);
++            // SW (SW-420): Der Takt hängt an der letzten Belagerung, nicht am Weltstart. Sonst verschiebt jeder
++            // Neustart (Nachtneustart täglich ~3 Uhr) die nächste Belagerung um 12–24 Std. – vom 30.11. bis 5.12.
++            // gab es darum keine einzige. Ist die Belagerung überfällig, kommt sie nach NachholenMin–Max Minuten.
++            if (uint32 const last = SwLetzteBelagerung())
++            {
++                uint32 const now = uint32(time(nullptr));
++                uint32 const due = last + urand(g_TimerMin, g_TimerMax);
++                uint32 const minCatch = sConfigMgr->GetOption<uint32>("CitySiege.Sw.NachholenMin", 30) * 60;
++                uint32 const maxCatch = std::max(minCatch, sConfigMgr->GetOption<uint32>("CitySiege.Sw.NachholenMax", 90) * 60);
++                firstDelay = due > now + minCatch ? due - now : urand(minCatch, maxCatch);
++                LOG_INFO("server.loading", "[City Siege] Letzte Belagerung vor {} Minuten beendet", (now > last ? now - last : 0) / 60);
++            }
+             g_NextSiegeTime = time(nullptr) + firstDelay;
+ 
+             LOG_INFO("server.loading", "[City Siege] Module enabled. First siege in {} minutes", firstDelay / 60);
+-- 
+2.43.0
+

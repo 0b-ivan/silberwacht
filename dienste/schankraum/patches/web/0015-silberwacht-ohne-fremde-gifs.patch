@@ -1,0 +1,126 @@
+diff --git a/packages/client/components/modal/modals/ImageViewer.tsx b/packages/client/components/modal/modals/ImageViewer.tsx
+index 19b363a..a6b09e7 100644
+--- a/packages/client/components/modal/modals/ImageViewer.tsx
++++ b/packages/client/components/modal/modals/ImageViewer.tsx
+@@ -18,7 +18,6 @@ import { Column, Dialog, DialogProps, IconButton, Text } from "@revolt/ui";
+ import { Symbol } from "@revolt/ui/components/utils/Symbol";
+ 
+ import { MessageContextMenu } from "@revolt/app";
+-import { isGifBox } from "@revolt/common/lib/gifs";
+ import { Modals } from "../types";
+ 
+ export function ImageViewerModal(
+@@ -207,11 +206,8 @@ export function ImageViewerModal(
+                     style={{
+                       "aspect-ratio": `${props.gif!.width}/${props.gif!.height}`,
+                     }}
+-                    src={
+-                      isGifBox(props.gif!)
+-                        ? props.gif!.proxiedURL
+-                        : props.gif!.url
+-                    }
++                    // Silberwacht (SW-749): immer über unseren Proxy
++                    src={props.gif!.proxiedURL}
+                     onClick={(e) => e.stopPropagation()}
+                   />
+                 </Match>
+diff --git a/packages/client/components/ui/components/features/messaging/composition/picker/CompositionMediaPicker.tsx b/packages/client/components/ui/components/features/messaging/composition/picker/CompositionMediaPicker.tsx
+index 75a409f..225b48a 100644
+--- a/packages/client/components/ui/components/features/messaging/composition/picker/CompositionMediaPicker.tsx
++++ b/packages/client/components/ui/components/features/messaging/composition/picker/CompositionMediaPicker.tsx
+@@ -173,9 +173,8 @@ function Picker(
+     >
+       <Container>
+         <Row gap="xs" justify class="CompositionButton">
+-          <Show
+-            when={!props.channel || props.channel.havePermission("SendEmbeds")}
+-          >
++          {/* Silberwacht (SW-749): keine GIF-Auswahl (gifbox.me ist ein fremder Dienst) */}
++          <Show when={false}>
+             <Button
+               groupActive={props.show() === "gif"}
+               onPress={() => props.setShow("gif")}
+@@ -188,18 +187,14 @@ function Picker(
+           <Button
+             groupActive={props.show() === "emoji"}
+             onPress={() => props.setShow("emoji")}
+-            group={
+-              !props.channel || props.channel.havePermission("SendEmbeds")
+-                ? "connected-end"
+-                : undefined
+-            }
++            group={undefined}
+           >
+             Emoji
+           </Button>
+         </Row>
+ 
+         <Switch fallback={<span>Not available yet.</span>}>
+-          <Match when={props.show() === "gif"}>
++          <Match when={false && props.show() === "gif"}>
+             <GifPicker />
+           </Match>
+           <Match when={props.show() === "emoji"}>
+diff --git a/packages/client/components/ui/components/features/messaging/elements/Embed.tsx b/packages/client/components/ui/components/features/messaging/elements/Embed.tsx
+index 0be708a..25831a7 100644
+--- a/packages/client/components/ui/components/features/messaging/elements/Embed.tsx
++++ b/packages/client/components/ui/components/features/messaging/elements/Embed.tsx
+@@ -9,7 +9,7 @@ import {
+ } from "stoat.js";
+ import { css } from "styled-system/css";
+ 
+-import { isGifBox, isGif as isGifLib } from "@revolt/common/lib/gifs";
++import { isGif as isGifLib } from "@revolt/common/lib/gifs";
+ import { useModals } from "@revolt/modal";
+ import { SizedContent } from "@revolt/ui/components/utils";
+ 
+@@ -57,13 +57,8 @@ export function Embed(props: { embed: MessageEmbed }) {
+       <Match when={image()}>
+         <SizedContent width={image()!.width} height={image()!.height}>
+           <img
+-            // bypass proxy for known GIF providers
+-            // TODO: Remove the Gifbox check here once gifbox embeds are fixed
+-            src={
+-              isGIF() && !isGifBox(props.embed)
+-                ? image()!.url
+-                : image()!.proxiedURL
+-            }
++            // Silberwacht (SW-749): immer über unseren Proxy (january), nie direkt bei Tenor/Giphy/Gifbox
++            src={image()!.proxiedURL}
+             use:floating={{
+               contextMenu: () => <MessageContextMenu file={image()} />,
+             }}
+@@ -88,13 +83,8 @@ export function Embed(props: { embed: MessageEmbed }) {
+             autoplay={isGIF()}
+             controls={!isGIF()}
+             preload="metadata"
+-            // bypass proxy for known GIF providers
+-            // TODO: Remove the Gifbox check here once gifbox embeds are fixed
+-            src={
+-              isGIF() && !isGifBox(props.embed)
+-                ? video()!.url
+-                : video()!.proxiedURL
+-            }
++            // Silberwacht (SW-749): immer über unseren Proxy (january), nie direkt bei Tenor/Giphy/Gifbox
++            src={video()!.proxiedURL}
+             use:floating={{
+               contextMenu: () => <MessageContextMenu file={video()} />,
+             }}
+diff --git a/packages/client/src/interface/channels/text/Composition.tsx b/packages/client/src/interface/channels/text/Composition.tsx
+index a0cef24..cb25de7 100644
+--- a/packages/client/src/interface/channels/text/Composition.tsx
++++ b/packages/client/src/interface/channels/text/Composition.tsx
+@@ -406,11 +406,8 @@ export function MessageComposition(props: Props) {
+               >
+                 {(triggerProps) => (
+                   <>
+-                    <Show
+-                      when={
+-                        !canSend() && props.channel.havePermission("SendEmbeds")
+-                      }
+-                    >
++                    {/* Silberwacht (SW-749): kein GIF-Knopf – die GIF-Auswahl lädt bei gifbox.me (fremder Dienst) */}
++                    <Show when={false}>
+                       <MessageBox.InlineIcon>
+                         <IconButton onPress={triggerProps.onClickGif}>
+                           <Symbol>gif</Symbol>

@@ -1,0 +1,97 @@
+--- a/conf/playerbots.conf.dist
++++ b/conf/playerbots.conf.dist
+@@ -1677,6 +1677,10 @@
+ # Enable auto-joining of battlegrounds - have bots start battlegrounds and arenas on their own
+ Playerbots.RandomBotAutoJoinBG = 0
+ 
++# SW: Anteil (Prozent) der erlaubten Zufallsbots, die eingeloggt sein muessen, bevor Bots
++# selbst Schlachtfelder/Arenen starten. 100 = alle (Original). Mit Tagesablauf z. B. 50.
++Playerbots.RandomBotAutoJoinBGMinOnlinePct = 100
++
+ # Required Configuration for RandomBotAutoJoinBG
+ #
+ # Known issue: When enabling many brackets in combination with multiple instances, it can lead to more
+@@ -1749,6 +1753,10 @@
+ # no new randombot arena teams are created or joined. Set back to 0 and restart the
+ # server to resume normal randombot arena team assignment.
+ Playerbots.DeleteRandomBotArenaTeams = 0
++
++# SW: Mindeststufe, ab der Zufallsbots Arena-Teams bilden (Standard 70, Minimum 10).
++# Fuer einen Stufe-60-Server auf 60 setzen und RandomBotAutoJoinArenaBracket passend waehlen (10 = 60-64).
++Playerbots.RandomBotArenaTeamMinLevel = 70
+ 
+ # PvP Restricted Zones (bots will not initiate PvP or defend themselves if attacked)
+ Playerbots.PvpProhibitedZoneIds = "2255,656,2361,2362,2363,976,35,2268,3425,392,541,1446,3828,3712,3738,3565,3539,3623,4152,3988,4658,4284,4418,4436,4275,4323,4395,3703,4298,3951"
+--- a/src/Bot/Factory/PlayerbotFactory.cpp
++++ b/src/Bot/Factory/PlayerbotFactory.cpp
+@@ -1051,7 +1051,7 @@
+     if (pmo)
+         pmo->finish();
+ 
+-    if (bot->GetLevel() >= 70)
++    if (bot->GetLevel() >= sPlayerbotAIConfig.RandomBotArenaTeamMinLevel)
+     {
+         pmo = sPerfMonitor.start(PERF_MON_RNDBOT, "PlayerbotFactory_Arenas");
+         RandomPlayerbotFactory::AssignBotToArenaTeam(bot);
+--- a/src/Bot/Factory/RandomPlayerbotFactory.cpp
++++ b/src/Bot/Factory/RandomPlayerbotFactory.cpp
+@@ -952,7 +952,7 @@
+     if (sPlayerbotAIConfig.DeleteRandomBotArenaTeams)
+         return;
+ 
+-    if (bot->GetLevel() < 70)
++    if (bot->GetLevel() < sPlayerbotAIConfig.RandomBotArenaTeamMinLevel)
+         return;
+ 
+     for (uint8 arenaSlot = ARENA_SLOT_2v2; arenaSlot <= ARENA_SLOT_5v5; ++arenaSlot)
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -1279,7 +1279,9 @@
+     }
+ 
+     // If enabled, wait for all bots to have logged in before queueing for Arena's / BG's
+-    if (sPlayerbotAIConfig.RandomBotAutoJoinBG && playerBots.size() >= GetMaxAllowedBotCount())
++    // SW: Mit dem Tagesablauf sind selten alle Bots gleichzeitig online, daher reicht ein einstellbarer Anteil.
++    if (sPlayerbotAIConfig.RandomBotAutoJoinBG &&
++        playerBots.size() * 100 >= uint64(GetMaxAllowedBotCount()) * sPlayerbotAIConfig.RandomBotAutoJoinBGMinOnlinePct)
+     {
+         uint32 randomBotAutoJoinArenaBracket = sPlayerbotAIConfig.RandomBotAutoJoinArenaBracket;
+         uint32 randomBotAutoJoinBGRatedArena2v2Count = sPlayerbotAIConfig.RandomBotAutoJoinBGRatedArena2v2Count;
+--- a/src/PlayerbotAIConfig.cpp
++++ b/src/PlayerbotAIConfig.cpp
+@@ -398,6 +398,8 @@
+ 
+     RandomBotJoinBG = sConfigMgr->GetOption<bool>("Playerbots.RandomBotJoinBG", true);
+     RandomBotAutoJoinBG = sConfigMgr->GetOption<bool>("Playerbots.RandomBotAutoJoinBG", false);
++    RandomBotAutoJoinBGMinOnlinePct =
++        std::min<uint32>(100, sConfigMgr->GetOption<uint32>("Playerbots.RandomBotAutoJoinBGMinOnlinePct", 100));
+ 
+     RandomBotAutoJoinArenaBracket = sConfigMgr->GetOption<int32>("Playerbots.RandomBotAutoJoinArenaBracket", 14);
+ 
+@@ -822,6 +824,8 @@
+     RandomBotArenaTeam3v3Count = sConfigMgr->GetOption<int32>("Playerbots.RandomBotArenaTeam3v3Count", 10);
+     RandomBotArenaTeam5v5Count = sConfigMgr->GetOption<int32>("Playerbots.RandomBotArenaTeam5v5Count", 5);
+     DeleteRandomBotArenaTeams = sConfigMgr->GetOption<bool>("Playerbots.DeleteRandomBotArenaTeams", false);
++    RandomBotArenaTeamMinLevel =
++        std::max<uint32>(10, sConfigMgr->GetOption<uint32>("Playerbots.RandomBotArenaTeamMinLevel", 70));
+     RandomBotArenaTeamMaxRating = sConfigMgr->GetOption<int32>("Playerbots.RandomBotArenaTeamMaxRating", 2000);
+     RandomBotArenaTeamMinRating = sConfigMgr->GetOption<int32>("Playerbots.RandomBotArenaTeamMinRating", 1000);
+ 
+--- a/src/PlayerbotAIConfig.h
++++ b/src/PlayerbotAIConfig.h
+@@ -254,6 +254,7 @@
+ 
+     bool RandomBotJoinBG;
+     bool RandomBotAutoJoinBG;
++    uint32 RandomBotAutoJoinBGMinOnlinePct;  // SW: Anteil eingeloggter Bots, ab dem Auto-Beitritt startet
+ 
+     std::string RandomBotAutoJoinICBrackets;
+     std::string RandomBotAutoJoinEYBrackets;
+@@ -425,6 +426,7 @@
+     uint32 RandomBotArenaTeam3v3Count;
+     uint32 RandomBotArenaTeam5v5Count;
+     bool DeleteRandomBotArenaTeams;
++    uint32 RandomBotArenaTeamMinLevel;  // SW: Mindeststufe fuer Bot-Arena-Teams (Standard 70)
+ 
+     uint32 SelfBotLevel;
+     bool DowngradeMaxLevelBot;

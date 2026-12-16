@@ -1,0 +1,72 @@
+SW (15.11.2026): Während einer Belagerung redet die Stadt deutlich mehr (Nutzer: "noch zu ruhig").
+
+Bots in einer belagerten Hauptstadt: Plauder-Abstand 30–75 s statt 45–180 s, keine 15-%-Hürde
+(RandomChatterBotCommentChance), alte Termine werden beim Belagerungsbeginn vorgezogen; die Plauder-Runde
+läuft während einer Belagerung alle 10 s statt 30 s (sonst kommen die Zeilen stoßweise). Obergrenzen bleiben
+(RateLimit.ScopePerMinute, GlobalPerMinute, MaxConcurrentQueries).
+
+diff --git a/src/mod-ollama-chat_random.cpp b/src/mod-ollama-chat_random.cpp
+index 1c74bdd..74875ec 100644
+--- a/src/mod-ollama-chat_random.cpp
++++ b/src/mod-ollama-chat_random.cpp
+@@ -561,7 +561,13 @@ void OllamaBotRandomChatter::OnUpdate(uint32 diff)
+     static uint32 chatterTimer = 0;
+     if (chatterTimer <= diff)
+     {
+-        chatterTimer = 30000;
++        // SW (Patch 0005): während einer Belagerung alle 10 s statt 30 s, sonst kommt der Stadtchat nur stoßweise
++        bool anySiege = false;
++#ifdef SW_HAS_CITY_SIEGE
++        for (CitySiegeAPI::ActiveSiegeSnapshot const& s : CitySiegeAPI::GetActiveSieges())
++            anySiege = anySiege || s.isActive;
++#endif
++        chatterTimer = anySiege ? 10000 : 30000;
+         HandleRandomChatter();
+     }
+     else
+@@ -610,6 +616,10 @@ void OllamaBotRandomChatter::HandleRandomChatter()
+         // hält die Menge klein.
+         const bool cityBot = g_CityChatterEnable && InOwnCapital(bot);
+         const bool cityAudience = cityBot && world.RealPlayerInZoneAndFaction(bot);
++        // SW (Patch 0005): in einer belagerten Stadt reden die Bots öfter (30–75 s statt 45–180 s, immer)
++        const bool siegeHere = SiegeChatFor(bot, false).active;
++        const uint32_t minInterval = siegeHere ? 30u : g_MinRandomInterval;
++        const uint32_t maxInterval = siegeHere ? 75u : g_MaxRandomInterval;
+ 
+         if (!guildAudience && !nearRealPlayer && !cityAudience)
+             continue;
+@@ -620,9 +630,12 @@ void OllamaBotRandomChatter::HandleRandomChatter()
+             auto it = g_nextRandomChatTime.find(rawGuid);
+             if (it == g_nextRandomChatTime.end())
+             {
+-                g_nextRandomChatTime[rawGuid] = now + urand(g_MinRandomInterval, g_MaxRandomInterval);
++                g_nextRandomChatTime[rawGuid] = now + urand(minInterval, maxInterval);
+                 continue;
+             }
++            // Beginnt eine Belagerung, nicht bis zu 3 Minuten auf den alten Termin warten
++            if (siegeHere && it->second > now + maxInterval)
++                it->second = now + urand(0, maxInterval);
+             if (now < it->second)
+                 continue;
+         }
+@@ -630,10 +643,10 @@ void OllamaBotRandomChatter::HandleRandomChatter()
+         auto reschedule = [&]()
+         {
+             std::lock_guard<std::mutex> lock(g_scheduleMutex);
+-            g_nextRandomChatTime[rawGuid] = now + urand(g_MinRandomInterval, g_MaxRandomInterval);
++            g_nextRandomChatTime[rawGuid] = now + urand(minInterval, maxInterval);
+         };
+ 
+-        if (urand(0, 99) >= g_RandomChatterBotCommentChance)
++        if (!siegeHere && urand(0, 99) >= g_RandomChatterBotCommentChance)
+         {
+             reschedule();
+             continue;
+@@ -643,7 +656,6 @@ void OllamaBotRandomChatter::HandleRandomChatter()
+         // around the bot rather than its own inventory.
+         TopicPick topic = Topics_Pick(bot, world);
+         // SW (Patch 0004): in einer belagerten Stadt ist die Belagerung immer ein Thema
+-        const bool siegeHere = SiegeChatFor(bot, false).active;
+         if (!topic.valid && !cityAudience && !siegeHere)
+         {
+             reschedule();

@@ -1,0 +1,54 @@
+diff --git a/ClientAddon/NemesisTracker/Comm.lua b/ClientAddon/NemesisTracker/Comm.lua
+--- a/ClientAddon/NemesisTracker/Comm.lua
++++ b/ClientAddon/NemesisTracker/Comm.lua
+@@ -78,6 +78,8 @@
+ function NT:BeginBootstrap(count)
+     self.data.bootstrapExpected = tonumber(count) or 0
+     self.data.bootstrapActive = true
++    -- SW: Welche Erzfeinde nennt der Server in diesem Abgleich? Am Ende fliegt der Rest aus dem Cache.
++    self.data.bootstrapSeen = {}
+     self.data.connectionState = "bootstrap"
+     self.data.lastSyncAt = self:GetNow()
+     if self.UI then
+@@ -88,6 +90,23 @@
+ function NT:FinalizeBootstrap()
+     self.data.bootstrapActive = false
+     self.data.connectionState = "live"
++    -- SW: Der Cache liegt in den SavedVariables und hielt Erzfeinde bis zu 48 h fest. Wer starb,
++    -- während man offline war (oder verfiel), blieb als Symbol auf der Karte, bis ein Klick
++    -- „gibt es nicht mehr“ meldete. Der Server schickt alle aktiven Erzfeinde (48 h, bis 300) –
++    -- was er nicht nennt, gibt es nicht mehr.
++    local seen = self.data.bootstrapSeen
++    self.data.bootstrapSeen = nil
++    if seen then
++        for spawnId in pairs(self.data.nemeses) do
++            if not seen[spawnId] then
++                self.data.nemeses[spawnId] = nil
++                if self.data.selectedSpawnId == spawnId then
++                    self.data.selectedSpawnId = nil
++                end
++            end
++        end
++        self.data.bootstrapDone = true
++    end
+     self:SortNemeses()
+     if (not self.data.selectedSpawnId or self:ShouldHideNemesis(self.data.nemeses[self.data.selectedSpawnId])) and self.data.ordered[1] then
+         self.data.selectedSpawnId = self.data.ordered[1].spawnId
+@@ -120,6 +139,17 @@
+     end
+ 
+     local existing = self.data.nemeses[spawnId]
++
++    -- SW: Mitspieler mit altem Cache dürfen nach dem Server-Abgleich keine toten Erzfeinde
++    -- zurückbringen – Peer-Daten frischen nur noch auf, was der Server kennt.
++    if source == "peer-sync" then
++        if not existing and (self.data.bootstrapDone or self.data.bootstrapSeen) then
++            return nil
++        end
++    elseif self.data.bootstrapSeen then
++        self.data.bootstrapSeen[spawnId] = true
++    end
++
+     local incoming = {
+         spawnId = spawnId,
+         creatureEntry = tonumber(fields[startIndex + 1]) or 0,

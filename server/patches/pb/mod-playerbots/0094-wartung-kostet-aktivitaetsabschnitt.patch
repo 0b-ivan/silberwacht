@@ -1,0 +1,275 @@
+SW 0094 (SW-204): Wartung beim Auffrischen kostet, Aktivitätsabschnitt fern von Spielern einstellbar
+
+Befund 29.11.: Beim Auffrischen (RandomPlayerbotMgr::Refresh alle 1–5 h, darin PlayerbotFactory::Refresh) reparierte
+Playerbots die Ausrüstung ohne Kosten und füllte das Gold auf Stufe × 10–50 Silber auf – unabhängig davon, ob der Bot
+gerade aktiv war. Das Taschengeld im RandomPlayerbotMgr hatte 0019 schon abgeschaltet, das Auffüllen in der Fabrik nicht.
+Entscheidung des Users: Reparatur beim Auffrischen kostet Gold wie beim Händler.
+- SwBotAuction::RepairOnRefresh: mit Goldwirtschaft für Zufallsbots DurabilityRepairAll(true, 1.0) – ohne Gold bleiben
+  die nicht bezahlbaren Teile beschädigt, der Bot repariert beim Händler (RPG „repair“). Schalter
+  Auffrischen.ReparaturKostet (sw_bot_einstellung bzw. Playerbots.BotAuction.Auffrischen.ReparaturKostet, Standard 1).
+- PlayerbotFactory::Refresh: mit Goldwirtschaft kein Auffüllen des Golds für Zufallsbots.
+- ReleaseSpiritAction: nach dem Tod zahlen Zufallsbots mit Goldwirtschaft die Reparatur beim Freilassen des Geistes
+  (Entscheidung des Users „soll zahlen“, Schalter Tod.ReparaturKostet, Standard 1). Tod.Reparatur = 0: gar keine
+  Reparatur, der Bot repariert beim Händler.
+- Stundenzeile „SW 0094 Reparatur: … Bots haben bezahlt, … g … s, … nicht ganz bezahlbar, … Tode mit/ohne Reparatur“.
+- Fern von echten Spielern würfelt PlayerbotAI::AllowActive alle BotActiveAloneDurationSeconds (bisher 30 s) neu, wer
+  aktiv ist – Wege, Handel und Quests wurden zerhackt. SwBotZahlTakt (0092) liest jetzt auch Bots.ActiveAloneDauer
+  (Sekunden, 10 s – 4 h) aus sw_bot_einstellung; ohne Schlüssel gilt die Konfiguration (overrides: 1200 s).
+
+diff --git a/src/Ai/Base/Actions/ReleaseSpiritAction.cpp b/src/Ai/Base/Actions/ReleaseSpiritAction.cpp
+index 5c5740a..2dfc2bd 100644
+--- a/src/Ai/Base/Actions/ReleaseSpiritAction.cpp
++++ b/src/Ai/Base/Actions/ReleaseSpiritAction.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "ReleaseSpiritAction.h"
+ #include "SwTeleLog.h"
++#include "SwBotAuction.h"
+ #include "Corpse.h"
+ #include "Event.h"
+ #include "GameGraveyard.h"
+@@ -48,7 +49,7 @@ bool ReleaseSpiritAction::Execute(Event event)
+     botAI->TellMasterNoFacing(message);
+ 
+     IncrementDeathCount();
+-    bot->DurabilityRepairAll(false, 1.0f, false);
++    SwBotAuction::RepairOnRelease(bot);  // SW 0094 (SW-204): Schalter Tod.Reparatur
+     LogRelease("released");
+ 
+     WorldPacket releasePacket(CMSG_REPOP_REQUEST);
+@@ -89,7 +90,7 @@ void ReleaseSpiritAction::LogRelease(std::string const& releaseMsg) const
+ bool AutoReleaseSpiritAction::Execute(Event /*event*/)
+ {
+     IncrementDeathCount();
+-    bot->DurabilityRepairAll(false, 1.0f, false);
++    SwBotAuction::RepairOnRelease(bot);  // SW 0094 (SW-204): Schalter Tod.Reparatur
+     LogRelease("auto released");
+ 
+     WorldPacket packet(CMSG_REPOP_REQUEST);
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 7a13e1c..3e70385 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -17,6 +17,7 @@
+ #include "ReputationMgr.h"
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cmath>
+ #include <cctype>
+ #include <cstdio>
+@@ -7660,6 +7661,102 @@ namespace SwBotAuction
+ 
+     bool GoldEconomy() { return Opt<bool>("Gold.Economy", true); }
+ 
++    // SW 0094 (SW-204): Zählwerk für die Stundenzeile „SW 0094 Reparatur“
++    namespace
++    {
++        std::atomic<uint32> g_repBots{0}, g_repTeilweise{0}, g_repTodAus{0}, g_repTod{0};
++        std::atomic<uint64> g_repKupfer{0};
++        std::atomic<uint32> g_repNaechste{0};
++
++        void RepairStunde()
++        {
++            uint32 const now = Now();
++            uint32 due = g_repNaechste.load();
++            if (!due)
++            {
++                g_repNaechste.compare_exchange_strong(due, now + HOUR);
++                return;
++            }
++            if (now < due || !g_repNaechste.compare_exchange_strong(due, now + HOUR))
++                return;
++            uint32 const bots = g_repBots.exchange(0), teil = g_repTeilweise.exchange(0), tod = g_repTodAus.exchange(0);
++            uint32 const tode = g_repTod.exchange(0);
++            uint64 const kupfer = g_repKupfer.exchange(0);
++            if (bots || tod || tode)
++                LOG_INFO("playerbots", "SW 0094 Reparatur: {} Bots haben bezahlt, {} g {} s, {} nicht ganz bezahlbar, {} Tode mit Reparatur, "
++                         "{} Tode ohne Reparatur", bots, kupfer / 10000, (kupfer / 100) % 100, teil, tode, tod);
++        }
++
++        bool Beschaedigt(Player* bot)
++        {
++            for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
++            {
++                Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
++                if (!item)
++                    continue;
++                uint32 const maxD = item->GetUInt32Value(ITEM_FIELD_MAXDURABILITY);
++                if (maxD && item->GetUInt32Value(ITEM_FIELD_DURABILITY) < maxD)
++                    return true;
++            }
++            return false;
++        }
++    }
++
++    namespace
++    {
++        void RepairPaid(Player* bot)
++        {
++            uint32 const vorher = bot->GetMoney();
++            bot->DurabilityRepairAll(true, 1.0f, false);
++            uint32 const nachher = bot->GetMoney();
++            if (vorher > nachher)
++            {
++                ++g_repBots;
++                g_repKupfer += vorher - nachher;
++            }
++            if (Beschaedigt(bot))
++                ++g_repTeilweise;
++            RepairStunde();
++        }
++    }
++
++    void RepairOnRefresh(Player* bot)
++    {
++        if (!bot)
++            return;
++        if (!sRandomPlayerbotMgr.IsRandomBot(bot) || !GoldEconomy() || !Opt<bool>("Auffrischen.ReparaturKostet", true))
++        {
++            bot->DurabilityRepairAll(false, 1.0f, false);
++            return;
++        }
++        RepairPaid(bot);
++    }
++
++    bool RepairOnRelease(Player* bot)
++    {
++        if (!bot)
++            return false;
++        if (!sRandomPlayerbotMgr.IsRandomBot(bot))
++        {
++            bot->DurabilityRepairAll(false, 1.0f, false);
++            return true;
++        }
++        if (!Opt<bool>("Tod.Reparatur", true))
++        {
++            ++g_repTodAus;
++            RepairStunde();
++            return false;
++        }
++        if (!GoldEconomy() || !Opt<bool>("Tod.ReparaturKostet", true))
++        {
++            bot->DurabilityRepairAll(false, 1.0f, false);
++            return true;
++        }
++        ++g_repTod;
++        RepairPaid(bot);
++        return true;
++    }
++
+     uint32 RandomizedMoney(Player* bot, uint32 rolled)
+     {
+         if (!bot)
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+index 395393f..389aa0c 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -96,6 +96,16 @@ namespace SwBotAuction
+     // Auffrischen entfällt. Wölfe bekommen wie bisher nie weniger als vorher.
+     bool GoldEconomy();
+ 
++    // SW 0094 (SW-204): Reparatur beim Auffrischen (RandomPlayerbotMgr::Refresh, PlayerbotFactory::Refresh) kostet wie
++    // beim Händler (ohne Rufrabatt). Fehlt das Gold, bleiben die Teile beschädigt, die nicht mehr bezahlbar sind – der Bot
++    // repariert dann selbst beim Händler (RPG „repair“ ab 50 % Haltbarkeit). Schalter Auffrischen.ReparaturKostet
++    // (Standard an), nur mit Goldwirtschaft und nur für Zufallsbots; sonst wie bisher ohne Kosten.
++    void RepairOnRefresh(Player* bot);
++    // SW 0094: Reparatur beim Freilassen des Geistes (Playerbots-Standard: ohne Kosten). Mit Goldwirtschaft zahlen
++    // Zufallsbots wie beim Händler (Schalter Tod.ReparaturKostet, Standard an; Entscheidung des Users 29.11.).
++    // Tod.Reparatur = 0: gar keine Reparatur, der Schaden durch den Tod bleibt, der Bot repariert beim Händler.
++    bool RepairOnRelease(Player* bot);
++
+     // SW Handwerkerkette: Beim Auffrischen (PlayerbotFactory::ClearInventory, alle 1–5 Std) löscht Playerbots die
+     // Taschen. Handelsware bleibt: Börsenware/Hergestelltes, Handwerksware, Edelsteine, lohnende Ausrüstung –
+     // höchstens Refresh.KeepMaxStacks Stapel (kept zählt mit). true = behalten.
+diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFactory.cpp
+index 2ad3907..ef3d395 100644
+--- a/src/Bot/Factory/PlayerbotFactory.cpp
++++ b/src/Bot/Factory/PlayerbotFactory.cpp
+@@ -1129,12 +1129,17 @@ void PlayerbotFactory::Refresh()
+     }
+     if (bot->GetLevel() >= sPlayerbotAIConfig.MinEnchantingBotLevel)
+         ApplyEnchantAndGemsNew();
+-    bot->DurabilityRepairAll(false, 1.0f, false);
++    SwBotAuction::RepairOnRefresh(bot);  // SW 0094 (SW-204): mit Goldwirtschaft bezahlt
+     if (bot->isDead())
+         bot->ResurrectPlayer(1.0f, false);
+-    uint32 money = urand(level * 1000, level * 5 * 1000);
+-    if (bot->GetMoney() < money)
+-        bot->SetMoney(money);
++    // SW 0094 (SW-204): mit Goldwirtschaft kein Auffüllen auf Stufe × 10–50 Silber – Gold wird verdient (wie 0019 im
++    // RandomPlayerbotMgr::Refresh); wer pleite ist, bettelt oder leiht (0034)
++    if (!SwBotAuction::GoldEconomy() || !sRandomPlayerbotMgr.IsRandomBot(bot))
++    {
++        uint32 money = urand(level * 1000, level * 5 * 1000);
++        if (bot->GetMoney() < money)
++            bot->SetMoney(money);
++    }
+     // bot->SaveToDB(false, false);
+ }
+ 
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 75b5bcc..a8caf6a 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -419,7 +419,7 @@ void RandomPlayerbotMgr::ApplyDailyPopulation(uint32 target)
+ static bool SwBotZahlTakt()
+ {
+     static bool init = false;
+-    static uint32 dateiMin = 0, dateiMax = 0, dateiAlone = 0;
++    static uint32 dateiMin = 0, dateiMax = 0, dateiAlone = 0, dateiDauer = 30;
+     static time_t naechste = 0;
+     time_t const now = time(nullptr);
+     if (!init)
+@@ -428,6 +428,7 @@ static bool SwBotZahlTakt()
+         dateiMin = sPlayerbotAIConfig.MinRandomBots;
+         dateiMax = sPlayerbotAIConfig.MaxRandomBots;
+         dateiAlone = sPlayerbotAIConfig.BotActiveAlone;
++        dateiDauer = std::max<uint32>(1, sPlayerbotAIConfig.BotActiveAloneDurationSeconds);
+         CharacterDatabase.DirectExecute("CREATE TABLE IF NOT EXISTS sw_bot_einstellung (schluessel VARCHAR(80) NOT NULL PRIMARY KEY, "
+                                         "wert VARCHAR(40) NOT NULL, von VARCHAR(40) NOT NULL DEFAULT '', "
+                                         "geaendert TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)");
+@@ -436,9 +437,10 @@ static bool SwBotZahlTakt()
+         return false;
+     naechste = now + MINUTE;
+ 
+-    uint32 neuMin = dateiMin, neuMax = dateiMax, neuAlone = dateiAlone;
++    uint32 neuMin = dateiMin, neuMax = dateiMax, neuAlone = dateiAlone, neuDauer = dateiDauer;
+     if (QueryResult r = CharacterDatabase.Query(
+-            "SELECT schluessel, wert FROM sw_bot_einstellung WHERE schluessel IN ('Bots.Min', 'Bots.Max', 'Bots.ActiveAlone')"))
++            "SELECT schluessel, wert FROM sw_bot_einstellung WHERE schluessel IN ('Bots.Min', 'Bots.Max', 'Bots.ActiveAlone', "
++            "'Bots.ActiveAloneDauer')"))
+     {
+         do
+         {
+@@ -452,12 +454,21 @@ static bool SwBotZahlTakt()
+                 neuMax = *v;
+             else if (k == "Bots.ActiveAlone")
+                 neuAlone = std::clamp<uint32>(*v, 0, 100);
++            else if (k == "Bots.ActiveAloneDauer")  // SW 0094 (SW-204): Sekunden je Aktivitätsabschnitt
++                neuDauer = std::clamp<uint32>(*v, 10, 4 * HOUR);
+         } while (r->NextRow());
+     }
+     if (neuMin > neuMax)
+         neuMin = neuMax;
+ 
+     bool const zahl = neuMin != sPlayerbotAIConfig.MinRandomBots || neuMax != sPlayerbotAIConfig.MaxRandomBots;
++    // SW 0094 (SW-204): Länge der Aktivitätsabschnitte fern von Spielern (Playerbots.BotActiveAloneDurationSeconds)
++    if (neuDauer != sPlayerbotAIConfig.BotActiveAloneDurationSeconds)
++    {
++        LOG_INFO("playerbots", "SW 0094 Aktivitätsabschnitt: {} s -> {} s", sPlayerbotAIConfig.BotActiveAloneDurationSeconds,
++                 neuDauer);
++        sPlayerbotAIConfig.BotActiveAloneDurationSeconds = neuDauer;
++    }
+     if (!zahl && neuAlone == sPlayerbotAIConfig.BotActiveAlone)
+         return false;
+ 
+@@ -2985,7 +2996,7 @@ void RandomPlayerbotMgr::Refresh(Player* bot)
+ 
+     botAI->Reset();
+ 
+-    bot->DurabilityRepairAll(false, 1.0f, false);
++    SwBotAuction::RepairOnRefresh(bot);  // SW 0094 (SW-204): mit Goldwirtschaft bezahlt
+     bot->SetFullHealth();
+     bot->SetPvP(sWorld->IsPvPRealm());
+     PlayerbotFactory factory(bot, bot->GetLevel());

@@ -1,0 +1,22 @@
+SW (Spieltest TBC 20.11.2026): Beim Abgeben einer Quest schaltete mod-transmog alle Wahlbelohnungen frei,
+nicht nur die gewählte. Jetzt nur noch die festen Belohnungen; die gewählte kommt über OnPlayerStoreNewItem.
+
+--- a/src/transmog_scripts.cpp
++++ b/src/transmog_scripts.cpp
+@@ -900,14 +900,8 @@
+     {
+         if (!sT->GetUseCollectionSystem() || !quest)
+             return;
+-        for (uint8 i = 0; i < QUEST_REWARD_CHOICES_COUNT; ++i)
+-        {
+-            uint32 itemId = uint32(quest->RewardChoiceItemId[i]);
+-            if (!itemId)
+-                continue;
+-            ItemTemplate const* itemTemplate = sObjectMgr->GetItemTemplate(itemId);
+-            AddToDatabase(player, itemTemplate);
+-        }
++        // SW: Wahlbelohnungen nicht mehr alle freischalten – die gewählte kommt über OnPlayerStoreNewItem in die
++        // Sammlung (gebunden sofort, BoE beim Anlegen), die anderen bekommt man nicht (Spieltest TBC 20.11.2026).
+ 
+         for (uint8 i = 0; i < QUEST_REWARDS_COUNT; ++i)
+         {

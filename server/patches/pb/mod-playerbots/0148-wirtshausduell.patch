@@ -1,0 +1,394 @@
+SW 0148 Gasthausleben: Wirtshausduell betrunkener Bots (SW-552)
+
+Auf 0147. Wunsch User 7.12.: betrunkene Bots fordern sich abends heraus und tragen das Duell vor der Gaststätte
+aus – mit Folgen für Gedächtnis und Charakter.
+- Ab dem DuellKruege-ten Krug (4; der Rausch des Spiels baut sich zu schnell ab) nach jedem Krug mit DuellProzent
+  (20) Streit mit einem Tischnachbarn (gleiche Fraktion, höchstens DuellStufen 5 Stufen Abstand, je Besuch ein Streit).
+- Charakter (Seelenfaden Wesen/Gemüt, nur gelesen): Mut ≥ 2 einen Krug früher, Mut ≤ −2 einen später; Chance ×(1 +
+  0,25 × Mut), schlechte Laune ×1,5, gute ×0,7, Wert Ehre ×1,3. Der Herausgeforderte kneift bei Mut ≤ −2 mit
+  KneifenProzent (70) – Erinnerung bei beiden, Zähler wirtshausduell_gekniffen.
+- Beide gehen zum letzten Punkt draußen auf dem Weg hinein (vor der Tür), der Streitsucher fordert per Duellzauber
+  7266 heraus (wie Seelenfaden-Wille 0141), angenommen wird über AcceptDuelAction. Nach DuellMinuten (4) ohne
+  Duell zurück an den Tisch.
+- Folgen: Seelenfaden zählt duell_sieg / duell_niederlage selbst (Gemüt, Erlebnis); neu dazu Erinnerung im
+  Gedächtnis beider (mod_pbc_memories), Chronik „wirtshausduell“, Glut Sieger + DuellGlutSieger (5), Verlierer
+  − DuellGlutVerlierer (10). Der Verlierer geht heim, der Sieger zurück an den Tisch.
+- Neu SwLebensglut::GlutAendern. Zähler wirtshausduell_streit, _gefordert, wirtshausduell, _abbruch.
+- SW-561: Würfeltopf ab WuerfelChronikKupfer (2000) → Chronik „wuerfel_gewinn“ (Partner = erster Verlierer); daraus macht
+  die Taverne ein Thema (lebensglut.php, Filter sw_tav_th_anlaesse).
+
+diff --git a/src/Ai/World/Rpg/SwGasthaus.cpp b/src/Ai/World/Rpg/SwGasthaus.cpp
+index b69fef9..f2cda20 100644
+--- a/src/Ai/World/Rpg/SwGasthaus.cpp
++++ b/src/Ai/World/Rpg/SwGasthaus.cpp
+@@ -11,6 +11,8 @@
+ #include "SwBotAuction.h"
+ #include "SwLebensglut.h"
+ #include "SwPlatz.h"
++#include "SwSeelenfaden.h"
++#include "SwSeelenfadenIntern.h"
+ #include "SwStadtgespraech.h"
+ #include "NewRpgInfo.h"
+ #include "ObjectAccessor.h"
+@@ -22,6 +24,7 @@
+ #include "ScriptMgr.h"
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <ctime>
+ #include <initializer_list>
+ #include <iterator>
+@@ -101,6 +104,15 @@ namespace
+         uint32 spielAb = 0;
+         uint32 ohneRast = 0;   // seit wann nicht mehr in der Rast
+         uint8 kruege = 0;
++        // SW 0148 (SW-552): Wirtshausduell
++        float gx = 0, gy = 0, gz = 0;          // Gastwirt (Rückweg an den Tisch)
++        bool aussen = false;                   // letzter Punkt draußen auf dem Weg hinein bekannt
++        float ax = 0, ay = 0, az = 0;
++        uint8 duell = 0;                       // 0 keins, 1 auf dem Weg nach draußen, 2 herausgefordert
++        bool gestritten = false;               // je Besuch höchstens ein Streit
++        bool fordert = false;
++        ObjectGuid gegner;
++        uint32 duellBis = 0;
+     };
+ 
+     std::mutex g_mx;
+@@ -111,6 +123,13 @@ namespace
+ 
+     void Stat(char const* art, uint32 n, uint64 kupfer) { SwLebensglut::Zaehle(art, n, kupfer); }
+ 
++    // Wesen und Gemüt aus dem Seelenfaden (0138/0141) – false = kein Seelenfaden, dann Standardwerte
++    bool Seele(Player* p, SwSeelenfaden::Regeln::Wesen& w, SwSeelenfaden::Regeln::Gemuet& g)
++    {
++        return p && SwSeelenfaden::An() && SwSeelenfaden::Betrifft(p) &&
++               SwSeelenfaden::Intern::SeeleVon(p->GetGUID().GetCounter(), w, g);
++    }
++
+     bool Zahlen(Player* bot, uint64 preis)
+     {
+         if (!preis || bot->GetMoney() < preis)
+@@ -146,6 +165,8 @@ namespace
+         return r;
+     }
+ 
++    void Streit(Player* bot, Besuch& b, uint32 now);
++
+     void Krug(Player* bot, Besuch& b, uint32 now)
+     {
+         b.krugAb = now + urand(10, 20) * MINUTE;
+@@ -155,14 +176,134 @@ namespace
+             return;
+         SwBotAuction::Statistik("gasthaus_krug", 1, preis);
+         bot->HandleEmoteCommand(EMOTE_ONESHOT_EAT_NO_SHEATHE);
++        // Rausch baut sich im Spiel schnell ab (1 Punkt je 9 s) – je Krug ab dem dritten neu setzen, damit man es sieht
+         if (++b.kruege >= 3)
+-            bot->SetDrunkValue(uint8(std::min<uint32>(100, bot->GetDrunkValue() + 25)));
++            bot->SetDrunkValue(uint8(std::max<uint32>(bot->GetDrunkValue(), std::min<uint32>(100, 40 + 20 * (b.kruege - 3)))));
+         if (urand(0, 99) < 35)
+             SwStadtgespraech::Sagen(bot, b.kruege >= 3
+                                               ? Eins({"Noch einen! ...hicks.", "Wirt! Der Krug ist schon wieder leer.",
+                                                       "Auf uns! Und auf den Wirt!"})
+                                               : Eins({"Wirt, einen Krug!", "Noch eine Runde, bitte.",
+                                                       "Ein Bier für mich.", "Auf die Gesundheit!"}));
++        // Streitlust nach Charakter: Mutige werden einen Krug früher laut, Vorsichtige einen später; Mut, schlechte
++        // Laune und der Wert Ehre machen den Streit wahrscheinlicher, gute Laune unwahrscheinlicher
++        int32 schwelle = int32(U("DuellKruege", 4));
++        float chance = float(U("DuellProzent", 20));
++        SwSeelenfaden::Regeln::Wesen w;
++        SwSeelenfaden::Regeln::Gemuet g;
++        if (Seele(bot, w, g))
++        {
++            schwelle += w.mut >= 2 ? -1 : w.mut <= -2 ? 1 : 0;
++            chance *= 1.0f + 0.25f * float(w.mut);
++            chance *= g.laune < -3.0f ? 1.5f : g.laune > 3.0f ? 0.7f : 1.0f;
++            if (w.wert == SwSeelenfaden::Regeln::WERT_EHRE)
++                chance *= 1.3f;
++        }
++        if (int32(b.kruege) >= std::max<int32>(1, schwelle) && float(urand(0, 99)) < std::clamp(chance, 0.0f, 95.0f))
++            Streit(bot, b, now);
++    }
++
++    // SW 0148 (SW-552): betrunkener Streit am Tisch – beide gehen vor die Tür und tragen ein Duell aus
++    void Streit(Player* bot, Besuch& b, uint32 now)
++    {
++        if (!b.aussen || b.duell || b.gestritten || bot->duel)
++            return;
++        std::vector<Player*> kandidaten;
++        for (Player* p : Tisch(bot, 6.0f))
++        {
++            auto it = g_besuch.find(p->GetGUID().GetCounter());
++            if (it == g_besuch.end() || it->second.duell || it->second.gestritten || p->duel ||
++                p->GetTeamId() != bot->GetTeamId() ||
++                std::abs(int32(p->GetLevel()) - int32(bot->GetLevel())) > int32(U("DuellStufen", 5)))
++                continue;
++            kandidaten.push_back(p);
++        }
++        if (kandidaten.empty())
++            return;
++        Player* g = kandidaten[urand(0, uint32(kandidaten.size()) - 1)];
++        Besuch& gb = g_besuch[g->GetGUID().GetCounter()];
++        // Wer wenig Mut hat, kneift meistens – auch das merkt man sich
++        SwSeelenfaden::Regeln::Wesen gw;
++        SwSeelenfaden::Regeln::Gemuet gg;
++        if (Seele(g, gw, gg) && gw.mut <= -2 && urand(0, 99) < U("KneifenProzent", 70))
++        {
++            b.gestritten = gb.gestritten = true;
++            SwStadtgespraech::Sagen(bot, Eins({"Du hast mein Bier umgestoßen!", "Was hast du da gerade gesagt?!"}));
++            SwStadtgespraech::Sagen(g, Eins({"Lass gut sein, ich will keinen Ärger.", "Schon gut, schon gut ... ich geh ja.",
++                                              "Ich hab nichts gesagt, ehrlich."}));
++            SwLebensglut::Erinnern(g, "Du hast im Gasthaus vor " + bot->GetName() + " gekniffen.", 3);
++            SwLebensglut::Erinnern(bot, g->GetName() + " hat im Gasthaus vor dir gekniffen.", 2);
++            Stat("wirtshausduell_gekniffen", 1, 0);
++            return;
++        }
++        for (Besuch* x : {&b, &gb})
++        {
++            x->duell = 1;
++            x->gestritten = true;
++            x->duellBis = now + U("DuellMinuten", 4) * MINUTE;
++            x->ax = b.ax;
++            x->ay = b.ay;
++            x->az = b.az;
++        }
++        b.fordert = true;
++        gb.fordert = false;
++        b.gegner = g->GetGUID();
++        gb.gegner = bot->GetGUID();
++        SwStadtgespraech::Sagen(bot, Eins({"Was hast du da gerade gesagt?!", "Du hast mein Bier umgestoßen!",
++                                            "Noch ein Wort, und wir klären das draußen.",
++                                            "Du schaust mich schon den ganzen Abend so an. Raus!"}));
++        SwStadtgespraech::Sagen(g, Eins({"Draußen. Jetzt.", "Na komm, du Großmaul.",
++                                          "Das wirst du bereuen ... hicks."}));
++        Stat("wirtshausduell_streit", 1, 0);
++    }
++
++    // Duell beendet oder abgebrochen: zurück an den Tisch (oder heim)
++    void Zurueck(Player* bot, Besuch& b, bool heim)
++    {
++        b.duell = 0;
++        b.fordert = false;
++        b.gegner = ObjectGuid::Empty;
++        if (heim)
++        {
++            b.bis = 0;  // Takt räumt den Besuch weg
++            return;
++        }
++        b.angekommen = false;
++        b.seit = Now();
++        if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
++            ai->rpgInfo.ChangeToGoCamp(WorldPosition(bot->GetMapId(), b.gx, b.gy, b.gz));
++    }
++
++    // Takt für Bots im Streit: hinaus, herausfordern, auf das Ende warten
++    void DuellSchritt(Player* bot, PlayerbotAI* ai, Besuch& b, uint32 now)
++    {
++        if (now > b.duellBis && !bot->duel)
++        {
++            Stat("wirtshausduell_abbruch", 1, 0);
++            Zurueck(bot, b, false);
++            return;
++        }
++        if (b.duell == 2 || bot->duel)
++            return;
++        if (bot->GetExactDist2d(b.ax, b.ay) > 8.0f)
++        {
++            if (ai->rpgInfo.GetStatus() != RPG_GO_CAMP)
++                ai->rpgInfo.ChangeToGoCamp(WorldPosition(bot->GetMapId(), b.ax, b.ay, b.az));
++            return;
++        }
++        if (!b.fordert)
++            return;
++        Player* g = ObjectAccessor::FindConnectedPlayer(b.gegner);
++        if (!g || !g->IsAlive() || g->duel || g->IsInCombat() || g->HasRestFlag(REST_FLAG_IN_TAVERN) ||
++            bot->HasRestFlag(REST_FLAG_IN_TAVERN) || !bot->IsWithinDistInMap(g, 10.0f))
++            return;
++        bot->SetSelection(g->GetGUID());
++        bot->CastSpell(g, 7266, false);  // Duell – wie Seelenfaden-Wille; die Annahme macht AcceptDuelAction
++        b.duell = 2;
++        auto it = g_besuch.find(g->GetGUID().GetCounter());
++        if (it != g_besuch.end())
++            it->second.duell = 2;
++        Stat("wirtshausduell_gefordert", 1, 0);
+     }
+ 
+     void Reden(Player* bot, Besuch& b, uint32 now)
+@@ -274,10 +415,15 @@ namespace
+         if (!sieger)
+             return;  // fünfmal Gleichstand – Einsätze bleiben, wo sie sind
+         uint64 topf = 0;
++        Player* verlierer = nullptr;
++        uint32 mitspieler = 0;
+         for (Player* p : runde)
+             if (p != sieger && Zahlen(p, einsatz))
+             {
+                 topf += einsatz;
++                ++mitspieler;
++                if (!verlierer)
++                    verlierer = p;
+                 SwLebensglut::Erinnern(p, "Du hast beim Würfeln im Gasthaus " + Geld(einsatz) + " an " +
+                                                sieger->GetName() + " verloren.", 2);
+             }
+@@ -288,6 +434,11 @@ namespace
+                                                "Danke für die Spende, Freunde."}));
+         SwLebensglut::Erinnern(sieger, "Du hast beim Würfeln im Gasthaus " + Geld(topf) + " gewonnen.", 3);
+         Stat("wuerfel_spiel", 1, topf);
++        // SW-561: großer Topf → Chronik (die Taverne macht daraus ein Thema)
++        if (topf >= U("WuerfelChronikKupfer", 2000))
++            SwLebensglut::Chronik(sieger, "wuerfel_gewinn", topf, verlierer,
++                                   "gewann beim Würfeln im Gasthaus " + Geld(topf) + " gegen " +
++                                       (mitspieler > 1 ? std::to_string(mitspieler) + " Mitspieler" : verlierer->GetName()));
+         for (Player* p : runde)
+         {
+             auto it = g_besuch.find(p->GetGUID().GetCounter());
+@@ -311,8 +462,9 @@ namespace
+                 Besuch& b = it->second;
+                 Player* bot = ObjectAccessor::FindConnectedPlayer(b.guid);
+                 PlayerbotAI* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
+-                bool raus = !bot || !ai || !bot->IsAlive() || now >= b.bis || (!b.angekommen && now > b.seit + 20 * MINUTE);
+-                if (!raus && b.angekommen)
++                bool raus = !bot || !ai || !bot->IsAlive() || now >= b.bis ||
++                            (!b.angekommen && !b.duell && now > b.seit + 20 * MINUTE);
++                if (!raus && b.angekommen && !b.duell)
+                 {
+                     if (ai->rpgInfo.GetStatus() != RPG_REST)
+                     {
+@@ -328,6 +480,19 @@ namespace
+                     it = g_besuch.erase(it);
+                     continue;
+                 }
++                if (!b.angekommen && !b.duell && !bot->HasRestFlag(REST_FLAG_IN_TAVERN))
++                {
++                    b.aussen = true;
++                    b.ax = bot->GetPositionX();
++                    b.ay = bot->GetPositionY();
++                    b.az = bot->GetPositionZ();
++                }
++                if (b.duell)
++                {
++                    DuellSchritt(bot, ai, b, now);
++                    ++it;
++                    continue;
++                }
+                 if (b.angekommen && ai->rpgInfo.GetStatus() == RPG_REST && !bot->IsInCombat())
+                 {
+                     if (b.nacht || nachtzeit)
+@@ -350,6 +515,51 @@ namespace
+             SwLebensglut::Nickerchen(bot, false);
+     }
+ 
++    // SW 0148 (SW-552): Folgen des Wirtshausduells – Gedächtnis, Chronik, Glut. Gemüt und Erlebnis zählt der
++    // Seelenfaden selbst (duell_sieg / duell_niederlage in OnPlayerDuelEnd).
++    class GasthausPlayerScript : public PlayerScript
++    {
++    public:
++        GasthausPlayerScript() : PlayerScript("SwGasthausPlayerScript", {PLAYERHOOK_ON_DUEL_END}) {}
++
++        void OnPlayerDuelEnd(Player* winner, Player* loser, DuelCompleteType type) override
++        {
++            if (!winner || !loser || !SwGasthaus::An())
++                return;
++            bool sieg = false;
++            {
++                std::lock_guard<std::mutex> lock(g_mx);
++                auto w = g_besuch.find(winner->GetGUID().GetCounter());
++                auto l = g_besuch.find(loser->GetGUID().GetCounter());
++                if (w == g_besuch.end() || l == g_besuch.end() || !w->second.duell || !l->second.duell ||
++                    w->second.gegner != loser->GetGUID())
++                    return;
++                sieg = type != DUEL_INTERRUPTED;
++                Zurueck(winner, w->second, false);
++                Zurueck(loser, l->second, sieg);  // der Verlierer geht heim
++            }
++            if (!sieg)
++            {
++                Stat("wirtshausduell_abbruch", 1, 0);
++                return;
++            }
++            Stat("wirtshausduell", 1, 0);
++            SwStadtgespraech::Sagen(winner, Eins({"Und das nächste Mal hältst du den Mund!", "Wer will noch?",
++                                                   "So, und jetzt noch ein Bier."}));
++            SwStadtgespraech::Sagen(loser, Eins({"Ich ... brauch erst mal frische Luft.", "Das war Glück, sonst nichts.",
++                                                  "Mein Kopf ... ich geh heim."}));
++            SwLebensglut::Erinnern(winner, "Du hast " + loser->GetName() +
++                                                " nach einem Streit im Gasthaus vor der Tür im Duell besiegt.", 4);
++            SwLebensglut::Erinnern(loser, winner->GetName() +
++                                               " hat dich nach einem Streit im Gasthaus vor der Tür im Duell besiegt. "
++                                               "Der Kopf brummt noch.", 5);
++            SwLebensglut::Chronik(winner, "wirtshausduell", 0, loser,
++                                   "besiegte " + loser->GetName() + " nach einem Streit im Gasthaus im Duell");
++            SwLebensglut::GlutAendern(winner, float(U("DuellGlutSieger", 5)));
++            SwLebensglut::GlutAendern(loser, -float(U("DuellGlutVerlierer", 10)));
++        }
++    };
++
+     class GasthausWorldScript : public WorldScript
+     {
+     public:
+@@ -438,6 +648,9 @@ namespace SwGasthaus
+         b.guid = bot->GetGUID();
+         b.nacht = nacht;
+         b.seit = now;
++        b.gx = x;
++        b.gy = y;
++        b.gz = z;
+         b.bis = nacht ? Morgen() : now + urand(U("MinMinuten", 30), std::max(U("MinMinuten", 30), U("MaxMinuten", 90))) * MINUTE;
+         {
+             std::lock_guard<std::mutex> lock(g_mx);
+@@ -473,7 +686,7 @@ namespace SwGasthaus
+     {
+         std::lock_guard<std::mutex> lock(g_mx);
+         auto it = g_besuch.find(bot->GetGUID().GetCounter());
+-        if (it == g_besuch.end() || !it->second.angekommen)
++        if (it == g_besuch.end() || !it->second.angekommen || it->second.duell)
+             return false;
+         if (Now() >= it->second.bis || bot->IsInCombat())
+         {
+@@ -483,5 +696,9 @@ namespace SwGasthaus
+         return true;
+     }
+ 
+-    void AddScripts() { new GasthausWorldScript(); }
++    void AddScripts()
++    {
++        new GasthausWorldScript();
++        new GasthausPlayerScript();
++    }
+ }
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index e5c797b..c0263c4 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -1479,6 +1479,19 @@ namespace SwLebensglut
+         return z ? z->glut : -1.0f;
+     }
+ 
++    void GlutAendern(Player* bot, float delta)
++    {
++        if (!bot)
++            return;
++        std::lock_guard<std::mutex> lock(g_mx);
++        if (Zustand* z = Finde(bot))
++            if (z->glut >= 0)
++            {
++                z->glut = std::clamp(z->glut + delta, 0.0f, 100.0f);
++                z->geaendert = true;
++            }
++    }
++
+     bool Spart(Player* bot) { return Betrifft(bot) && LageVon(bot) >= LAGE_KNAPP; }
+ 
+     void Mahlzeit(Player* bot, bool trinken)
+diff --git a/src/Ai/World/Rpg/SwLebensglut.h b/src/Ai/World/Rpg/SwLebensglut.h
+index 0ed68e8..cd70217 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.h
++++ b/src/Ai/World/Rpg/SwLebensglut.h
+@@ -64,6 +64,8 @@ namespace SwLebensglut
+     uint8 LageVon(Player* bot);
+     // SW 0138 (SW-466): zuletzt berechnete Glut 0–100 (thread-sicher; −1 = unbekannt)
+     float GlutVon(Player* bot);
++    // SW 0148 (SW-552): Glut um delta ändern (Wirtshausduell: Prellungen, Stolz) – thread-sicher, 0–100
++    void GlutAendern(Player* bot, float delta);
+     // knapp oder schlechter: billigstes Essen, kein Gasthauszimmer
+     bool Spart(Player* bot);
+     // echtes Essen/Trinken aus der Tasche (Map-Thread)

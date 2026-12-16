@@ -1,0 +1,22 @@
+.DS_Store
+__pycache__/
+*.pyc
+# Blizzard-Inhalte nie ins Git
+*.mpq
+*.dll
+*.exe
+*.blp
+*.dbc
+*.vmtile
+*.vmtree
+*.mmtile
+GlueXML/
+.env
+/daten/**
+!/daten/**/
+!/daten/**/.gitkeep
+# Lore-/Wiki-Rohdaten gehören ins Git (Betreiber 15.12.2026); daten/wowhead (1,5 GB) kommt als Release-Paket (16.12.)
+!/daten/wdb-lore/**
+!/daten/wdb-wiki/**
+# Lokale Reste (z. B. _vorher-<datum>) nie ins Git
+/daten/_*/

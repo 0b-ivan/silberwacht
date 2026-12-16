@@ -1,0 +1,25 @@
+diff -ru a/packages/client/src/interface/Home.tsx b/packages/client/src/interface/Home.tsx
+--- a/packages/client/src/interface/Home.tsx
++++ b/packages/client/src/interface/Home.tsx
+@@ -1,4 +1,4 @@
+-import { Show } from "solid-js";
++import { Show, createEffect } from "solid-js";
+ 
+ import { css, cva } from "styled-system/css";
+ import { styled } from "styled-system/jsx";
+@@ -117,6 +117,15 @@
+   const kanal = (name: string) =>
+     halle()?.channels.find((c) => c.name === name);
+ 
++  // Silberwacht (SW-816), User 13.12.: „wofür soll die Seite sein?“ – wer in der Halle ist, landet gleich in „Allgemein“
++  // (sonst im zuletzt offenen Kanal der Halle); die Startseite sieht nur, wer noch keine Halle hat.
++  createEffect(() => {
++    const h = halle();
++    if (!h) return;
++    const allgemein = kanal("Allgemein");
++    navigate(allgemein ? `/server/${h.id}/channel/${allgemein.id}` : `/server/${h.id}`, { replace: true });
++  });
++
+   return (
+     <Base>
+       <Header placement="primary">

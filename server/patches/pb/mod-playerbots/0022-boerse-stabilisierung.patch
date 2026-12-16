@@ -1,0 +1,175 @@
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 56b35ec..69af9d7 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -214,6 +214,8 @@ namespace
+         uint64 anchor = 0;    // Marktwert: Mischung aus Kurs, Median und Grundwert
+         uint64 kurs = 0;      // Kurs aus echten Abschlüssen (0 = keiner)
+         ObjectGuid cheapestOwner;  // wer das billigste glaubwürdige Angebot hat (für die Duelle der Häuser)
++        uint32 own = 0;            // eigene Angebote des Besuchers (zählen nicht in den Marktwert)
++        uint64 ownCheapest = 0;    // billigstes eigenes Angebot je Stück
+     };
+     using Market = std::unordered_map<uint32, MarketInfo>;
+ 
+@@ -282,7 +284,12 @@ namespace
+             if (!cur.n || now > cur.t + 3 * DAY)
+                 cur.unit = double(unit);
+             else
+-                cur.unit = alpha * double(unit) + (1.0 - alpha) * cur.unit;
++            {
++                // SW Börse H2: ein einzelner Abschluss bewegt den Kurs höchstens um Market.TradeStepPercent
++                double const step = std::min(100u, Opt<uint32>("Market.TradeStepPercent", 15)) / 100.0;
++                double const next = alpha * double(unit) + (1.0 - alpha) * cur.unit;
++                cur.unit = std::clamp(next, cur.unit * (1.0 - step), cur.unit * (1.0 + step));
++            }
+             ++cur.n;
+             cur.t = now;
+             k = cur;
+@@ -306,6 +313,20 @@ namespace
+         return uint64(k->second.unit);
+     }
+ 
++    // SW Börse H1: Der Grundwert zählt immer mit (Market.BaseWeightPercent) und der Marktwert bleibt zwischen
++    // Market.AnchorMinPercent und Market.AnchorMaxPercent des Grundwerts. Ohne diesen Rückhalt schaukeln sich Kurs,
++    // Median und Verkäufergedächtnis gegenseitig hoch (oder runter), sobald es einen Kurs gibt.
++    uint64 Verankern(uint64 anchor, uint64 base)
++    {
++        if (!base)
++            return std::max<uint64>(1, anchor);
++        double const bw = std::min(100u, Opt<uint32>("Market.BaseWeightPercent", 20)) / 100.0;
++        double a = bw * double(base) + (1.0 - bw) * double(anchor);
++        double const lo = double(base) * std::min(100u, Opt<uint32>("Market.AnchorMinPercent", 50)) / 100.0;
++        double const hi = double(base) * std::max(100u, Opt<uint32>("Market.AnchorMaxPercent", 250)) / 100.0;
++        return std::max<uint64>(1, uint64(std::clamp(a, lo, hi)));
++    }
++
+     // Marktlage aller fremden Angebote im Haus. Fantasiepreise (über 5× Grundwert) und Verramschtes
+     // (unter 1/5) zählen nicht; je mehr Angebote, desto stärker zählt der Median (bis 90 %). Gibt es einen Kurs
+     // aus echten Abschlüssen, ersetzt er den Grundwert und zählt zusätzlich mit Market.TradeWeightPercent.
+@@ -313,10 +334,22 @@ namespace
+     {
+         std::unordered_map<uint32, std::vector<uint64>> units;
+         std::unordered_map<uint32, std::pair<uint64, ObjectGuid>> low;  // billigstes Angebot je Ware mit Besitzer
++        std::unordered_map<uint32, std::pair<uint32, uint64>> own;      // eigene Angebote: Zahl, billigstes je Stück
+         for (auto const& [id, a] : house->GetAuctions())
+         {
+-            if (!a || !a->buyout || !a->itemCount || a->owner == exclude)
++            if (!a || !a->buyout || !a->itemCount)
+                 continue;
++            if (a->owner == exclude)
++            {
++                if (!exclude.IsEmpty())
++                {
++                    uint64 const u = a->buyout / a->itemCount;
++                    auto& o = own[a->item_template];
++                    o.second = o.first ? std::min(o.second, u) : u;
++                    ++o.first;
++                }
++                continue;
++            }
+             uint64 const unit = a->buyout / a->itemCount;
+             units[a->item_template].push_back(unit);
+             auto l = low.find(a->item_template);
+@@ -348,15 +381,33 @@ namespace
+                 double anchor = w * double(i.median) + (1.0 - w) * fallback;
+                 if (i.kurs)
+                     anchor = tw * double(i.kurs) + (1.0 - tw) * anchor;
+-                i.anchor = std::max<uint64>(1, uint64(anchor));
++                i.anchor = Verankern(std::max<uint64>(1, uint64(anchor)), i.base);
+                 auto l = low.find(entry);
+                 if (l != low.end() && l->second.first == i.cheapest)
+                     i.cheapestOwner = l->second.second;
+             }
+             else if (i.kurs)
+-                i.anchor = i.kurs;
++                i.anchor = Verankern(i.kurs, i.base);
+             market[entry] = i;
+         }
++        // SW Börse H2: eigene Angebote des Besuchers mitzählen (gehen nicht in den Marktwert ein)
++        for (auto const& [entry, o] : own)
++        {
++            auto m = market.find(entry);
++            if (m == market.end())
++            {
++                ItemTemplate const* p = sObjectMgr->GetItemTemplate(entry);
++                if (!p)
++                    continue;
++                MarketInfo i;
++                i.base = BaseValue(p);
++                i.kurs = KursOf(house, entry);
++                i.anchor = Verankern(i.kurs ? i.kurs : i.base, i.base);
++                m = market.emplace(entry, i).first;
++            }
++            m->second.own = o.first;
++            m->second.ownCheapest = o.second;
++        }
+         return market;
+     }
+ 
+@@ -1580,9 +1631,11 @@ namespace
+             // bei Überangebot (über 30 Angebote) etwas billiger.
+             // Nachfrage: verkauft sich die Ware gut, höher ansetzen und nicht unterbieten; Ladenhüter billiger.
+             uint64 unit = uint64(double(mi.anchor) * demand) * urand(spreadMin, spreadMax) / 100;
+-            if (!mi.offers)
++            // SW Börse H2: Knappheitsaufschlag nur, wenn wirklich nichts im Haus liegt – auch nichts Eigenes.
++            // Sonst schraubt ein Alleinanbieter seinen eigenen Preis Angebot um Angebot hoch.
++            if (!mi.offers && !mi.own)
+                 unit = uint64(double(mi.anchor) * demand) * urand(100, 125) / 100;
+-            else
++            else if (mi.offers)
+             {
+                 if (mi.offers > 30)
+                     unit = unit * 95 / 100;
+@@ -1613,6 +1666,9 @@ namespace
+                 if (mi.offers && mi.cheapest < unit && mi.cheapest * 100 >= mi.anchor * 75)
+                     unit = mi.cheapest * urand(95, 99) / 100;
+             }
++            // Alleinanbieter: nicht teurer als das eigene billigste Angebot
++            if (!mi.offers && mi.own && mi.ownCheapest)
++                unit = std::min(unit, mi.ownCheapest);
+             // Duell der Häuser: Ist der Billigste ein Wolf des Gegenhauses, wird er gezielt unterboten (2–4 %);
+             // gehört er zur eigenen Familie, wird ihm nicht ins Geschäft gefahren (gleicher Preis).
+             std::string duelFam;
+@@ -1641,8 +1697,16 @@ namespace
+                 {
+                     if (mi.offers && t.mean6 < t.mean24 * 0.95)
+                         unit = std::min(unit, mi.cheapest * urand(90, 96) / 100);
+-                    else if (t.mean6 > t.mean24 * 1.05)
+-                        unit = std::max(unit, uint64(t.mean6 * double(urand(100, 106)) / 100.0));
++                    // SW Börse H3: nach oben nur, wenn auch echte Abschlüsse den Anstieg tragen (Kurs mindestens
++                    // auf dem Tagesmittel), und nie über das billigste Angebot – sonst treiben sich Verkäufer
++                    // gegenseitig ohne einen einzigen Käufer hoch.
++                    else if (t.mean6 > t.mean24 * 1.05 && mi.kurs && double(mi.kurs) >= t.mean24)
++                    {
++                        uint64 herd = uint64(t.mean6 * double(urand(100, 106)) / 100.0);
++                        if (mi.offers)
++                            herd = std::min(herd, mi.cheapest);
++                        unit = std::max(unit, herd);
++                    }
+                 }
+             }
+             // Panik: losschlagen, was geht – unter dem billigsten Angebot
+@@ -1914,12 +1978,22 @@ namespace
+             if (uint32 vb = VendorBuyPrice(a->item_template))
+                 if (price >= uint64(vb) * a->itemCount)
+                     continue;
++            // SW Börse H4: Liegt der Sofortkauf deutlich über dem billigsten Angebot derselben Ware, bleibt er
++            // liegen (Ladenhüter) – gekauft wird das Günstige. Ausrüstung nicht (Zufallswerte machen Stücke ungleich).
++            if (!isBid && !IsGear(usage) && mInfo.offers >= 2 && mInfo.cheapest &&
++                price * 100 > mInfo.cheapest * a->itemCount * std::max<uint32>(100, Opt<uint32>("BuyOverCheapestPercent", 115)))
++                continue;
+             candidates.push_back({a->Id, uint32(price), isBid, prio, usage, a->item_template, limit,
+                                   rivalBid ? a->bidder.GetCounter() : 0, a->itemCount});
+         }
+ 
++        // SW Börse H4: nach Stückpreis, nicht nach Stapelpreis – sonst gewinnt der kleine teure Stapel
+         std::sort(candidates.begin(), candidates.end(), [](Candidate const& x, Candidate const& y)
+-                  { return x.prio != y.prio ? x.prio > y.prio : x.price < y.price; });
++                  {
++                      if (x.prio != y.prio)
++                          return x.prio > y.prio;
++                      return uint64(x.price) * std::max<uint32>(1, y.count) < uint64(y.price) * std::max<uint32>(1, x.count);
++                  });
+ 
+         uint32 const account = bot->GetSession()->GetAccountId();
+         bool gearDone = false;

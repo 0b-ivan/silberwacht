@@ -1,0 +1,791 @@
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index b0e2395..04b6a51 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -44,6 +44,8 @@
+ #include "TravelMgr.h"
+ #include "G3D/Vector2.h"
+ #include "SwRoadNetwork.h"
++#include "SwElevator.h"
++#include "Transport.h"
+ #include "MotionMaster.h"
+ #include "MoveSpline.h"
+ 
+@@ -59,6 +61,13 @@ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
+     if (bot->IsInFlight())
+         return true;
+ 
++    // SW Aufzüge: Ebenenwechsel (Unterstadt ↔ oben) mit dem Aufzug statt Herumirren und Teleport
++    {
++        bool elevResult = false;
++        if (TryElevator(dest, elevResult))
++            return elevResult;
++    }
++
+     bool newDest = dest != botAI->rpgInfo.moveFarPos;
+     if (newDest)
+     {
+@@ -1612,3 +1621,119 @@ bool NewRpgBaseAction::CheckRpgStatusAvailable(NewRpgStatus status)
+     }
+     return false;
+ }
++
++// SW Aufzüge: liegen Bot und Ziel auf verschiedenen Ebenen einer Aufzugsgruppe (Unterstadt unten ↔ Ruinen/Tirisfal),
++// zum Warteplatz vor einer Aufzugstür laufen, warten, bis die Plattform lange genug auf dieser Ebene steht,
++// einsteigen (Fahrgast des StaticTransport – der Core trägt den Bot dann mit), oben/unten aussteigen und normal
++// weiterlaufen. Die Plattform fährt im festen Takt (TransportAnimation), deshalb lässt sich die Haltezeit vorhersagen.
++// true = MoveFarTo ist für diesen Tick erledigt (result = Rückgabewert), false = normal weiter.
++bool NewRpgBaseAction::TryElevator(WorldPosition const& dest, bool& result)
++{
++    using namespace SwElevator;
++    NewRpgInfo& info = botAI->rpgInfo;
++    uint32 const now = getMSTime();
++
++    if (!Enabled() || dest.GetMapId() != bot->GetMapId() || bot->GetVehicle())
++    {
++        if (info.elevState != NONE)
++            Rescue(bot, botAI);
++        return false;
++    }
++
++    auto log = [this, &info](char const* what)
++    {
++        if (LogEnabled())
++            LOG_INFO("playerbots", "[SW Aufzug] {} {} ({}, {})", bot->GetName(), what, Get(info.elevIdx).name,
++                     info.elevUp ? "hoch" : "runter");
++    };
++    auto setState = [&info, now](uint8 state)
++    {
++        info.elevState = state;
++        info.elevStateTs = now;
++    };
++
++    if (info.elevState == NONE)
++    {
++        // aus Versehen auf eine Plattform geraten (Transport-Prüfung in PlayerbotAI): Fahrt übernehmen
++        if (Transport* t = bot->GetTransport())
++        {
++            if (!t->IsStaticTransport())
++                return false;
++            for (uint32 i = 0; i < Count(); ++i)
++            {
++                if (Get(i).goEntry != t->GetEntry())
++                    continue;
++                float lowZ, highZ;
++                if (!Levels(t->ToStaticTransport(), lowZ, highZ))
++                    return false;
++                info.elevIdx = i;
++                info.elevUp = std::fabs(t->GetPositionZ() - lowZ) < std::fabs(t->GetPositionZ() - highZ);
++                info.elevTries = 0;
++                info.elevLastTick = now;
++                setState(RIDE);
++                log("steht schon auf der Plattform");
++                break;
++            }
++            if (info.elevState == NONE)
++                return false;
++        }
++        else
++        {
++            int32 const group = GroupAt(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY());
++            int32 const destGroup = GroupAt(dest.GetMapId(), dest.GetPositionX(), dest.GetPositionY());
++            if (group < 0 && destGroup < 0)
++                return false;
++            uint32 const g = uint32(group >= 0 ? group : destGroup);
++            // außerhalb des Gruppengebiets gilt die Ebene der Gruppe (Unterstadt: oben, Donnerfels: unten)
++            bool const botLow = group >= 0 ? IsLow(bot, g, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ())
++                                           : OutsideLow(g);
++            bool const destLow = destGroup == int32(g)
++                                     ? IsLow(bot, g, dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ())
++                                     : OutsideLow(g);
++            if (botLow == destLow)
++                return false;
++            if (info.elevFailUntil && now < info.elevFailUntil)
++                return false;  // kürzlich gescheitert: alte Behandlung (Herumirren, dann Teleport)
++            info.elevFailUntil = 0;
++
++            // hoch: Aufzug, dessen untere Tür dem Bot am nächsten ist; runter: dessen untere Tür dem Ziel am nächsten
++            // ist (oben liegen alle drei im selben Gewölbe)
++            G3D::Vector3 const ref = botLow ? G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ())
++                                            : G3D::Vector3(dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ());
++            uint32 best = UINT32_MAX;
++            float bestD = FLT_MAX;
++            for (uint32 i = 0; i < Count(); ++i)
++            {
++                if (Get(i).group != g)
++                    continue;
++                float const d = (Get(i).lowStand - ref).length();
++                if (d < bestD)
++                {
++                    bestD = d;
++                    best = i;
++                }
++            }
++            if (best == UINT32_MAX)
++                return false;
++
++            G3D::Vector3 const stand = StandPoint(bot, Get(best), botLow);
++            if (bot->GetExactDist(stand.x, stand.y, stand.z) > 4.0f)
++            {
++                // zum Warteplatz (normale Wegfindung, Straßennetz, Teleport bei Steckenbleiben)
++                result = MoveFarTo(WorldPosition(bot->GetMapId(), stand.x, stand.y, stand.z));
++                return true;
++            }
++            info.elevIdx = best;
++            info.elevUp = botLow;
++            info.elevTries = 0;
++            setState(WAIT);
++            log("wartet auf den Aufzug");
++        }
++    }
++
++    info.elevLastTick = now;
++    // den laufenden Schritt (warten/einsteigen/fahren/aussteigen) macht SwElevator::Step – PlayerbotAI ruft ihn
++    // zusätzlich alle ~250 ms auf, auch wenn die KI des Bots im Sparmodus nur selten tickt
++    result = true;
++    return Step(bot, botAI);
++}
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.h b/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
+index dad6ff4..1d9dd91 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
+@@ -36,6 +36,7 @@ protected:
+     /* MOVEMENT RELATED */
+     bool MoveFarTo(WorldPosition dest);
+     bool TryRoadTravel(WorldPosition const& dest, bool& result);  // SW Straßennetz
++    bool TryElevator(WorldPosition const& dest, bool& result);    // SW Aufzüge
+     bool MoveWorldObjectTo(ObjectGuid guid, float distance = INTERACTION_DISTANCE);
+     bool MoveRandomNear(float moveStep = 50.0f, MovementPriority priority = MovementPriority::MOVEMENT_NORMAL, WorldObject* center = nullptr);
+     bool ForceToWait(uint32 duration, MovementPriority priority = MovementPriority::MOVEMENT_NORMAL);
+diff --git a/src/Ai/World/Rpg/NewRpgInfo.cpp b/src/Ai/World/Rpg/NewRpgInfo.cpp
+index 5f7a95a..64eba50 100644
+--- a/src/Ai/World/Rpg/NewRpgInfo.cpp
++++ b/src/Ai/World/Rpg/NewRpgInfo.cpp
+@@ -4,6 +4,7 @@
+  * or (at your option) any later version.
+  */
+ 
++#include "SwElevator.h"
+ #include "NewRpgInfo.h"
+ #include "Timer.h"
+ #include <cmath>
+@@ -214,5 +215,11 @@ std::string NewRpgInfo::ToString()
+         out << "\nStraße: Knoten " << roadIdx << "/" << roadRoute.size();
+     else if (roadTried)
+         out << "\nStraße: keine (querfeldein)";
++    if (elevState)
++    {
++        static char const* const kElevStates[] = {"-", "wartet", "steigt ein", "fährt", "steigt aus"};
++        out << "\nAufzug: " << SwElevator::Get(elevIdx).name << ", " << (elevUp ? "hoch" : "runter") << ", "
++            << kElevStates[elevState < 5 ? elevState : 0];
++    }
+     return out.str();
+ }
+diff --git a/src/Ai/World/Rpg/NewRpgInfo.h b/src/Ai/World/Rpg/NewRpgInfo.h
+index 96bbef2..efa1576 100644
+--- a/src/Ai/World/Rpg/NewRpgInfo.h
++++ b/src/Ai/World/Rpg/NewRpgInfo.h
+@@ -131,6 +131,21 @@ struct NewRpgInfo
+         roadFails = 0;
+     }
+ 
++    // SW Aufzüge (Playerbots.Elevator.*): Fahrt zwischen zwei Ebenen, Zustände SwElevator::State
++    // (0 keine, 1 warten, 2 einsteigen, 3 fahren, 4 aussteigen). Bleibt bei ChangeTo*/Reset erhalten.
++    uint8 elevState{0};
++    uint8 elevIdx{0};
++    uint8 elevTries{0};
++    bool elevUp{false};
++    uint32 elevStateTs{0};    // seit wann im Zustand (getMSTime)
++    uint32 elevLastTick{0};   // letzter Schritt aus MoveFarTo – ohne Schritte holt PlayerbotAI den Bot heraus
++    uint32 elevFailUntil{0};  // nach einem Fehlschlag bis dahin keine Aufzüge (getMSTime)
++    void ClearElevator()
++    {
++        elevState = 0;
++        elevTries = 0;
++    }
++
+     using RpgData = std::variant<
+         Idle,
+         GoGrind,
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index 5fc5be0..374e2a7 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -55,6 +55,7 @@
+ #include "SpellAuraEffects.h"
+ #include "SpellInfo.h"
+ #include "Transport.h"
++#include "SwElevator.h"
+ #include "Unit.h"
+ #include "UpdateTime.h"
+ #include "Vehicle.h"
+@@ -285,6 +286,10 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
+ 
+     AllowActivity();
+ 
++    // SW Aufzüge: laufende Fahrt im eigenen Takt weiterführen – die KI tickt im Sparmodus zu selten für ~5 s Halt
++    if (rpgInfo.elevState != SwElevator::NONE && !bot->IsBeingTeleported())
++        SwElevator::Step(bot, this);
++
+     // Wake up if combat state changed (unless casting).
+     bool isCasting = bot->IsNonMeleeSpellCast(true);
+     if (bot->IsInCombat())
+@@ -424,10 +429,19 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
+     if (!nextTransportCheck)
+     {
+         nextTransportCheck = 1000;
+-        Transport* newTransport = bot->GetMap()->GetTransportForPos(bot->GetPhaseMask(), bot->GetPositionX(),
+-                                                                    bot->GetPositionY(), bot->GetPositionZ(), bot);
+-
+-        if (newTransport != bot->GetTransport())
++        // SW Aufzüge: während einer Aufzugsfahrt steuert TryElevator Ein- und Aussteigen selbst;
++        // führt MoveFarTo die Fahrt nicht mehr weiter (Status gewechselt …), den Bot herausholen
++        Transport* newTransport = nullptr;
++        bool const elevActive = rpgInfo.elevState != SwElevator::NONE;
++        // nur Warten hängt am MoveFarTo-Takt; Einsteigen/Fahren/Aussteigen laufen über SwElevator::Step weiter
++        if (elevActive && rpgInfo.elevState == SwElevator::WAIT &&
++            GetMSTimeDiffToNow(rpgInfo.elevLastTick) > 60 * IN_MILLISECONDS)
++            SwElevator::Rescue(bot, this, false);
++        else if (!elevActive)
++            newTransport = bot->GetMap()->GetTransportForPos(bot->GetPhaseMask(), bot->GetPositionX(),
++                                                             bot->GetPositionY(), bot->GetPositionZ(), bot);
++
++        if (!elevActive && newTransport != bot->GetTransport())
+         {
+             LOG_DEBUG("playerbots", "Bot {} is on a transport", bot->GetName());
+ 
+diff --git a/src/Mgr/Travel/SwElevator.cpp b/src/Mgr/Travel/SwElevator.cpp
+new file mode 100644
+index 0000000..1c3c7d7
+--- /dev/null
++++ b/src/Mgr/Travel/SwElevator.cpp
+@@ -0,0 +1,454 @@
++/*
++ * SW Aufzüge – siehe SwElevator.h.
++ */
++
++#include "SwElevator.h"
++
++#include <cfloat>
++#include <algorithm>
++#include <cmath>
++#include <unordered_map>
++
++#include "AiObjectContext.h"
++#include "Config.h"
++#include "LastMovementValue.h"
++#include "MotionMaster.h"
++#include "MoveSpline.h"
++#include "PlayerbotAIConfig.h"
++#include "DBCStructure.h"
++#include "GameObject.h"
++#include "Log.h"
++#include "Map.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "Timer.h"
++#include "Transport.h"
++#include "TransportMgr.h"
++
++namespace
++{
++// Unterstadt: Plattformen 20649/20652/20655 (Takt 16,7 s: je ~5 s Halt unten/oben, ~3,5 s Fahrt).
++// Ebenen: unten Handelsviertel z -41,3 (Navmesh), oben Kellergewölbe der Ruinen z 55,5.
++// Warteplätze = 4–5 yd vor den Gittertüren (lowerLdoor/upperLdoor), Navmesh-Höhen per Detour geprüft.
++SwElevatorDef const kElevators[] = {
++    {"Unterstadt West", 0, 20655, {1544.2f, 240.8f, 0.0f}, {1529.5f, 240.8f, -41.31f}, {1557.5f, 240.8f, 55.49f}, 7.7f},
++    {"Unterstadt Süd", 0, 20652, {1595.3f, 188.6f, 0.0f}, {1595.3f, 174.5f, -41.31f}, {1595.3f, 201.5f, 55.49f}, 7.7f},
++    {"Unterstadt Nord", 0, 20649, {1596.2f, 291.8f, 0.0f}, {1596.2f, 306.5f, -41.31f}, {1596.2f, 279.0f, 55.49f}, 7.7f},
++    // Donnerfels: zwei Paare gegenläufiger Kabinen (Takt 30 s, je 5 s Halt), unten Station ~z 69 am Boden von
++    // Mulgore, oben Plateau z 130 (West) bzw. 141 (Ost). Kabine ±4,8 yd; Warteplätze 9 yd von der Mitte, per Detour
++    // geprüft (unten Weg nach Mulgore, oben Weg ins Zentrum, Ebenen untereinander nicht verbunden).
++    {"Donnerfels West 1", 1, 4170, {-1286.2f, 189.7f, 0.0f}, {-1278.4f, 194.2f, 68.94f}, {-1286.2f, 180.7f, 130.11f}, 4.8f},
++    {"Donnerfels West 2", 1, 4171, {-1308.4f, 185.3f, 0.0f}, {-1316.2f, 180.8f, 68.82f}, {-1308.4f, 176.3f, 130.39f}, 4.8f},
++    {"Donnerfels Ost 1", 1, 47296, {-1028.0f, -28.4f, 0.0f}, {-1020.2f, -23.9f, 69.54f}, {-1036.5f, -26.5f, 141.1f}, 4.8f},
++    {"Donnerfels Ost 2", 1, 47297, {-1037.3f, -49.2f, 0.0f}, {-1037.3f, -58.2f, 69.66f}, {-1045.1f, -44.7f, 140.95f}, 4.8f},
++};
++
++struct GroupArea
++{
++    uint32 mapId;
++    float minX, maxX, minY, maxY;
++    bool outsideLow;  // außerhalb des Gebiets = untere Ebene
++};
++GroupArea const kGroups[] = {
++    {0, 1150.0f, 2000.0f, -250.0f, 750.0f, false},   // 0 = Unterstadt (unten) / Ruinen, Tirisfal (oben)
++    {1, -1700.0f, -700.0f, -500.0f, 600.0f, true},   // 1 = Donnerfels: Mulgore (unten) / Plateaus (oben)
++};
++
++constexpr uint32 kUndercityZone = 1497;
++}  // namespace
++
++namespace SwElevator
++{
++bool Enabled() { return sConfigMgr->GetOption<bool>("Playerbots.Elevator.Enable", true); }
++bool LogEnabled() { return sConfigMgr->GetOption<bool>("Playerbots.Elevator.Log", false); }
++uint32 Count() { return sizeof(kElevators) / sizeof(kElevators[0]); }
++SwElevatorDef const& Get(uint32 idx) { return kElevators[idx]; }
++
++int32 GroupAt(uint32 mapId, float x, float y)
++{
++    for (uint32 i = 0; i < sizeof(kGroups) / sizeof(kGroups[0]); ++i)
++    {
++        GroupArea const& g = kGroups[i];
++        if (g.mapId == mapId && x >= g.minX && x <= g.maxX && y >= g.minY && y <= g.maxY)
++            return int32(i);
++    }
++    return -1;
++}
++
++bool IsLow(Player* bot, uint32 group, float x, float y, float z)
++{
++    if (group == 0)
++    {
++        if (z >= 0.0f)
++            return false;
++        return bot->GetMap()->GetZoneId(bot->GetPhaseMask(), x, y, z) == kUndercityZone;
++    }
++    if (group == 1)
++        return z < 100.0f;  // Plateaus ab ~125, Boden von Mulgore und untere Stationen darunter
++    return false;
++}
++
++bool OutsideLow(uint32 group)
++{
++    return group < sizeof(kGroups) / sizeof(kGroups[0]) && kGroups[group].outsideLow;
++}
++
++StaticTransport* Find(Player* bot, SwElevatorDef const& def)
++{
++    // Aufzüge liegen nicht im Objekt-Raster (GridObjectLoader: StaticTransports nur in Map::_transports),
++    // deshalb findet FindNearestGameObject sie nie – über die Transportliste der Karte suchen.
++    if (bot->GetExactDist2d(def.center.x, def.center.y) > 300.0f)
++        return nullptr;
++    for (Transport* t : bot->GetMap()->GetAllTransports())
++    {
++        if (!t || !t->IsInWorld() || !t->IsStaticTransport() || t->GetEntry() != def.goEntry)
++            continue;
++        if (t->GetExactDist2d(def.center.x, def.center.y) > 5.0f || !t->InSamePhase(bot))
++            continue;
++        return t->ToStaticTransport();
++    }
++    return nullptr;
++}
++
++namespace
++{
++// Z-Verschiebung laut Fahrplan zum Zeitpunkt t (ms im Takt)
++float OffsetZ(TransportAnimation const* anim, uint32 t)
++{
++    TransportAnimationEntry const* prev = nullptr;
++    for (auto const& [time, node] : anim->Path)
++    {
++        if (time >= t)
++        {
++            if (!prev || time == t)
++                return node->Z;
++            float const f = float(t - prev->TimeSeg) / float(time - prev->TimeSeg);
++            return prev->Z + f * (node->Z - prev->Z);
++        }
++        prev = node;
++    }
++    return prev ? prev->Z : 0.0f;
++}
++
++TransportAnimation const* Anim(StaticTransport* st)
++{
++    TransportAnimation const* anim = st->GetGOValue()->Transport.AnimationInfo;
++    if (!anim || anim->Path.size() < 2 || !anim->TotalTime || st->GetPauseTime())
++        return nullptr;
++    return anim;
++}
++}  // namespace
++
++bool Levels(StaticTransport* st, float& lowZ, float& highZ)
++{
++    TransportAnimation const* anim = Anim(st);
++    if (!anim)
++        return false;
++    float lo = FLT_MAX, hi = -FLT_MAX;
++    for (auto const& [time, node] : anim->Path)
++    {
++        lo = std::min(lo, node->Z);
++        hi = std::max(hi, node->Z);
++    }
++    if (hi - lo < 5.0f)
++        return false;
++    lowZ = st->GetStationaryZ() + lo;
++    highZ = st->GetStationaryZ() + hi;
++    return true;
++}
++
++uint32 RemainingAt(StaticTransport* st, float levelZ)
++{
++    TransportAnimation const* anim = Anim(st);
++    if (!anim)
++        return 0;
++    float const base = st->GetStationaryZ();
++    uint32 const period = anim->TotalTime;
++    uint32 const now = st->GetPathProgress() % period;
++    if (std::fabs(base + OffsetZ(anim, now) - levelZ) > 0.25f)
++        return 0;
++    for (uint32 dt = 100; dt < period; dt += 100)
++        if (std::fabs(base + OffsetZ(anim, (now + dt) % period) - levelZ) > 0.25f)
++            return dt - 100;
++    return period;
++}
++
++G3D::Vector3 BoardPoint(Player* bot, SwElevatorDef const& def, float z)
++{
++    // fester Platz je Bot im Kreis um die Mitte (bis 45 % der halben Plattformbreite)
++    uint32 const h = bot->GetGUID().GetCounter() * 2654435761u;
++    float const a = float(h % 360) * float(M_PI) / 180.0f;
++    float const r = 0.5f + float((h >> 9) % 100) / 100.0f * std::max(0.0f, def.half * 0.45f - 0.5f);
++    return G3D::Vector3(def.center.x + r * std::cos(a), def.center.y + r * std::sin(a), z + 0.1f);
++}
++
++G3D::Vector3 StandPoint(Player* bot, SwElevatorDef const& def, bool low)
++{
++    G3D::Vector3 const s = low ? def.lowStand : def.highStand;
++    float dx = s.x - def.center.x, dy = s.y - def.center.y;
++    float const len = std::sqrt(dx * dx + dy * dy);
++    if (len < 0.1f)
++        return s;
++    dx /= len;
++    dy /= len;
++    // quer zur Tür ±2,5 yd, nach außen 0–1,5 yd (kleine Kabinen: ±1,2 / 0–1 yd)
++    uint32 const h = bot->GetGUID().GetCounter() * 40503u;
++    float const side = (float(h % 101) / 100.0f - 0.5f) * 2.0f * std::min(2.5f, def.half * 0.25f);
++    float const out = float((h >> 8) % 16) / 15.0f * std::min(1.5f, def.half * 0.2f);
++    return G3D::Vector3(s.x + dx * out - dy * side, s.y + dy * out + dx * side, s.z);
++}
++
++void Rescue(Player* bot, PlayerbotAI* botAI, bool failed)
++{
++    NewRpgInfo& info = botAI->rpgInfo;
++    if (info.elevState == NONE)
++        return;
++    uint8 const state = info.elevState;
++    // nächster Warteplatz auf der Höhe des Bots; liegt der Bot über/in einem Schacht, muss er dorthin
++    float best = FLT_MAX;
++    bool inShaft = false;
++    G3D::Vector3 to;
++    for (uint32 i = 0; i < Count(); ++i)
++    {
++        if (bot->GetExactDist2d(kElevators[i].center.x, kElevators[i].center.y) < kElevators[i].half + 1.3f)
++            inShaft = true;
++        for (bool low : {true, false})
++        {
++            G3D::Vector3 const s = low ? kElevators[i].lowStand : kElevators[i].highStand;
++            float const d = bot->GetExactDist(s.x, s.y, s.z);
++            if (d < best)
++            {
++                best = d;
++                to = s;
++            }
++        }
++    }
++    if (Transport* t = bot->GetTransport())
++        if (t->IsStaticTransport())
++        {
++            t->RemovePassenger(bot, true);
++            inShaft = true;
++        }
++    info.ClearElevator();
++    if (failed)
++        info.elevFailUntil = getMSTime() + 5 * MINUTE * IN_MILLISECONDS;
++    if (!inShaft)
++        return;  // wartete nur vor der Tür
++    if (LogEnabled())
++        LOG_INFO("playerbots", "[SW Aufzug] {} hing im Zustand {} fest – an den Warteplatz ({:.0f},{:.0f},{:.0f})",
++                 bot->GetName(), uint32(state), to.x, to.y, to.z);
++    if (best < 200.0f)
++        bot->TeleportTo(bot->GetMapId(), to.x, to.y, to.z, bot->GetOrientation());
++}
++bool Step(Player* bot, PlayerbotAI* botAI)
++{
++    NewRpgInfo& info = botAI->rpgInfo;
++    if (info.elevState == NONE)
++        return false;
++    uint32 const now = getMSTime();
++    // höchstens alle 200 ms (Aufruf aus MoveFarTo und aus PlayerbotAI::UpdateAI)
++    thread_local std::unordered_map<uint64, uint32> lastStep;
++    uint32& last = lastStep[bot->GetGUID().GetRawValue()];
++    if (last && now - last < 200)
++        return true;
++    last = now;
++
++    auto log = [bot, &info](char const* what)
++    {
++        if (LogEnabled())
++            LOG_INFO("playerbots", "[SW Aufzug] {} {} ({}, {})", bot->GetName(), what, Get(info.elevIdx).name,
++                     info.elevUp ? "hoch" : "runter");
++    };
++    auto movePoint = [bot, botAI](G3D::Vector3 const& p)
++    {
++        if (bot->IsSitState())
++            bot->SetStandState(UNIT_STAND_STATE_STAND);
++        MotionMaster* mm = bot->GetMotionMaster();
++        if (!mm)
++            return false;
++        mm->Clear();
++        // immer rennen: gehend (Stadt) reicht die Haltezeit von ~5 s nicht für ~15 yd
++        float const speed = std::max(1.0f, bot->GetSpeed(MOVE_RUN));
++        mm->MovePoint(0, p.x, p.y, p.z, FORCED_MOVEMENT_NONE, speed, 0.0f, false, false);
++        float delay = IN_MILLISECONDS * bot->GetExactDist(p.x, p.y, p.z) / speed;
++        delay = std::clamp(delay, 0.0f, static_cast<float>(sPlayerbotAIConfig.MaxWaitForMove));
++        botAI->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get().Set(
++            bot->GetMapId(), p.x, p.y, p.z, bot->GetOrientation(), delay, MovementPriority::MOVEMENT_NORMAL);
++        return true;
++    };
++    auto setState = [&info, now](uint8 state)
++    {
++        info.elevState = state;
++        info.elevStateTs = now;
++    };
++    // Bots senden keine Bewegungs-Opcodes: isMoving() (Bewegungs-Flags) bleibt falsch, der Spline zählt
++    bool const moving = bot->movespline && !bot->movespline->Finalized();
++    bool const canMove = bot->IsAlive() && bot->CanFreeMove();
++    if (info.elevState == WAIT && bot->IsInCombat())
++    {
++        Rescue(bot, botAI, false);  // erst kämpfen, danach neu entscheiden
++        return false;
++    }
++
++    SwElevatorDef const& def = Get(info.elevIdx);
++    StaticTransport* st = Find(bot, def);
++    float lowZ = 0.0f, highZ = 0.0f;
++    if (!st || !Levels(st, lowZ, highZ))
++    {
++        log("findet den Aufzug nicht – gibt auf");
++        Rescue(bot, botAI);
++        return false;
++    }
++    float const fromZ = info.elevUp ? lowZ : highZ;
++    float const toZ = info.elevUp ? highZ : lowZ;
++    float const platZ = st->GetPositionZ();
++    G3D::Vector3 const stand = StandPoint(bot, def, info.elevUp);
++    G3D::Vector3 const board = BoardPoint(bot, def, fromZ);
++    bool const onPlatform = bot->GetExactDist2d(def.center.x, def.center.y) < def.half - 0.7f &&
++                            std::fabs(bot->GetPositionZ() - platZ) < 2.5f;
++    auto retry = [&](char const* why)
++    {
++        log(why);
++        if (++info.elevTries >= 3)
++        {
++            log("gibt nach drei Versuchen auf");
++            Rescue(bot, botAI);
++            return false;
++        }
++        movePoint(stand);
++        setState(WAIT);
++                return true;
++    };
++
++    switch (info.elevState)
++    {
++        case WAIT:
++        {
++            uint32 const maxWait = sConfigMgr->GetOption<uint32>("Playerbots.Elevator.MaxWaitSeconds", 40);
++            if (GetMSTimeDiffToNow(info.elevStateTs) > maxWait * IN_MILLISECONDS)
++            {
++                log("wartet zu lange – gibt auf");
++                Rescue(bot, botAI);
++                return false;
++            }
++            float const speed = std::max(1.0f, bot->GetSpeed(MOVE_RUN));
++            uint32 const needMs =
++                uint32(bot->GetExactDist(board.x, board.y, board.z) / speed * IN_MILLISECONDS) + 1000;
++            uint32 const remaining = RemainingAt(st, fromZ);
++            // Diagnose alle 5 s je Bot (thread_local: Karten laufen parallel; kein Feld in NewRpgInfo.h,
++            // das würde fast alle Playerbots-Dateien neu übersetzen)
++            thread_local std::unordered_map<uint64, uint32> lastDiag;
++            uint32& diag = lastDiag[bot->GetGUID().GetRawValue()];
++            if (LogEnabled() && now - diag >= 5 * IN_MILLISECONDS)
++            {
++                diag = now;
++                LOG_INFO("playerbots",
++                         "[SW Aufzug] {} wartet: Plattform z {:.1f} (Ebene {:.1f}), Halt noch {} ms, braucht {} ms, "
++                         "bewegt {}, darf {}, Abstand {:.1f}",
++                         bot->GetName(), platZ, fromZ, remaining, needMs, moving ? 1 : 0,
++                         canMove ? 1 : 0, bot->GetExactDist(board.x, board.y, board.z));
++            }
++            if (moving && bot->GetExactDist(stand.x, stand.y, stand.z) < 1.5f)
++                bot->StopMovingOnCurrentPos();  // angekommen, aber Spline läuft noch (z. B. Umherwandern)
++            if (!moving && canMove && !bot->HasUnitState(UNIT_STATE_CASTING))
++            {
++                if (remaining >= needMs && movePoint(board))
++                {
++                    setState(BOARD);
++                    log("steigt ein");
++                                        return true;
++                }
++                // vor der Tür stehen und zur Plattform schauen
++                Position const mid(def.center.x, def.center.y, bot->GetPositionZ());
++                if (!bot->HasInArc(float(M_PI) / 5.0f, &mid))
++                    bot->SetFacingTo(bot->GetAngle(&mid));
++            }
++                        return true;
++        }
++        case BOARD:
++        {
++            if (GetMSTimeDiffToNow(info.elevStateTs) > 7 * IN_MILLISECONDS)
++                return retry("kommt nicht auf die Plattform");
++            if (moving && bot->GetExactDist2d(board.x, board.y) > 1.0f)
++                return true;
++            if (onPlatform && std::fabs(platZ - fromZ) < 0.3f)
++            {
++                st->AddPassenger(bot, true);
++                bot->StopMovingOnCurrentPos();
++                bot->SendMovementFlagUpdate();  // Position relativ zum Aufzug an Spieler: sie sehen den Bot mitfahren
++                setState(RIDE);
++                log("fährt");
++                return true;
++            }
++            if (std::fabs(platZ - fromZ) > 0.3f)
++            {
++                if (LogEnabled())
++                    LOG_INFO("playerbots",
++                             "[SW Aufzug] {} verpasst: Abstand zur Mitte {:.1f} (Kabine ±{:.1f}), z {:.1f}, Plattform z {:.1f}",
++                             bot->GetName(), bot->GetExactDist2d(def.center.x, def.center.y), def.half,
++                             bot->GetPositionZ(), platZ);
++                return retry("hat den Aufzug verpasst");
++            }
++            // Lauf unterbrochen (draußen z. B. durch Aufsitzen) – Kabine hält noch: weiterlaufen
++            if (!bot->HasUnitState(UNIT_STATE_CASTING) && canMove)
++                movePoint(board);
++            return true;
++        }
++        case RIDE:
++        {
++            if (bot->GetTransport() != st)
++            {
++                if (!onPlatform)
++                {
++                    log("ist von der Plattform gefallen");
++                    Rescue(bot, botAI);
++                    return false;
++                }
++                st->AddPassenger(bot, true);
++            }
++            if (GetMSTimeDiffToNow(info.elevStateTs) > 30 * IN_MILLISECONDS)
++            {
++                log("fährt zu lange");
++                Rescue(bot, botAI);
++                return false;
++            }
++            if (std::fabs(platZ - toZ) < 0.3f && GetMSTimeDiffToNow(info.elevStateTs) > 1500)
++            {
++                st->RemovePassenger(bot, true);
++                movePoint(StandPoint(bot, def, !info.elevUp));
++                setState(EXIT);
++                log("steigt aus");
++            }
++                        return true;
++        }
++        case EXIT:
++        {
++            G3D::Vector3 const out = StandPoint(bot, def, !info.elevUp);
++            uint32 const since = GetMSTimeDiffToNow(info.elevStateTs);
++            bool const arrived = bot->GetExactDist(out.x, out.y, out.z) < 2.0f;
++            if (!arrived && bot->GetTransport() == st)
++                st->RemovePassenger(bot, true);
++            if (!arrived && since < 8 * IN_MILLISECONDS)
++            {
++                // Aussteigen unterbrochen und noch über dem Schacht: noch einmal anstoßen
++                if (!moving && bot->GetExactDist2d(def.center.x, def.center.y) < def.half + 0.3f)
++                    movePoint(out);
++                                return true;
++            }
++            if (!arrived && bot->GetExactDist2d(def.center.x, def.center.y) < def.half + 0.3f)
++            {
++                log("kommt nicht von der Plattform");
++                Rescue(bot, botAI);
++                return false;
++            }
++            log("ist angekommen");
++            info.ClearElevator();
++            return false;  // normal weiter zum eigentlichen Ziel
++        }
++        default:
++            info.ClearElevator();
++            return false;
++    }
++}
++
++}  // namespace SwElevator
+diff --git a/src/Mgr/Travel/SwElevator.h b/src/Mgr/Travel/SwElevator.h
+new file mode 100644
+index 0000000..1432b32
+--- /dev/null
++++ b/src/Mgr/Travel/SwElevator.h
+@@ -0,0 +1,69 @@
++/*
++ * SW Aufzüge: Bots fahren mit Aufzügen (GAMEOBJECT_TYPE_TRANSPORT, StaticTransport) zwischen zwei Ebenen,
++ * die im Navmesh nicht verbunden sind – zuerst die drei Aufzüge der Unterstadt.
++ * Schlüssel Playerbots.Elevator.* (bei jedem Aufruf gelesen, also per „reload config“ schaltbar).
++ */
++
++#ifndef PLAYERBOTS_SWELEVATOR_H
++#define PLAYERBOTS_SWELEVATOR_H
++
++#include "Define.h"
++#include "G3D/Vector3.h"
++
++class Player;
++class PlayerbotAI;
++class StaticTransport;
++
++struct SwElevatorDef
++{
++    char const* name;
++    uint32 group;            // Aufzüge derselben Gruppe verbinden dieselben zwei Ebenen
++    uint32 goEntry;          // Plattform (gameobject_template, Typ 11)
++    G3D::Vector3 center;     // Plattformmitte (x/y; z egal)
++    G3D::Vector3 lowStand;   // Warteplatz vor der unteren Tür (auf dem Navmesh)
++    G3D::Vector3 highStand;  // Warteplatz vor der oberen Tür (auf dem Navmesh)
++    float half;              // halbe Plattformbreite (yd, GameObjectDisplayInfo)
++};
++
++namespace SwElevator
++{
++enum State : uint8
++{
++    NONE = 0,
++    WAIT = 1,   // am Warteplatz, bis die Plattform lange genug auf dieser Ebene steht
++    BOARD = 2,  // läuft auf die Plattform
++    RIDE = 3,   // Fahrgast, bis die Plattform die andere Ebene erreicht
++    EXIT = 4    // läuft von der Plattform zum Warteplatz der anderen Ebene
++};
++
++bool Enabled();
++bool LogEnabled();
++uint32 Count();
++SwElevatorDef const& Get(uint32 idx);
++
++// Gruppe, deren Gebiet die Position enthält; -1 = keine
++int32 GroupAt(uint32 mapId, float x, float y);
++// untere Ebene der Gruppe? (Unterstadt: Zone 1497 und z < 0)
++bool IsLow(Player* bot, uint32 group, float x, float y, float z);
++// Liegt alles außerhalb des Gruppengebiets auf der unteren Ebene? (Donnerfels: ja – Mulgore; Unterstadt: nein)
++bool OutsideLow(uint32 group);
++
++StaticTransport* Find(Player* bot, SwElevatorDef const& def);
++// Ebenen aus dem Fahrplan (TransportAnimation): stationäre Höhe + kleinste/größte Z-Verschiebung.
++// false, wenn der Aufzug keinen festen Takt hat (Pausenzeit) – dann nutzen Bots ihn nicht.
++bool Levels(StaticTransport* st, float& lowZ, float& highZ);
++// ms, bis die Plattform die Ebene levelZ verlässt (0 = gerade nicht dort)
++uint32 RemainingAt(StaticTransport* st, float levelZ);
++// Standplatz des Bots auf der Plattform / am Warteplatz (je Bot leicht versetzt, damit sie nicht ineinander stehen)
++G3D::Vector3 BoardPoint(Player* bot, SwElevatorDef const& def, float z);
++G3D::Vector3 StandPoint(Player* bot, SwElevatorDef const& def, bool low);
++// Bot hängt in einem Aufzugszustand fest, ohne dass MoveFarTo ihn noch weiterführt (Status gewechselt,
++// Kampf …): von der Plattform holen und an den nächsten Warteplatz setzen. Aus PlayerbotAI (Transport-Prüfung).
++// failed = Fehlschlag: dann 5 min keine Aufzüge für diesen Bot (alte Behandlung: Herumirren, Teleport).
++void Rescue(Player* bot, PlayerbotAI* botAI, bool failed = true);
++// Laufende Fahrt einen Schritt weiterführen (warten → einsteigen → fahren → aussteigen); true = Bot ist beschäftigt,
++// false = Fahrt beendet/abgebrochen. Aus TryElevator und alle ~200 ms aus PlayerbotAI::UpdateAI (auch im Sparmodus).
++bool Step(Player* bot, PlayerbotAI* botAI);
++}  // namespace SwElevator
++
++#endif

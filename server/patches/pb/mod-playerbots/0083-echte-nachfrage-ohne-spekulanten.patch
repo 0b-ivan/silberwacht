@@ -1,0 +1,100 @@
+SW 0083: Spekulanten erzeugen keine Nachfrage und keinen Kurs, Wölfe kaufen je Ware höchstens 3 Angebote (SW-109)
+
+Live 28.11.2026: Malachit kauften zu 98 % Wölfe (kein einziger Juwelier unter 153 Käufern), teils 50 Angebote in einer
+Sekunde. Jeder Wolf-Kauf zählte als Abschluss (Kurs) und beim Verkäufer als Nachfrage – die Wölfe sahen eine gefragte Ware
+und kauften sich gegenseitig hoch: Kurs bis 3s15k bei 15k Händlerwert, 1.390 Stück bei Wölfen gehortet.
+Schalter Playerbots.BotAuction.Trader.EchteNachfrage (an):
+- Verkaufspost: Käufer aus dem Posttext; an Wölfe oder an Bots mit Spekulationsposition verkauft zählt nicht als Nachfrage.
+- Käufe der Wölfe (TraderDeals) und Gelegenheitskäufe (Speculate) bewegen den Kurs nicht mehr.
+- Gelegenheitskäufe und Flip nur bei Nachfrage ≥ Trader.MinDemandPercent (bisher nur Schnäppchen/Krisenkauf).
+- Je Ware und Besuch höchstens Trader.MaxOffersPerDeal (3) Angebote, die billigsten.
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -2324,7 +2324,26 @@
+                 return true;
+         return false;
+     }
++
++    // SW 0083 (SW-109): Spekulanten erzeugen keine Nachfrage und keinen Kurs. Live 28.11.: Malachit kauften zu 98 %
++    // Wölfe (kein einziger Juwelier), jeder Kauf zählte als Abschluss und als Nachfrage – die Wölfe sahen eine gefragte
++    // Ware und kauften sich gegenseitig hoch (Kurs bis 3s15k, Händlerwert 15k, 1.390 Stück gehortet).
++    bool EchteNachfrageOn() { return Opt<bool>("Trader.EchteNachfrage", true); }
+ 
++    // Käufer aus dem Text der Verkaufspost ("Käufer(hex):Gebot:…"): ein Wolf oder ein Bot, der die Ware zum
++    // Spekulieren hält (nicht selbst hergestellt)
++    bool SpeculativeBuyer(std::string const& body, uint32 entry)
++    {
++        unsigned long long raw = 0;
++        if (std::sscanf(body.c_str(), " %llx", &raw) != 1 || !raw)
++            return false;
++        ObjectGuid::LowType const low = ObjectGuid::LowType(raw & 0xFFFFFFFFull);
++        if (!WolfFamilyOf(ObjectGuid::Create<HighGuid::Player>(low)).empty())
++            return true;
++        SpecInfo si;
++        return SpecGet(low, entry, si) && !IsCraftStrategy(si.strategy);
++    }
++
+     struct VisitResult
+     {
+         uint32 sold = 0;
+@@ -2409,7 +2428,9 @@
+                     if (response == AUCTION_SUCCESSFUL || response == AUCTION_EXPIRED)
+                     {
+                         bool const sold = response == AUCTION_SUCCESSFUL;
+-                        RecordDemand(entry, sold);
++                        // SW 0083: an Spekulanten verkauft zählt nicht als Nachfrage
++                        if (!sold || !EchteNachfrageOn() || !SpeculativeBuyer(m->body, entry))
++                            RecordDemand(entry, sold);
+                         SpecInfo si;
+                         if (sold && SpecGet(bot->GetGUID().GetCounter(), entry, si))
+                         {
+@@ -4227,6 +4248,9 @@
+             MarketInfo const mi = Lookup(market, proto);
+             if (mi.offers < 3)
+                 continue;
++            // SW 0083: nur Ware, die auch echte Abnehmer hat
++            if (EchteNachfrageOn() && DemandFactor(proto->ItemId) * 100.0 < double(Opt<uint32>("Trader.MinDemandPercent", 85)))
++                continue;
+             uint64 const unit = std::max<uint64>(1, a->buyout / a->itemCount);
+             if (unit * 100 > mi.anchor * belowPct)
+                 continue;
+@@ -4260,7 +4284,8 @@
+             entriesDone.insert(p.entry);
+             RememberSpec(me.GetCounter(), p.entry, p.price / std::max<uint32>(1, p.count), 0, "Gelegenheit");
+             LogTrade(bot, r.house, p.entry, p.count, p.price, 0, "kauf", "Gelegenheit");
+-            RecordTrade(r.house, sObjectMgr->GetItemTemplate(p.entry), p.price / std::max<uint32>(1, p.count));
++            if (!EchteNachfrageOn())  // SW 0083: Spekulationskäufe bewegen den Kurs nicht
++                RecordTrade(r.house, sObjectMgr->GetItemTemplate(p.entry), p.price / std::max<uint32>(1, p.count));
+             if (Verbose())
+                 if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(p.entry))
+                     r.notes.push_back("spekuliert: kauft " + std::to_string(p.count) + "x " + proto->Name1 + " für " +
+@@ -4387,7 +4412,17 @@
+                 if (real)
+                     d.target = std::min(d.target, real);
+                 if (DemandFactor(entry) * 100.0 < double(Opt<uint32>("Trader.MinDemandPercent", 85)))
++                    d.buy.clear();
++            }
++            // SW 0083: auch Flip nur mit echter Nachfrage, und je Ware höchstens Trader.MaxOffersPerDeal Angebote
++            // (Schnäppchen kauften alles unter der Grenze – Malachit bis 50 Angebote in einer Sekunde)
++            if (EchteNachfrageOn())
++            {
++                if (d.strategy == "Flip" && DemandFactor(entry) * 100.0 < double(Opt<uint32>("Trader.MinDemandPercent", 85)))
+                     d.buy.clear();
++                uint32 const maxOffers = std::max<uint32>(1, Opt<uint32>("Trader.MaxOffersPerDeal", 3));
++                if (d.buy.size() > maxOffers)
++                    d.buy.resize(maxOffers);
+             }
+             // Duell der Häuser: der eigenen Familie nichts wegkaufen; ein Schnäppchen des Gegenhauses wiegt schwerer
+             std::string rivalFam;
+@@ -4431,7 +4466,8 @@
+                 if (after >= before)
+                     continue;
+                 uint64 const paidNow = before - after;
+-                RecordTrade(r.house, proto, paidNow / std::max<uint32>(1, o.count));
++                if (!EchteNachfrageOn())  // SW 0083: Käufe der Wölfe bewegen den Kurs nicht
++                    RecordTrade(r.house, proto, paidNow / std::max<uint32>(1, o.count));
+                 budget -= std::min<uint64>(budget, paidNow);
+                 spentItem += paidNow;
+                 r.spent += paidNow;

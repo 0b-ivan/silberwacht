@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sun, 29 Nov 2026 12:48:18 +0100
+Subject: [PATCH] Wissenssuche: Stoppliste und Kürzel-Stoppwörter (SW-60)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Silberwacht SW-60: Nachtrag zur Wissenssuche (SW-8/18/21).
+- Stoppwörter ergänzt: später, spät, läuft, meinst, meint, glaubst, glaube („später“ fand über spät* „Ikaneba Spätsommer“).
+- Alltagswörter mit 2–3 Buchstaben (wer, die, ich, und …) werden nicht mehr zu Kürzel-Suchen kz<wort>.
+Gleiche Listen wie tools/wissen_rag.py.
+---
+diff --git a/src/character/pbc_wissen.cpp b/src/character/pbc_wissen.cpp
+--- a/src/character/pbc_wissen.cpp
++++ b/src/character/pbc_wissen.cpp
+@@ -57,7 +57,7 @@
+         "einen einer eine einem eines lerne lernen lernt bekomme bekommen kriege kriegen brauche brauchen "
+         "denen reden redet redest steckt stecken steckst wissen wisst sieht sehen siehst gehört hören hört weiss frage fragen fragt sagen sagst gesagt einfach wohl ziemlich irgendwie "
+         "abenteuer abenteuern abenteurer abenteurerin abenteurern erlebt erlebnis erlebnisse nächste nächsten nächster "
+-        "nächstes wieso weshalb schön toll";
++        "nächstes wieso weshalb schön toll " "später spät läuft meinst meint glaubst glaube";
+ 
+     const char* const ENDUNGEN[] = { "ern", "en", "er", "es", "em", "e", "s", "n" };
+ 
+@@ -144,7 +144,9 @@
+         for (char c : w)
+             if (c < 'a' || c > 'z')
+                 return false;
+-        return true;
++        // SW-60: short everyday words are no Kürzel (kzwer, kzdie only cost search terms)
++        static const std::unordered_set<std::string> kurzStopp = { "ab", "ach", "am", "an", "auf", "aus", "bei", "bin", "bis", "da", "das", "dem", "den", "der", "des", "die", "du", "ein", "er", "es", "gar", "gg", "gut", "gz", "hab", "hat", "hey", "hm", "ich", "ihm", "ihn", "ihr", "im", "in", "ist", "ja", "je", "jo", "lol", "man", "mal", "mir", "mit", "na", "nah", "nen", "nie", "nix", "nu", "nun", "nur", "ob", "oh", "ok", "so", "um", "und", "uns", "vom", "von", "vor", "war", "was", "weg", "wem", "wen", "wer", "wie", "wir", "wo", "xd", "zu", "zum", "zur" };
++        return !kurzStopp.count(w);
+     }
+ 
+     // Message → stems (German has no stemmer in MySQL: cut the ending, prefix search).
+-- 
+2.0
+

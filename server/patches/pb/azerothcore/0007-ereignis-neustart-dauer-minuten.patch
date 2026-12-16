@@ -1,0 +1,23 @@
+diff --git a/src/server/game/Events/GameEventMgr.cpp b/src/server/game/Events/GameEventMgr.cpp
+--- a/src/server/game/Events/GameEventMgr.cpp
++++ b/src/server/game/Events/GameEventMgr.cpp
+@@ -148,7 +148,8 @@ bool GameEventMgr::StartEvent(uint16 eventId, bool overwrite)
+         {
+-            _gameEvent[eventId].Start = GameTime::GetGameTime().count();
++            _gameEvent[eventId].Start = GameTime::GetGameTime().count() - 1;   // SW: 1 s zurück, sonst ist es beim sofortigen Check (Start < jetzt) nicht aktiv
+             if (data.End <= data.Start)
+-                data.End = data.Start + data.Length;
++                data.End = data.Start + data.Length * MINUTE;   // SW: Length steht in Minuten (sonst lief ein neu gestartetes, abgelaufenes Ereignis nur Length Sekunden)
++            sWorld->ForceGameEventUpdate();   // SW: Takt neu stellen, sonst endet das Ereignis erst beim nächsten regulären Ereignis-Check
+         }
+ 
+         if (IsActiveEvent(eventId))
+@@ -206,7 +206,7 @@ void GameEventMgr::StopEvent(uint16 eventId, bool overwrite)
+     {
+         data.Start = GameTime::GetGameTime().count() - data.Length * MINUTE;
+         if (data.End <= data.Start)
+-            data.End = data.Start + data.Length;
++            data.End = data.Start + data.Length * MINUTE;   // SW: Minuten, wie oben
+     }
+     else if (serverwide_evt)
+     {

@@ -1,0 +1,30 @@
+SW (Nachttest 20.11.2026): Login-Hinweise von mod-hard-modes deutsch; den Normalfall „XP Gain is set by a rate“ nicht mehr
+melden (englische Zeile bei jedem Login, z. B. beim ersten Login eines Todesritters).
+
+diff --git a/src/HardMode.cpp b/src/HardMode.cpp
+index fc14173..9070728 100644
+--- a/src/HardMode.cpp
++++ b/src/HardMode.cpp
+@@ -51,14 +51,14 @@ class HardMode : public PlayerScript {
+ 
+     void OnPlayerLogin(Player* player) override {
+         if (sChallengeModes->enabled()) {
+-            if (sChallengeModes->serverHardMode == 1) ChatHandler(player->GetSession()).PSendSysMessage("Server wide Hard mode is Enabled, All deaths are permanent.");
+-            if (sChallengeModes->serverHardMode == 2) ChatHandler(player->GetSession()).PSendSysMessage("Server wide Semi-Hard mode is Enabled, Equiped equipment and all money is lost on death.");
+-            if (sChallengeModes->serverHardMode == 3) ChatHandler(player->GetSession()).PSendSysMessage("Server wide IronMan is Enabled, Iron Man rules apply.");
+-            if (sChallengeModes->serverReset) ChatHandler(player->GetSession()).PSendSysMessage("Server Reset is Enabled, All characters that log in will have the perminant death removed");
+-            if (sChallengeModes->serverSelfCraftedEnable) ChatHandler(player->GetSession()).PSendSysMessage("Server wide Self Crafted restriction is enabled.");
+-            if (sChallengeModes->serverItemQualityLevelEnable) ChatHandler(player->GetSession()).PSendSysMessage("Server wide Item Quality Level is Enabled.");
+-            if (sChallengeModes->serverXPGain == 0) ChatHandler(player->GetSession()).PSendSysMessage("Server wide XP Gain is set by a rate.");
+-            if (sChallengeModes->serverXPGain == 1) ChatHandler(player->GetSession()).PSendSysMessage("Server wide XP Gain is set for quests only.");
++            if (sChallengeModes->serverHardMode == 1) ChatHandler(player->GetSession()).PSendSysMessage("Hardcore-Modus auf dem ganzen Server: Jeder Tod ist endgültig.");
++            if (sChallengeModes->serverHardMode == 2) ChatHandler(player->GetSession()).PSendSysMessage("Halb-Hardcore auf dem ganzen Server: Beim Tod gehen angelegte Ausrüstung und alles Gold verloren.");
++            if (sChallengeModes->serverHardMode == 3) ChatHandler(player->GetSession()).PSendSysMessage("Eisenmann-Modus auf dem ganzen Server: Es gelten die Eisenmann-Regeln.");
++            if (sChallengeModes->serverReset) ChatHandler(player->GetSession()).PSendSysMessage("Neustart des Hardcore-Modus: Bei jedem Charakter, der sich einloggt, wird der endgültige Tod aufgehoben.");
++            if (sChallengeModes->serverSelfCraftedEnable) ChatHandler(player->GetSession()).PSendSysMessage("Auf dem ganzen Server gilt: nur selbst hergestellte Ausrüstung.");
++            if (sChallengeModes->serverItemQualityLevelEnable) ChatHandler(player->GetSession()).PSendSysMessage("Auf dem ganzen Server gilt eine Grenze für die Gegenstandsqualität.");
++            // SW: „XP Gain is set by a rate“ (Normalfall) nicht melden – englische Zeile bei jedem Login ohne Nutzen
++            if (sChallengeModes->serverXPGain == 1) ChatHandler(player->GetSession()).PSendSysMessage("Erfahrung gibt es auf diesem Server nur für Quests.");
+             
+             if ((sChallengeModes->serverHardMode == 1 || sChallengeModes->serverHardMode == 3)) {
+                 if (!sPlayerData->CanPlay (player, sChallengeModes->serverNumberOfDeaths)) {

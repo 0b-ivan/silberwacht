@@ -1,0 +1,51 @@
+diff --git a/src/Ai/World/Rpg/SwSchankraumHaken.h b/src/Ai/World/Rpg/SwSchankraumHaken.h
+new file mode 100644
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwSchankraumHaken.h
+@@ -0,0 +1,46 @@
++/*
++ * Silberwacht SW-758: Haken zwischen mod-pbc und mod-sw-schankraum (Flüstern von der Website an Bots).
++ *
++ * Wie SwVerbindlichkeitHaken.h: Die Module kennen einander nicht, nur diese Tafel. pbc trägt beim Start webFluestern
++ * ein, mod-sw-schankraum botAntwort. Fehlt ein Modul, bleibt der Eintrag leer und es geschieht nichts.
++ * Eingetragen wird nur beim Start (vor dem ersten Welt-Takt), danach wird nur gelesen. Beide Aufrufe im Welt-Thread.
++ */
++
++#ifndef _PLAYERBOT_SWSCHANKRAUMHAKEN_H
++#define _PLAYERBOT_SWSCHANKRAUMHAKEN_H
++
++#include "Define.h"
++#include <string>
++
++class Player;
++
++namespace SwSchankraumHaken
++{
++    struct Funktionen
++    {
++        // pbc: Flüstern des Hauptcharakters (absenderGuid, meist nicht im Spiel) an den Bot; false = nicht angenommen
++        bool (*webFluestern)(Player* bot, uint32 absenderGuid, std::string const& absenderName, std::string const& text) = nullptr;
++        // mod-sw-schankraum: Antwort eines Bots an einen Charakter, der nicht im Spiel ist (nur wenn er zuvor von der
++        // Website geflüstert hat, das prüft das Modul)
++        void (*botAntwort)(Player* bot, uint32 zielGuid, std::string const& text) = nullptr;
++    };
++
++    inline Funktionen& Tafel()
++    {
++        static Funktionen f;
++        return f;
++    }
++
++    inline bool WebFluestern(Player* bot, uint32 absenderGuid, std::string const& absenderName, std::string const& text)
++    {
++        return Tafel().webFluestern ? Tafel().webFluestern(bot, absenderGuid, absenderName, text) : false;
++    }
++
++    inline void BotAntwort(Player* bot, uint32 zielGuid, std::string const& text)
++    {
++        if (Tafel().botAntwort)
++            Tafel().botAntwort(bot, zielGuid, text);
++    }
++}
++
++#endif

@@ -1,0 +1,133 @@
+diff --git a/crates/delta/src/routes/session/mod.rs b/crates/delta/src/routes/session/mod.rs
+index 654db23..5c8d087 100644
+--- a/crates/delta/src/routes/session/mod.rs
++++ b/crates/delta/src/routes/session/mod.rs
+@@ -18,6 +18,8 @@ pub fn routes() -> (Vec<Route>, OpenApi) {
+         revoke_all::revoke_all,
+         edit::edit,
+         silberwacht::silberwacht,
+-        silberwacht::sperren
++        silberwacht::sperren,
++        silberwacht::ungelesen,
++        silberwacht::zuordnung
+     ]
+ }
+diff --git a/crates/delta/src/routes/session/silberwacht.rs b/crates/delta/src/routes/session/silberwacht.rs
+index 8eaaa0f..e52a320 100644
+--- a/crates/delta/src/routes/session/silberwacht.rs
++++ b/crates/delta/src/routes/session/silberwacht.rs
+@@ -9,7 +9,7 @@
+ //! Beim ersten Besuch entstehen Konto (`wp-<id>@silberwacht.invalid`, zufälliges Passwort, bestätigt) und Nutzer
+ //! (Benutzername aus dem Anzeigenamen, Anzeigename unverändert); jede Anmeldung erzeugt eine neue Sitzung.
+ use revolt_database::{
+-    util::email::normalise_email, Account, Database, Member, PartialMember, PartialUser, User,
++    util::email::normalise_email, Account, Channel, Database, Member, PartialMember, PartialUser, User,
+ };
+ use revolt_models::v0;
+ use revolt_result::{create_error, Error, Result};
+@@ -315,3 +315,105 @@ pub async fn sperren(
+     }
+     Ok(Json(n))
+ }
++
++/// Ungelesenes eines Website-Nutzers: Erwähnungen und Direktnachrichten mit neuen Nachrichten
++#[derive(serde::Serialize, schemars::JsonSchema)]
++pub struct SwUngelesen {
++    erwaehnungen: usize,
++    direkt: usize,
++}
++
++/// # Ungelesenes für die Website
++///
++/// Zähler für die Kopfzeile und die Seitenleiste der Website (SW-720), je Website-ID. Gezählt werden Erwähnungen
++/// und Direktnachrichten mit neuen Nachrichten, nicht jede Nachricht in den Hallenkanälen. Nutzer ohne Chat-Konto fehlen.
++#[openapi(tag = "Session")]
++#[post("/silberwacht/ungelesen", data = "<daten>")]
++pub async fn ungelesen(
++    db: &State<Database>,
++    _schluessel: SwSchluessel,
++    daten: Json<SwSperre>,
++) -> Result<Json<std::collections::HashMap<String, SwUngelesen>>> {
++    let mut aus = std::collections::HashMap::new();
++    for id in daten.nutzer.iter().take(200) {
++        let email = normalise_email(format!("wp-{id}@silberwacht.invalid"));
++        let Some(account) = db.fetch_account_by_normalised_email(&email).await? else {
++            continue;
++        };
++        let unreads = db.fetch_unreads(&account.id).await?;
++        let dms = db.find_direct_messages(&account.id).await?;
++        // In Direktnachrichten ist jede Nachricht zugleich eine Erwähnung – die zählt „direkt“, hier nur Hallenkanäle
++        let dm_ids: std::collections::HashSet<&str> = dms.iter().map(|c| c.id()).collect();
++        let erwaehnungen = unreads
++            .iter()
++            .filter(|u| !dm_ids.contains(u.id.channel.as_str()))
++            .map(|u| u.mentions.as_ref().map_or(0, |m| m.len()))
++            .sum();
++        let gelesen: std::collections::HashMap<&str, Option<&str>> = unreads
++            .iter()
++            .map(|u| (u.id.channel.as_str(), u.last_id.as_deref()))
++            .collect();
++        let neu = |kanal: &str, letzte: &str| {
++            gelesen.get(kanal).copied().flatten().is_none_or(|g| g < letzte)
++        };
++        let direkt = dms
++            .iter()
++            .filter(|c| match c {
++                Channel::DirectMessage { id, active: true, last_message_id: Some(l), .. }
++                | Channel::Group { id, last_message_id: Some(l), .. } => neu(id.as_str(), l.as_str()),
++                _ => false,
++            })
++            .count();
++        aus.insert(id.to_string(), SwUngelesen { erwaehnungen, direkt });
++    }
++    Ok(Json(aus))
++}
++
++/// Gesuchte Zuordnungen: Chat-Nutzer-IDs und/oder Website-IDs
++#[derive(serde::Deserialize, schemars::JsonSchema)]
++pub struct SwZuordnungFrage {
++    #[serde(default)]
++    chat: Vec<String>,
++    #[serde(default)]
++    nutzer: Vec<u64>,
++}
++
++/// Zuordnung Chat-Nutzer ↔ Website-ID (nur bekannte Konten)
++#[derive(serde::Serialize, schemars::JsonSchema)]
++pub struct SwZuordnung {
++    chat: std::collections::HashMap<String, u64>,
++    nutzer: std::collections::HashMap<String, String>,
++}
++
++/// # Chat-Nutzer und Website-Konten zuordnen
++///
++/// Für Profile mit Charakteren und „Nachricht schreiben“ auf der Website (SW-721): Chat-Nutzer-ID → Website-ID
++/// (aus `wp-<id>@silberwacht.invalid`) und Website-ID → Chat-Nutzer-ID. Systemnutzer und fremde Konten fehlen.
++#[openapi(tag = "Session")]
++#[post("/silberwacht/zuordnung", data = "<daten>")]
++pub async fn zuordnung(
++    db: &State<Database>,
++    _schluessel: SwSchluessel,
++    daten: Json<SwZuordnungFrage>,
++) -> Result<Json<SwZuordnung>> {
++    let mut aus = SwZuordnung { chat: Default::default(), nutzer: Default::default() };
++    for id in daten.chat.iter().take(200) {
++        if let Ok(account) = db.fetch_account(id).await {
++            let wp = account
++                .email
++                .strip_prefix("wp-")
++                .and_then(|r| r.strip_suffix("@silberwacht.invalid"))
++                .and_then(|n| n.parse::<u64>().ok());
++            if let Some(wp) = wp.filter(|n| *n > 0) {
++                aus.chat.insert(id.clone(), wp);
++            }
++        }
++    }
++    for id in daten.nutzer.iter().filter(|n| **n > 0).take(200) {
++        let email = normalise_email(format!("wp-{id}@silberwacht.invalid"));
++        if let Some(account) = db.fetch_account_by_normalised_email(&email).await? {
++            aus.nutzer.insert(id.to_string(), account.id);
++        }
++    }
++    Ok(Json(aus))
++}

@@ -1,0 +1,18 @@
+diff --git a/src/server/game/Spells/SpellEffects.cpp b/src/server/game/Spells/SpellEffects.cpp
+--- a/src/server/game/Spells/SpellEffects.cpp
++++ b/src/server/game/Spells/SpellEffects.cpp
+@@ -2135,6 +2135,14 @@
+         // Players shouldn't be able to loot gameobjects that are currently despawned
+         if (!gameObjTarget->isSpawned() && !player->IsGameMaster())
+         {
++            // SW (SW-491): Bots haben keine Verbindung – bei ihnen ist das kein Betrug, sondern ein Wettlauf zweier
++            // Sammler um dasselbe Kraut/Erz/dieselbe Truhe (der erste war schneller); nur im Debug-Log vermerken
++            if (player->GetSession() && player->GetSession()->IsSocketClosed())
++            {
++                LOG_DEBUG("spells.effect", "Bot {} kam zu spät: Spielobjekt {} ist schon geleert", player->GetName(),
++                    gameObjTarget->GetGUID().ToString());
++                return;
++            }
+             LOG_ERROR("spells.effect", "Possible hacking attempt: Player {} [{}] tried to loot a gameobject [{}] which is on respawn time without being in GM mode!",
+                 player->GetName(), player->GetGUID().ToString(), gameObjTarget->GetGUID().ToString());
+             return;

@@ -1,0 +1,25 @@
+SW 0088: Zufallsbots nur mit wählbarem Aussehen – keine Todesritter-Gesichter, -Haut und -Haarfarben (SW-129)
+
+Steckbrief Arech (Orc-Jäger): im 3D-Betrachter blau leuchtende Augen. Ursache: CreateRandomBot nahm Gesicht und Haare aus
+allen CharSections-Einträgen des Volks, ohne die Flags zu prüfen – auch die nur für Todesritter (Flag 0x4) und nicht
+wählbare. Die Haut kommt aus der Farbe des Gesichts. Live 29.11.: 1963 von 4146 Nicht-Todesrittern mit Todesritter-Gesicht.
+Jetzt nur Einträge mit Flag 0x1, Flag 0x4 nur für Todesritter. Bestehende Bots: tools/aussehen_reparieren.py.
+
+diff --git a/src/Bot/Factory/RandomPlayerbotFactory.cpp b/src/Bot/Factory/RandomPlayerbotFactory.cpp
+index fa86b8d..78048bc 100644
+--- a/src/Bot/Factory/RandomPlayerbotFactory.cpp
++++ b/src/Bot/Factory/RandomPlayerbotFactory.cpp
+@@ -175,6 +175,13 @@ Player* RandomPlayerbotFactory::CreateRandomBot(WorldSession* session, uint8 cls
+     {
+         if (charSection->RaceID != race || charSection->SexID != gender)
+             continue;
++        // SW 0088: nur im Charaktererstellen wählbare Einträge (Flag 0x1, SECTION_FLAG_PLAYER); Todesritter-Einträge
++        // (Flag 0x4) nur für Todesritter. Vorher bekamen ~47 % der Zufallsbots Todesritter-Gesichter (blau leuchtende
++        // Augen), -Hautfarben (die Haut kommt aus der Farbe des Gesichts) und -Haarfarben.
++        if (!(charSection->Flags & 0x1))
++            continue;
++        if ((charSection->Flags & 0x4) && cls != CLASS_DEATH_KNIGHT)
++            continue;
+ 
+         switch (charSection->BaseSection)
+         {

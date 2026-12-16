@@ -1,0 +1,224 @@
+diff -ruN a/packages/client/components/app/menus/SwGold.tsx b/packages/client/components/app/menus/SwGold.tsx
+new file mode 100644
+--- /dev/null
++++ b/packages/client/components/app/menus/SwGold.tsx
+@@ -0,0 +1,180 @@
++/**
++ * Silberwacht (SW-829): Gold an Spieler oder Bot schenken – aus dem Namensmenü des Chats.
++ * Website sw/v1/schankraum-spende: GET ?an=&u= (Empfänger + eigene Charaktere mit Gold), POST {guid, an, u, betrag, gruss},
++ * GET ?id= (Ergebnis). Die Welt bucht ab und schickt einen Brief mit dem Gold (mod-sw-schankraum, SwSchankraumHandel.cpp).
++ */
++import { For, Show, createSignal, onCleanup } from "solid-js";
++import { render } from "solid-js/web";
++
++import { cva } from "styled-system/css";
++
++type Figur = { guid: number; name: string; stufe: number; gold: number; gold_text: string };
++
++const API = () => `${location.origin}/wp-json/sw/v1/schankraum-spende`;
++
++function geld(k: number) {
++  const t: string[] = [];
++  if (k >= 10000) t.push(`${Math.floor(k / 10000)}g`);
++  if (k % 10000 >= 100) t.push(`${Math.floor((k % 10000) / 100)}s`);
++  if (k % 100 || !t.length) t.push(`${k % 100}k`);
++  return t.join(" ");
++}
++
++/** Öffnet das Fenster „Gold schenken“ für einen Namen (Charakter) bzw. ein Chat-Konto (u). */
++export function swGoldSchenken(an: string, u: string) {
++  const el = document.createElement("div");
++  document.body.appendChild(el);
++  const weg = render(() => <Dialog an={an} u={u} zu={() => { weg(); el.remove(); }} />, el);
++}
++
++function Dialog(props: { an: string; u: string; zu: () => void }) {
++  const [laden, setLaden] = createSignal(true);
++  const [ziel, setZiel] = createSignal<{ name: string; bot: boolean } | null>(null);
++  const [figuren, setFiguren] = createSignal<Figur[]>([]);
++  const [wahl, setWahl] = createSignal(0);
++  const [g, setG] = createSignal(1);
++  const [s, setS] = createSignal(0);
++  const [k, setK] = createSignal(0);
++  const [gruss, setGruss] = createSignal("");
++  const [info, setInfo] = createSignal("");
++  const [laeuft, setLaeuft] = createSignal(false);
++  const betrag = () => g() * 10000 + s() * 100 + k();
++  const figur = () => figuren().find((f) => f.guid === wahl());
++  let uhr: ReturnType<typeof setTimeout> | undefined;
++  onCleanup(() => uhr && clearTimeout(uhr));
++
++  const taste = (e: KeyboardEvent) => e.key === "Escape" && props.zu();
++  addEventListener("keydown", taste);
++  onCleanup(() => removeEventListener("keydown", taste));
++
++  fetch(`${API()}?an=${encodeURIComponent(props.an)}&u=${encodeURIComponent(props.u)}`, { credentials: "same-origin" })
++    .then((r) => r.json())
++    .then((d) => {
++      setZiel(d?.an ?? null);
++      setFiguren(d?.chars ?? []);
++      if (d?.chars?.length) setWahl(d.chars[0].guid);
++    })
++    .catch(() => setInfo("Gerade nicht erreichbar."))
++    .finally(() => setLaden(false));
++
++  async function schenken() {
++    const f = figur();
++    if (!f) return;
++    if (betrag() < 1) return setInfo("Bitte einen Betrag angeben.");
++    if (betrag() > f.gold) return setInfo(`${f.name} hat nur ${f.gold_text}.`);
++    setLaeuft(true);
++    setInfo("Wird geschickt …");
++    try {
++      const fd = new FormData();
++      fd.set("guid", String(f.guid));
++      fd.set("an", props.an);
++      fd.set("u", props.u);
++      fd.set("betrag", String(betrag()));
++      fd.set("gruss", gruss());
++      const r = await fetch(API(), { method: "POST", body: fd, credentials: "same-origin" });
++      const j = await r.json().catch(() => null);
++      if (!r.ok || !j?.ok) throw new Error(j?.message ?? `Fehler (${r.status})`);
++      let n = 0;
++      const frag = async () => {
++        const st = await fetch(`${API()}?id=${j.spende}`, { credentials: "same-origin" }).then((x) => x.json()).catch(() => ({}));
++        if (st?.status && st.status !== "offen") {
++          setInfo(st.antwort || st.status);
++          if (st.status === "fehler") setLaeuft(false);
++        } else if (++n < 20) uhr = setTimeout(frag, 3000);
++        else setInfo("Geschenk eingereiht – die Welt schickt es, sobald sie läuft.");
++      };
++      frag();
++    } catch (e) {
++      setInfo((e as Error).message);
++      setLaeuft(false);
++    }
++  }
++
++  return (
++    <div class={huelle()} onClick={(e) => e.target === e.currentTarget && props.zu()}>
++      <div class={kasten()} role="dialog" aria-label="Gold schenken">
++        <b>
++          Gold schenken
++          <Show when={ziel()}>
++            {(z) => ` an ${z().name}${z().bot ? " (Bot)" : ""}`}
++          </Show>
++        </b>
++        <Show when={!laden()} fallback={<span class={leise()}>Lade …</span>}>
++          <Show
++            when={ziel() && figuren().length}
++            fallback={
++              <span class={leise()}>
++                {info() || (!ziel() ? `Für „${props.an}“ ist kein Charakter bekannt.` : "Du hast keinen Charakter, von dem du schenken kannst.")}
++              </span>
++            }
++          >
++            <label>
++              Von
++              <select value={wahl()} onChange={(e) => setWahl(+e.currentTarget.value)}>
++                <For each={figuren()}>{(f) => <option value={f.guid}>{f.name} · {f.gold_text}</option>}</For>
++              </select>
++            </label>
++            <div class={zeile()}>
++              <label>Gold<input type="number" min="0" value={g()} onInput={(e) => setG(Math.max(0, +e.currentTarget.value || 0))} /></label>
++              <label>Silber<input type="number" min="0" max="99" value={s()} onInput={(e) => setS(Math.max(0, Math.min(99, +e.currentTarget.value || 0)))} /></label>
++              <label>Kupfer<input type="number" min="0" max="99" value={k()} onInput={(e) => setK(Math.max(0, Math.min(99, +e.currentTarget.value || 0)))} /></label>
++            </div>
++            <label>
++              Gruß (freiwillig)
++              <input type="text" maxLength={200} value={gruss()} onInput={(e) => setGruss(e.currentTarget.value)} />
++            </label>
++            <div class={zeile()}>
++              <button type="button" class={knopf()} disabled={laeuft() || betrag() < 1 || betrag() > (figur()?.gold ?? 0)} onClick={schenken}>
++                {geld(betrag())} schenken
++              </button>
++              <button type="button" class={knopf({ leise: true })} onClick={props.zu}>
++                Schließen
++              </button>
++            </div>
++            <span class={leise()}>{info() || "Kommt per Post an – bei Bots gleich in der Tasche."}</span>
++          </Show>
++        </Show>
++      </div>
++    </div>
++  );
++}
++
++const huelle = cva({
++  base: { position: "fixed", inset: 0, zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,.45)" },
++});
++const kasten = cva({
++  base: {
++    display: "flex",
++    flexDirection: "column",
++    gap: "10px",
++    width: "min(360px, 92vw)",
++    padding: "16px 18px",
++    borderRadius: "12px",
++    background: "var(--md-sys-color-surface-container-high)",
++    color: "var(--md-sys-color-on-surface)",
++    boxShadow: "0 10px 40px rgba(0,0,0,.5)",
++    "& label": { display: "flex", flexDirection: "column", gap: "3px", fontSize: "0.85em" },
++    "& select, & input": {
++      background: "var(--md-sys-color-surface-container)",
++      color: "inherit",
++      border: "1px solid color-mix(in srgb, currentColor 30%, transparent)",
++      borderRadius: "6px",
++      padding: "4px 7px",
++      fontSize: "1em",
++    },
++  },
++});
++const zeile = cva({ base: { display: "flex", gap: "10px", alignItems: "flex-end", "& input[type=number]": { width: "80px" } } });
++const knopf = cva({
++  base: {
++    border: "1px solid var(--md-sys-color-primary)",
++    borderRadius: "6px",
++    padding: "5px 14px",
++    cursor: "pointer",
++    background: "var(--md-sys-color-primary)",
++    color: "var(--md-sys-color-on-primary)",
++    "&:disabled": { opacity: 0.5, cursor: "default" },
++  },
++  variants: { leise: { true: { background: "transparent", color: "var(--md-sys-color-primary)" } } },
++});
++const leise = cva({ base: { opacity: 0.75, fontSize: "0.85em" } });
+diff -ruN a/packages/client/components/app/menus/UserContextMenu.tsx b/packages/client/components/app/menus/UserContextMenu.tsx
+--- a/packages/client/components/app/menus/UserContextMenu.tsx
++++ b/packages/client/components/app/menus/UserContextMenu.tsx
+@@ -15,6 +15,7 @@
+   ContextMenuDivider,
+ } from "./ContextMenu";
+ import { NotificationContextMenu } from "./shared/NotificationContextMenu";
++import { swGoldSchenken } from "./SwGold";
+ 
+ /**
+  * Context menu for users
+@@ -468,6 +469,27 @@
+           }
+         >
+           Charakter {props.contextMessage!.masquerade!.name}
++        </ContextMenuButton>
++      </Show>
++
++      {/* Silberwacht SW-829: Gold an den Charakter (Maske) bzw. den Spieler hinter dem Konto schenken */}
++      <Show when={!props.user.self || props.contextMessage?.masquerade?.name}>
++        <ContextMenuButton
++          symbol={
++            <IconSlot>
++              <Symbol size={16}>paid</Symbol>
++            </IconSlot>
++          }
++          onClick={() => {
++            const maske = props.contextMessage?.masquerade?.name;
++            swGoldSchenken(
++              maske || props.user.displayName || props.user.username,
++              maske ? "" : props.user.id,
++            );
++            props.onClose?.();
++          }}
++        >
++          Gold schenken
+         </ContextMenuButton>
+       </Show>
+ 

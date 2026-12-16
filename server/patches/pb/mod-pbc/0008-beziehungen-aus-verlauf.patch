@@ -1,0 +1,375 @@
+diff --git a/conf/playerbots_characters.conf.dist b/conf/playerbots_characters.conf.dist
+index d4e0b1b..e36befd 100644
+--- a/conf/playerbots_characters.conf.dist
++++ b/conf/playerbots_characters.conf.dist
+@@ -114,6 +114,15 @@ PBC.PartyMaxHistoryCtx = 0
+ #     Default:     0
+ PBC.CondenseOnPartyLeave = 0
+ 
++# PBC.RelationshipMaxTargets
++#     Description: After a condensation, relationships are updated only for characters who
++#                  actually appear in the condensed history (they spoke, were whispered with,
++#                  or are named in a line) - not for everyone who happens to be in the group at
++#                  that moment. At most this many targets per condensation, the ones with the
++#                  most lines first (one LLM call each). 0 = no limit.
++#     Default:     4
++PBC.RelationshipMaxTargets = 4
++
+ # PBC.Chronicle
+ #     Description: After every condensation, write the next chapter of the character's diary
+ #                  (prompts Chronicle.system / Chronicle.user, condensation connection). Chapters
+diff --git a/prompts/deDE/RelationshipUpdate.user.default.txt b/prompts/deDE/RelationshipUpdate.user.default.txt
+new file mode 100644
+index 0000000..145d5be
+--- /dev/null
++++ b/prompts/deDE/RelationshipUpdate.user.default.txt
+@@ -0,0 +1,10 @@
++[CHARAKTER]
++{character_card}
++
++[VERLAUF]
++{chat_history}
++
++[DEINE BEZIEHUNG ZU {relationship_target}]
++{target_current_relationship}
++
++Schreib jetzt die aktualisierte Beziehungsbeschreibung zu dieser Person: ein bis zwei kurze Sätze auf Deutsch, in der Du-Form, nur deine Haltung zu ihr.
+diff --git a/src/character/pbc_character.cpp b/src/character/pbc_character.cpp
+index c3ca965..28de32d 100644
+--- a/src/character/pbc_character.cpp
++++ b/src/character/pbc_character.cpp
+@@ -331,6 +331,70 @@ std::deque<std::string> PBC_GetChatHistoryPreRendered(uint64_t botGuid)
+     return result;
+ }
+ 
++// ---------------------------------------------------------------------------
++// Candidates for relationship updates after a condensation (see header)
++// ---------------------------------------------------------------------------
++std::vector<std::string> PBC_GetHistoryParticipantCandidates(uint64_t botGuid)
++{
++    std::vector<uint64_t> guids;
++    std::unordered_set<uint64_t> seen;
++    auto add = [&](uint64_t guid)
++    {
++        if (guid != 0 && guid != botGuid && seen.insert(guid).second)
++            guids.push_back(guid);
++    };
++
++    {
++        std::lock_guard<std::mutex> lock(g_PBC_HistoryMutex);
++
++        auto ownersIt = g_PBC_HistoryOwners.find(botGuid);
++        if (ownersIt == g_PBC_HistoryOwners.end() || ownersIt->second.empty())
++            return {};
++
++        std::unordered_set<uint64_t> ownIds(ownersIt->second.begin(), ownersIt->second.end());
++
++        // Authors and whisper partners first: they really talked to this character.
++        for (uint64_t historyId : ownersIt->second)
++        {
++            auto entryIt = g_PBC_History.find(historyId);
++            if (entryIt == g_PBC_History.end())
++                continue;
++            const PBC_HistoryEntry& entry = entryIt->second;
++            if (entry.type == 0)
++                continue;   // narrator line; names in it are matched by the caller
++            if (entry.authorGuid != botGuid)
++                add(entry.authorGuid);
++            else if (entry.type == CHAT_MSG_WHISPER)
++                add(PBC_GetWhisperTarget(entry.id, botGuid));
++        }
++
++        // Then everyone else who shares lines with it (was in the group back then),
++        // so a member who already left can still be found by name in narrator lines.
++        for (const auto& [guid, idList] : g_PBC_HistoryOwners)
++        {
++            if (guid == botGuid || seen.count(guid))
++                continue;
++            for (uint64_t historyId : idList)
++                if (ownIds.count(historyId))
++                {
++                    add(guid);
++                    break;
++                }
++        }
++    }
++
++    // Name lookups outside the history lock (may fall back to a DB query).
++    std::vector<std::string> names;
++    names.reserve(guids.size());
++    for (uint64_t guid : guids)
++    {
++        std::string name = PBC_GetCharacterName(guid);
++        if (!name.empty() && name != "Unknown")
++            names.push_back(std::move(name));
++    }
++    return names;
++}
++
+ // ---------------------------------------------------------------------------
+ // Internal helper: checks whether botGuid needs a time-gap line.
+ // Must be called under g_PBC_HistoryMutex lock.
+diff --git a/src/character/pbc_character.h b/src/character/pbc_character.h
+index b921231..043d1fd 100644
+--- a/src/character/pbc_character.h
++++ b/src/character/pbc_character.h
+@@ -4,6 +4,7 @@
+ #include <cstdint>
+ #include <string>
+ #include <unordered_map>
++#include <vector>
+ #include "Player.h"
+ #include "pbc_config.h"
+ #include "pbc_scene_helpers.h"
+@@ -59,6 +60,13 @@ std::string PBC_BuildCondensationPromptFromSnapshot(const PBC_CharacterSnapshot&
+ std::string PBC_GetChatHistory(uint64_t botGuid);
+ std::deque<std::string> PBC_GetChatHistoryPreRendered(uint64_t botGuid);
+ 
++// Names of everyone who could have taken part in a character's current history:
++// authors of its chat lines, its whisper partners and the other owners of its
++// history lines (who were in the group when they were written). In order of first
++// appearance, without the character itself. Call BEFORE condensation, which drops
++// the ownership list. Thread-safe.
++std::vector<std::string> PBC_GetHistoryParticipantCandidates(uint64_t botGuid);
++
+ // Append a structured message to the history of all ownerGuids.
+ // Deduplicates against each owner's last message. Returns the new history_id (0 if deduped).
+ uint64_t PBC_AppendHistoryMessage(uint64_t authorGuid, uint8_t type,
+diff --git a/src/core/pbc_config.cpp b/src/core/pbc_config.cpp
+index 3b35d7d..4e8bf33 100644
+--- a/src/core/pbc_config.cpp
++++ b/src/core/pbc_config.cpp
+@@ -39,6 +39,7 @@ uint32_t    g_PBC_MaxHistoryCtx              = 0;
+ uint32_t    g_PBC_MaxMemoriesCtx             = 8192;
+ uint32_t    g_PBC_PartyMaxHistoryCtx         = 0;
+ uint32_t    g_PBC_CondenseOnPartyLeave       = 0;
++uint32_t    g_PBC_RelationshipMaxTargets     = 4;
+ bool        g_PBC_Chronicle                  = false;
+ uint32_t    g_PBC_ChronicleChaptersInCard    = 2;
+ bool        g_PBC_LoreChronicle              = false;
+@@ -472,6 +473,7 @@ void PBC_LoadConfig(bool /*isStartup*/)
+     g_PBC_MaxMemoriesCtx             = sConfigMgr->GetOption<uint32_t>("PBC.MaxMemoriesCtx", 8192);
+     g_PBC_PartyMaxHistoryCtx         = sConfigMgr->GetOption<uint32_t>("PBC.PartyMaxHistoryCtx", 0);
+     g_PBC_CondenseOnPartyLeave       = sConfigMgr->GetOption<uint32_t>("PBC.CondenseOnPartyLeave", 0);
++    g_PBC_RelationshipMaxTargets     = sConfigMgr->GetOption<uint32_t>("PBC.RelationshipMaxTargets", 4);
+     g_PBC_Chronicle                  = sConfigMgr->GetOption<bool>("PBC.Chronicle", false);
+     g_PBC_ChronicleChaptersInCard    = sConfigMgr->GetOption<uint32_t>("PBC.ChronicleChaptersInCard", 2);
+     g_PBC_LoreChronicle              = sConfigMgr->GetOption<bool>("PBC.LoreChronicle", false);
+diff --git a/src/core/pbc_config.h b/src/core/pbc_config.h
+index 371e20f..363525c 100644
+--- a/src/core/pbc_config.h
++++ b/src/core/pbc_config.h
+@@ -44,6 +44,7 @@ extern uint32_t    g_PBC_MaxHistoryCtx;
+ extern uint32_t    g_PBC_MaxMemoriesCtx;
+ extern uint32_t    g_PBC_PartyMaxHistoryCtx;      // condensation budget while grouped with a real player (0 = MaxHistoryCtx)
+ extern uint32_t    g_PBC_CondenseOnPartyLeave;    // condense on leaving a group if history has at least this many tokens (0 = off)
++extern uint32_t    g_PBC_RelationshipMaxTargets;  // relationship updates per condensation, only for names in the history (0 = no limit)
+ extern bool        g_PBC_Chronicle;               // write a diary chapter after every successful condensation
+ extern uint32_t    g_PBC_ChronicleChaptersInCard; // newest chapters appended to the character card in prompts
+ extern bool        g_PBC_LoreChronicle;               // diary chapters for solo bots from reported experiences (pbc_lore_bridge.h)
+diff --git a/src/events/pbc_condense.cpp b/src/events/pbc_condense.cpp
+index 08d9cb2..fe176d0 100644
+--- a/src/events/pbc_condense.cpp
++++ b/src/events/pbc_condense.cpp
+@@ -7,9 +7,12 @@
+ #include "pbc_utils.h"
+ #include "pbc_log.h"
+ 
++#include <algorithm>
++#include <cctype>
+ #include <regex>
+ #include <sstream>
+ #include <mutex>
++#include <unordered_map>
+ 
+ // ---------------------------------------------------------------------------
+ // PBC_ParseMemoryLines
+@@ -96,23 +99,93 @@ bool PBC_CondenseInline(PBC_CharacterSnapshot& snap,
+     return true;
+ }
+ 
++// ---------------------------------------------------------------------------
++// Whole-word, case-sensitive match of a character name in a rendered history
++// line ("Ivan: ...", "Du (privat an Ivan): ...", "Erzähler: *... Ivan ...*").
++// Bytes >= 0x80 count as letters, so UTF-8 names are not matched inside longer
++// words. A trailing genitive "s" ("Ivans") still counts as the name.
++// ---------------------------------------------------------------------------
++static bool PBC_LineNamesCharacter(const std::string& line, const std::string& name)
++{
++    if (name.empty() || line.size() < name.size())
++        return false;
++
++    auto isWordByte = [](unsigned char c) { return c >= 0x80 || std::isalnum(c) != 0; };
++
++    size_t pos = 0;
++    while ((pos = line.find(name, pos)) != std::string::npos)
++    {
++        size_t end = pos + name.size();
++        bool startOk = (pos == 0) || !isWordByte(static_cast<unsigned char>(line[pos - 1]));
++        if (end < line.size() && line[end] == 's')
++            ++end;
++        bool endOk = (end >= line.size()) || !isWordByte(static_cast<unsigned char>(line[end]));
++        if (startOk && endOk)
++            return true;
++        pos += name.size();
++    }
++    return false;
++}
++
+ // ---------------------------------------------------------------------------
+ // QueueRelationshipUpdatesAfterCondensation
+ //
+-// After condensation succeeds, queue RelationshipUpdate events for all party
+-// members of the given character, using the pre-condensation history so the
+-// LLM has full context.
++// After condensation succeeds, queue RelationshipUpdate events for the
++// characters who appear in the condensed history (not simply for whoever is in
++// the group at this moment), using the pre-condensation history so the LLM has
++// full context.
+ // ---------------------------------------------------------------------------
+ void QueueRelationshipUpdatesAfterCondensation(
+     const PBC_CharacterSnapshot& snap,
+-    const std::deque<std::string>& preCondensationHistory)
++    const std::deque<std::string>& preCondensationHistory,
++    const std::vector<std::string>& historyParticipants)
+ {
+     if (g_PBC_RelationshipUpdateSystemPrompt.empty() ||
+         g_PBC_RelationshipUpdateUserPrompt.empty() ||
+-        snap.partyMemberNames.empty())
++        preCondensationHistory.empty())
+         return;
+ 
+-    for (const auto& memberName : snap.partyMemberNames)
++    // Candidates: who spoke / whispered / shared lines, then the current party.
++    std::vector<std::string> candidates;
++    std::unordered_map<std::string, uint32_t> lines;
++    auto addCandidate = [&](const std::string& name)
++    {
++        if (!name.empty() && name != snap.charName && lines.emplace(name, 0).second)
++            candidates.push_back(name);
++    };
++    for (const auto& name : historyParticipants)
++        addCandidate(name);
++    for (const auto& name : snap.partyMemberNames)
++        addCandidate(name);
++
++    // Weight = number of history lines that name them (own lines included).
++    std::vector<std::string> targets;
++    for (const auto& name : candidates)
++    {
++        uint32_t& count = lines[name];
++        for (const auto& line : preCondensationHistory)
++            if (PBC_LineNamesCharacter(line, name))
++                ++count;
++        if (count > 0)
++            targets.push_back(name);
++        else
++            PBC_Log(PBC_LogLevel::PBC_DEBUG,
++                     "Condensation: no relationship update for character={} target={} (not in history)",
++                     snap.charName, name);
++    }
++
++    std::stable_sort(targets.begin(), targets.end(),
++        [&lines](const std::string& a, const std::string& b) { return lines[a] > lines[b]; });
++    if (g_PBC_RelationshipMaxTargets > 0 && targets.size() > g_PBC_RelationshipMaxTargets)
++    {
++        for (size_t i = g_PBC_RelationshipMaxTargets; i < targets.size(); ++i)
++            PBC_Log(PBC_LogLevel::PBC_DEBUG,
++                     "Condensation: no relationship update for character={} target={} (lines={}, over PBC.RelationshipMaxTargets)",
++                     snap.charName, targets[i], lines[targets[i]]);
++        targets.resize(g_PBC_RelationshipMaxTargets);
++    }
++
++    for (const auto& memberName : targets)
+     {
+         std::string currentRel;
+         {
+@@ -144,8 +217,8 @@ void QueueRelationshipUpdatesAfterCondensation(
+         PBC_PushEvent(std::move(relEv));
+ 
+         PBC_Log(PBC_LogLevel::PBC_DEBUG,
+-                 "Condensation: queuing relationship update for character={} target={}",
+-                 snap.charName, memberName);
++                 "Condensation: queuing relationship update for character={} target={} (history lines={})",
++                 snap.charName, memberName, lines[memberName]);
+     }
+ }
+ 
+diff --git a/src/events/pbc_condense.h b/src/events/pbc_condense.h
+index bd5888a..545a75f 100644
+--- a/src/events/pbc_condense.h
++++ b/src/events/pbc_condense.h
+@@ -4,6 +4,7 @@
+ #include <cstdint>
+ #include <string>
+ #include <deque>
++#include <vector>
+ 
+ struct PBC_CharacterSnapshot;
+ 
+@@ -22,13 +23,17 @@ bool PBC_CondenseInline(PBC_CharacterSnapshot& snap,
+ int PBC_ParseMemoryLines(const std::string& text, uint64_t botGuid);
+ 
+ // ---------------------------------------------------------------------------
+-// After condensation succeeds, queue RelationshipUpdate events for all party
+-// members of the given character, using the pre-condensation history so the
+-// LLM has full context.
++// After condensation succeeds, queue RelationshipUpdate events for the
++// characters who actually appear in the condensed history, using the
++// pre-condensation history so the LLM has full context. Candidates come from
++// PBC_GetHistoryParticipantCandidates (taken before condensation) plus the
++// current party; only names found in the history are kept, those with the most
++// lines first, at most PBC.RelationshipMaxTargets.
+ // ---------------------------------------------------------------------------
+ void QueueRelationshipUpdatesAfterCondensation(
+     const PBC_CharacterSnapshot& snap,
+-    const std::deque<std::string>& preCondensationHistory);
++    const std::deque<std::string>& preCondensationHistory,
++    const std::vector<std::string>& historyParticipants);
+ 
+ // Queue a ChronicleUpdate (next diary chapter) from the history that was just condensed.
+ void PBC_QueueChronicleChapter(
+diff --git a/src/events/pbc_event_processor.cpp b/src/events/pbc_event_processor.cpp
+index f93fbfd..85d0ece 100644
+--- a/src/events/pbc_event_processor.cpp
++++ b/src/events/pbc_event_processor.cpp
+@@ -164,8 +164,11 @@ void ProcessCondensation(PBC_EventItem& ev,
+     PBC_PushNarratorSummary(ev.condensationChar.charObjGuid,
+         PBC_MakeEventLine(PBC_Localize("Condensing {0}'s history...", ev.condensationChar.charName)));
+ 
+-    // Capture the full history snapshot BEFORE condensation truncates it
++    // Capture the full history snapshot BEFORE condensation truncates it,
++    // and who took part in it (the ownership list is dropped by condensation).
+     std::deque<std::string> preCondensationHistory = ev.condensationChar.history;
++    std::vector<std::string> historyParticipants =
++        PBC_GetHistoryParticipantCandidates(ev.condensationChar.charGuidRaw);
+ 
+     bool condensed = PBC_CondenseInline(ev.condensationChar, condenseSysPrompt, condenseUsrTmpl);
+ 
+@@ -182,8 +185,8 @@ void ProcessCondensation(PBC_EventItem& ev,
+     // Condensation succeeded — reload memories from DB
+     PBC_LoadMemoriesFromDB();
+ 
+-    // Queue relationship updates for all party members
+-    QueueRelationshipUpdatesAfterCondensation(ev.condensationChar, preCondensationHistory);
++    // Queue relationship updates for the characters in the condensed history
++    QueueRelationshipUpdatesAfterCondensation(ev.condensationChar, preCondensationHistory, historyParticipants);
+     PBC_QueueChronicleChapter(ev.condensationChar, preCondensationHistory);
+ 
+     g_PBC_EventThreadDone.store(true);
+@@ -589,12 +592,14 @@ void ProcessNormal(PBC_EventItem& ev,
+                 PBC_MakeEventLine(PBC_Localize("Condensing {0}'s history...", snap.charName)));
+ 
+             std::deque<std::string> preCondensationHistory = snap.history;
++            std::vector<std::string> historyParticipants =
++                PBC_GetHistoryParticipantCandidates(snap.charGuidRaw);
+ 
+             bool condensed = PBC_CondenseInline(snap, condenseSysPrompt, condenseUsrTmpl);
+             if (condensed)
+             {
+                 PBC_LoadMemoriesFromDB();
+-                QueueRelationshipUpdatesAfterCondensation(snap, preCondensationHistory);
++                QueueRelationshipUpdatesAfterCondensation(snap, preCondensationHistory, historyParticipants);
+                 PBC_QueueChronicleChapter(snap, preCondensationHistory);
+             }
+         }

@@ -1,0 +1,73 @@
+mod-playerbots: Bots bekommen Taschen passend zu Stufe und Zeitalter statt fest vier Tragbarer Gruben (51809).
+Leinentasche (6) bis Runenstofftasche (14), Netherstofftasche ab 60 nur mit Höchststufe > 60, Froststofftasche ab 70 nur mit > 70.
+Wartung ersetzt nur leere Gruben, Neu-Ausstatten wirft nie eine Tasche mit Inhalt weg. Arbeitsbrett SW-6.
+
+diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFactory.cpp
+index 5d9dc13..57de759 100644
+--- a/src/Bot/Factory/PlayerbotFactory.cpp
++++ b/src/Bot/Factory/PlayerbotFactory.cpp
+@@ -17,6 +17,7 @@
+ #include "DBCStructure.h"
+ #include "GuildMgr.h"
+ #include "InventoryAction.h"
++#include "Bag.h"
+ #include "Item.h"
+ #include "ItemPackets.h"
+ #include "ItemTemplate.h"
+@@ -2914,25 +2915,47 @@ inline Item* StoreNewItemInInventorySlot(Player* player, uint32 newItemId, uint3
+ //     }
+ // }
+ 
++// SW (Silberwacht): Tasche passend zu Stufe und Zeitalter statt fest der Tragbaren Grube (51809, epische 24er-Tasche aus
++// WotLK 3.3) – vorher trug jeder Bot vier davon, auch auf Stufe 3 in Classic. Stoffbeutel der jeweiligen Stufe, TBC-/WotLK-
++// Taschen erst, wenn die Höchststufe (Zeitalter) sie hergibt. Arbeitsbrett SW-6.
++static uint32 SwBotTasche(Player* bot)
++{
++    uint32 const cap = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
++    uint32 const lvl = bot->GetLevel();
++    if (lvl >= 70 && cap > 70) return 41599;  // Froststofftasche, 20 Plätze
++    if (lvl >= 60 && cap > 60) return 21841;  // Netherstofftasche, 16
++    if (lvl >= 50) return 14046;              // Runenstofftasche, 14
++    if (lvl >= 35) return 10050;              // Magiestofftasche, 12
++    if (lvl >= 20) return 4245;               // Kleines Seidenpack, 10
++    if (lvl >= 10) return 4241;               // Grüne Wolltasche, 8
++    return 4238;                              // Leinentasche, 6
++}
++
+ void PlayerbotFactory::InitBags(bool destroyOld)
+ {
+     for (uint8 slot = INVENTORY_SLOT_BAG_START; slot < INVENTORY_SLOT_BAG_END; ++slot)
+     {
+-        uint32 newItemId = 51809;
++        uint32 newItemId = SwBotTasche(bot);
+         Item* old_bag = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+-        if (old_bag && old_bag->GetTemplate()->ItemId == newItemId)
+-            continue;
++        if (old_bag)
++        {
++            uint32 const altId = old_bag->GetTemplate()->ItemId;
++            if (altId == newItemId)
++                continue;
++            // Wartung (destroyOld = false): vorhandene Taschen behalten, nur leere Tragbare Gruben ersetzen.
++            // Neu ausstatten (destroyOld = true): wie bisher ersetzen – aber nie eine Tasche mit Inhalt wegwerfen.
++            if (!destroyOld && altId != 51809)
++                continue;
++            Bag* b = old_bag->ToBag();
++            if (b && !b->IsEmpty())
++                continue;
++            bot->DestroyItem(INVENTORY_SLOT_BAG_0, slot, true);
++        }
+ 
+         uint16 dest;
+         if (!CanEquipUnseenItem(slot, dest, newItemId))
+             continue;
+ 
+-        if (old_bag && destroyOld)
+-            bot->DestroyItem(INVENTORY_SLOT_BAG_0, slot, true);
+-
+-        if (old_bag)
+-            continue;
+-
+         bot->EquipNewItem(dest, newItemId, true);
+         // if (newItem)
+         // {

@@ -1,0 +1,16 @@
+mod-sell-items: operator< muss const sein (libc++ / Apple clang >= 17 lehnt
+nicht-const Vergleichsoperatoren in std::sort ab; MSVC hat das toleriert).
+
+diff --git a/src/si_npc.cpp b/src/si_npc.cpp
+index fe7c248..9e46ece 100644
+--- a/src/si_npc.cpp
++++ b/src/si_npc.cpp
+@@ -11,7 +11,7 @@ struct ItemInfo
+     std::string name;
+     std::string uiName;
+ 
+-    bool operator<(const ItemInfo& a)
++    bool operator<(const ItemInfo& a) const
+     {
+         return name < a.name;
+     }

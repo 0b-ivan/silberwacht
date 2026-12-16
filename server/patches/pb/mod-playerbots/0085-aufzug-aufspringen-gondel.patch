@@ -1,0 +1,146 @@
+SW 0085: Aufzüge – Auf- und Abspringen, Höhentoleranz 1 yd, Gondel Kamagua ↔ Uralter Aufzug (SW-111, SW-112)
+
+Zeitalter-Test 28.11.: Sturmsäule – Bots blieben am Kabinenrand stehen und „verpassten“ die Kabine, die 0,5 yd unter
+der Fahrplan-Höhe hielt; Telredor – Bots erreichten den Einstiegspunkt nie.
+- Einsteigen: nach 2,5 s ohne Erfolg springt der Bot auf (auf die stehende Kabine gesetzt, Fahrgast), solange sie laut
+  Fahrplan noch hält; Höhe der Kabine gilt bis 1 yd als angekommen (Einsteigen, Fahrtende, Verpasst).
+- Aussteigen: nach 4 s noch über der Kabine springt er ab (an den Warteplatz der Ebene).
+- Ebenen aus den Halten des Fahrplans statt aus Tiefst-/Höchstpunkt (Gondel taucht beim Anfahren unter den Halt).
+- Gondel Kamagua ↔ Uralter Aufzug (188360, 930 yd, Takt 106,7 s) als schräger Aufzug mit langem Weg; Kabine wird bis
+  1500 yd gesucht.
+- Im Zeitalter-Test 28./29.11. (71_74) geprüft und damit fest an: Kriegshymnenfeste, Telredor, Sturmsäule, Gondel.
+  Coldarra, Todesschmiede, Narvirs Wiege bleiben hinter Playerbots.Elevator.Ungeprueft.
+
+diff --git a/src/Mgr/Travel/SwElevator.cpp b/src/Mgr/Travel/SwElevator.cpp
+index 9bdf767..7607049 100644
+--- a/src/Mgr/Travel/SwElevator.cpp
++++ b/src/Mgr/Travel/SwElevator.cpp
+@@ -68,6 +68,9 @@ SwElevatorDef const kElevators[] = {
+     {"Narvirs Wiege 1", 14, 149045, {8123.2f, -383.7f, 0.0f}, {8115.2f, -388.3f, 966.58f}, {8123.2f, -376.0f, 1028.26f}, 4.7f, 0.0f},
+     {"Narvirs Wiege 2", 15, 149045, {8119.4f, -242.7f, 0.0f}, {8110.2f, -242.7f, 863.64f}, {8119.4f, -250.4f, 926.51f}, 4.7f, 0.0f},
+     {"Narvirs Wiege 3", 16, 149046, {8210.8f, -284.0f, 0.0f}, {8205.9f, -289.9f, 1000.47f}, {8203.1f, -284.0f, 1028.35f}, 4.7f, 0.0f},
++    // SW 0085 Gondel Kamagua (unten, Aufstellungspunkt) ↔ Uralter Aufzug (oben, 930 yd weiter): Takt 106,7 s, Halt
++    // oben 4,4 s, unten 6,6 s. Die Gegen-Gondel 190587 fehlt – ihre untere Station schwebt 16 yd über dem Navmesh.
++    {"Gondel Kamagua – Uralter Aufzug", 18, 188360, {596.3f, -2893.1f, 0.0f}, {604.1f, -2897.6f, 57.99f}, {685.1f, -3824.2f, 269.99f}, 6.0f, 0.0f},
+     {"Narvirs Wiege 4", 17, 149046, {8026.7f, -337.7f, 0.0f}, {8031.6f, -331.8f, 898.87f}, {8034.4f, -337.9f, 925.97f}, 4.7f, 0.0f},
+ };
+ 
+@@ -87,18 +90,19 @@ GroupArea const kGroups[] = {
+     {1, -5560.0f, -5330.0f, -2600.0f, -2330.0f, true, 20.0f},   // 3 = Freiwindposten: Talboden (unten) / Tafelberg (oben)
+     {0, -6944.8f, -6855.7f, -1254.5f, -1165.2f, false, 209.2f, false, true},  // 4 = Sengende Schlucht Kessel 1
+     {0, -6940.4f, -6852.4f, -1379.3f, -1291.6f, false, 225.9f, false, true},  // 5 = Sengende Schlucht Kessel 2
+-    {571, 2820.9f, 2945.3f, 6191.8f, 6278.6f, false, 157.2f, true, true},  // 6 = Kriegshymnenfeste
++    {571, 2820.9f, 2945.3f, 6191.8f, 6278.6f, false, 157.2f, false, true},  // 6 = Kriegshymnenfeste
+     {571, 4056.5f, 4153.1f, 6720.2f, 6804.2f, false, 221.0f, true, true},  // 7 = Coldarra Ost
+     {571, 3938.4f, 4026.3f, 7218.6f, 7307.9f, false, 227.7f, true, true},  // 8 = Coldarra Nord
+     {571, 3517.0f, 3610.5f, 6883.2f, 6974.2f, false, 223.0f, true, true},  // 9 = Coldarra West
+-    {530, 233.9f, 325.7f, 5878.2f, 5987.1f, false, 87.8f, true, true},  // 10 = Telredor
+-    {530, 4157.5f, 4259.7f, 3064.8f, 3160.5f, false, 259.6f, true, true},  // 11 = Sturmsäule
++    {530, 233.9f, 325.7f, 5878.2f, 5987.1f, false, 87.8f, false, true},  // 10 = Telredor
++    {530, 4157.5f, 4259.7f, 3064.8f, 3160.5f, false, 259.6f, false, true},  // 11 = Sturmsäule
+     {530, -3337.1f, -3255.0f, 1858.1f, 1945.7f, false, 137.2f, true, true},  // 12 = Todesschmiede 1
+     {530, -3255.0f, -3167.3f, 1949.9f, 2035.8f, false, 154.0f, true, true},  // 13 = Todesschmiede 2
+     {571, 8075.2f, 8163.2f, -428.3f, -336.0f, false, 997.0f, true, true},  // 14 = Narvirs Wiege 1
+     {571, 8070.2f, 8159.4f, -290.4f, -202.7f, false, 895.2f, true, true},  // 15 = Narvirs Wiege 2
+     {571, 8163.1f, 8250.8f, -329.9f, -244.0f, false, 1013.4f, true, true},  // 16 = Narvirs Wiege 3
+     {571, 7986.7f, 8074.4f, -377.9f, -291.8f, false, 911.8f, true, true},  // 17 = Narvirs Wiege 4
++    {571, 560.0f, 720.0f, -3870.0f, -2860.0f, false, 162.0f, false, true},  // 18 = Gondel Kamagua – Uralter Aufzug
+ };
+ constexpr uint32 kGroupCount = sizeof(kGroups) / sizeof(kGroups[0]);
+ 
+@@ -169,7 +173,7 @@ StaticTransport* Find(Player* bot, SwElevatorDef const& def)
+ {
+     // Aufzüge liegen nicht im Objekt-Raster (GridObjectLoader: StaticTransports nur in Map::_transports),
+     // deshalb findet FindNearestGameObject sie nie – über die Transportliste der Karte suchen.
+-    if (bot->GetExactDist2d(def.center.x, def.center.y) > 300.0f)
++    if (bot->GetExactDist2d(def.center.x, def.center.y) > 1500.0f)  // SW 0085: Gondel fährt 930 yd
+         return nullptr;
+     for (Transport* t : bot->GetMap()->GetAllTransports())
+     {
+@@ -225,6 +229,25 @@ bool Levels(StaticTransport* st, float& lowZ, float& highZ, float deck)
+     }
+     if (hi - lo < 5.0f)
+         return false;
++    // SW 0085: Ebenen = Halte (zwei aufeinanderfolgende gleiche Punkte) – die Gondel Kamagua taucht beim Anfahren 1,3 yd
++    // unter ihren Halt; mit dem Tiefstpunkt als Ebene wurde der Halt nie erkannt. Ohne Halte bleibt es bei Tiefst/Höchst.
++    float hlo = FLT_MAX, hhi = -FLT_MAX;
++    TransportAnimationEntry const* prev = nullptr;
++    for (auto const& [time, node] : anim->Path)
++    {
++        if (prev && std::fabs(prev->X - node->X) < 0.05f && std::fabs(prev->Y - node->Y) < 0.05f &&
++            std::fabs(prev->Z - node->Z) < 0.05f)
++        {
++            hlo = std::min(hlo, node->Z);
++            hhi = std::max(hhi, node->Z);
++        }
++        prev = node;
++    }
++    if (hlo < FLT_MAX && hhi - hlo >= 5.0f && hlo - lo < 3.0f && hi - hhi < 3.0f)
++    {
++        lo = hlo;
++        hi = hhi;
++    }
+     lowZ = st->GetStationaryZ() + lo + deck;
+     highZ = st->GetStationaryZ() + hi + deck;
+     return true;
+@@ -494,9 +517,23 @@ bool Step(Player* bot, PlayerbotAI* botAI)
+         {
+             if (GetMSTimeDiffToNow(info.elevStateTs) > 7 * IN_MILLISECONDS)
+                 return retry("kommt nicht auf die Plattform");
++            // SW 0085: kommt der Bot nicht hinein (Sturmsäule: blieb am Kabinenrand stehen; Telredor: erreichte den
++            // Einstiegspunkt nie), springt er auf – solange die Kabine laut Fahrplan noch steht
++            if (GetMSTimeDiffToNow(info.elevStateTs) > 2500 && !onPlatform && std::fabs(platZ - fromZ) < 1.0f &&
++                RemainingAt(st, fromZ, def.deck) > 300)
++            {
++                bot->GetMotionMaster()->Clear();
++                bot->GetMap()->PlayerRelocation(bot, board.x, board.y, board.z, bot->GetOrientation());
++                st->AddPassenger(bot, true);
++                bot->StopMovingOnCurrentPos();
++                bot->SendMovementFlagUpdate();
++                setState(RIDE);
++                log("springt auf");
++                return true;
++            }
+             if (moving && bot->GetExactDist2d(board.x, board.y) > 1.0f)
+                 return true;
+-            if (onPlatform && std::fabs(platZ - fromZ) < 0.3f)
++            if (onPlatform && std::fabs(platZ - fromZ) < 1.0f)
+             {
+                 st->AddPassenger(bot, true);
+                 bot->StopMovingOnCurrentPos();
+@@ -505,7 +542,7 @@ bool Step(Player* bot, PlayerbotAI* botAI)
+                 log("fährt");
+                 return true;
+             }
+-            if (std::fabs(platZ - fromZ) > 0.3f)
++            if (std::fabs(platZ - fromZ) > 1.0f)
+             {
+                 if (LogEnabled())
+                     LOG_INFO("playerbots",
+@@ -537,7 +574,7 @@ bool Step(Player* bot, PlayerbotAI* botAI)
+                 Rescue(bot, botAI);
+                 return false;
+             }
+-            if (std::fabs(platZ - toZ) < 0.3f && GetMSTimeDiffToNow(info.elevStateTs) > 1500)
++            if (std::fabs(platZ - toZ) < 1.0f && GetMSTimeDiffToNow(info.elevStateTs) > 1500)
+             {
+                 st->RemovePassenger(bot, true);
+                 movePoint(StandPoint(bot, def, !info.elevUp));
+@@ -553,6 +590,17 @@ bool Step(Player* bot, PlayerbotAI* botAI)
+             bool const arrived = bot->GetExactDist(out.x, out.y, out.z) < 2.0f;
+             if (!arrived && bot->GetTransport() == st)
+                 st->RemovePassenger(bot, true);
++            // SW 0085: kommt er nicht von der Kabine herunter, springt er ab (an den Warteplatz der Ebene)
++            if (!arrived && since > 4 * IN_MILLISECONDS && bot->GetExactDist2d(cx, cy) < def.half + 0.3f)
++            {
++                bot->GetMotionMaster()->Clear();
++                bot->GetMap()->PlayerRelocation(bot, out.x, out.y, out.z, bot->GetOrientation());
++                bot->StopMovingOnCurrentPos();
++                bot->SendMovementFlagUpdate();
++                log("springt ab");
++                info.ClearElevator();
++                return false;
++            }
+             if (!arrived && since < 8 * IN_MILLISECONDS)
+             {
+                 // Aussteigen unterbrochen und noch über dem Schacht: noch einmal anstoßen

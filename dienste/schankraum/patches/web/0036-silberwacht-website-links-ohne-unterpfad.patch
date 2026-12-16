@@ -1,0 +1,14 @@
+diff -ru a/packages/client/src/index.tsx b/packages/client/src/index.tsx
+--- a/packages/client/src/index.tsx
++++ b/packages/client/src/index.tsx
+@@ -62,7 +62,9 @@
+     const ergaenze = (e: Event) => {
+       const a = (e.target as Element | null)?.closest?.("a[href]");
+       const href = a?.getAttribute("href");
+-      if (a && href && href.startsWith("/") && !href.startsWith("//") && href !== basis && !href.startsWith(basis + "/")) {
++      // SW-815: nur Wege der App (Routen unten) – /charakter/, /wissen/, /wp-json/ … sind Seiten der Website und bleiben, wie sie sind
++      const app = /^\/(?:$|[?#]|(?:i|login|pwa|dev|discover|settings|invite|bot|friends|server|channel|app|home)(?:[/?#]|$))/;
++      if (a && href && app.test(href) && href !== basis && !href.startsWith(basis + "/")) {
+         a.setAttribute("href", basis + href);
+       }
+     };

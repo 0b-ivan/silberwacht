@@ -1,0 +1,245 @@
+SW (16.11.2026): Verteidiger und Elite passend zur Stadt; Lebenspunkte der Angreifer-Anführer begrenzt; Verteidiger-Bots
+nach dem Tod ohne Posten. (Nutzer: "in der Unterstadt keine Grunzer, sondern die eigenen Wachen", "Verteidiger und Elite
+sollen zu den jeweiligen Städten passen", "Tyrande ... bekommt keinen Schaden", "Verteidiger-Bots nur am Anfang auf die
+Laufpunkte verteilen, nach dem Sterben normal den Weg laufen und jeden Gegner auf dem Weg angreifen").
+
+CitySiege.<Stadt>.Defender / .DefenderElite = creature_template-Eintrag (0 = wie bisher Fußsoldat/Grunzer der Fraktion),
+jeder CitySiege.Defenders.EliteEvery-te Verteidiger ist Elite (Stufe CitySiege.Level.Elite, auch beim Nachspawnen).
+CitySiege.Leader.MaxHealth: die Anführer des Angriffsheers sind echte Stadtanführer (Tyrande HealthModifier 400 -> über
+1 Mio. Leben), werden nach SetLevel auf diesen Wert begrenzt (Basiswert + UNIT_MOD_HEALTH, bleibt bei Neuberechnung).
+Verteidiger-Bots: Posten (Patch 0007) nur bis zum ersten Tod; danach Wegpunkte rückwärts bis zum Sammelplatz der Angreifer,
+Angriff auf Gegner unterwegs zuerst (SwSiegeEngage, Patch 0009).
+
+Aufräumen (Nutzer: "cleanup soll auch in den neuen Städten greifen"): Register g_SwSiegeAll aller je gespawnten Belagerungs-
+NPCs; am Ende jeder Belagerung und bei ".citysiege cleanup" (auch ohne laufende Belagerung) wird alles daraus entfernt.
+
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index c202837..b021295 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -174,6 +174,26 @@ static bool g_DefendersEnabled = true;
+ static uint32 g_DefendersCount = 10;
+ static uint32 g_CreatureAllianceDefender = 17919;  // Alliance Footman
+ static uint32 g_CreatureHordeDefender = 17932;     // Horde Grunt
++// SW (Patch 0011): Verteidiger passend zur Stadt (CitySiege.<Stadt>.Defender, 0 = Fußsoldat/Grunzer der Fraktion),
++// z. B. Unterstadt = Wächter von Unterstadt (Monstrosität), und ihre Elite (CitySiege.<Stadt>.DefenderElite, z. B.
++// Königliche Schreckenswache): jeder CitySiege.Defenders.EliteEvery-te Verteidiger ist Elite (Stufe CitySiege.Level.Elite).
++static uint32 g_SwCityDefender[8] = {};
++static uint32 g_SwCityDefenderElite[8] = {};
++static uint32 g_SwDefenderEliteEvery = 4;
++// SW (Patch 0011): Anführer des Angriffsheers sind echte Stadtanführer (Tyrande, Thrall …) mit 100- bis 400-fachem
++// Lebensmodifikator – über eine Million Lebenspunkte, Schaden fiel nicht ins Gewicht. CitySiege.Leader.MaxHealth
++// begrenzt sie (0 = Vorlage).
++static uint32 g_SwLeaderMaxHealth = 0;
++static void SwCapLeaderHealth(Creature* c)
++{
++    if (c && g_SwLeaderMaxHealth && c->GetMaxHealth() > g_SwLeaderMaxHealth)
++    {
++        c->SetCreateHealth(g_SwLeaderMaxHealth);
++        c->SetStatFlatModifier(UNIT_MOD_HEALTH, BASE_VALUE, float(g_SwLeaderMaxHealth)); // bleibt bei Neuberechnung
++        c->SetMaxHealth(g_SwLeaderMaxHealth);
++        c->SetHealth(g_SwLeaderMaxHealth);
++    }
++}
+ 
+ // Level settings for spawned units
+ static uint32 g_LevelLeader = 80;
+@@ -482,6 +502,37 @@ bool IsAllianceCity(CityId cityId)
+     return cityId <= CITY_EXODAR;
+ }
+ 
++// SW (Patch 0011): Register aller jemals von der Belagerung gespawnten NPCs (Angreifer, Verteidiger, Nachspawns) je
++// Stadt. Am Ende jeder Belagerung und bei ".citysiege cleanup" wird alles daraus entfernt, was noch lebt – auch NPCs, die
++// aus den Listen der Belagerung gefallen sind (z. B. ein Nachspawn, dessen alter Eintrag nicht mehr gefunden wurde).
++static std::unordered_map<ObjectGuid, uint8> g_SwSiegeAll; // GUID -> Stadt
++static void SwSiegeRegister(ObjectGuid const& guid, uint32 cityId) { g_SwSiegeAll[guid] = uint8(cityId); }
++// SW (Patch 0011): siehe g_SwSiegeAll
++static uint32 SwSiegeSweep(int cityId)
++{
++    uint32 n = 0;
++    for (auto it = g_SwSiegeAll.begin(); it != g_SwSiegeAll.end();)
++    {
++        if (cityId >= 0 && it->second != cityId)
++        {
++            ++it;
++            continue;
++        }
++        if (it->second < g_Cities.size())
++            if (Map* map = sMapMgr->FindMap(g_Cities[it->second].mapId, 0))
++                if (Creature* c = map->GetCreature(it->first))
++                    if (c->IsInWorld())
++                    {
++                        c->DespawnOrUnsummon();
++                        ++n;
++                    }
++        it = g_SwSiegeAll.erase(it);
++    }
++    if (n)
++        LOG_INFO("server.loading", "[City Siege] {} übrig gebliebene Belagerungs-NPCs entfernt", n);
++    return n;
++}
++
+ bool IsPlayerInAnnounceScope(Player* player, const CityData& city)
+ {
+     return player && (g_AnnounceRadius == 0 ||
+@@ -740,6 +791,7 @@ void FinalizeSiegeCleanup(SiegeEvent& event, const std::string& winnerForAddon,
+ 
+     event.isActive = false;
+     DespawnSiegeCreatures(event);
++    SwSiegeSweep(event.cityId); // SW (Patch 0011)
+     BroadcastSiegeDataToAddon(event, "END", winnerForAddon);
+     RestoreSiegeWeather(city, event);
+ 
+@@ -881,6 +933,14 @@ void LoadCitySiegeConfiguration()
+     g_DefendersCount = sConfigMgr->GetOption<uint32>("CitySiege.Defenders.Count", 10);
+     g_CreatureAllianceDefender = sConfigMgr->GetOption<uint32>("CitySiege.Creature.Alliance.Defender", 17919);
+     g_CreatureHordeDefender = sConfigMgr->GetOption<uint32>("CitySiege.Creature.Horde.Defender", 17932);
++    for (CityData const& c : g_Cities)
++        if (c.id < CITY_MAX)
++        {
++            g_SwCityDefender[c.id] = sConfigMgr->GetOption<uint32>("CitySiege." + c.name + ".Defender", 0);
++            g_SwCityDefenderElite[c.id] = sConfigMgr->GetOption<uint32>("CitySiege." + c.name + ".DefenderElite", 0);
++        }
++    g_SwDefenderEliteEvery = sConfigMgr->GetOption<uint32>("CitySiege.Defenders.EliteEvery", 4);
++    g_SwLeaderMaxHealth = sConfigMgr->GetOption<uint32>("CitySiege.Leader.MaxHealth", 0);
+ 
+     // Level settings
+     g_LevelLeader = sConfigMgr->GetOption<uint32>("CitySiege.Level.Leader", 80);
+@@ -1449,6 +1509,7 @@ void SpawnSiegeCreatures(SiegeEvent& event)
+         if (Creature* creature = map->SummonCreature(leaderEntry, Position(x, y, z, 0)))
+         {
+             creature->SetLevel(g_LevelLeader);
++            SwCapLeaderHealth(creature);
+             creature->SetObjectScale(g_ScaleLeader);
+             creature->SetDisableGravity(false);
+             creature->SetCanFly(false);
+@@ -1470,6 +1531,7 @@ void SpawnSiegeCreatures(SiegeEvent& event)
+             creature->UpdateGroundPositionZ(x, y, z);
+             
+             event.spawnedCreatures.push_back(creature->GetGUID());
++            SwSiegeRegister(creature->GetGUID(), event.cityId);
+             
+             // Parse leader spawn yells from configuration (semicolon separated for random selection)
+             std::vector<std::string> spawnYells;
+@@ -1537,6 +1599,7 @@ void SpawnSiegeCreatures(SiegeEvent& event)
+             creature->UpdateGroundPositionZ(x, y, z);
+             
+             event.spawnedCreatures.push_back(creature->GetGUID());
++            SwSiegeRegister(creature->GetGUID(), event.cityId);
+         }
+     }
+ 
+@@ -1578,6 +1641,7 @@ void SpawnSiegeCreatures(SiegeEvent& event)
+             creature->UpdateGroundPositionZ(x, y, z);
+             
+             event.spawnedCreatures.push_back(creature->GetGUID());
++            SwSiegeRegister(creature->GetGUID(), event.cityId);
+         }
+     }
+ 
+@@ -1621,6 +1685,7 @@ void SpawnSiegeCreatures(SiegeEvent& event)
+             creature->UpdateGroundPositionZ(x, y, z);
+             
+             event.spawnedCreatures.push_back(creature->GetGUID());
++            SwSiegeRegister(creature->GetGUID(), event.cityId);
+             
+             if (g_DebugMode)
+             {
+@@ -1639,6 +1704,8 @@ void SpawnSiegeCreatures(SiegeEvent& event)
+         // Determine defender entry based on city faction (same faction as city)
+         bool isAllianceCity = (event.cityId <= CITY_EXODAR);
+         uint32 defenderEntry = isAllianceCity ? g_CreatureAllianceDefender : g_CreatureHordeDefender;
++        if (g_SwCityDefender[event.cityId] && sObjectMgr->GetCreatureTemplate(g_SwCityDefender[event.cityId]))
++            defenderEntry = g_SwCityDefender[event.cityId];
+         
+         // Spawn defenders in a formation near the leader position
+         float defenderRadius = 10.0f; // Spawn in 10-yard radius around leader
+@@ -1655,9 +1722,18 @@ void SpawnSiegeCreatures(SiegeEvent& event)
+             if (groundZ > INVALID_HEIGHT)
+                 z = groundZ + 0.5f;
+             
+-            if (Creature* creature = map->SummonCreature(defenderEntry, Position(x, y, z, 0)))
++            uint32 entry = defenderEntry;
++            bool elite = false;
++            if (g_SwCityDefenderElite[event.cityId] && g_SwDefenderEliteEvery &&
++                i % g_SwDefenderEliteEvery == g_SwDefenderEliteEvery - 1 &&
++                sObjectMgr->GetCreatureTemplate(g_SwCityDefenderElite[event.cityId]))
+             {
+-                creature->SetLevel(g_LevelDefender);
++                entry = g_SwCityDefenderElite[event.cityId];
++                elite = true;
++            }
++            if (Creature* creature = map->SummonCreature(entry, Position(x, y, z, 0)))
++            {
++                creature->SetLevel(elite ? g_LevelElite : g_LevelDefender);
+                 creature->SetDisableGravity(false);
+                 creature->SetCanFly(false);
+                 creature->SetHover(false);
+@@ -1678,6 +1754,7 @@ void SpawnSiegeCreatures(SiegeEvent& event)
+                 creature->UpdateGroundPositionZ(x, y, z);
+                 
+                 event.spawnedDefenders.push_back(creature->GetGUID());
++                SwSiegeRegister(creature->GetGUID(), event.cityId);
+                 
+                 if (g_DebugMode)
+                 {
+@@ -3622,6 +3699,10 @@ void ProcessBotRespawns(SiegeEvent& event)
+             // SW (Patch 0003): Wegpunkt neu setzen; laufen laesst UpdateBotWaypointMovement (kein Reiseziel mehr)
+             if (!city.waypoints.empty())
+                 event.creatureWaypointProgress[it->botGuid] = it->isDefender ? uint32(city.waypoints.size() - 1) : 0u;
++            // SW (Patch 0011): Posten gelten nur für den Anfang – ein gefallener Verteidiger läuft nach dem Wiedererscheinen
++            // den Belagerungsweg wie die NPC-Verteidiger und greift jeden Gegner unterwegs an (SwSiegeEngage zuerst)
++            if (it->isDefender)
++                event.defenderPost.erase(it->botGuid);
+ 
+             // SW: Player::SetInCombatState gibt es im aktuellen Core (CombatManager) nicht mehr;
+             // Kampf ohne Gegner ist nicht vorgesehen – der Bot greift über seine Strategien selbst an.
+@@ -3695,6 +3776,8 @@ void UpdateBotWaypointMovement(SiegeEvent& event)
+ 
+         if (wp > 0)
+             move(bot, city.waypoints[wp - 1]);
++        else if (bot->GetDistance(city.spawnX, city.spawnY, city.spawnZ) > 10.0f)
++            move(bot, Waypoint{ city.spawnX, city.spawnY, city.spawnZ }); // wie die NPCs bis zum Sammelplatz der Angreifer
+     }
+ 
+     // Angreifer: vom Startpunkt vorwaerts bis zum Anfuehrer
+@@ -4807,7 +4890,7 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+                             // Set level and scale based on creature type
+                             if (respawnData.isDefender)
+                             {
+-                                creature->SetLevel(g_LevelDefender);
++                                creature->SetLevel(respawnData.entry == g_SwCityDefenderElite[event.cityId] ? g_LevelElite : g_LevelDefender);
+                                 // Defenders use default scale (1.0)
+                             }
+                             else
+@@ -4818,6 +4901,7 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+                                 if (isLeader)
+                                 {
+                                     creature->SetLevel(g_LevelLeader);
++                                    SwCapLeaderHealth(creature);
+                                     creature->SetObjectScale(g_ScaleLeader);
+                                 }
+                                 else if (respawnData.entry == g_CreatureAllianceMiniBoss || respawnData.entry == g_CreatureHordeMiniBoss)
+@@ -4878,6 +4962,7 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+                             // Set home position to spawn location to prevent evading back
+                             creature->SetHomePosition(spawnX, spawnY, spawnZ, 0);
+                             
++                            SwSiegeRegister(creature->GetGUID(), event.cityId); // SW (Patch 0011)
+                             // Replace the old GUID with the new one in appropriate spawned list
+                             if (respawnData.isDefender)
+                             {
+@@ -5512,9 +5597,13 @@ public:
+             }
+         }
+ 
++        // SW (Patch 0011): auch nach dem Ende einer Belagerung übrig gebliebene NPCs entfernen
++        uint32 const rest = SwSiegeSweep(cityId);
++        if (rest)
++            handler->PSendSysMessage(("Übrig gebliebene Belagerungs-NPCs entfernt: " + std::to_string(rest)).c_str());
+         if (cleanedCount == 0)
+         {
+-            handler->PSendSysMessage("No siege events to cleanup.");
++            handler->PSendSysMessage(rest ? "Keine laufende Belagerung." : "Keine laufende Belagerung und keine übrig gebliebenen Belagerungs-NPCs.");
+         }
+         else
+         {

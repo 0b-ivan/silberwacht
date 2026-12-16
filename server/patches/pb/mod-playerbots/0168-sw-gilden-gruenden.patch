@@ -1,0 +1,296 @@
+Silberwacht SW-740: Bot-Gilden entstehen nach und nach – Mindeststufe, Tagesgrenze, langsames Wachstum, Wappen nur mit eigenem Gold (Schalter gilden)
+
+Befund 12.12.: Beim Weltstart legte Playerbots sofort RandomBotGuildCount = 20 Gilden an (in 4 s, je 15 Zufallsbots der
+Stufen 2–7). Schritt 1 (Konfig, 5ffec1a8): keine Startgilden, RandomBotGuildNearby = 1 und Strategie +guild, damit Bots
+selbst per Urkunde gründen (10 s, 9 Unterschriften, Einreichen beim Gildenmeister). Dabei bleiben drei Lücken im
+Playerbots-Weg: Gründen ab Stufe 1 ohne Grenze, Einladen aus der Nähe bis 1000 Mitglieder, und beim Einreichen legt
+PetitionTurnInAction dem Gründer fehlendes Gold bis 10 g fürs Wappen dazu.
+
+Neu SwGilden.{h,cpp} (Beschreibung im Kopf). Haken (wirkungslos, solange der Schalter für den Bot nicht gilt):
+- BuyPetitionAction::canBuyPetition: erst ab Playerbots.Sw.Gilde.MinStufe (10), weltweit höchstens
+  Playerbots.Sw.Gilde.ProTag (3) Urkunden-Käufe in 24 h (größerer Wert aus Käufen seit Start und Bot-Gilden der
+  letzten 24 h laut DB, Abfrage höchstens 1×/min). Execute zählt einen Kauf, wenn Geld abging.
+- PetitionTurnInAction: kein Gold dazu; ohne 10 g bleibt die Gilde vorerst ohne Wappen.
+- GuildManageNearbyAction: Bot-Gilden (Gildenmeister auf Zufallsbot-Konto) laden höchstens bis RandomBotGuildSizeMax
+  ein, je Gilde eine Einladung alle Playerbots.Sw.Gilde.EinladungMinuten (60). Gilden echter Spieler wie bisher.
+Deutsche Namen kommen ohne Code: sql/characters/2026-12-12-sw-gildennamen-deutsch.sql füllt name_deDE.
+Nur syntaxgeprüft (clang -fsyntax-only gegen sw-server:latest), Spieltest nach dem nächsten Bau.
+
+diff --git a/src/Ai/Base/Actions/GuildCreateActions.cpp b/src/Ai/Base/Actions/GuildCreateActions.cpp
+index 605fa68..252027c 100644
+--- a/src/Ai/Base/Actions/GuildCreateActions.cpp
++++ b/src/Ai/Base/Actions/GuildCreateActions.cpp
+@@ -13,6 +13,7 @@
+ #include "RandomPlayerbotFactory.h"
+ #include "ServerFacade.h"
+ #include "SharedDefines.h"
++#include "SwGilden.h"
+ 
+ bool BuyPetitionAction::Execute(Event /*event*/)
+ {
+@@ -53,8 +54,13 @@ bool BuyPetitionAction::Execute(Event /*event*/)
+         data << uint32(0);  // index
+         data << uint32(0);
+ 
++        uint32 const swGeldVorher = bot->GetMoney();
+         bot->GetSession()->HandlePetitionBuyOpcode(data);
+ 
++        // SW-740: jeder Kauf (Geld ging ab) zählt gegen die Tagesgrenze der Bot-Gilden
++        if (SwGilden::Gilt(bot) && bot->GetMoney() < swGeldVorher)
++            SwGilden::UrkundeGekauft(bot);
++
+         return true;
+     }
+ 
+@@ -86,6 +92,10 @@ bool BuyPetitionAction::canBuyPetition(Player* bot)
+     if (!botAI->HasStrategy("guild", BOT_STATE_NON_COMBAT))
+         return false;
+ 
++    // SW-740: Gilden entstehen nach und nach – Mindeststufe und Tagesgrenze
++    if (SwGilden::Gilt(bot) && !SwGilden::GruendenErlaubt(bot))
++        return false;
++
+     uint32 cost = 1000;  // GUILD_CHARTER_COST;
+ 
+     if (AI_VALUE2(uint32, "free money for", uint32(NeedMoneyFor::guild)) < cost)
+@@ -239,7 +249,9 @@ bool PetitionTurnInAction::Execute(Event /*event*/)
+             // (EMBLEM_PRICE = 10 * GOLD in core)
+             static constexpr uint32 REQUIRED = 10 * GOLD;
+             uint32 have = bot->GetMoney();               // actual money earned by bot in copper
+-            if (have < REQUIRED)
++            // SW-740: nichts geschenkt – ohne 10 Gold bleibt die Gilde vorerst ohne Wappen
++            bool const swWappen = !SwGilden::Gilt(bot) || have >= REQUIRED;
++            if (have < REQUIRED && !SwGilden::Gilt(bot))
+             {
+                 bot->ModifyMoney(int32(REQUIRED - have)); // add only the missing amount to bot to reach 10g
+             }
+@@ -254,7 +266,8 @@ bool PetitionTurnInAction::Execute(Event /*event*/)
+             st = urand(0, 180);
+             EmblemInfo emblemInfo(st, cl, br, bc, bg);
+ 
+-            guild->HandleSetEmblem(emblemInfo); // official core handling
++            if (swWappen)
++                guild->HandleSetEmblem(emblemInfo); // official core handling
+ 
+             // LANG_GUILD_VETERAN -> can invite
+             guild->HandleSetRankInfo(2, {}, GR_RIGHT_GCHATLISTEN | GR_RIGHT_GCHATSPEAK | GR_RIGHT_INVITE);
+diff --git a/src/Ai/Base/Actions/GuildManagementActions.cpp b/src/Ai/Base/Actions/GuildManagementActions.cpp
+index b3c40cd..02f84bc 100644
+--- a/src/Ai/Base/Actions/GuildManagementActions.cpp
++++ b/src/Ai/Base/Actions/GuildManagementActions.cpp
+@@ -11,6 +11,7 @@
+ #include "GuildPackets.h"
+ #include "Playerbots.h"
+ #include "ServerFacade.h"
++#include "SwGilden.h"
+ 
+ Player* GuidManageAction::GetPlayer(Event event)
+ {
+@@ -177,6 +178,10 @@ bool GuildManageNearbyAction::Execute(Event /*event*/)
+         if (guild->GetMemberSize() > 1000)
+             return false;
+ 
++        // SW-740: Bot-Gilden wachsen langsam – höchstens RandomBotGuildSizeMax, eine Einladung je Abstand
++        if (SwGilden::Gilt(bot) && !SwGilden::EinladenErlaubt(guild))
++            return found > 0;
++
+         if ((guild->GetRankRights(botMember->GetRankId()) & GR_RIGHT_INVITE) == 0)
+             continue;
+ 
+@@ -274,6 +279,8 @@ bool GuildManageNearbyAction::Execute(Event /*event*/)
+ 
+         if (botAI->DoSpecificAction("guild invite", Event("guild management", guid), true))
+         {
++            if (SwGilden::Gilt(bot))
++                SwGilden::Eingeladen(guild->GetId());
+             if (sPlayerbotAIConfig.InviteChat)
+                 return true;
+             found++;
+diff --git a/src/Mgr/Guild/SwGilden.cpp b/src/Mgr/Guild/SwGilden.cpp
+new file mode 100644
+index 0000000..ca1d936
+--- /dev/null
++++ b/src/Mgr/Guild/SwGilden.cpp
+@@ -0,0 +1,131 @@
++/*
++ * Silberwacht SW-740: Bot-Gilden entstehen nach und nach – Beschreibung in SwGilden.h.
++ */
++
++#include "SwGilden.h"
++
++#include "CharacterCache.h"
++#include "Config.h"
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "Guild.h"
++#include "Log.h"
++#include "Player.h"
++#include "PlayerbotAIConfig.h"
++#include "SwSchalter.h"
++
++#include <algorithm>
++#include <deque>
++#include <mutex>
++#include <unordered_map>
++
++namespace
++{
++    constexpr char const* NAME = "gilden";
++
++    std::mutex g_mx;  // schützt alle g_* unten; unter der Sperre wird nichts anderes aufgerufen (Blattsperre)
++    uint32 g_cfgBis = 0;
++    uint32 g_minStufe = 10;
++    uint32 g_proTag = 3;
++    uint32 g_abstand = 60 * MINUTE;
++    uint32 g_zaehlBis = 0;
++    uint32 g_gegruendetDb = 0;                       // Bot-Gilden der letzten 24 h laut Datenbank
++    std::deque<uint32> g_kaeufe;                     // Zeitpunkte der Urkunden-Käufe seit dem Weltstart
++    std::unordered_map<uint32, uint32> g_eingeladen;  // guildId -> Zeitpunkt der letzten Einladung
++
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++
++    void EinstellungenLesen(uint32 now)
++    {
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            if (now < g_cfgBis)
++                return;
++            g_cfgBis = now + 5 * MINUTE;
++        }
++        uint32 const minStufe = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Gilde.MinStufe", 10, false);
++        uint32 const proTag = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Gilde.ProTag", 3, false);
++        uint32 const minuten = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Gilde.EinladungMinuten", 60, false);
++        std::lock_guard<std::mutex> lock(g_mx);
++        g_minStufe = minStufe;
++        g_proTag = proTag;
++        g_abstand = minuten * MINUTE;
++    }
++
++    void DatenbankZaehlen(uint32 now)
++    {
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            if (now < g_zaehlBis)
++                return;
++            g_zaehlBis = now + MINUTE;
++        }
++        uint32 anzahl = 0;
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT c.account FROM guild g JOIN characters c ON c.guid = g.leaderguid WHERE g.createdate > {}",
++                now > DAY ? now - DAY : 0))
++        {
++            do
++            {
++                if (sPlayerbotAIConfig.IsInRandomAccountList(r->Fetch()[0].Get<uint32>()))
++                    ++anzahl;
++            } while (r->NextRow());
++        }
++        std::lock_guard<std::mutex> lock(g_mx);
++        g_gegruendetDb = anzahl;
++    }
++}
++
++namespace SwGilden
++{
++    bool Gilt(Player const* bot) { return bot && SwSchalter::Gilt(NAME, bot); }
++
++    bool GruendenErlaubt(Player const* bot)
++    {
++        uint32 const now = Now();
++        EinstellungenLesen(now);
++        DatenbankZaehlen(now);
++
++        std::lock_guard<std::mutex> lock(g_mx);
++        if (bot->GetLevel() < g_minStufe)
++            return false;
++        while (!g_kaeufe.empty() && g_kaeufe.front() + DAY <= now)
++            g_kaeufe.pop_front();
++        return std::max<uint32>(uint32(g_kaeufe.size()), g_gegruendetDb) < g_proTag;
++    }
++
++    void UrkundeGekauft(Player const* bot)
++    {
++        uint32 heute = 0;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            g_kaeufe.push_back(Now());
++            heute = uint32(g_kaeufe.size());
++        }
++        LOG_INFO("playerbots", "[SW Gilden] {} (Stufe {}) kauft eine Gildenurkunde – {} Käufe in 24 h",
++                 bot->GetName(), bot->GetLevel(), heute);
++    }
++
++    bool EinladenErlaubt(Guild const* guild)
++    {
++        // Gilden mit echtem Gildenmeister: wie bisher
++        uint32 const konto = sCharacterCache->GetCharacterAccountIdByGuid(guild->GetLeaderGUID());
++        if (!sPlayerbotAIConfig.IsInRandomAccountList(konto))
++            return true;
++
++        if (guild->GetMemberSize() >= sPlayerbotAIConfig.RandomBotGuildSizeMax)
++            return false;
++
++        uint32 const now = Now();
++        EinstellungenLesen(now);
++        std::lock_guard<std::mutex> lock(g_mx);
++        auto it = g_eingeladen.find(guild->GetId());
++        return it == g_eingeladen.end() || it->second + g_abstand <= now;
++    }
++
++    void Eingeladen(uint32 guildId)
++    {
++        std::lock_guard<std::mutex> lock(g_mx);
++        g_eingeladen[guildId] = Now();
++    }
++}
+diff --git a/src/Mgr/Guild/SwGilden.h b/src/Mgr/Guild/SwGilden.h
+new file mode 100644
+index 0000000..eed2434
+--- /dev/null
++++ b/src/Mgr/Guild/SwGilden.h
+@@ -0,0 +1,45 @@
++/*
++ * Silberwacht SW-740: Bot-Gilden entstehen nach und nach (Schalter „gilden“, docs/schalter.md).
++ *
++ * Ohne Startgilden (Playerbots.RandomBotGuildCount = 0) gründen Zufallsbots ihre Gilden selbst per Urkunde
++ * (Playerbots.RandomBotGuildNearby = 1 und Strategie +guild in RandomBotNonCombatStrategies). Gilt der Schalter
++ * für den Bot, bremst dieser Baustein; bei „aus“ läuft genau der alte Weg von Playerbots.
++ *
++ *  - Gründen erst ab Stufe Playerbots.Sw.Gilde.MinStufe (Vorgabe 10).
++ *  - Weltweit höchstens Playerbots.Sw.Gilde.ProTag (Vorgabe 3) Urkunden-Käufe in 24 Stunden. Gezählt wird das
++ *    Größere aus den Käufen seit dem Weltstart und den in 24 h gegründeten Bot-Gilden laut Datenbank, damit ein
++ *    Neustart die Grenze nicht aufhebt.
++ *  - Bot-Gilden wachsen langsam: höchstens Playerbots.RandomBotGuildSizeMax Mitglieder (statt 1000) und je Gilde
++ *    eine Einladung alle Playerbots.Sw.Gilde.EinladungMinuten (Vorgabe 60).
++ *  - Nichts geschenkt: Playerbots legte dem Gründer für das Wappen fehlendes Gold bis 10 g dazu. Mit Schalter
++ *    bezahlt der Gründer das Wappen selbst; hat er keine 10 Gold, bleibt die Gilde vorerst ohne Wappen.
++ *
++ * Gilden mit echtem Gildenmeister bleiben unberührt (Bot-Gilde = Gildenmeister auf einem Zufallsbot-Konto),
++ * die Handelsgilden der Börse (0019) laden ohnehin niemanden aus der Nähe ein.
++ * Einstellungen liest der Baustein höchstens alle 5 Minuten, die Datenbank höchstens einmal pro Minute.
++ * Thread: Aufrufe kommen aus den Kartenthreads; g_mx schützt nur die Zähler und Zeiten (Blattsperre).
++ */
++
++#ifndef SW_GILDEN_H
++#define SW_GILDEN_H
++
++#include "Define.h"
++
++class Guild;
++class Player;
++
++namespace SwGilden
++{
++    // Gilt der Schalter „gilden“ für diesen Bot?
++    bool Gilt(Player const* bot);
++    // Darf der Bot jetzt eine Gildenurkunde kaufen? (Stufe, Tagesgrenze)
++    bool GruendenErlaubt(Player const* bot);
++    // Der Bot hat eine Urkunde gekauft: zählt gegen die Tagesgrenze
++    void UrkundeGekauft(Player const* bot);
++    // Darf der Bot jetzt jemanden in seine Gilde einladen? (nur Bot-Gilden: Größe, Abstand)
++    bool EinladenErlaubt(Guild const* guild);
++    // Einladung verschickt: der Abstand für diese Gilde beginnt
++    void Eingeladen(uint32 guildId);
++}
++
++#endif

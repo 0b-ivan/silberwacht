@@ -1,0 +1,12 @@
+diff -ru a/packages/stoat.js/src/classes/Message.ts b/packages/stoat.js/src/classes/Message.ts
+--- a/packages/stoat.js/src/classes/Message.ts
++++ b/packages/stoat.js/src/classes/Message.ts
+@@ -315,6 +315,8 @@
+    */
+   get masqueradeAvatarURL(): string | undefined {
+     const avatar = this.masquerade?.avatar;
++    // Silberwacht (SW-827): relative Pfade (/zam/…) liegen auf dem Host der Website – direkt laden, nicht über January
++    if (avatar?.startsWith("/") && !avatar.startsWith("//")) return avatar;
+     return avatar ? this.#collection.client.proxyFile(avatar) : undefined;
+   }
+ 

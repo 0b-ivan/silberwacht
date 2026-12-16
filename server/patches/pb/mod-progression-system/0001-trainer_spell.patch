@@ -1,0 +1,23 @@
+mod-progression-system (nur pb): AzerothCore hat am 29.12.2025 npc_trainer durch trainer/trainer_spell
+ersetzt (neue TrainerIds). Dieses Down-File schreibt noch in npc_trainer -> worldserver bricht mit
+MySQL 1146 ab, sobald Bracket_70_6_3 aktiv ist. Umgestellt auf trainer_spell per SpellId.
+
+diff --git a/src/Bracket_70_6_3/sql/world/progression_0_npc_trainer_flying_down.sql b/src/Bracket_70_6_3/sql/world/progression_0_npc_trainer_flying_down.sql
+index c41de10..b17caae 100644
+--- a/src/Bracket_70_6_3/sql/world/progression_0_npc_trainer_flying_down.sql
++++ b/src/Bracket_70_6_3/sql/world/progression_0_npc_trainer_flying_down.sql
+@@ -1,9 +1,8 @@
+--- Update cost for normal flying back to original value
+-UPDATE `npc_trainer` SET `MoneyCost`=2500000, `ReqLevel`=60 WHERE `ID`=202011 AND `SpellID`=34090;
++-- Restore cost for normal flying (Expert Riding)
++UPDATE `trainer_spell` SET `MoneyCost`=2500000, `ReqLevel`=60 WHERE `SpellId`=34090;
+ 
+--- Restore Epic Flight Form from trainers
+-DELETE FROM `npc_trainer` WHERE `ID`=200006 AND `SpellID`=40120;
+-INSERT INTO `npc_trainer` (`ID`, `SpellID`, `MoneyCost`, `ReqSkillLine`, `ReqSkillRank`, `ReqLevel`, `ReqSpell`) VALUES (200006, 40120, 200000, 762, 300, 71, 0);
++-- Restore Epic Flight Form (cost/level as before)
++UPDATE `trainer_spell` SET `MoneyCost`=200000, `ReqLevel`=71 WHERE `SpellId`=40120;
+ 
+ -- Restore Flight Form to 60
+-UPDATE `npc_trainer` SET `ReqLevel`=60 WHERE `ID`=200006 AND `SpellID`=33950;
++UPDATE `trainer_spell` SET `ReqLevel`=60 WHERE `SpellId`=33950;

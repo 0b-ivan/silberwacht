@@ -1,0 +1,3378 @@
+diff --git a/src/Ai/Base/Actions/GuildManagementActions.cpp b/src/Ai/Base/Actions/GuildManagementActions.cpp
+index 93dbf47..b3c40cd 100644
+--- a/src/Ai/Base/Actions/GuildManagementActions.cpp
++++ b/src/Ai/Base/Actions/GuildManagementActions.cpp
+@@ -4,6 +4,7 @@
+  * or (at your option) any later version.
+  */
+ 
++#include "SwBotAuction.h"
+ #include "GuildManagementActions.h"
+ #include "BroadcastHelper.h"
+ #include "GuildMgr.h"
+@@ -287,6 +288,9 @@ bool GuildManageNearbyAction::isUseful()
+     if (!bot->GetGuildId())
+         return false;
+ 
++    if (SwBotAuction::IsTraderGuild(bot->GetGuildId()))  // SW Börse: Handelsgilden laden niemanden aus der Nähe ein
++        return false;
++
+     Guild* guild = sGuildMgr->GetGuildById(bot->GetGuildId());
+     Guild::Member* botMember = guild->GetMember(bot->GetGUID());
+ 
+diff --git a/src/Ai/Base/Actions/SellAction.cpp b/src/Ai/Base/Actions/SellAction.cpp
+index d509fdc..0b526cc 100644
+--- a/src/Ai/Base/Actions/SellAction.cpp
++++ b/src/Ai/Base/Actions/SellAction.cpp
+@@ -78,21 +78,25 @@ private:
+ class SellVendorItemsVisitor : public SellItemsVisitor
+ {
+ public:
+-    SellVendorItemsVisitor(SellAction* action, AiObjectContext* con, bool keepAuctionItems = false)
+-        : SellItemsVisitor(action), keepAuctionItems(keepAuctionItems)
++    SellVendorItemsVisitor(SellAction* action, AiObjectContext* con, bool keepAuctionItems = false, Player* owner = nullptr)
++        : SellItemsVisitor(action), keepAuctionItems(keepAuctionItems), owner(owner)
+     {
+         context = con;
+     }
+ 
+     AiObjectContext* context;
+     bool keepAuctionItems;  // SW Bot-Auktionen: Auktionsware fürs Auktionshaus behalten
++    Player* owner;          // SW Börse: Spekulationsware nie beim Händler verschleudern
+ 
+     bool Visit(Item* item) override
+     {
++        if (owner && SwBotAuction::IsSpeculation(owner, item->GetEntry()))
++            return true;
+         ItemUsage usage = context->GetValue<ItemUsage>("item usage", item->GetEntry())->Get();
+         if (usage != ITEM_USAGE_VENDOR && usage != ITEM_USAGE_AH)
+             return true;
+-        if (usage == ITEM_USAGE_AH && keepAuctionItems)
++        // SW Börse: fürs Auktionshaus behalten nur, was sich dort lohnt – sonst gleich zum Händler
++        if (usage == ITEM_USAGE_AH && keepAuctionItems && (!owner || SwBotAuction::PreferAuction(owner, item)))
+             return true;
+ 
+         return SellItemsVisitor::Visit(item);
+@@ -111,7 +115,7 @@ bool SellAction::Execute(Event event)
+ 
+     if (text == "vendor")
+     {
+-        SellVendorItemsVisitor visitor(this, context, SwBotAuction::KeepForAuction(bot, botAI));
++        SellVendorItemsVisitor visitor(this, context, SwBotAuction::KeepForAuction(bot, botAI), bot);
+         IterateItems(&visitor);
+         return true;
+     }
+diff --git a/src/Ai/Base/Trigger/GuildTriggers.cpp b/src/Ai/Base/Trigger/GuildTriggers.cpp
+index 7f679fb..95c9ca2 100644
+--- a/src/Ai/Base/Trigger/GuildTriggers.cpp
++++ b/src/Ai/Base/Trigger/GuildTriggers.cpp
+@@ -4,6 +4,7 @@
+  * or (at your option) any later version.
+  */
+ 
++#include "SwBotAuction.h"
+ #include "GuildTriggers.h"
+ #include "GuildMgr.h"
+ #include "Playerbots.h"
+@@ -24,6 +25,9 @@ bool LeaveLargeGuildTrigger::IsActive()
+     if (!bot->GetGuildId())
+         return false;
+ 
++    if (SwBotAuction::IsTraderGuild(bot->GetGuildId()))  // SW Börse: Handelsgilden der Wölfe verlässt man nicht
++        return false;
++
+     if (IsSelfBot(bot))
+         return false;
+ 
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 9a5caaa..f392e81 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -5,7 +5,13 @@
+ #include "SwBotAuction.h"
+ 
+ #include <algorithm>
++#include <cmath>
++#include <cctype>
++#include <cstdio>
++#include <ctime>
++#include <deque>
+ #include <memory>
++#include <mutex>
+ #include <string>
+ #include <unordered_map>
+ #include <unordered_set>
+@@ -15,10 +21,14 @@
+ #include "Bag.h"
+ #include "BudgetValues.h"
+ #include "CharacterCache.h"
++#include "DatabaseEnv.h"
+ #include "Config.h"
+ #include "Creature.h"
+ #include "Event.h"
++#include "GameEventMgr.h"
+ #include "GameTime.h"
++#include "Guild.h"
++#include "GuildMgr.h"
+ #include "Item.h"
+ #include "ItemUsageValue.h"
+ #include "Log.h"
+@@ -26,6 +36,8 @@
+ #include "NewRpgInfo.h"
+ #include "ObjectAccessor.h"
+ #include "ObjectMgr.h"
++#include "SpellInfo.h"
++#include "SpellMgr.h"
+ #include "Player.h"
+ #include "PlayerbotAI.h"
+ #include "PlayerbotAIConfig.h"
+@@ -37,6 +49,14 @@
+ #include "WorldPacket.h"
+ #include "WorldSession.h"
+ 
++// SW Marktleben (C): laufende Stadtbelagerungen aus mod-city-siege (wie mod-sw-livemap)
++#if __has_include("mod-city-siege/src/CitySiegeAPI.h")
++#include "mod-city-siege/src/CitySiegeAPI.h"
++#define SW_HAS_CITY_SIEGE 1
++#else
++#define SW_HAS_CITY_SIEGE 0
++#endif
++
+ namespace
+ {
+     constexpr uint32 SW_GOLD = 10000;
+@@ -59,23 +79,26 @@ namespace
+         return botAI->GetAiObjectContext()->GetValue<ItemUsage>("item usage", q)->Get();
+     }
+ 
++    // Rundungsschritt: höchstens etwa 1 % des Preises (Marktleben A). Vorher wurde zwischen 1 und 99 Silber auf
++    // ganze Silber gerundet – ein Spinnenbein für 1,6–2,3 s landete beim Aufrunden immer bei 2 s, Unterbieten war
++    // unmöglich und der Kurs stand tagelang still.
++    uint64 PriceStep(uint64 price)
++    {
++        return price < 200 ? 1 : price < 2000 ? 10 : price < 20000 ? 100 : price < 200000 ? 1000 : 10000;
++    }
++
+     // wie StoreLootAction::RoundPrice: krumme Kupferbeträge glätten
+     uint32 RoundPrice(uint64 price)
+     {
+-        if (price < 100)
+-            return uint32(std::max<uint64>(price, 1));
+-        if (price < 10000)
+-            return uint32(price / 100 * 100);
+-        if (price < 100000)
+-            return uint32(price / 1000 * 1000);
+-        return uint32(std::min<uint64>(price / 10000 * 10000, MAX_MONEY_AMOUNT));
++        uint64 const step = PriceStep(price);
++        return uint32(std::min<uint64>(std::max<uint64>(price / step * step, 1), MAX_MONEY_AMOUNT));
+     }
+ 
+     // SW: wie RoundPrice, aber aufrunden – für Untergrenzen (Preisboden, Händlerpreis). Abrunden nach dem
+     // Boden machte aus 166c für 3× Bear Flank glatte 100c, also weniger als der Händler zahlt (111c).
+     uint32 RoundPriceUp(uint64 price)
+     {
+-        uint64 step = price < 100 ? 1 : price < 10000 ? 100 : price < 100000 ? 1000 : 10000;
++        uint64 const step = PriceStep(price);
+         return uint32(std::min<uint64>((std::max<uint64>(price, 1) + step - 1) / step * step, MAX_MONEY_AMOUNT));
+     }
+ 
+@@ -139,308 +162,2631 @@ namespace
+ 
+     bool IsGear(ItemUsage usage) { return usage == ITEM_USAGE_EQUIP || usage == ITEM_USAGE_REPLACE; }
+ 
+-    // grobe Vorauswahl, bevor die teure Bewertung ("item usage") läuft
+-    bool WorthEvaluating(Player* bot, ItemTemplate const* proto)
++    // Ware, die PlayerbotFactory bei jeder Auffrischung verschenkt (Wetzsteine, Essen, Trinken, Munition und die
++    // Klassen-Reagenzien wie Eschenholzsamen oder Heilige Kerzen – Warenart 15/1) – nie als Gratis-Ware einstellen
++    bool IsFactoryGift(ItemTemplate const* p)
+     {
+-        switch (proto->Class)
++        return p->Class == ITEM_CLASS_CONSUMABLE || p->Class == ITEM_CLASS_REAGENT || p->Class == ITEM_CLASS_PROJECTILE ||
++               (p->Class == ITEM_CLASS_MISC && p->SubClass == ITEM_SUBCLASS_JUNK_REAGENT);
++    }
++
++    // ---------------------------------------------------------------- SW Börse: Grundwert und Marktwert
++
++    // Grundwert je Stück in Kupfer: Händlerpreis × Faktor nach Warenart/Qualität.
++    // Gleiche Tabelle wie SW_Grundwert in lua_scripts/AHBot.lua (Handelskontor) – bei Änderungen beide anpassen.
++    uint64 BaseValue(ItemTemplate const* p)
++    {
++        uint32 const q = p->Quality;
++        double m;
++        switch (p->Class)
+         {
++            case ITEM_CLASS_TRADE_GOODS: m = q >= ITEM_QUALITY_UNCOMMON ? 8.0 : 6.0; break;
++            case ITEM_CLASS_REAGENT: m = 4.0; break;
++            case ITEM_CLASS_GEM: m = q >= ITEM_QUALITY_EPIC ? 10.0 : q == ITEM_QUALITY_RARE ? 8.0 : 6.0; break;
++            case ITEM_CLASS_CONSUMABLE: m = 5.0; break;
++            case ITEM_CLASS_RECIPE: m = q >= ITEM_QUALITY_UNCOMMON ? 6.0 : 4.0; break;
+             case ITEM_CLASS_WEAPON:
+             case ITEM_CLASS_ARMOR:
+-                // nichts, was weit unter der eigenen Stufe liegt
+-                if (proto->RequiredLevel + 10 < bot->GetLevel())
+-                    return false;
+-                return bot->CanUseItem(proto) == EQUIP_ERR_OK;
+-            case ITEM_CLASS_CONSUMABLE:
+-            case ITEM_CLASS_TRADE_GOODS:
+-            case ITEM_CLASS_REAGENT:
+-            case ITEM_CLASS_PROJECTILE:
+-                return true;
+-            default:
+-                return false;
++                m = q == ITEM_QUALITY_POOR ? 1.5 : q == ITEM_QUALITY_NORMAL ? 2.5 : q == ITEM_QUALITY_UNCOMMON ? 4.0
++                    : q == ITEM_QUALITY_RARE ? 6.0 : 10.0;
++                break;
++            case ITEM_CLASS_PROJECTILE: m = 3.0; break;
++            default: m = 4.0; break;
+         }
++        uint64 const ilvl = p->ItemLevel;
++        if (!p->SellPrice)  // z. B. Verzauberungsessenzen: kein Händlerpreis
++            return std::max<uint64>(500, ilvl * ilvl * 3 * (q + 1));
++        uint64 value = std::max<uint64>(1, uint64(double(p->SellPrice) * m));
++        // Rohstoffe (Erz, Stoff, Leder, Kräuter, Elementares) zahlt der Händler niedrig fast nichts – am Markt mind. Stufe² Kupfer
++        // (Kupfererz 1 s, Thoriumerz 25 s). Nicht für Fleisch/Sonstiges: Bärenflanke wäre sonst 25 s statt 0,4 s wert (×27)
++        if (p->Class == ITEM_CLASS_TRADE_GOODS && (p->SubClass == ITEM_SUBCLASS_CLOTH || p->SubClass == ITEM_SUBCLASS_LEATHER || p->SubClass == ITEM_SUBCLASS_METAL_STONE || p->SubClass == ITEM_SUBCLASS_HERB || p->SubClass == ITEM_SUBCLASS_ELEMENTAL))
++            value = std::max(value, ilvl * ilvl);
++        return value;
+     }
+ 
+-    struct VisitResult
++    struct MarketInfo
+     {
+-        uint32 sold = 0;
+-        uint64 soldValue = 0;
+-        uint32 bought = 0;
+-        uint32 bids = 0;
+-        uint64 spent = 0;
+-        uint64 moneyTaken = 0;
+-        uint32 itemsTaken = 0;
+-        uint32 mailsDeleted = 0;
+-        bool gearTaken = false;
+-        std::vector<std::string> notes;
++        uint64 base = 0;      // Grundwert je Stück
++        uint64 median = 0;    // Median der glaubwürdigen Angebote je Stück
++        uint64 cheapest = 0;  // billigstes glaubwürdiges Angebot je Stück
++        uint32 offers = 0;    // Zahl der glaubwürdigen Angebote
++        uint64 anchor = 0;    // Marktwert: Mischung aus Kurs, Median und Grundwert
++        uint64 kurs = 0;      // Kurs aus echten Abschlüssen (0 = keiner)
++        ObjectGuid cheapestOwner;  // wer das billigste glaubwürdige Angebot hat (für die Duelle der Häuser)
++    };
++    using Market = std::unordered_map<uint32, MarketInfo>;
+ 
+-        bool Changed() const { return sold || bought || bids || moneyTaken || itemsTaken || mailsDeleted; }
++    // ---------------------------------------------------------------- SW Marktleben (A): Kurs aus echten Abschlüssen
++    // Jeder Sofortkauf eines Bots ist ein echter Abschluss. Der Kurs je Auktionshaus und Ware ist der gleitende
++    // Mittelwert der Stückpreise dieser Abschlüsse (jeder neue zählt Market.TradeAlphaPercent). Er bestimmt den
++    // Marktwert mit; der feste Grundwert zählt nur noch, solange es weder Abschlüsse noch Angebote gibt.
++    // Gespeichert in acore_characters.sw_boerse_kurs (überlebt Neustarts).
++    struct Kurs
++    {
++        double unit = 0.0;
++        uint32 n = 0;
++        uint32 t = 0;
+     };
++    std::mutex g_kursLock;
++    std::unordered_map<uint64, Kurs> g_kurs;
++    std::unordered_map<AuctionHouseObject const*, uint32> g_houseIdOf;  // Auktionshaus -> Nummer (2/6/7), unter g_kursLock
++    std::once_flag g_kursLoadOnce;
+ 
+-    // Auktionspost abholen: Gold (Verkäufe, überbotene Gebote), Ware (ersteigert, abgelaufen),
+-    // leere Benachrichtigungen löschen. Wie HandleMailTakeMoney/-Item, aber ohne Briefkasten;
+-    // gespeichert wird zusammen mit Inventar und Gold im SaveToDB am Ende des Besuchs.
+-    void CollectMail(Player* bot, PlayerbotAI* botAI, VisitResult& r)
++    uint64 KursKey(uint32 houseId, uint32 entry) { return (uint64(houseId) << 32) | entry; }
++
++    void KursEnsureLoaded()
+     {
+-        time_t const now = GameTime::GetGameTime().count();
+-        std::vector<Mail*> mails(bot->GetMails().begin(), bot->GetMails().end());
+-        for (Mail* m : mails)
++        std::call_once(g_kursLoadOnce, []()
+         {
+-            if (!m || m->state == MAIL_STATE_DELETED || m->deliver_time > now || m->messageType != MAIL_AUCTION ||
+-                m->COD)
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS sw_boerse_kurs (haus TINYINT UNSIGNED NOT NULL, entry INT UNSIGNED NOT NULL, "
++                "kurs BIGINT UNSIGNED NOT NULL, n INT UNSIGNED NOT NULL DEFAULT 0, zeit INT UNSIGNED NOT NULL, "
++                "PRIMARY KEY (haus, entry)) ENGINE=InnoDB");
++            if (QueryResult res = CharacterDatabase.Query("SELECT haus, entry, kurs, n, zeit FROM sw_boerse_kurs"))
++            {
++                std::lock_guard<std::mutex> lock(g_kursLock);
++                do
++                {
++                    Field* f = res->Fetch();
++                    Kurs& k = g_kurs[KursKey(f[0].Get<uint8>(), f[1].Get<uint32>())];
++                    k.unit = double(f[2].Get<uint64>());
++                    k.n = f[3].Get<uint32>();
++                    k.t = f[4].Get<uint32>();
++                } while (res->NextRow());
++            }
++        });
++    }
++
++    void SetHouseId(AuctionHouseObject const* house, uint32 houseId)
++    {
++        std::lock_guard<std::mutex> lock(g_kursLock);
++        g_houseIdOf[house] = houseId;
++    }
++
++    // Abschluss verbuchen (Stückpreis in Kupfer). Ausreißer über 5× / unter ⅕ des Grundwerts zählen nicht.
++    void RecordTrade(uint32 houseId, ItemTemplate const* p, uint64 unit)
++    {
++        if (!houseId || !p || !unit || !Opt<bool>("Market.TradePrice", true))
++            return;
++        uint64 const base = BaseValue(p);
++        if (unit > base * 5 || unit * 5 < base)
++            return;
++        KursEnsureLoaded();
++        uint32 const now = Now();
++        double const alpha = std::clamp(Opt<uint32>("Market.TradeAlphaPercent", 35), 5u, 100u) / 100.0;
++        Kurs k;
++        {
++            std::lock_guard<std::mutex> lock(g_kursLock);
++            Kurs& cur = g_kurs[KursKey(houseId, p->ItemId)];
++            if (!cur.n || now > cur.t + 3 * DAY)
++                cur.unit = double(unit);
++            else
++                cur.unit = alpha * double(unit) + (1.0 - alpha) * cur.unit;
++            ++cur.n;
++            cur.t = now;
++            k = cur;
++        }
++        CharacterDatabase.Execute("REPLACE INTO sw_boerse_kurs (haus, entry, kurs, n, zeit) VALUES (" + std::to_string(houseId) +
++            "," + std::to_string(p->ItemId) + "," + std::to_string(uint64(k.unit)) + "," + std::to_string(k.n) + "," +
++            std::to_string(k.t) + ")");
++    }
++
++    // Kurs (0 = keiner): mindestens 2 Abschlüsse, der letzte höchstens 3 Tage alt
++    uint64 KursOf(AuctionHouseObject const* house, uint32 entry)
++    {
++        KursEnsureLoaded();
++        std::lock_guard<std::mutex> lock(g_kursLock);
++        auto h = g_houseIdOf.find(house);
++        if (h == g_houseIdOf.end())
++            return 0;
++        auto k = g_kurs.find(KursKey(h->second, entry));
++        if (k == g_kurs.end() || k->second.n < 2 || k->second.t + 3 * DAY < Now())
++            return 0;
++        return uint64(k->second.unit);
++    }
++
++    // Marktlage aller fremden Angebote im Haus. Fantasiepreise (über 5× Grundwert) und Verramschtes
++    // (unter 1/5) zählen nicht; je mehr Angebote, desto stärker zählt der Median (bis 90 %). Gibt es einen Kurs
++    // aus echten Abschlüssen, ersetzt er den Grundwert und zählt zusätzlich mit Market.TradeWeightPercent.
++    Market BuildMarket(AuctionHouseObject* house, ObjectGuid exclude)
++    {
++        std::unordered_map<uint32, std::vector<uint64>> units;
++        std::unordered_map<uint32, std::pair<uint64, ObjectGuid>> low;  // billigstes Angebot je Ware mit Besitzer
++        for (auto const& [id, a] : house->GetAuctions())
++        {
++            if (!a || !a->buyout || !a->itemCount || a->owner == exclude)
++                continue;
++            uint64 const unit = a->buyout / a->itemCount;
++            units[a->item_template].push_back(unit);
++            auto l = low.find(a->item_template);
++            if (l == low.end() || unit < l->second.first)
++                low[a->item_template] = {unit, a->owner};
++        }
++        Market market;
++        for (auto& [entry, list] : units)
++        {
++            ItemTemplate const* p = sObjectMgr->GetItemTemplate(entry);
++            if (!p)
+                 continue;
++            MarketInfo i;
++            i.base = i.anchor = BaseValue(p);
++            i.kurs = KursOf(house, entry);
++            std::vector<uint64> ok;
++            for (uint64 u : list)
++                if (u <= i.base * 5 && u * 5 >= i.base)
++                    ok.push_back(u);
++            double const tw = std::min(100u, Opt<uint32>("Market.TradeWeightPercent", 50)) / 100.0;
++            if (!ok.empty())
++            {
++                std::sort(ok.begin(), ok.end());
++                i.offers = uint32(ok.size());
++                i.median = ok[ok.size() / 2];
++                i.cheapest = ok.front();
++                double const w = std::min(0.9, double(ok.size()) / 6.0);
++                double const fallback = double(i.kurs ? i.kurs : i.base);
++                double anchor = w * double(i.median) + (1.0 - w) * fallback;
++                if (i.kurs)
++                    anchor = tw * double(i.kurs) + (1.0 - tw) * anchor;
++                i.anchor = std::max<uint64>(1, uint64(anchor));
++                auto l = low.find(entry);
++                if (l != low.end() && l->second.first == i.cheapest)
++                    i.cheapestOwner = l->second.second;
++            }
++            else if (i.kurs)
++                i.anchor = i.kurs;
++            market[entry] = i;
++        }
++        return market;
++    }
+ 
+-            bool changed = false;
+-            if (m->money)
++    MarketInfo Lookup(Market const* market, ItemTemplate const* p)
++    {
++        if (market)
++        {
++            auto itr = market->find(p->ItemId);
++            if (itr != market->end())
++                return itr->second;
++        }
++        MarketInfo i;
++        i.base = i.anchor = BaseValue(p);
++        return i;
++    }
++    MarketInfo Lookup(Market const& market, ItemTemplate const* p) { return Lookup(&market, p); }
++
++    // Markt-Schnappschuss je Haus vom letzten Besuch – für Entscheidungen außerhalb des Auktionshauses
++    // (beim Händler, auf dem Map-Thread). Unveränderlich, per shared_ptr geteilt.
++    std::mutex g_marketLock;
++    std::unordered_map<AuctionHouseObject const*, std::shared_ptr<Market const>> g_snapshot;
++
++    void StoreSnapshot(AuctionHouseObject const* house, Market const& market)
++    {
++        auto copy = std::make_shared<Market const>(market);
++        std::lock_guard<std::mutex> lock(g_marketLock);
++        g_snapshot[house] = std::move(copy);
++    }
++
++    std::shared_ptr<Market const> Snapshot(AuctionHouseObject const* house)
++    {
++        std::lock_guard<std::mutex> lock(g_marketLock);
++        auto itr = g_snapshot.find(house);
++        return itr == g_snapshot.end() ? nullptr : itr->second;
++    }
++
++    // Nachfrage je Ware aus der Auktionspost der Bots: verkauft (Ergebnis 2) gegen abgelaufen (Ergebnis 3),
++    // Halbwertszeit 24 Stunden. Was sich schnell verkauft, wird teurer; Ladenhüter werden billiger.
++    struct Demand
++    {
++        double sold = 0.0;
++        double expired = 0.0;
++        uint32 t = 0;
++    };
++    std::mutex g_demandLock;
++    std::unordered_map<uint32, Demand> g_demand;
++    std::once_flag g_demandLoadOnce;
++
++    // Nachfrage überlebt Neustarts: acore_characters.sw_boerse_nachfrage (Schreiben asynchron)
++    void DemandEnsureLoaded()
++    {
++        std::call_once(g_demandLoadOnce, []()
++        {
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS sw_boerse_nachfrage (entry INT UNSIGNED NOT NULL, verkauft DOUBLE NOT NULL DEFAULT 0, "
++                "abgelaufen DOUBLE NOT NULL DEFAULT 0, zeit INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (entry)) ENGINE=InnoDB");
++            if (QueryResult res = CharacterDatabase.Query("SELECT entry, verkauft, abgelaufen, zeit FROM sw_boerse_nachfrage"))
+             {
+-                if (!bot->ModifyMoney(int32(m->money), false))
+-                    continue;
+-                r.moneyTaken += m->money;
+-                m->money = 0;
+-                changed = true;
++                std::lock_guard<std::mutex> lock(g_demandLock);
++                do
++                {
++                    Field* f = res->Fetch();
++                    Demand& d = g_demand[f[0].Get<uint32>()];
++                    d.sold = f[1].Get<double>();
++                    d.expired = f[2].Get<double>();
++                    d.t = f[3].Get<uint32>();
++                } while (res->NextRow());
+             }
++        });
++    }
+ 
+-            std::vector<ObjectGuid::LowType> guids;
+-            for (MailItemInfo const& info : m->items)
+-                guids.push_back(info.item_guid);
++    void Decay(Demand& d, uint32 now)
++    {
++        if (d.t && now > d.t)
++        {
++            double const f = std::pow(0.5, double(now - d.t) / double(DAY));
++            d.sold *= f;
++            d.expired *= f;
++        }
++        d.t = now;
++    }
+ 
+-            for (ObjectGuid::LowType itemGuid : guids)
++    void RecordDemand(uint32 entry, bool sold)
++    {
++        DemandEnsureLoaded();
++        Demand d;
++        {
++            std::lock_guard<std::mutex> lock(g_demandLock);
++            Demand& cur = g_demand[entry];
++            Decay(cur, Now());
++            (sold ? cur.sold : cur.expired) += 1.0;
++            d = cur;
++        }
++        CharacterDatabase.Execute("REPLACE INTO sw_boerse_nachfrage (entry, verkauft, abgelaufen, zeit) VALUES (" +
++            std::to_string(entry) + "," + std::to_string(d.sold) + "," + std::to_string(d.expired) + "," + std::to_string(d.t) + ")");
++    }
++
++    // 0,6 (liegt nur herum) … 1,0 (keine Daten) … 1,6 (geht weg wie warme Semmeln); Spanne per Market.Demand*Percent
++    double DemandFactor(uint32 entry)
++    {
++        DemandEnsureLoaded();
++        Demand d;
++        {
++            std::lock_guard<std::mutex> lock(g_demandLock);
++            auto itr = g_demand.find(entry);
++            if (itr == g_demand.end())
++                return 1.0;
++            d = itr->second;
++        }
++        Decay(d, Now());
++        double const lo = Opt<uint32>("Market.DemandMinPercent", 60) / 100.0;
++        double const hi = std::max(lo, Opt<uint32>("Market.DemandMaxPercent", 160) / 100.0);
++        return std::clamp(std::pow((d.sold + 1.0) / (d.expired + 1.0), 0.6), lo, hi);
++    }
++
++    // Lohnt das Auktionshaus? Erwarteter Erlös = Marktwert × Nachfrage, abzüglich ~7 % Auktionsgebühr und der
++    // Einstellgebühr (~30 % des Händlerpreises für 24 Std). Er muss den Händlerpreis um AHWorthPercent übertreffen und
++    // mindestens AHMinGainCopper mehr bringen; bei Überangebot und schwacher Nachfrage 15 % Abschlag.
++    bool WorthAuction(ItemTemplate const* p, uint32 count, MarketInfo const& mi, double demand)
++    {
++        if (!p->SellPrice)
++            return true;  // der Händler nimmt die Ware nicht – dann bleibt nur das Auktionshaus
++        double const vendor = double(p->SellPrice) * count;
++        double net = double(mi.anchor) * count * demand * 0.93 - vendor * 0.3;
++        if (mi.offers > Opt<uint32>("SaturatedOffers", 60) && demand < 0.95)
++            net *= 0.85;
++        return net >= vendor * Opt<uint32>("AHWorthPercent", 130) / 100.0 &&
++               net - vendor >= double(Opt<uint32>("AHMinGainCopper", 50));
++    }
++
++    // Was NPC-Händler unbegrenzt gegen Gold verkaufen: Eintrag -> Händler-Kaufpreis. Einmal aufgebaut (World-Thread).
++    std::once_flag g_vendorOnce;
++    std::unordered_map<uint32, uint32> g_vendorPrice;
++
++    uint32 VendorBuyPrice(uint32 entry)
++    {
++        std::call_once(g_vendorOnce, []()
++        {
++            for (auto const& [creature, tmpl] : *sObjectMgr->GetCreatureTemplates())
++                if (VendorItemData const* list = sObjectMgr->GetNpcVendorItemList(creature))
++                    for (VendorItem const* vi : list->m_items)
++                        if (vi && !vi->maxcount && !vi->ExtendedCost)
++                            if (ItemTemplate const* p = sObjectMgr->GetItemTemplate(vi->item))
++                                if (p->BuyPrice)
++                                    g_vendorPrice[vi->item] = p->BuyPrice;
++        });
++        auto itr = g_vendorPrice.find(entry);
++        return itr == g_vendorPrice.end() ? 0 : itr->second;
++    }
++
++    // ---------------------------------------------------------------- SW Börse: „Wolf der Beutebucht“
++    // Seltene Händler-Eigenschaft. Fest je Bot: (guid × 2654435761) mod 1000 < Promille der Rasse
++    // (Playerbots.BotAuction.Trader.ChanceRace<Rasse>, sonst Trader.Chance). Dieselbe Formel nutzt die Website.
++    bool IsWolfFormula(ObjectGuid::LowType guid, uint8 race)
++    {
++        if (!Opt<bool>("Trader.Enable", true))
++            return false;
++        uint32 const def = Opt<uint32>("Trader.Chance", 20);
++        uint32 const permille = Opt<uint32>(("Trader.ChanceRace" + std::to_string(race)).c_str(), def);
++        return uint32(guid * 2654435761u) % 1000 < permille;
++    }
++
++    bool IsTraderBot(Player* bot) { return bot && IsWolfFormula(bot->GetGUID().GetCounter(), bot->getRace()); }
++
++    // Handelsprotokoll für die Website (acore_characters.sw_boerse_handel) und Liste der bekannten Wölfe
++    // (sw_boerse_woelfe). Tabellen beim ersten Gebrauch anlegen; Schreiben asynchron.
++    std::once_flag g_tablesOnce;
++    std::unordered_set<ObjectGuid::LowType> g_wolvesKnown;  // nur World-Thread; beim ersten Gebrauch aus der DB geladen
++
++    void EnsureTables()
++    {
++        std::call_once(g_tablesOnce, []()
++        {
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS sw_boerse_handel (id INT UNSIGNED NOT NULL AUTO_INCREMENT, zeit INT UNSIGNED NOT NULL, "
++                "guid INT UNSIGNED NOT NULL, haus TINYINT UNSIGNED NOT NULL, entry INT UNSIGNED NOT NULL, menge INT UNSIGNED NOT NULL, "
++                "preis BIGINT UNSIGNED NOT NULL, einkauf BIGINT UNSIGNED NOT NULL DEFAULT 0, art VARCHAR(12) NOT NULL, "
++                "strategie VARCHAR(16) NOT NULL DEFAULT '', gegner INT UNSIGNED NOT NULL DEFAULT 0, "
++                "PRIMARY KEY (id), KEY zeit (zeit), KEY guid (guid)) ENGINE=InnoDB");
++            // ältere Tabelle (vor den Duellen) um die Spalte gegner ergänzen
++            if (QueryResult c = CharacterDatabase.Query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() "
++                                                        "AND TABLE_NAME = 'sw_boerse_handel' AND COLUMN_NAME = 'gegner'"))
++                if (!c->Fetch()[0].Get<uint64>())
++                    CharacterDatabase.DirectExecute("ALTER TABLE sw_boerse_handel ADD COLUMN gegner INT UNSIGNED NOT NULL DEFAULT 0");
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS sw_boerse_woelfe (guid INT UNSIGNED NOT NULL, rasse TINYINT UNSIGNED NOT NULL, "
++                "familie VARCHAR(12) NOT NULL DEFAULT '', startgold INT UNSIGNED NOT NULL DEFAULT 0, "
++                "seit INT UNSIGNED NOT NULL, PRIMARY KEY (guid)) ENGINE=InnoDB");
++            // bekannte Wölfe laden: das Startkapital gibt es nur einmal im Leben, auch über Neustarts hinweg
++            if (QueryResult res = CharacterDatabase.Query("SELECT guid FROM sw_boerse_woelfe"))
++                do
++                    g_wolvesKnown.insert(res->Fetch()[0].Get<uint32>());
++                while (res->NextRow());
++        });
++    }
++
++    // Haus Rothschild (Horde, rote Schilde) und Haus Preismauerer (Allianz, blau – nach der Wall Street, der Mauerstraße)
++    char const* Family(Player* bot) { return bot->GetTeamId() == TEAM_HORDE ? "Rothschild" : "Preismauerer"; }
++
++    // Haus eines beliebigen Charakters (auch offline, über den CharacterCache); leer = kein Wolf
++    std::string WolfFamilyOf(ObjectGuid guid)
++    {
++        if (!guid)
++            return "";
++        CharacterCacheEntry const* c = sCharacterCache->GetCharacterCacheByGuid(guid);
++        if (!c || !sPlayerbotAIConfig.IsInRandomAccountList(c->AccountId) || !IsWolfFormula(guid.GetCounter(), c->Race))
++            return "";
++        return Player::TeamIdForRace(c->Race) == TEAM_HORDE ? "Rothschild" : "Preismauerer";
++    }
++
++    // Gold, das ein Wolf nie anrührt (Trader.HoardPercent seines Vermögens)
++    uint64 Hoard(Player* bot) { return uint64(bot->GetMoney()) * std::min<uint32>(95, Opt<uint32>("Trader.HoardPercent", 60)) / 100; }
++
++    uint32 HouseId(Creature* auctioneer)
++    {
++        AuctionHouseEntry const* e = AuctionHouseMgr::GetAuctionHouseEntryFromFactionTemplate(auctioneer->GetFaction());
++        return e ? e->houseId : 0;
++    }
++
++    void LogTrade(Player* bot, uint32 house, uint32 entry, uint32 count, uint64 price, uint64 paid, char const* art,
++                  std::string const& strategy, ObjectGuid::LowType gegner = 0)
++    {
++        if (!Opt<bool>("Trader.LogTrades", true))
++            return;
++        EnsureTables();
++        std::string strat;
++        for (char ch : strategy)
++            if (std::isalnum(static_cast<unsigned char>(ch)) || (ch & 0x80))
++                strat += ch;
++        CharacterDatabase.Execute("INSERT INTO sw_boerse_handel (zeit, guid, haus, entry, menge, preis, einkauf, art, strategie, gegner) VALUES (" +
++            std::to_string(Now()) + "," + std::to_string(bot->GetGUID().GetCounter()) + "," + std::to_string(house) + "," +
++            std::to_string(entry) + "," + std::to_string(count) + "," + std::to_string(price) + "," + std::to_string(paid) + ",'" +
++            art + "','" + strat.substr(0, 16) + "'," + std::to_string(gegner) + ")");
++    }
++
++    // Erster Auftritt an der Börse: Aufnahme ins Haus und einmaliges Startkapital (Trader.StartGoldPerLevel je Stufe)
++    void RegisterWolf(Player* bot)
++    {
++        EnsureTables();
++        ObjectGuid::LowType const g = bot->GetGUID().GetCounter();
++        if (!g_wolvesKnown.insert(g).second)
++            return;
++        uint64 const bonus = std::min<uint64>(uint64(bot->GetLevel()) * Opt<uint32>("Trader.StartGoldPerLevel", 20) * SW_GOLD,
++                                              MAX_MONEY_AMOUNT - std::min<uint64>(MAX_MONEY_AMOUNT, bot->GetMoney()));
++        if (bonus)
++        {
++            bot->ModifyMoney(int32(std::min<uint64>(bonus, uint64(INT32_MAX))));
++            bot->SaveToDB(false, false);
++        }
++        CharacterDatabase.Execute("INSERT IGNORE INTO sw_boerse_woelfe (guid, rasse, familie, startgold, seit) VALUES (" + std::to_string(g) + "," +
++                                  std::to_string(bot->getRace()) + ",'" + Family(bot) + "'," + std::to_string(bonus) + "," +
++                                  std::to_string(Now()) + ")");
++        LOG_INFO("playerbots", "[BotAuction] {} wird Wolf der Beutebucht (Haus {}), Startkapital {}g", bot->GetName(), Family(bot),
++                 bonus / SW_GOLD);
++    }
++
++    // Marktbeobachtung: je Haus und Ware eine Stichprobe pro Stunde (Median, billigstes Angebot, Zahl der
++    // Angebote) aus dem Schnappschuss des ersten Besuchs der Stunde, höchstens 72 Stunden. Nur World-Thread.
++    struct Sample
++    {
++        uint32 hour;
++        uint64 median;
++        uint64 cheapest;
++        uint32 offers;
++    };
++    std::unordered_map<AuctionHouseObject const*, std::unordered_map<uint32, std::deque<Sample>>> g_hist;
++    std::unordered_map<AuctionHouseObject const*, uint32> g_histHour;
++
++    void Observe(AuctionHouseObject const* house, Market const& market)
++    {
++        uint32 const hour = Now() / HOUR;
++        uint32& last = g_histHour[house];
++        if (last == hour)
++            return;
++        last = hour;
++        auto& h = g_hist[house];
++        for (auto const& [entry, mi] : market)
++        {
++            if (mi.offers < 2)
++                continue;
++            auto& d = h[entry];
++            d.push_back({hour, mi.median, mi.cheapest, mi.offers});
++            while (!d.empty() && d.front().hour + 72 < hour)
++                d.pop_front();
++        }
++    }
++
++    struct Trend
++    {
++        uint32 n = 0;         // Stunden mit Beobachtung (letzte 24)
++        double mean24 = 0;    // mittlerer Median der letzten 24 Std
++        double sd24 = 0;      // Schwankung (Standardabweichung) der letzten 24 Std
++        double mean6 = 0;     // mittlerer Median der letzten 6 Std
++        double offers24 = 0;  // mittlere Zahl der Angebote der letzten 24 Std
++    };
++
++    Trend TrendOf(AuctionHouseObject const* house, uint32 entry)
++    {
++        Trend t;
++        auto hh = g_hist.find(house);
++        if (hh == g_hist.end())
++            return t;
++        auto e = hh->second.find(entry);
++        if (e == hh->second.end())
++            return t;
++        uint32 const hour = Now() / HOUR;
++        double s = 0, s2 = 0, s6 = 0, o = 0;
++        uint32 n6 = 0;
++        for (Sample const& x : e->second)
++        {
++            if (x.hour + 24 <= hour)
++                continue;
++            ++t.n;
++            s += double(x.median);
++            s2 += double(x.median) * double(x.median);
++            o += x.offers;
++            if (x.hour + 6 > hour)
+             {
+-                Item* item = bot->GetMItem(itemGuid);
+-                if (!item)
+-                    continue;
+-                ItemPosCountVec dest;
+-                if (bot->CanStoreItem(NULL_BAG, NULL_SLOT, dest, item, false) != EQUIP_ERR_OK)
+-                    break;
++                s6 += double(x.median);
++                ++n6;
++            }
++        }
++        if (!t.n)
++            return t;
++        t.mean24 = s / t.n;
++        t.sd24 = std::sqrt(std::max(0.0, s2 / t.n - t.mean24 * t.mean24));
++        t.mean6 = n6 ? s6 / n6 : t.mean24;
++        t.offers24 = o / t.n;
++        return t;
++    }
+ 
+-                uint32 const entry = item->GetEntry();
+-                int32 const prop = item->GetItemRandomPropertyId();
+-                m->RemoveItem(itemGuid);
+-                m->removedItems.push_back(itemGuid);
+-                bot->RemoveMItem(itemGuid);
+-                item->SetState(ITEM_UNCHANGED);
+-                bot->MoveItemToInventory(dest, item, true);
+-                ++r.itemsTaken;
+-                changed = true;
+-                if (IsGear(UsageOf(botAI, entry, prop)))
+-                    r.gearTaken = true;
++    // ---------------------------------------------------------------- SW Marktleben (B): Rhythmus
++    // Keine Kurse werden gesetzt – Tageszeit, Wochentag, Schlachtzugswoche und die Lage (C) ändern nur, wie viel die
++    // Bots kaufen, was sie brauchen und wie sie anbieten. Die Kurse entstehen daraus im Auktionshaus.
++    struct LocalTime
++    {
++        int hour;
++        int wday;  // 0 = Sonntag
++    };
++
++    LocalTime NowLocal()
++    {
++        time_t const t = time_t(Now());
++        tm lt{};
++        localtime_r(&t, &lt);
++        return {lt.tm_hour, lt.tm_wday};
++    }
++
++    // Kauflust nach Tageszeit und Wochentag: nachts 0,45 … abends 1,3; Freitag ×1,05, Wochenende ×1,15
++    double Activity()
++    {
++        if (!Opt<bool>("Rhythm.Enable", true))
++            return 1.0;
++        static double const byHour[24] = {0.8, 0.65, 0.5, 0.45, 0.45, 0.45, 0.5, 0.6, 0.7, 0.8, 0.85, 0.9,
++                                          0.95, 0.9, 0.9, 0.95, 1.0, 1.1, 1.2, 1.3, 1.3, 1.25, 1.15, 1.0};
++        LocalTime const lt = NowLocal();
++        double f = byHour[std::clamp(lt.hour, 0, 23)];
++        if (lt.wday == 0 || lt.wday == 6)
++            f *= 1.15;
++        else if (lt.wday == 5)
++            f *= 1.05;
++        return f;
++    }
++
++    // Schlachtzugswoche (0 … 1): am Tag vor dem wöchentlichen Raid-Reset legen Raider Vorräte an, die ersten zwei Tage
++    // danach sind Raidabende (Spitze in den ersten 12 Stunden). Reset Mittwoch 4 Uhr wie auf EU-Servern.
++    double RaidWeek()
++    {
++        if (!Opt<bool>("Rhythm.RaidWeek", true))
++            return 0.0;
++        int const resetDay = int(Opt<uint32>("Rhythm.RaidResetWeekday", 3)) % 7;
++        int const resetHour = int(Opt<uint32>("Rhythm.RaidResetHour", 4)) % 24;
++        LocalTime const lt = NowLocal();
++        int const since = ((((lt.wday - resetDay + 7) % 7) * 24 + lt.hour - resetHour) % 168 + 168) % 168;
++        if (since < 12)
++            return 1.0;
++        if (since < 48)
++            return 1.0 - double(since - 12) / 72.0;
++        if (since >= 144)
++            return double(since - 144) / 24.0;
++        return 0.0;
++    }
++
++    enum class Ware : uint8
++    {
++        Other,
++        Potion,
++        Elixir,
++        Flask,
++        Bandage,
++        Scroll,
++        Food,
++        EnchantMat,
++        MetalStone,
++        Leather,
++        Cloth,
++        Herb,
++        Meat,
++    };
++
++    Ware WareOf(ItemTemplate const* p)
++    {
++        if (p->Class == ITEM_CLASS_CONSUMABLE)
++            switch (p->SubClass)
++            {
++                case ITEM_SUBCLASS_POTION: return Ware::Potion;
++                case ITEM_SUBCLASS_ELIXIR: return Ware::Elixir;
++                case ITEM_SUBCLASS_FLASK: return Ware::Flask;
++                case ITEM_SUBCLASS_BANDAGE: return Ware::Bandage;
++                case ITEM_SUBCLASS_SCROLL: return Ware::Scroll;
++                case ITEM_SUBCLASS_FOOD: return Ware::Food;
++                default: return Ware::Other;
++            }
++        if (p->Class == ITEM_CLASS_TRADE_GOODS)
++            switch (p->SubClass)
++            {
++                case ITEM_SUBCLASS_ENCHANTING: return Ware::EnchantMat;
++                case ITEM_SUBCLASS_METAL_STONE: return Ware::MetalStone;
++                case ITEM_SUBCLASS_LEATHER: return Ware::Leather;
++                case ITEM_SUBCLASS_CLOTH: return Ware::Cloth;
++                case ITEM_SUBCLASS_HERB: return Ware::Herb;
++                case ITEM_SUBCLASS_MEAT: return Ware::Meat;
++                default: return Ware::Other;
+             }
++        return Ware::Other;
++    }
+ 
+-            if (!m->money && m->items.empty())
++    char const* WareName(Ware w)
++    {
++        switch (w)
++        {
++            case Ware::Potion: return "Trank";
++            case Ware::Elixir: return "Elixier";
++            case Ware::Flask: return "Fläschchen";
++            case Ware::Bandage: return "Verband";
++            case Ware::Scroll: return "Rolle";
++            case Ware::EnchantMat: return "Verzauberungsmaterial";
++            case Ware::MetalStone: return "Erz und Stein";
++            case Ware::Leather: return "Leder";
++            case Ware::Meat: return "Kochzutat";
++            default: return "Ware";
++        }
++    }
++
++    // ---------------------------------------------------------------- SW Marktleben (C): Lage aus echten Ereignissen
++    // Stadtbelagerungen (mod-city-siege): Vorwarnung = Panik in der bedrohten Fraktion (Bots werfen Ware billig auf den
++    // Markt, kaufen kaum), Belagerung = Kriegsbedarf (Verbände, Tränke), danach 3 Stunden Nachwehen (gefallen: Unsicherheit
++    // und Wiederaufbau mit Erz und Stein). Lange keine Belagerung (sie kommen alle 12–24 Std): Kriegsgerüchte und
++    // Vorsorgekäufe. Feiertage (Spielereignisse) heben die Kauflust, der Dunkelmond-Jahrmarkt fragt Leder nach.
++    // Jede neue Lage schreibt eine Marktmeldung (acore_characters.sw_boerse_meldung) für Börse und Ticker.
++    // Alles nur World-Thread (Besuche laufen dort, mod-city-siege ist nicht thread-sicher).
++    struct Mood
++    {
++        double panic = 0.0;    // Angst: Bots werfen Ware billig auf den Markt, kaufen kaum
++        double war = 0.0;      // Kriegsbedarf: Verbände und Tränke gefragt
++        double rebuild = 0.0;  // Wiederaufbau nach einer gefallenen Stadt: Erz und Stein
++        double risk = 0.0;     // Kriegsgerüchte: Vorsorgekäufe
++        double holiday = 0.0;  // Feiertag: mehr Kauflust
++        bool faire = false;    // Dunkelmond-Jahrmarkt: Leder gefragt (Lose)
++        bool feast = false;    // Winterhauch, Pilgerfreuden, Erntedank: Kochzutaten gefragt
++        uint32 cityZone = 0;   // Zone der bedrohten Stadt – dort ist die Panik am größten
++    };
++
++    struct CityInfo
++    {
++        char const* name;
++        uint32 zone;
++        bool horde;
++    };
++
++    CityInfo const& City(uint32 id)
++    {
++        static CityInfo const c[8] = {{"Sturmwind", 1519, false}, {"Eisenschmiede", 1537, false}, {"Darnassus", 1657, false},
++                                      {"Die Exodar", 3557, false}, {"Orgrimmar", 1637, true}, {"Unterstadt", 1497, true},
++                                      {"Donnerfels", 1638, true}, {"Silbermond", 3487, true}};
++        return c[std::min<uint32>(id, 7)];
++    }
++
++    struct SiegeRecord
++    {
++        uint32 city = 0;
++        uint32 ended = 0;
++        bool fell = false;
++        bool valid = false;
++    };
++    SiegeRecord g_lastSiege[2];  // zuletzt beendete Belagerung je Seite: [0] Allianz, [1] Horde
++    uint32 g_lastSiegeAny = 0;   // Ende der letzten Belagerung überhaupt
++    uint32 g_siegeQueryNext = 0;
++    bool g_siegeTable = false;
++
++    // aus sw_livemap_siege_history (legt mod-sw-livemap an). Fehlende Tabellen bringen den Worldserver zum Absturz –
++    // darum erst über information_schema nachsehen.
++    void RefreshSiegeHistory()
++    {
++        uint32 const now = Now();
++        if (now < g_siegeQueryNext)
++            return;
++        g_siegeQueryNext = now + 120;
++        if (!g_siegeTable)
++        {
++            if (QueryResult c = CharacterDatabase.Query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
++                                                        "AND TABLE_NAME = 'sw_livemap_siege_history'"))
++                g_siegeTable = c->Fetch()[0].Get<uint64>() > 0;
++            if (!g_siegeTable)
+             {
+-                m->state = MAIL_STATE_DELETED;
+-                ++r.mailsDeleted;
+-                changed = true;
++                g_siegeQueryNext = now + 600;
++                return;
+             }
+-            else if (changed)
+-                m->state = MAIL_STATE_CHANGED;
++        }
++        g_lastSiege[0] = g_lastSiege[1] = SiegeRecord();
++        g_lastSiegeAny = 0;
++        if (QueryResult res = CharacterDatabase.Query("SELECT city, ended, outcome FROM sw_livemap_siege_history "
++                                                      "WHERE ended > UNIX_TIMESTAMP() - 4 * 86400 ORDER BY ended DESC LIMIT 20"))
++            do
++            {
++                Field* f = res->Fetch();
++                SiegeRecord s;
++                s.city = f[0].Get<uint32>();
++                s.ended = f[1].Get<uint32>();
++                s.fell = f[2].Get<std::string>() == "gefallen";
++                s.valid = true;
++                g_lastSiegeAny = std::max(g_lastSiegeAny, s.ended);
++                SiegeRecord& slot = g_lastSiege[City(s.city).horde ? 1 : 0];
++                if (!slot.valid || slot.ended < s.ended)
++                    slot = s;
++            } while (res->NextRow());
++    }
++
++    std::once_flag g_newsOnce;
++    std::unordered_set<std::string> g_announced;
++
++    // Marktmeldung einmalig schreiben (Schlüssel eindeutig je Haus, auch über Neustarts). Haus 0 = alle Häuser.
++    void Announce(uint32 houseId, std::string key, char const* art, std::string title, std::string text)
++    {
++        if (!Opt<bool>("Events.News", true) || !g_announced.insert(std::to_string(houseId) + ":" + key).second)
++            return;
++        std::call_once(g_newsOnce, []()
++        {
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS sw_boerse_meldung (id INT UNSIGNED NOT NULL AUTO_INCREMENT, zeit INT UNSIGNED NOT NULL, "
++                "haus TINYINT UNSIGNED NOT NULL, schluessel VARCHAR(64) NOT NULL, art VARCHAR(16) NOT NULL, titel VARCHAR(200) NOT NULL, "
++                "text VARCHAR(600) NOT NULL, PRIMARY KEY (id), UNIQUE KEY haus_schluessel (haus, schluessel), KEY zeit (zeit)) "
++                "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
++        });
++        CharacterDatabase.EscapeString(key);
++        CharacterDatabase.EscapeString(title);
++        CharacterDatabase.EscapeString(text);
++        CharacterDatabase.Execute("INSERT IGNORE INTO sw_boerse_meldung (zeit, haus, schluessel, art, titel, text) VALUES (" +
++            std::to_string(Now()) + "," + std::to_string(houseId) + ",'" + key.substr(0, 64) + "','" + art + "','" + title + "','" +
++            text + "')");
++        LOG_INFO("playerbots", "[BotAuction] Marktmeldung (Haus {}): {}", houseId, title);
++    }
++
++    // Feiertage, die den Markt bewegen (deutsche Namen); 0 = keiner
++    char const* HolidayName(uint32 id)
++    {
++        switch (id)
++        {
++            case 62: return "Feuerwerk";
++            case 141: return "Winterhauch";
++            case 181: return "Nobelgarten";
++            case 201: return "Kinderwoche";
++            case 301: return "Anglerwettbewerb";
++            case 321: return "Erntedankfest";
++            case 324: return "Schlotternächte";
++            case 327: return "Mondfest";
++            case 335: return "Liebe liegt in der Luft";
++            case 341: return "Sonnenwendfest";
++            case 372: return "Braufest";
++            case 374:
++            case 375:
++            case 376: return "Dunkelmond-Jahrmarkt";
++            case 398: return "Piratentag";
++            case 404: return "Pilgerfreuden";
++            case 409: return "Tag der Toten";
++            default: return nullptr;
++        }
++    }
++
++    Mood g_mood[3];
++    uint32 g_moodAt[3] = {0, 0, 0};
++
++    // Lage eines Auktionshauses (2 Allianz, 6 Horde, 7 neutral – dort beide Seiten halb), 20 Sekunden zwischengespeichert
++    Mood MoodOf(uint32 houseId)
++    {
++        int const idx = houseId == 6 ? 1 : houseId == 7 ? 2 : 0;
++        uint32 const now = Now();
++        if (g_moodAt[idx] && now < g_moodAt[idx] + 20)
++            return g_mood[idx];
++        g_moodAt[idx] = now;
++        Mood m;
++        if (!Opt<bool>("Events.Enable", true))
++            return g_mood[idx] = m;
++        RefreshSiegeHistory();
++
++        auto side = [&](bool horde, double w)
++        {
++            uint32 const factionHouse = horde ? 6 : 2;
++            bool const announce = w >= 1.0;
++            bool running = false;
++#if SW_HAS_CITY_SIEGE
++            for (CitySiegeAPI::ActiveSiegeSnapshot const& s : CitySiegeAPI::GetActiveSieges())
++            {
++                CityInfo const& c = City(s.cityId);
++                if (c.horde != horde)
++                    continue;
++                running = true;
++                if (w >= 1.0)
++                    m.cityZone = c.zone;
++                std::string const city = c.name;
++                if (s.cinematicPhase)
++                {
++                    m.panic = std::max(m.panic, 1.0 * w);
++                    m.war = std::max(m.war, 0.6 * w);
++                    if (announce)
++                        Announce(factionHouse, "warnung:" + std::to_string(s.cityId) + ":" + std::to_string(s.startTime), "panik",
++                                 city + " bedroht – Panikverkäufe im Auktionshaus",
++                                 "Ein Belagerungsheer rüstet sich vor " + city + ". Händler werfen ihre Ware zu Schleuderpreisen auf den "
++                                 "Markt, kaum jemand kauft – nur Verbände und Tränke werden knapp.");
++                }
++                else if (s.isActive)
++                {
++                    m.panic = std::max(m.panic, 0.7 * w);
++                    m.war = std::max(m.war, 1.5 * w);
++                    if (announce)
++                        Announce(factionHouse, "belagerung:" + std::to_string(s.cityId) + ":" + std::to_string(s.startTime), "krieg",
++                                 "Belagerung von " + city + " – Kriegsgüter gefragt",
++                                 "In " + city + " wird gekämpft. Verteidiger kaufen Verbände und Heiltränke, alles andere bleibt "
++                                 "liegen.");
++                }
++            }
++#endif
++            // Nachwehen der letzten Belagerung dieser Seite: 3 Stunden, abklingend
++            SiegeRecord const& last = g_lastSiege[horde ? 1 : 0];
++            if (!running && last.valid && now < last.ended + 3 * HOUR)
++            {
++                double const f = 1.0 - double(now - last.ended) / double(3 * HOUR);
++                std::string const city = City(last.city).name;
++                if (last.fell)
++                {
++                    m.panic = std::max(m.panic, 0.5 * f * w);
++                    m.war = std::max(m.war, 0.6 * f * w);
++                    m.rebuild = std::max(m.rebuild, 1.0 * f * w);
++                    if (announce)
++                        Announce(factionHouse, "gefallen:" + std::to_string(last.city) + ":" + std::to_string(last.ended), "nachwehen",
++                                 city + " gefallen – Unsicherheit und Wiederaufbau",
++                                 "Nach dem Fall von " + city + " trauen die Händler dem Frieden nicht und verkaufen unter Wert. "
++                                 "Erz und Stein für den Wiederaufbau sind gefragt.");
++                }
++                else
++                {
++                    m.war = std::max(m.war, 0.4 * f * w);
++                    if (announce)
++                        Announce(factionHouse, "gehalten:" + std::to_string(last.city) + ":" + std::to_string(last.ended), "erholung",
++                                 city + " gehalten – Erleichterung am Markt",
++                                 "Die Verteidiger haben " + city + " gehalten. Die Händler atmen auf, die Kurse erholen sich.");
++                }
++            }
++            // Kriegsgerüchte: je länger die letzte Belagerung her ist, desto nervöser (ab 10 Std, voll nach 22 Std)
++            if (!running && g_lastSiegeAny)
++            {
++                double const h = double(now - std::min(now, g_lastSiegeAny)) / double(HOUR);
++                double const r = std::clamp((h - 10.0) / 12.0, 0.0, 1.0);
++                m.risk = std::max(m.risk, r * w);
++                if (announce && r >= 0.5)
++                    Announce(factionHouse, "geruecht:" + std::to_string(g_lastSiegeAny), "geruecht",
++                             "Kriegsgerüchte – Vorsorgekäufe bei Verbänden und Tränken",
++                             "Seit Stunden ist kein Heer mehr gesichtet worden – das kann nicht lange so bleiben. Wer kann, "
++                             "legt Verbände und Tränke auf Vorrat.");
++            }
++        };
++        if (idx == 2)
++        {
++            side(false, 0.5);
++            side(true, 0.5);
++        }
++        else
++            side(idx == 1, 1.0);
++
++        // Schlachtzugswoche (für alle Häuser einmal gemeldet)
++        double const raid = RaidWeek();
++        if (raid >= 0.99)
++            Announce(0, "raid:" + std::to_string(now / (7 * DAY)), "raid", "Schlachtzugswoche – Fläschchen und Elixiere gefragt",
++                     "Die Schlachtzüge sind zurückgesetzt. Raider decken sich mit Fläschchen, Elixieren, Tränken und "
++                     "Verzauberungsmaterial ein.");
++
++        // Feiertage
++        GameEventMgr::GameEventDataMap const& events = sGameEventMgr->GetEventMap();
++        for (uint16 id : sGameEventMgr->GetActiveEventList())
++        {
++            if (id >= events.size())
++                continue;
++            uint32 const holiday = uint32(events[id].HolidayId);
++            char const* name = HolidayName(holiday);
++            if (!name)
++                continue;
++            m.holiday = 1.0;
++            if (holiday >= 374 && holiday <= 376)
++                m.faire = true;
++            if (holiday == 141 || holiday == 321 || holiday == 404)
++                m.feast = true;
++            // ein Fest dauert höchstens etwa zwei Wochen: je 20-Tage-Fenster eine Meldung
++            Announce(0, "fest:" + std::to_string(holiday) + ":" + std::to_string(now / (20 * DAY)), "fest",
++                     std::string(name) + " – Feststimmung im Auktionshaus",
++                     std::string(name) + ": Es sind mehr Abenteurer unterwegs, und sie kaufen gern ein" +
++                         (holiday >= 374 && holiday <= 376 ? " – für die Lose des Jahrmarkts ist Leder gefragt."
++                          : (holiday == 141 || holiday == 321 || holiday == 404) ? " – Kochzutaten für das Festmahl sind gefragt."
++                                                                                  : "."));
++        }
++        return g_mood[idx] = m;
++    }
++
++    // Wie stark trifft die Panik diesen Bot? In der bedrohten Stadt voll, sonst 60 %; Wölfe bleiben kühl.
++    double PanicOf(Player* bot, Mood const& m, bool wolf)
++    {
++        if (wolf || m.panic <= 0.0)
++            return 0.0;
++        return m.panic * (m.cityZone && bot->GetZoneId() == m.cityZone ? 1.0 : 0.6);
++    }
++
++    // Zahlungsbereitschaft nach Lage und Warenart (≥ 1): Kriegsgüter, Schlachtzugsware, Wiederaufbau, Feste
++    double WantFactor(Mood const& m, Ware w, uint32 level, double raid)
++    {
++        double f = 1.0;
++        if (w == Ware::Bandage || w == Ware::Potion)
++            f += 0.25 * m.war + 0.12 * m.risk;
++        if (level >= 55 && (w == Ware::Flask || w == Ware::Elixir || w == Ware::EnchantMat))
++            f += 0.3 * raid;
++        if (level >= 55 && w == Ware::Potion)
++            f += 0.15 * raid;
++        if (w == Ware::MetalStone)
++            f += 0.25 * m.rebuild;
++        if (m.faire && w == Ware::Leather)
++            f += 0.2;
++        if (m.feast && w == Ware::Meat)
++            f += 0.15;
++        return f;
++    }
++
++    // Verkäufer wissen, was gefragt ist: dieselben Waren etwas teurer anbieten (halber Aufschlag)
++    double AskFactor(Mood const& m, Ware w, double raid) { return 1.0 + (WantFactor(m, w, 60, raid) - 1.0) * 0.5; }
++
++    // ---------------------------------------------------------------- SW Börse: Steuerung (Verkäufer und Bieter)
++
++    // Verkäufer-Gedächtnis je Bot und Ware: zuletzt verlangter Stückpreis und wie es ausging.
++    //  - abgelaufen (niemand wollte den Preis): nächstes Mal RelistDropPercent billiger, nie unter der Untergrenze
++    //  - verkauft: nächstes Mal SoldRaisePercent teurer (testen, was der Markt hergibt)
++    //  - MaxRelists-mal in Folge liegen geblieben: Ladenhüter – GiveUpDays lang geht die Ware an den Händler
++    // Vergessen nach 3 Tagen ohne Neuigkeit. Zugriff aus World-Thread (Besuch) und Map-Threads (Händler).
++    struct AskInfo
++    {
++        uint64 unit = 0;
++        uint8 fails = 0;
++        uint32 until = 0;     // Gedächtnis gültig bis
++        uint32 giveUp = 0;    // Ladenhüter bis
++    };
++    std::mutex g_askLock;
++    std::unordered_map<ObjectGuid::LowType, std::unordered_map<uint32, AskInfo>> g_ask;
++
++    void RememberAsk(ObjectGuid::LowType bot, uint32 entry, uint64 unit)
++    {
++        std::lock_guard<std::mutex> lock(g_askLock);
++        AskInfo& a = g_ask[bot][entry];
++        a.unit = unit;
++        a.until = Now() + 3 * DAY;
++    }
++
++    // Ergebnis aus der Auktionspost: sold = verkauft, sonst abgelaufen. Liefert die neue Lage für das Protokoll.
++    std::string RecordOutcome(ObjectGuid::LowType bot, uint32 entry, bool sold)
++    {
++        std::lock_guard<std::mutex> lock(g_askLock);
++        auto b = g_ask.find(bot);
++        if (b == g_ask.end())
++            return "";
++        auto e = b->second.find(entry);
++        if (e == b->second.end() || !e->second.unit)
++            return "";
++        AskInfo& a = e->second;
++        a.until = Now() + 3 * DAY;
++        if (sold)
++        {
++            a.fails = 0;
++            a.unit = a.unit * (100 + Opt<uint32>("SoldRaisePercent", 5)) / 100;
++            return "verkauft – nächstes Mal teurer";
++        }
++        ++a.fails;
++        a.unit = a.unit * (100 - std::min<uint32>(50, Opt<uint32>("RelistDropPercent", 10))) / 100;
++        if (a.fails >= Opt<uint32>("MaxRelists", 3))
++        {
++            a.giveUp = Now() + Opt<uint32>("GiveUpDays", 3) * DAY;
++            a.fails = 0;
++            return "Ladenhüter – geht an den Händler";
++        }
++        return "liegen geblieben – nächstes Mal billiger";
++    }
++
++    // gemerkter Stückpreis (0 = keiner) und ob die Ware gerade als Ladenhüter gilt
++    uint64 LastAsk(ObjectGuid::LowType bot, uint32 entry, bool* gaveUp = nullptr)
++    {
++        std::lock_guard<std::mutex> lock(g_askLock);
++        if (gaveUp)
++            *gaveUp = false;
++        auto b = g_ask.find(bot);
++        if (b == g_ask.end())
++            return 0;
++        auto e = b->second.find(entry);
++        if (e == b->second.end())
++            return 0;
++        uint32 const now = Now();
++        if (gaveUp)
++            *gaveUp = e->second.giveUp > now;
++        if (e->second.until < now && e->second.giveUp < now)
++        {
++            b->second.erase(e);
++            return 0;
++        }
++        return e->second.until >= now ? e->second.unit : 0;
++    }
++
++    // Bieter-Gedächtnis je Bot: Auktion -> Schmerzgrenze, Zahl der Nachgebote. Nur World-Thread.
++    struct BidInfo
++    {
++        AuctionHouseObject const* house = nullptr;
++        uint64 limit = 0;
++        uint32 entry = 0;
++        uint8 rebids = 0;
++        uint32 until = 0;
++    };
++    std::unordered_map<ObjectGuid::LowType, std::unordered_map<uint32, BidInfo>> g_bids;
++
++    // Charakter des Bots: 0,90 (geizig) … 1,10 (großzügig), fest je Bot
++    double Thrift(Player* bot)
++    {
++        if (IsTraderBot(bot))
++            return 0.90;  // Wölfe zahlen nie zu viel
++        return 0.90 + double(bot->GetGUID().GetCounter() % 21) / 100.0;
++    }
++
++    // Zahlungsbereitschaft (Prozent des Marktwerts) nach Bedarf
++    uint32 NeedPercent(ItemUsage usage)
++    {
++        if (IsGear(usage))
++            return Opt<uint32>("BuyMaxMarketPercent", 160);
++        if (usage == ITEM_USAGE_SKILL)
++            return Opt<uint32>("BuyMaterialMarketPercent", 125);
++        return Opt<uint32>("BuyConsumableMarketPercent", 110);
++    }
++
++    // Spekulationsware je Bot: Eintrag -> Einkaufspreis je Stück. Im Speicher und in sw_boerse_spek (überlebt
++    // Neustarts, sonst ginge der Gewinn verloren). Zugriff aus World-Thread (Besuch) und Map-Threads (Händler).
++    struct SpecInfo
++    {
++        uint64 unitPaid = 0;   // Einkaufspreis je Stück (bei Nachkäufen der höchste)
++        uint64 target = 0;     // Kursziel je Stück (0 = Marktwert beim Einstellen)
++        uint32 since = 0;      // gekauft am
++        uint32 until = 0;      // spätestens dann normale Ware
++        std::string strategy;  // Gelegenheit, Schnäppchen, Flip, Trend
++    };
++    std::mutex g_specLock;
++    std::unordered_map<ObjectGuid::LowType, std::unordered_map<uint32, SpecInfo>> g_spec;
++    std::once_flag g_specLoadOnce;
++
++    std::string SqlSafe(std::string const& in, size_t maxLen)
++    {
++        std::string out;
++        for (char ch : in)
++            if (std::isalnum(static_cast<unsigned char>(ch)) || (ch & 0x80))
++                out += ch;
++        return out.substr(0, maxLen);
++    }
++
++    // Beim ersten Gebrauch laden. Neu angelegte Tabelle einmalig aus den Käufen der letzten 7 Tage füllen,
++    // die noch nicht verkauft wurden (Positionen aus der Zeit, als sie nur im Speicher lagen).
++    void SpecEnsureLoaded()
++    {
++        std::call_once(g_specLoadOnce, []()
++        {
++            EnsureTables();  // sw_boerse_handel muss für das Nachtragen da sein
++            bool fresh = false;
++            if (QueryResult c = CharacterDatabase.Query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
++                                                        "AND TABLE_NAME = 'sw_boerse_spek'"))
++                fresh = !c->Fetch()[0].Get<uint64>();
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS sw_boerse_spek (guid INT UNSIGNED NOT NULL, entry INT UNSIGNED NOT NULL, "
++                "einkauf BIGINT UNSIGNED NOT NULL, ziel BIGINT UNSIGNED NOT NULL DEFAULT 0, seit INT UNSIGNED NOT NULL, "
++                "bis INT UNSIGNED NOT NULL, strategie VARCHAR(16) NOT NULL DEFAULT '', PRIMARY KEY (guid, entry)) ENGINE=InnoDB");
++            if (fresh)
++                CharacterDatabase.DirectExecute(
++                    "INSERT IGNORE INTO sw_boerse_spek (guid, entry, einkauf, ziel, seit, bis, strategie) "
++                    "SELECT k.guid, k.entry, MAX(k.preis DIV GREATEST(k.menge, 1)), 0, MIN(k.zeit), MAX(k.zeit) + 7 * 86400, "
++                    "SUBSTRING_INDEX(GROUP_CONCAT(k.strategie ORDER BY k.zeit DESC), ',', 1) FROM sw_boerse_handel k "
++                    "WHERE k.art = 'kauf' AND k.zeit > UNIX_TIMESTAMP() - 7 * 86400 AND NOT EXISTS (SELECT 1 FROM sw_boerse_handel v "
++                    "WHERE v.art = 'verkauf' AND v.guid = k.guid AND v.entry = k.entry AND v.zeit > k.zeit) GROUP BY k.guid, k.entry");
++            if (QueryResult res = CharacterDatabase.Query("SELECT guid, entry, einkauf, ziel, seit, bis, strategie FROM sw_boerse_spek "
++                                                          "WHERE bis > UNIX_TIMESTAMP()"))
++            {
++                std::lock_guard<std::mutex> lock(g_specLock);
++                do
++                {
++                    Field* f = res->Fetch();
++                    SpecInfo& s = g_spec[f[0].Get<uint32>()][f[1].Get<uint32>()];
++                    s.unitPaid = f[2].Get<uint64>();
++                    s.target = f[3].Get<uint64>();
++                    s.since = f[4].Get<uint32>();
++                    s.until = f[5].Get<uint32>();
++                    s.strategy = f[6].Get<std::string>();
++                } while (res->NextRow());
++            }
++            CharacterDatabase.Execute("DELETE FROM sw_boerse_spek WHERE bis <= UNIX_TIMESTAMP()");
++        });
++    }
++
++    void SpecSave(ObjectGuid::LowType bot, uint32 entry, SpecInfo const& s)
++    {
++        CharacterDatabase.Execute("REPLACE INTO sw_boerse_spek (guid, entry, einkauf, ziel, seit, bis, strategie) VALUES (" +
++            std::to_string(bot) + "," + std::to_string(entry) + "," + std::to_string(s.unitPaid) + "," + std::to_string(s.target) + "," +
++            std::to_string(s.since) + "," + std::to_string(s.until) + ",'" + SqlSafe(s.strategy, 16) + "')");
++    }
++
++    void SpecDelete(ObjectGuid::LowType bot, uint32 entry)
++    {
++        CharacterDatabase.Execute("DELETE FROM sw_boerse_spek WHERE guid = " + std::to_string(bot) + " AND entry = " +
++                                  std::to_string(entry));
++    }
++
++    void RememberSpec(ObjectGuid::LowType bot, uint32 entry, uint64 unitPaid, uint64 target = 0,
++                      std::string const& strategy = "Gelegenheit")
++    {
++        SpecEnsureLoaded();
++        SpecInfo copy;
++        {
++            std::lock_guard<std::mutex> lock(g_specLock);
++            SpecInfo& s = g_spec[bot][entry];
++            if (!s.since)
++                s.since = Now();
++            s.unitPaid = std::max(s.unitPaid, unitPaid);
++            s.target = std::max(s.target, target);
++            s.strategy = strategy;
++            s.until = Now() + 7 * DAY;
++            copy = s;
++        }
++        SpecSave(bot, entry, copy);
++    }
++
++    bool SpecGet(ObjectGuid::LowType bot, uint32 entry, SpecInfo& out)
++    {
++        SpecEnsureLoaded();
++        {
++            std::lock_guard<std::mutex> lock(g_specLock);
++            auto b = g_spec.find(bot);
++            if (b == g_spec.end())
++                return false;
++            auto e = b->second.find(entry);
++            if (e == b->second.end())
++                return false;
++            if (e->second.until >= Now())
++            {
++                out = e->second;
++                return true;
++            }
++            b->second.erase(e);
++        }
++        SpecDelete(bot, entry);
++        return false;
++    }
++
++    bool SpecPaid(ObjectGuid::LowType bot, uint32 entry, uint64& unitPaid)
++    {
++        SpecInfo s;
++        if (!SpecGet(bot, entry, s))
++            return false;
++        unitPaid = s.unitPaid;
++        return true;
++    }
++
++    uint32 SpecPositions(ObjectGuid::LowType bot)
++    {
++        SpecEnsureLoaded();
++        std::lock_guard<std::mutex> lock(g_specLock);
++        auto b = g_spec.find(bot);
++        return b == g_spec.end() ? 0 : uint32(b->second.size());
++    }
++
++    void ForgetSpec(ObjectGuid::LowType bot, uint32 entry)
++    {
++        SpecEnsureLoaded();
++        {
++            std::lock_guard<std::mutex> lock(g_specLock);
++            auto b = g_spec.find(bot);
++            if (b != g_spec.end())
++            {
++                b->second.erase(entry);
++                if (b->second.empty())
++                    g_spec.erase(b);
++            }
++        }
++        SpecDelete(bot, entry);
++    }
++
++    // grobe Vorauswahl, bevor die teure Bewertung ("item usage") läuft
++    bool WorthEvaluating(Player* bot, ItemTemplate const* proto)
++    {
++        switch (proto->Class)
++        {
++            case ITEM_CLASS_WEAPON:
++            case ITEM_CLASS_ARMOR:
++                // nichts, was weit unter der eigenen Stufe liegt
++                if (proto->RequiredLevel + 10 < bot->GetLevel())
++                    return false;
++                return bot->CanUseItem(proto) == EQUIP_ERR_OK;
++            case ITEM_CLASS_CONSUMABLE:
++            case ITEM_CLASS_TRADE_GOODS:
++            case ITEM_CLASS_REAGENT:
++            case ITEM_CLASS_PROJECTILE:
++                return true;
++            default:
++                return false;
++        }
++    }
++
++    // SW Handwerkerkette: Berufe, die für den Markt herstellen – Strategie-Name im Handelsprotokoll = Beruf.
++    // Hergestelltes läuft wie Spekulationsware (Einkaufspreis = Herstellkosten), wird aber getrennt protokolliert
++    // (art werkangebot/werkverkauf/herstellung), damit es nicht in die Wertung der Wölfe-Häuser fällt.
++    char const* CraftProfession(uint32 skill)
++    {
++        switch (skill)
++        {
++            case 186: return "Schmelzer";    // Bergbau: Erz → Barren
++            case 164: return "Schmied";
++            case 165: return "Lederer";
++            case 197: return "Schneider";
++            case 171: return "Alchemist";
++            case 202: return "Ingenieur";
++            case 333: return "Verzauberer";
++            case 755: return "Juwelier";
++            case 185: return "Koch";
++            case 129: return "Sanitäter";
++            default: return nullptr;
++        }
++    }
++
++    bool IsCraftStrategy(std::string const& s)
++    {
++        for (uint32 skill : {186u, 164u, 165u, 197u, 171u, 202u, 333u, 755u, 185u, 129u})
++            if (s == CraftProfession(skill))
++                return true;
++        return false;
++    }
++
++    struct VisitResult
++    {
++        uint32 sold = 0;
++        uint64 soldValue = 0;
++        uint32 bought = 0;
++        uint32 bids = 0;
++        uint64 spent = 0;
++        uint64 moneyTaken = 0;
++        uint32 itemsTaken = 0;
++        uint32 mailsDeleted = 0;
++        uint32 speculated = 0;
++        uint32 vendorOnly = 0;  // Waren, die sich im Auktionshaus nicht lohnen (gehen an den Händler)
++        uint32 crafted = 0;     // SW Handwerkerkette: hergestellte Stück
++        uint64 lastMoney = 0;   // Geld aus dem zuletzt geöffneten Brief (für das Handelsprotokoll)
++        uint32 house = 0;       // Auktionshaus-Nummer (2 Allianz, 6 Horde, 7 neutral)
++        bool gearTaken = false;
++        std::vector<std::string> notes;
++
++        bool Changed() const { return sold || bought || bids || speculated || moneyTaken || itemsTaken || mailsDeleted || crafted; }
++    };
++
++    // Auktionspost abholen: Gold (Verkäufe, überbotene Gebote), Ware (ersteigert, abgelaufen),
++    // leere Benachrichtigungen löschen. Wie HandleMailTakeMoney/-Item, aber ohne Briefkasten;
++    // gespeichert wird zusammen mit Inventar und Gold im SaveToDB am Ende des Besuchs.
++    void CollectMail(Player* bot, PlayerbotAI* botAI, VisitResult& r)
++    {
++        time_t const now = GameTime::GetGameTime().count();
++        std::vector<Mail*> mails(bot->GetMails().begin(), bot->GetMails().end());
++        for (Mail* m : mails)
++        {
++            if (!m || m->state == MAIL_STATE_DELETED || m->deliver_time > now || m->messageType != MAIL_AUCTION ||
++                m->COD)
++                continue;
++
++            bool changed = false;
++            r.lastMoney = 0;
++            if (m->money)
++            {
++                if (!bot->ModifyMoney(int32(m->money), false))
++                    continue;
++                r.moneyTaken += m->money;
++                r.lastMoney = m->money;
++                m->money = 0;
++                changed = true;
++            }
++
++            std::vector<ObjectGuid::LowType> guids;
++            for (MailItemInfo const& info : m->items)
++                guids.push_back(info.item_guid);
++
++            for (ObjectGuid::LowType itemGuid : guids)
++            {
++                Item* item = bot->GetMItem(itemGuid);
++                if (!item)
++                    continue;
++                ItemPosCountVec dest;
++                if (bot->CanStoreItem(NULL_BAG, NULL_SLOT, dest, item, false) != EQUIP_ERR_OK)
++                    break;
++
++                uint32 const entry = item->GetEntry();
++                int32 const prop = item->GetItemRandomPropertyId();
++                m->RemoveItem(itemGuid);
++                m->removedItems.push_back(itemGuid);
++                bot->RemoveMItem(itemGuid);
++                item->SetState(ITEM_UNCHANGED);
++                bot->MoveItemToInventory(dest, item, true);
++                ++r.itemsTaken;
++                changed = true;
++                if (IsGear(UsageOf(botAI, entry, prop)))
++                    r.gearTaken = true;
++            }
++
++            if (!m->money && m->items.empty())
++            {
++                // Betreff "Eintrag:0:Ergebnis:AuktionsId:Anzahl" – verkauft (2) / abgelaufen (3) zählt als Nachfrage
++                uint32 entry = 0, response = 0;
++                if (std::sscanf(m->subject.c_str(), "%u:%*u:%u", &entry, &response) == 2 && entry)
++                {
++                    if (response == AUCTION_SUCCESSFUL || response == AUCTION_EXPIRED)
++                    {
++                        bool const sold = response == AUCTION_SUCCESSFUL;
++                        RecordDemand(entry, sold);
++                        SpecInfo si;
++                        if (sold && SpecGet(bot->GetGUID().GetCounter(), entry, si))
++                        {
++                            // Spekulation aufgegangen: Erlös (nach Gebühr) und Einkauf ins Handelsprotokoll
++                            uint32 cnt = 1;
++                            unsigned long long aid = 0;
++                            std::sscanf(m->subject.c_str(), "%*u:%*u:%*u:%llu:%u", &aid, &cnt);
++                            LogTrade(bot, r.house, entry, cnt, r.lastMoney, si.unitPaid * cnt,
++                                     IsCraftStrategy(si.strategy) ? "werkverkauf" : "verkauf", si.strategy);
++                            ForgetSpec(bot->GetGUID().GetCounter(), entry);
++                        }
++                        std::string const what = RecordOutcome(bot->GetGUID().GetCounter(), entry, sold);
++                        if (Verbose() && !what.empty())
++                            if (ItemTemplate const* p = sObjectMgr->GetItemTemplate(entry))
++                                r.notes.push_back(p->Name1 + " " + what);
++                    }
++                }
++                m->state = MAIL_STATE_DELETED;
++                ++r.mailsDeleted;
++                changed = true;
++            }
++            else if (changed)
++                m->state = MAIL_STATE_CHANGED;
++
++            if (changed)
++                bot->m_mailsUpdated = true;
++        }
++    }
++
++    void SellItems(Player* bot, PlayerbotAI* botAI, Creature* auctioneer, Market const& market, VisitResult& r)
++    {
++        uint32 const maxSell = Opt<uint32>("MaxSellPerVisit", 4);
++        if (!maxSell)
++            return;
++        uint32 const spreadMin = Opt<uint32>("PriceSpreadMin", 90);
++        uint32 const spreadMax = std::max(spreadMin, Opt<uint32>("PriceSpreadMax", 115));
++        uint32 const floorPct = Opt<uint32>("SellFloorPercent", 150);
++        uint32 const bidMinPct = Opt<uint32>("BidStartMinPercent", 60);
++        uint32 const bidMaxPct = std::max(bidMinPct, Opt<uint32>("BidStartMaxPercent", 90));
++        ObjectGuid::LowType const me = bot->GetGUID().GetCounter();
++        bool const wolfMe = IsTraderBot(bot);
++        std::string const myFam = wolfMe ? Family(bot) : "";
++        // Marktleben: Lage (Panik, Kriegsbedarf …), Schlachtzugswoche und Kursverlauf des Hauses
++        AuctionHouseObject const* house = sAuctionMgr->GetAuctionsMap(auctioneer->GetFaction());
++        Mood const mood = MoodOf(r.house);
++        double const raid = RaidWeek();
++        double const panicMe = PanicOf(bot, mood, wolfMe);
++        uint32 const maxSellNow = maxSell + uint32(std::lround(double(maxSell) * panicMe));
++        uint32 const floorDrop = uint32(40.0 * panicMe);
++        uint32 const floorPctNow = std::max<uint32>(std::min<uint32>(floorPct, 105), floorPct > floorDrop ? floorPct - floorDrop : 0);
++
++        std::vector<Item*> items = BagItems(bot);
++        std::shuffle(items.begin(), items.end(), RandomEngine::Instance());
++        for (Item* item : items)
++        {
++            if (r.sold >= maxSellNow)
++                break;
++            ItemTemplate const* proto = item->GetTemplate();
++            if (!proto || item->IsSoulBound() || item->IsNotEmptyBag() ||
++                item->GetUInt32Value(ITEM_FIELD_DURATION) || !item->CanBeTraded() ||
++                proto->Bonding == BIND_WHEN_PICKED_UP || proto->Bonding == BIND_QUEST_ITEM)
++                continue;
++            SpecInfo si;
++            bool const spec = SpecGet(me, proto->ItemId, si);
++            uint64 const paid = si.unitPaid;
++            // Ware ohne Händlerpreis (z. B. Essenzen) nur, wenn sie zum Spekulieren gekauft wurde
++            if (!proto->SellPrice && !spec)
++                continue;
++            if (!spec)
++            {
++                if (IsFactoryGift(proto))
++                    continue;
++                if (UsageOf(botAI, proto->ItemId, item->GetItemRandomPropertyId()) != ITEM_USAGE_AH)
++                    continue;
++            }
++
++            uint32 const count = item->GetCount();
++            uint64 const vendor = uint64(proto->SellPrice) * count;
++            MarketInfo const mi = Lookup(market, proto);
++            double const demand = DemandFactor(proto->ItemId);
++            bool gaveUp = false;
++            uint64 const remembered = LastAsk(me, proto->ItemId, &gaveUp);
++            if (!spec && (gaveUp || !WorthAuction(proto, count, mi, demand)))
++            {
++                ++r.vendorOnly;  // lohnt nur beim Händler – bleibt in der Tasche, bis der Bot verkaufen geht
++                continue;
++            }
++            // SW Börse: Preis am Marktwert ausrichten. Gibt es Konkurrenz, knapp unterbieten – aber nicht
++            // mitziehen, wenn jemand unter 75 % des Marktwerts verramscht. Ohne Angebot: Knappheitsaufschlag,
++            // bei Überangebot (über 30 Angebote) etwas billiger.
++            // Nachfrage: verkauft sich die Ware gut, höher ansetzen und nicht unterbieten; Ladenhüter billiger.
++            uint64 unit = uint64(double(mi.anchor) * demand) * urand(spreadMin, spreadMax) / 100;
++            if (!mi.offers)
++                unit = uint64(double(mi.anchor) * demand) * urand(100, 125) / 100;
++            else
++            {
++                if (mi.offers > 30)
++                    unit = unit * 95 / 100;
++                if (demand < 1.1 && mi.cheapest * 100 >= mi.anchor * 75)
++                    unit = std::min(unit, mi.cheapest * urand(95, 99) / 100);
++            }
++            // Gedächtnis: nach dem letzten Ergebnis angepasster Preis (abgelaufen → billiger, verkauft → teurer).
++            // Liegt die Konkurrenz darunter, knapp unterbieten – aber nie unter die Untergrenze.
++            // Spekulationsware: Untergrenze nach Alter der Position (Stop-Loss) – erst mit Gewinn (+5 %),
++            // nach 2 Tagen höchstens 5 % Verlust, nach 5 Tagen zählt nur noch die normale Untergrenze.
++            uint64 specFloor = 0;
++            if (spec)
++            {
++                uint32 const age = Now() - si.since;
++                specFloor = age < 2 * DAY ? paid * 105 / 100 : age < 5 * DAY ? paid * 95 / 100 : 0;
++                if (si.target)
++                    unit = std::max<uint64>(unit, si.target * urand(97, 103) / 100);
++            }
++            // Panik senkt die Untergrenzen: bis 40 Punkte näher an den Händlerpreis, bis 30 Punkte unter den Marktwert
++            uint32 const minMarketPct = Opt<uint32>("MinMarketPercent", 70);
++            uint64 const floorUnit = std::max<uint64>({uint64(proto->SellPrice) * floorPctNow / 100,
++                                                       mi.anchor * (minMarketPct - std::min(minMarketPct > 10 ? minMarketPct - 10 : 0u,
++                                                                                            uint32(30.0 * panicMe))) / 100,
++                                                       specFloor, 1});
++            if (remembered)
++            {
++                unit = std::min<uint64>(remembered, mi.anchor * 140 / 100);
++                if (mi.offers && mi.cheapest < unit && mi.cheapest * 100 >= mi.anchor * 75)
++                    unit = mi.cheapest * urand(95, 99) / 100;
++            }
++            // Duell der Häuser: Ist der Billigste ein Wolf des Gegenhauses, wird er gezielt unterboten (2–4 %);
++            // gehört er zur eigenen Familie, wird ihm nicht ins Geschäft gefahren (gleicher Preis).
++            std::string duelFam;
++            ObjectGuid::LowType duelOpp = 0;
++            if (wolfMe && mi.offers && mi.cheapestOwner)
++            {
++                std::string const fam = WolfFamilyOf(mi.cheapestOwner);
++                if (!fam.empty() && fam != myFam && mi.cheapest * 96 / 100 >= floorUnit)
++                {
++                    unit = mi.cheapest * urand(96, 98) / 100;
++                    duelFam = fam;
++                    duelOpp = mi.cheapestOwner.GetCounter();
++                }
++                else if (!fam.empty() && fam == myFam)
++                    unit = std::max(unit, mi.cheapest);
++            }
++            // Marktleben: Gefragtes (Kriegsgüter, Schlachtzugsware, Wiederaufbau) etwas teurer anbieten
++            if (duelFam.empty())
++                unit = uint64(double(unit) * AskFactor(mood, WareOf(proto), raid));
++            // Herdentrieb: fällt der Kurs seit Stunden, unterbieten Verkäufer kräftig (keiner will der Letzte sein);
++            // steigt er, verlangen sie mehr. Spekulationsware folgt ihrem eigenen Kursziel.
++            if (house && !spec && duelFam.empty())
++            {
++                Trend const t = TrendOf(house, proto->ItemId);
++                if (t.n >= 6 && t.mean24 > 0.0)
++                {
++                    if (mi.offers && t.mean6 < t.mean24 * 0.95)
++                        unit = std::min(unit, mi.cheapest * urand(90, 96) / 100);
++                    else if (t.mean6 > t.mean24 * 1.05)
++                        unit = std::max(unit, uint64(t.mean6 * double(urand(100, 106)) / 100.0));
++                }
++            }
++            // Panik: losschlagen, was geht – unter dem billigsten Angebot
++            if (panicMe > 0.05 && !spec)
++            {
++                uint64 const ref = mi.offers ? mi.cheapest : mi.anchor;
++                unit = std::min(unit, uint64(double(ref) * (1.0 - 0.15 * panicMe) * double(urand(95, 100)) / 100.0));
++            }
++            unit = std::max(unit, floorUnit);
++            uint64 buyout = unit * count;
++            buyout = std::max(buyout, vendor * floorPctNow / 100);
++            // Sofortkauf nie unter den Boden runden; das Startgebot nie unter den Händlerpreis (sonst lohnt
++            // Ersteigern + Weiterverkaufen an den Händler) und nie über den Sofortkauf
++            uint32 const finalBuyout = RoundPriceUp(buyout);
++            uint32 const bid = std::min<uint32>(finalBuyout,
++                std::max<uint32>(RoundPriceUp(vendor),
++                                 RoundPrice(uint64(finalBuyout) * urand(bidMinPct, bidMaxPct) / 100)));
++            static uint32 const durations[] = {12 * 60, 24 * 60, 48 * 60};  // Minuten
++            uint32 const etime = durations[urand(0, 2)];
++
++            ObjectGuid const guid = item->GetGUID();
++            WorldPacket packet(CMSG_AUCTION_SELL_ITEM, 8 + 4 + 8 + 4 + 4 + 4 + 4);
++            packet << auctioneer->GetGUID() << uint32(1) << guid << count << bid << finalBuyout << etime;
++            bot->GetSession()->HandleAuctionSellItem(packet);
++
++            if (!bot->GetItemByGuid(guid))
++            {
++                ++r.sold;
++                r.soldValue += finalBuyout;
++                RememberAsk(me, proto->ItemId, finalBuyout / std::max<uint32>(1, count));
++                if (!duelFam.empty())
++                {
++                    LogTrade(bot, r.house, proto->ItemId, count, finalBuyout, 0, "duell", "unterbietet", duelOpp);
++                    if (Verbose())
++                        r.notes.push_back("unterbietet Haus " + duelFam + " bei " + proto->Name1);
++                }
++                if (spec)
++                    LogTrade(bot, r.house, proto->ItemId, count, finalBuyout, paid * count,
++                             IsCraftStrategy(si.strategy) ? "werkangebot" : "angebot", si.strategy);
++                if (Verbose())
++                    r.notes.push_back(std::string(spec ? "stellt Spekulation ein (" + si.strategy + ") " : "verkauft ") + std::to_string(count) + "x " +
++                                      proto->Name1 + " für " + std::to_string(finalBuyout) + "c (Marktwert " +
++                                      std::to_string(mi.anchor) + "c/Stück, Nachfrage " +
++                                      std::to_string(int(demand * 100)) + "%)");
++            }
++        }
++    }
++
++    // Laufende Gebote nachverfolgen: überboten? Dann nachbieten, solange das Mindestgebot in der Schmerzgrenze
++    // liegt (höchstens MaxRebids-mal) – oder sofort kaufen, wenn das billiger ist. Sonst aussteigen.
++    void FollowUpBids(Player* bot, Creature* auctioneer, AuctionHouseObject* house, VisitResult& r)
++    {
++        auto mine = g_bids.find(bot->GetGUID().GetCounter());
++        if (mine == g_bids.end())
++            return;
++        ObjectGuid const me = bot->GetGUID();
++        bool const outbidPlayers = Opt<bool>("OutbidPlayers", false);
++        uint32 const maxRebids = Opt<uint32>("MaxRebids", 3);
++        uint32 const now = Now();
++        bool const wolfMe = IsTraderBot(bot);
++        std::string const myFam = wolfMe ? Family(bot) : "";
++        for (auto itr = mine->second.begin(); itr != mine->second.end();)
++        {
++            uint32 const id = itr->first;
++            BidInfo& b = itr->second;
++            if (b.until < now)
++            {
++                itr = mine->second.erase(itr);
++                continue;
++            }
++            if (b.house != house)
++            {
++                ++itr;
++                continue;
++            }
++            AuctionEntry* a = house->GetAuction(id);
++            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(b.entry);
++            std::string const name = proto ? proto->Name1 : std::to_string(b.entry);
++            if (!a)  // beendet: gewonnen (Post) oder an jemand anderen gegangen
++            {
++                itr = mine->second.erase(itr);
++                continue;
++            }
++            if (a->bidder == me)  // noch Höchstbietender
++            {
++                ++itr;
++                continue;
++            }
++            uint64 const nextBid = uint64(a->bid) + a->GetAuctionOutBid();
++            // Duell der Häuser: gegen das Gegenhaus ein Nachgebot mehr und 5 % mehr Spielraum, der eigenen Familie
++            // wird der Vortritt gelassen
++            std::string const bidderFam = wolfMe ? WolfFamilyOf(a->bidder) : std::string();
++            bool const rival = !bidderFam.empty() && bidderFam != myFam;
++            uint64 const limit = rival ? b.limit * 105 / 100 : b.limit;
++            std::string why;
++            if (a->bidder && !outbidPlayers && IsRealPlayerGuid(a->bidder))
++                why = "lässt einem Spieler den Vortritt";
++            else if (!bidderFam.empty() && bidderFam == myFam)
++                why = "lässt der eigenen Familie den Vortritt";
++            else if (b.rebids >= maxRebids + (rival ? 1 : 0))
++                why = "gibt nach " + std::to_string(b.rebids) + " Nachgeboten auf";
++            else if (nextBid > limit && (!a->buyout || a->buyout > limit))
++                why = "steigt aus bei " + std::to_string(nextBid) + "c (Grenze " + std::to_string(limit) + "c)";
++            if (!why.empty())
++            {
++                if (Verbose())
++                    r.notes.push_back(name + ": " + why);
++                itr = mine->second.erase(itr);
++                continue;
++            }
++            bool const buyout = a->buyout && a->buyout <= limit && (nextBid * 100 >= uint64(a->buyout) * 85 || nextBid > limit);
++            ObjectGuid::LowType const opp = rival ? a->bidder.GetCounter() : 0;
++            uint64 const price = buyout ? uint64(a->buyout) : nextBid;
++            uint32 const before = bot->GetMoney();
++            WorldPacket packet(CMSG_AUCTION_PLACE_BID, 8 + 4 + 4);
++            packet << auctioneer->GetGUID() << id << uint32(price);
++            bot->GetSession()->HandleAuctionPlaceBid(packet);
++            uint32 const after = bot->GetMoney();
++            if (after >= before)
++            {
++                ++itr;  // zu wenig Gold gerade – später nochmal
++                continue;
++            }
++            r.spent += before - after;
++            if (buyout)
++            {
++                ++r.bought;
++                if (Verbose())
++                    r.notes.push_back(name + ": kauft sofort für " + std::to_string(price) + "c statt weiter zu bieten");
++                itr = mine->second.erase(itr);
++                continue;
++            }
++            ++r.bids;
++            ++b.rebids;
++            if (opp)
++                LogTrade(bot, r.house, b.entry, a->itemCount, price, 0, "duell", "überbietet", opp);
++            if (Verbose())
++                r.notes.push_back(name + ": bietet nach (" + std::to_string(b.rebids) + ".) " + std::to_string(price) + "c, Grenze " +
++                                  std::to_string(limit) + "c" + (rival ? " – gegen Haus " + bidderFam : ""));
++            ++itr;
++        }
++        if (mine->second.empty())
++            g_bids.erase(mine);
++    }
++
++    void BuyItems(Player* bot, PlayerbotAI* botAI, Creature* auctioneer, AuctionHouseObject* house, Market const& market,
++                  VisitResult& r)
++    {
++        uint32 const maxBuyBase = Opt<uint32>("MaxBuyPerVisit", 2);
++        if (!maxBuyBase)
++            return;
++        // Marktleben: Kauflust nach Tageszeit, Wochentag und Feststimmung; in der Panik kauft kaum jemand
++        Mood const mood = MoodOf(r.house);
++        double const raid = RaidWeek();
++        double const act = Activity() * (1.0 + 0.1 * mood.holiday);
++        double const lust = act * (1.0 - 0.6 * PanicOf(bot, mood, IsTraderBot(bot)));
++        uint32 const maxBuy = uint32(std::clamp<long>(std::lround(double(maxBuyBase) * lust + frand(-0.5f, 0.5f)), 0L,
++                                                      long(maxBuyBase) * 2));
++        if (!maxBuy)
++            return;
++        uint64 budget = std::min<uint64>(uint64(bot->GetMoney()) * Opt<uint32>("MaxSpendPercent", 15) / 100,
++                                         uint64(Opt<uint32>("MaxSpendGold", 50)) * SW_GOLD);
++        if (IsTraderBot(bot))
++            budget = std::min<uint64>(budget, uint64(bot->GetMoney()) - Hoard(bot));  // Wölfe horten
++        if (!budget)
++            return;
++
++        uint32 const maxEval = Opt<uint32>("MaxEvaluate", 150);
++        uint32 const buyMaxPct = Opt<uint32>("BuyMaxPercent", 1000);
++        uint32 const buyMarketPct = Opt<uint32>("BuyMaxMarketPercent", 160);
++        int32 const bidChance = Opt<int32>("BidChance", 30);
++        bool const outbidPlayers = Opt<bool>("OutbidPlayers", false);
++        ObjectGuid const me = bot->GetGUID();
++        bool const wolfMe = IsTraderBot(bot);
++        std::string const myFam = wolfMe ? Family(bot) : "";
++
++        struct Candidate
++        {
++            uint32 auctionId;
++            uint32 price;
++            bool isBid;
++            uint8 prio;
++            ItemUsage usage;
++            uint32 entry;
++            uint64 limit;
++            ObjectGuid::LowType rival;  // Wolf des Gegenhauses, der gerade Höchstbietender ist
++            uint32 count;
++        };
++        std::vector<Candidate> candidates;
++        std::unordered_map<uint64, ItemUsage> usageCache;
++        uint32 evaluated = 0;
++
++        auto const& auctions = house->GetAuctions();
++        if (auctions.empty())
++            return;
++        // an zufälliger Stelle anfangen, damit nicht alle Bots dieselben Auktionen ansehen
++        auto itr = auctions.begin();
++        std::advance(itr, urand(0, uint32(auctions.size()) - 1));
++        for (size_t i = 0; i < auctions.size() && evaluated < maxEval; ++i, ++itr)
++        {
++            if (itr == auctions.end())
++                itr = auctions.begin();
++            AuctionEntry* a = itr->second;
++            if (!a || !a->itemCount || a->owner == me || a->bidder == me)
++                continue;
++            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(a->item_template);
++            if (!proto || !proto->SellPrice || proto->RequiredLevel > bot->GetLevel() || !WorthEvaluating(bot, proto))
++                continue;
++
++            // Vorauswahl mit der großzügigsten Grenze (Ausrüstung), genaue Schmerzgrenze nach der Bewertung
++            MarketInfo const mInfo = Lookup(market, proto);
++            uint64 const anchor = mInfo.anchor;
++            // Marktleben: Lage, Schlachtzugswoche, Tageszeit – und Knappheit: kaum Angebote bei hoher Nachfrage
++            // treibt die Zahlungsbereitschaft bis Market.PanicBuyMaxPercent (Panikkäufe)
++            double const dem = DemandFactor(a->item_template);
++            double boost = WantFactor(mood, WareOf(proto), bot->GetLevel(), raid) * (0.94 + 0.06 * act);
++            if (mInfo.offers <= 3 && dem > 1.1)
++                boost *= 1.0 + (dem - 1.1) * 2.0;
++            boost = std::min(boost, Opt<uint32>("Market.PanicBuyMaxPercent", 200) / 100.0);
++            uint64 const vendorCap = uint64(proto->SellPrice) * a->itemCount * buyMaxPct / 100;
++            uint64 const broadCap = std::min(vendorCap, uint64(double(anchor * a->itemCount * buyMarketPct * 110 / 10000) * boost));
++            uint64 const nextBid = a->bid ? uint64(a->bid) + a->GetAuctionOutBid() : uint64(a->startbid);
++            std::string const bidderFam = (wolfMe && a->bidder) ? WolfFamilyOf(a->bidder) : std::string();
++            if (!bidderFam.empty() && bidderFam == myFam)
++                continue;  // der eigenen Familie nicht in die Quere kommen
++            bool const rivalBid = !bidderFam.empty();
++            bool const mayBid = !a->bidder || outbidPlayers || !IsRealPlayerGuid(a->bidder);
++            uint64 const cheapest = (mayBid && (!a->buyout || nextBid < a->buyout)) ? nextBid : a->buyout;
++            if (!cheapest || cheapest > broadCap || cheapest > budget)
++                continue;
++
++            Item* auctionItem = sAuctionMgr->GetAItem(a->item_guid);
++            int32 const prop = auctionItem ? auctionItem->GetItemRandomPropertyId() : 0;
++            uint64 const key = (uint64(a->item_template) << 32) | uint32(prop);
++            ItemUsage usage;
++            auto cached = usageCache.find(key);
++            if (cached == usageCache.end())
++            {
++                usage = UsageOf(botAI, a->item_template, prop);
++                usageCache[key] = usage;
++                ++evaluated;
++            }
++            else
++                usage = cached->second;
++
++            uint8 const prio = BuyPriority(usage);
++            if (!prio)
++                continue;
++            // Schmerzgrenze = Marktwert × Bedarf (Ausrüstung 160 %, Material 125 %, Verbrauch 110 %) × Charakter
++            uint64 const limit = std::min<uint64>(vendorCap,
++                uint64(double(anchor * a->itemCount * NeedPercent(usage) / 100) * Thrift(bot) * boost)) * (rivalBid ? 105 : 100) / 100;
++            // Sofort kaufen, wenn der Sofortkauf in die Grenze passt und Bieten kaum spart (nächstes Gebot schon
++            // ≥ 85 % davon) oder die Auktion bald endet; sonst bieten, solange das Mindestgebot in der Grenze liegt.
++            time_t const left = a->expire_time - GameTime::GetGameTime().count();
++            bool const canBuyout = a->buyout && a->buyout <= limit;
++            bool const canBid = mayBid && nextBid <= limit && (!a->buyout || nextBid < a->buyout);
++            uint64 price = 0;
++            bool isBid = false;
++            if (canBuyout && (!canBid || nextBid * 100 >= uint64(a->buyout) * 85 || left < HOUR || !roll_chance_i(bidChance)))
++                price = a->buyout;
++            else if (canBid)
++            {
++                price = nextBid;
++                isBid = true;
++            }
++            if (!price || price > budget)
++                continue;
++            // beim NPC-Händler billiger zu haben? Dann dort kaufen, nicht im Auktionshaus
++            if (uint32 vb = VendorBuyPrice(a->item_template))
++                if (price >= uint64(vb) * a->itemCount)
++                    continue;
++            candidates.push_back({a->Id, uint32(price), isBid, prio, usage, a->item_template, limit,
++                                  rivalBid ? a->bidder.GetCounter() : 0, a->itemCount});
++        }
++
++        std::sort(candidates.begin(), candidates.end(), [](Candidate const& x, Candidate const& y)
++                  { return x.prio != y.prio ? x.prio > y.prio : x.price < y.price; });
++
++        uint32 const account = bot->GetSession()->GetAccountId();
++        bool gearDone = false;
++        std::unordered_set<uint32> entriesDone;
++        for (Candidate const& c : candidates)
++        {
++            if (r.bought + r.bids >= maxBuy)
++                break;
++            bool const gear = IsGear(c.usage);
++            if ((gear && gearDone) || entriesDone.count(c.entry) || c.price > budget)
++                continue;
++            AuctionEntry* a = house->GetAuction(c.auctionId);
++            if (!a || sCharacterCache->GetCharacterAccountIdByGuid(a->owner) == account)
++                continue;
++            if (botAI->GetAiObjectContext()->GetValue<uint32>("free money for", int32(MoneyFor(c.usage)))->Get() <
++                c.price)
++                continue;
++            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(c.entry);
++
++            uint32 const before = bot->GetMoney();
++            WorldPacket packet(CMSG_AUCTION_PLACE_BID, 8 + 4 + 4);
++            packet << auctioneer->GetGUID() << c.auctionId << c.price;
++            bot->GetSession()->HandleAuctionPlaceBid(packet);
++            uint32 const after = bot->GetMoney();
++            if (after >= before)
++                continue;
++
++            budget -= std::min<uint64>(budget, before - after);
++            r.spent += before - after;
++            entriesDone.insert(c.entry);
++            if (gear)
++                gearDone = true;
++            if (c.isBid)
++            {
++                ++r.bids;
++                BidInfo& b = g_bids[me.GetCounter()][c.auctionId];
++                b.house = house;
++                b.limit = c.limit;
++                b.entry = c.entry;
++                b.until = Now() + 3 * DAY;
++                if (c.rival)
++                    LogTrade(bot, r.house, c.entry, 1, c.price, 0, "duell", "überbietet", c.rival);
++            }
++            else
++            {
++                ++r.bought;
++                RecordTrade(r.house, proto, (before - after) / std::max<uint32>(1, c.count));
++            }
++            if (Verbose() && proto)
++                r.notes.push_back(std::string(c.isBid ? "bietet " : "kauft ") + proto->Name1 + " für " +
++                                  std::to_string(c.price) + "c");
++        }
++    }
++
++    // ---------------------------------------------------------------- SW Marktleben (B): Verbrauch
++    // Bots brauchen Tränke, Verbände, Elixiere, Fläschchen – nicht nur, was ihnen die Bot-Fabrik schenkt. Je Besuch mit
++    // Need.Chance (Tageszeit, Lage, Schlachtzugswoche) ein Einkauf aus der Einkaufsliste; die gekaufte Ware wird nach
++    // einigen Stunden verbraucht (zerstört, im Krieg schneller). So entsteht laufende Nachfrage wie bei echten Spielern.
++    struct Use
++    {
++        uint32 entry;
++        uint32 count;
++        uint32 due;
++    };
++    std::unordered_map<ObjectGuid::LowType, std::vector<Use>> g_use;  // nur World-Thread
++
++    void ConsumeDue(Player* bot, VisitResult& r)
++    {
++        auto it = g_use.find(bot->GetGUID().GetCounter());
++        if (it == g_use.end())
++            return;
++        uint32 const now = Now();
++        auto& list = it->second;
++        for (auto u = list.begin(); u != list.end();)
++        {
++            if (u->due > now)
++            {
++                ++u;
++                continue;
++            }
++            uint32 const have = bot->GetItemCount(u->entry);
++            if (uint32 const n = std::min(have, u->count))
++            {
++                bot->DestroyItemCount(u->entry, n, true);
++                if (Verbose())
++                    if (ItemTemplate const* p = sObjectMgr->GetItemTemplate(u->entry))
++                        r.notes.push_back("verbraucht " + std::to_string(n) + "x " + p->Name1);
++            }
++            u = list.erase(u);
++        }
++        if (list.empty())
++            g_use.erase(it);
++    }
++
++    void ShopNeeds(Player* bot, Creature* auctioneer, AuctionHouseObject* house, Market const& market, VisitResult& r)
++    {
++        if (!Opt<bool>("Need.Enable", true))
++            return;
++        uint32 const lvl = bot->GetLevel();
++        bool const wolf = IsTraderBot(bot);
++        Mood const mood = MoodOf(r.house);
++        double const raid = lvl >= 55 ? RaidWeek() : 0.0;
++        double const panicMe = PanicOf(bot, mood, wolf);
++        double chance = double(Opt<uint32>("Need.Chance", 30)) * Activity() * (1.0 + 0.1 * mood.holiday) *
++                        (1.0 + 0.8 * mood.war + 0.4 * mood.risk) * (1.0 + 0.6 * raid) * (1.0 - 0.5 * panicMe);
++        if (wolf || !roll_chance_f(float(std::min(95.0, chance))))
++            return;
++
++        // Einkaufsliste: Gewicht je Warenart nach Stufe und Lage
++        std::vector<std::pair<Ware, double>> list = {
++            {Ware::Potion, 1.0 * (1.0 + 1.5 * mood.war + 0.8 * mood.risk) * (1.0 + 0.5 * raid)},
++            {Ware::Bandage, 0.6 * (1.0 + 2.0 * mood.war + 1.0 * mood.risk)},
++            {Ware::Elixir, lvl >= 20 ? 0.35 * (1.0 + 2.5 * raid) : 0.0},
++            {Ware::Flask, lvl >= 50 ? 0.12 * (1.0 + 3.0 * raid) : 0.0},
++            {Ware::Scroll, 0.2},
++            {Ware::EnchantMat, lvl >= 55 ? 0.3 * raid : 0.0},
++            {Ware::MetalStone, 0.8 * mood.rebuild},
++            {Ware::Leather, mood.faire ? 0.5 : 0.0},
++            {Ware::Meat, mood.feast ? 0.4 : 0.0},
++        };
++        double total = 0.0;
++        for (auto const& [w, g] : list)
++            total += g;
++        if (total <= 0.0)
++            return;
++        double pick = frand(0.0f, float(total));
++        Ware want = Ware::Potion;
++        for (auto const& [w, g] : list)
++        {
++            if (pick < g)
++            {
++                want = w;
++                break;
++            }
++            pick -= g;
++        }
++
++        uint64 budget = std::min<uint64>(uint64(bot->GetMoney()) * Opt<uint32>("MaxSpendPercent", 15) / 100,
++                                         uint64(Opt<uint32>("MaxSpendGold", 50)) * SW_GOLD);
++        if (!budget)
++            return;
++        ObjectGuid const me = bot->GetGUID();
++        uint32 const account = bot->GetSession()->GetAccountId();
++        uint32 const needPct = Opt<uint32>("Need.MarketPercent", 115);
++        double const act = Activity();
++
++        // passende Angebote: Verbrauchsgüter, die der Bot benutzen kann und die zu seiner Stufe passen (bis 20 darunter);
++        // Handelsware nach Gegenstandsstufe. Je Ware das günstigste Angebot, die beste Stufe gewinnt.
++        struct Pick
++        {
++            uint32 id;
++            uint32 entry;
++            uint32 count;
++            uint32 buyout;
++            uint64 unit;
++            uint32 rank;
++        };
++        std::vector<Pick> picks;
++        for (auto const& [id, a] : house->GetAuctions())
++        {
++            if (!a || !a->buyout || !a->itemCount || a->owner == me || (a->bidder && IsRealPlayerGuid(a->bidder)))
++                continue;
++            ItemTemplate const* p = sObjectMgr->GetItemTemplate(a->item_template);
++            if (!p || WareOf(p) != want || a->buyout > budget)
++                continue;
++            bool const consumable = p->Class == ITEM_CLASS_CONSUMABLE;
++            uint32 const rank = consumable ? p->RequiredLevel : p->ItemLevel;
++            if (consumable && (p->RequiredLevel > lvl || p->RequiredLevel + 20 < lvl || bot->CanUseItem(p) != EQUIP_ERR_OK))
++                continue;
++            if (!consumable && (p->ItemLevel > lvl + 10 || p->ItemLevel + 25 < lvl))
++                continue;
++            MarketInfo const mi = Lookup(market, p);
++            uint64 const unit = a->buyout / a->itemCount;
++            double const dem = DemandFactor(p->ItemId);
++            double boost = WantFactor(mood, want, lvl, raid) * (0.94 + 0.06 * act) * Thrift(bot);
++            if (mi.offers <= 3 && dem > 1.1)
++                boost *= 1.0 + (dem - 1.1) * 2.0;
++            boost = std::min(boost, Opt<uint32>("Market.PanicBuyMaxPercent", 200) / 100.0);
++            if (double(unit) > double(mi.anchor) * needPct / 100.0 * boost)
++                continue;
++            if (uint32 vb = VendorBuyPrice(p->ItemId))
++                if (unit >= vb)
++                    continue;  // beim Händler billiger
++            picks.push_back({a->Id, p->ItemId, a->itemCount, a->buyout, unit, rank});
++        }
++        if (picks.empty())
++            return;
++        std::sort(picks.begin(), picks.end(), [](Pick const& x, Pick const& y)
++                  { return x.rank != y.rank ? x.rank > y.rank : x.unit < y.unit; });
++        uint32 const entry = picks.front().entry;
++        uint32 const maxStack = std::max<uint32>(1, Opt<uint32>("Need.MaxStack", 10));
++        uint32 got = 0;
++        uint64 paidAll = 0;
++        uint32 auctionsBought = 0;
++        for (Pick const& pk : picks)
++        {
++            if (pk.entry != entry || got >= maxStack || pk.buyout > budget || auctionsBought >= 3)
++                continue;
++            AuctionEntry* a = house->GetAuction(pk.id);
++            if (!a || a->buyout != pk.buyout || sCharacterCache->GetCharacterAccountIdByGuid(a->owner) == account)
++                continue;
++            uint32 const before = bot->GetMoney();
++            WorldPacket packet(CMSG_AUCTION_PLACE_BID, 8 + 4 + 4);
++            packet << auctioneer->GetGUID() << pk.id << pk.buyout;
++            bot->GetSession()->HandleAuctionPlaceBid(packet);
++            uint32 const after = bot->GetMoney();
++            if (after >= before)
++                continue;
++            uint64 const paidNow = before - after;
++            budget -= std::min<uint64>(budget, paidNow);
++            paidAll += paidNow;
++            got += pk.count;
++            ++auctionsBought;
++            r.spent += paidNow;
++            ++r.bought;
++            RecordTrade(r.house, sObjectMgr->GetItemTemplate(entry), paidNow / std::max<uint32>(1, pk.count));
++        }
++        if (!got)
++            return;
++        // verbraucht nach 2–10 Stunden, im Krieg doppelt so schnell
++        uint32 const hours = std::max<uint32>(1, uint32(double(urand(2, 10)) / (1.0 + mood.war)));
++        g_use[me.GetCounter()].push_back({entry, got, Now() + hours * HOUR});
++        if (Verbose())
++            if (ItemTemplate const* p = sObjectMgr->GetItemTemplate(entry))
++                r.notes.push_back(std::string("Bedarf (") + WareName(want) + "): kauft " + std::to_string(got) + "x " + p->Name1 +
++                                  " für " + std::to_string(paidAll) + "c");
++    }
++
++    // ---------------------------------------------------------------- SW Handwerkerkette (17.11.)
++    // Bots mit Herstellungsberufen arbeiten für den Markt: Sie gehen ihre bekannten Rezepte durch, rechnen
++    // Erlös (Marktwert × Nachfrage des Erzeugnisses, abzüglich 7 % Gebühr) gegen die Kosten der Zutaten (billigste
++    // Angebote im Auktionshaus, Händlerware zum Händlerpreis, eigene Vorräte zum Marktwert) und stellen das Rezept
++    // mit dem besten Gewinn her. Die Kette entsteht daraus von selbst: Sammler verkaufen Erz, Schmelzer machen Barren,
++    // wenn Barren mehr bringen als Erz kostet, Schmiede kaufen Barren für Ausrüstung; Schneider Stoff → Ballen →
++    // Kleidung, Alchemisten Kräuter → Tränke, Sanitäter Stoff → Verbände, Köche Fleisch → Essen.
++    // Herstellen ohne Zauber (Zutaten weg, Erzeugnis in die Tasche, Fertigkeit steigt) – der Bot steht dafür in der
++    // Stadt mit Schmiede/Amboss. Das Erzeugnis wird wie Spekulationsware verkauft (Einkaufspreis = Herstellkosten).
++    struct Recipe
++    {
++        uint32 spell;
++        uint32 skill;
++        uint32 product;
++        uint32 perCraft;
++        std::vector<std::pair<uint32, uint32>> reagents;  // Eintrag, Anzahl je Herstellung
++    };
++
++    std::vector<Recipe> RecipesOf(Player* bot)
++    {
++        std::vector<Recipe> out;
++        for (auto const& [spellId, ps] : bot->GetSpellMap())
++        {
++            if (!ps || ps->State == PLAYERSPELL_REMOVED || !ps->Active)
++                continue;
++            SpellInfo const* si = sSpellMgr->GetSpellInfo(spellId);
++            if (!si)
++                continue;
++            uint32 skill = 0;
++            SkillLineAbilityMapBounds bounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellId);
++            for (auto it = bounds.first; it != bounds.second; ++it)
++                if (CraftProfession(it->second->SkillLine))
++                {
++                    skill = it->second->SkillLine;
++                    break;
++                }
++            if (!skill)
++                continue;
++            for (uint8 e = 0; e < MAX_SPELL_EFFECTS; ++e)
++            {
++                if (si->Effects[e].Effect != SPELL_EFFECT_CREATE_ITEM || !si->Effects[e].ItemType)
++                    continue;
++                Recipe r{spellId, skill, si->Effects[e].ItemType, uint32(std::max(1, si->Effects[e].CalcValue(bot))), {}};
++                for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
++                    if (si->Reagent[i] > 0 && si->ReagentCount[i])
++                        r.reagents.push_back({uint32(si->Reagent[i]), si->ReagentCount[i]});
++                if (!r.reagents.empty())
++                    out.push_back(std::move(r));
++                break;
++            }
++        }
++        return out;
++    }
++
++    void CraftForMarket(Player* bot, Creature* auctioneer, AuctionHouseObject* house, Market const& market, VisitResult& r)
++    {
++        if (!Opt<bool>("Craft.Enable", true) || IsTraderBot(bot))
++            return;
++        if (!roll_chance_f(float(std::min(95.0, Opt<uint32>("Craft.Chance", 40) * Activity()))))
++            return;
++        std::vector<Recipe> recipes = RecipesOf(bot);
++        if (recipes.empty())
++            return;
++        uint64 budget = std::min<uint64>(uint64(bot->GetMoney()) * Opt<uint32>("Craft.SpendPercent", 20) / 100,
++                                         uint64(Opt<uint32>("Craft.MaxGold", 100)) * SW_GOLD);
++        ObjectGuid const me = bot->GetGUID();
++        uint32 const account = bot->GetSession()->GetAccountId();
++
++        // Angebotsbuch je Ware (Stückpreis, Auktion), billigste zuerst – nur für Zutaten, die in Rezepten vorkommen
++        std::unordered_set<uint32> needed;
++        for (Recipe const& rc : recipes)
++            for (auto const& [e, n] : rc.reagents)
++                needed.insert(e);
++        struct Offer
++        {
++            uint64 unit;
++            uint32 id;
++            uint32 count;
++            uint32 buyout;
++        };
++        std::unordered_map<uint32, std::vector<Offer>> book;
++        for (auto const& [id, a] : house->GetAuctions())
++        {
++            if (!a || !a->buyout || !a->itemCount || a->owner == me || !needed.count(a->item_template))
++                continue;
++            if (a->bidder && IsRealPlayerGuid(a->bidder))
++                continue;
++            book[a->item_template].push_back({a->buyout / a->itemCount, a->Id, a->itemCount, a->buyout});
++        }
++        for (auto& [e, v] : book)
++            std::sort(v.begin(), v.end(), [](Offer const& x, Offer const& y) { return x.unit < y.unit; });
++
++        // Kosten für n Stück einer Zutat: erst eigener Vorrat (zum Marktwert), dann Händler, dann billigste Angebote
++        // (ganze Stapel – der Rest bleibt als Vorrat). Rückgabe 0 = nicht zu bekommen; cash = tatsächlich zu zahlen.
++        struct Plan
++        {
++            uint64 cost = 0;  // wirtschaftliche Kosten (inkl. Vorrat zum Marktwert)
++            uint64 cash = 0;  // Ausgaben
++            std::vector<uint32> auctions;
++            std::vector<std::pair<uint32, uint32>> vendor;  // Eintrag, Anzahl
++            bool ok = true;
++        };
++        auto planReagent = [&](uint32 entry, uint32 n, Plan& p)
++        {
++            ItemTemplate const* rp = sObjectMgr->GetItemTemplate(entry);
++            if (!rp)
++            {
++                p.ok = false;
++                return;
++            }
++            uint32 const have = bot->GetItemCount(entry);
++            uint32 const fromBag = std::min(have, n);
++            p.cost += uint64(fromBag) * Lookup(market, rp).anchor;
++            uint32 rest = n - fromBag;
++            if (!rest)
++                return;
++            if (uint32 vb = VendorBuyPrice(entry))
++            {
++                uint64 const vu = std::max<uint64>(1, vb / std::max<uint32>(1, rp->BuyCount));  // Händlerpreis je Stück
++                p.cost += vu * rest;
++                p.cash += vu * rest;
++                p.vendor.push_back({entry, rest});
++                return;
++            }
++            auto b = book.find(entry);
++            if (b == book.end())
++            {
++                p.ok = false;
++                return;
++            }
++            for (Offer const& o : b->second)
++            {
++                if (!rest)
++                    break;
++                if (std::find(p.auctions.begin(), p.auctions.end(), o.id) != p.auctions.end())
++                    continue;
++                uint32 const take = std::min(rest, o.count);
++                // ganzer Stapel wird bezahlt; was übrig bleibt, ist Vorrat für die nächste Herstellung
++                p.cash += o.buyout;
++                p.cost += o.unit * take;
++                p.auctions.push_back(o.id);
++                rest -= take;
++            }
++            if (rest)
++                p.ok = false;
++        };
++
++        uint32 const maxOffers = Opt<uint32>("Craft.MaxProductOffers", 15);
++        uint32 const minProfitPct = Opt<uint32>("Craft.MinProfitPercent", 15);
++        uint32 const maxCrafts = std::max<uint32>(1, Opt<uint32>("Craft.MaxPerVisit", 5));
++        struct Best
++        {
++            Recipe const* rc = nullptr;
++            uint32 n = 0;
++            Plan plan;
++            uint64 value = 0;
++            double gain = 0.0;
++        } best;
++        for (Recipe const& rc : recipes)
++        {
++            ItemTemplate const* pp = sObjectMgr->GetItemTemplate(rc.product);
++            if (!pp || pp->Bonding == BIND_WHEN_PICKED_UP || pp->Bonding == BIND_QUEST_ITEM || pp->MaxCount == 1)
++                continue;
++            MarketInfo const mi = Lookup(market, pp);
++            if (mi.offers >= maxOffers)
++                continue;  // schon genug im Angebot
++            double const unitValue = double(mi.anchor) * DemandFactor(rc.product) * 0.93;
++            // so viele Herstellungen, dass ein Stapel nicht überläuft
++            uint32 const stack = std::max<uint32>(1, pp->GetMaxStackSize());
++            uint32 const n = std::max<uint32>(1, std::min(maxCrafts, stack / rc.perCraft));
++            Plan p;
++            for (auto const& [e, cnt] : rc.reagents)
++                planReagent(e, cnt * n, p);
++            if (!p.ok || !p.cost || p.cash > budget)
++                continue;
++            uint64 const value = uint64(unitValue * rc.perCraft * n);
++            double const gain = double(value) / double(p.cost) - 1.0;
++            if (gain * 100.0 < double(minProfitPct) || value < p.cost + Opt<uint32>("Craft.MinGainCopper", 100))
++                continue;
++            if (!best.rc || double(value - p.cost) > double(best.value) - double(best.plan.cost))
++                best = {&rc, n, std::move(p), value, gain};
++        }
++        if (!best.rc)
++            return;
++
++        // Einkaufen: Auktionen (kommen per Post), Händlerware
++        uint64 spent = 0;
++        for (uint32 aid : best.plan.auctions)
++        {
++            AuctionEntry* a = house->GetAuction(aid);
++            if (!a || !a->buyout || sCharacterCache->GetCharacterAccountIdByGuid(a->owner) == account)
++                continue;
++            uint32 const price = a->buyout;
++            uint32 const cnt = a->itemCount;
++            ItemTemplate const* ap = sObjectMgr->GetItemTemplate(a->item_template);
++            uint32 const before = bot->GetMoney();
++            WorldPacket packet(CMSG_AUCTION_PLACE_BID, 8 + 4 + 4);
++            packet << auctioneer->GetGUID() << aid << price;
++            bot->GetSession()->HandleAuctionPlaceBid(packet);
++            uint32 const after = bot->GetMoney();
++            if (after >= before)
++                continue;
++            spent += before - after;
++            ++r.bought;
++            RecordTrade(r.house, ap, (before - after) / std::max<uint32>(1, cnt));
++        }
++        for (auto const& [e, cnt] : best.plan.vendor)
++        {
++            ItemTemplate const* vp = sObjectMgr->GetItemTemplate(e);
++            uint32 const vb = VendorBuyPrice(e);
++            if (!vp || !vb)
++                continue;
++            uint64 const cost = std::max<uint64>(1, vb / std::max<uint32>(1, vp->BuyCount)) * cnt;
++            ItemPosCountVec dest;
++            if (bot->GetMoney() < cost || bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, e, cnt) != EQUIP_ERR_OK)
++                continue;
++            bot->ModifyMoney(-int32(cost));  // beim Händler gekauft (Faden, Phiolen, Flussmittel …)
++            bot->StoreNewItem(dest, e, true);
++            spent += cost;
++        }
++        r.spent += spent;
++        CollectMail(bot, GET_PLAYERBOT_AI(bot), r);  // gekaufte Zutaten aus der Post holen
+ 
+-            if (changed)
+-                bot->m_mailsUpdated = true;
++        // Herstellen, solange die Zutaten reichen
++        Recipe const& rc = *best.rc;
++        uint32 made = 0;
++        for (uint32 k = 0; k < best.n; ++k)
++        {
++            bool enough = true;
++            for (auto const& [e, cnt] : rc.reagents)
++                if (!bot->HasItemCount(e, cnt))
++                    enough = false;
++            ItemPosCountVec dest;
++            if (!enough || bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, rc.product, rc.perCraft) != EQUIP_ERR_OK)
++                break;
++            for (auto const& [e, cnt] : rc.reagents)
++                bot->DestroyItemCount(e, cnt, true);
++            bot->StoreNewItem(dest, rc.product, true, Item::GenerateItemRandomPropertyId(rc.product));
++            bot->UpdateCraftSkill(rc.spell);
++            made += rc.perCraft;
+         }
++        if (!made)
++            return;
++        ItemTemplate const* pp = sObjectMgr->GetItemTemplate(rc.product);
++        char const* prof = CraftProfession(rc.skill);
++        uint64 const costAll = best.plan.cost * made / std::max<uint32>(1, rc.perCraft * best.n);
++        uint64 const unitCost = std::max<uint64>(1, costAll / made);
++        uint64 const unitTarget = best.value / std::max<uint32>(1, rc.perCraft * best.n);
++        RememberSpec(me.GetCounter(), rc.product, unitCost, unitTarget, prof);
++        LogTrade(bot, r.house, rc.product, made, unitTarget * made, costAll, "herstellung", prof);
++        r.crafted += made;
++        if (Verbose() && pp)
++            r.notes.push_back(std::string("Handwerk (") + prof + "): stellt " + std::to_string(made) + "x " + pp->Name1 +
++                              " her, Kosten " + std::to_string(costAll) + "c, Wert " + std::to_string(unitTarget * made) + "c");
+     }
+ 
+-    void SellItems(Player* bot, PlayerbotAI* botAI, Creature* auctioneer, AuctionHouseObject* house, VisitResult& r)
++    // SW Börse: Spekulation – deutlich unter Marktwert angebotene Handelsware kaufen und beim nächsten Besuch
++    // mit Gewinn wieder einstellen. Nur Waren mit echtem Marktpreis (mind. 3 glaubwürdige Angebote).
++    void Speculate(Player* bot, Creature* auctioneer, AuctionHouseObject* house, Market const& market, VisitResult& r)
+     {
+-        uint32 const maxSell = Opt<uint32>("MaxSellPerVisit", 4);
+-        if (!maxSell)
++        uint32 const maxN = Opt<uint32>("SpeculateMaxPerVisit", 2);
++        if (!maxN || !roll_chance_i(Opt<int32>("SpeculateChance", 50)))
+             return;
+-        uint32 const minPct = Opt<uint32>("SellMinPercent", 300);
+-        uint32 const maxPct = std::max(minPct, Opt<uint32>("SellMaxPercent", 800));
+-        uint32 const floorPct = Opt<uint32>("SellFloorPercent", 150);
+-        uint32 const bidMinPct = Opt<uint32>("BidStartMinPercent", 60);
+-        uint32 const bidMaxPct = std::max(bidMinPct, Opt<uint32>("BidStartMaxPercent", 90));
++        uint64 const money = bot->GetMoney();
++        if (money < uint64(Opt<uint32>("SpeculateMinGold", 20)) * SW_GOLD)
++            return;
++        uint64 budget = std::min<uint64>(money * Opt<uint32>("SpeculateSpendPercent", 10) / 100,
++                                         uint64(Opt<uint32>("SpeculateMaxGold", 100)) * SW_GOLD);
++        uint32 const belowPct = Opt<uint32>("SpeculateBuyBelowPercent", 65);
++        uint32 const minProfit = Opt<uint32>("SpeculateMinProfitPercent", 20);
++        ObjectGuid const me = bot->GetGUID();
++        uint32 const account = bot->GetSession()->GetAccountId();
+ 
+-        // Marktpreis anderer Verkäufer: Eintrag -> billigster Sofortkauf je Stück
+-        std::unordered_map<uint32, uint64> market;
++        struct Pick
++        {
++            uint32 auctionId;
++            uint32 price;
++            uint32 entry;
++            uint32 count;
++            uint64 anchor;
++            double gain;
++        };
++        std::vector<Pick> picks;
+         for (auto const& [id, a] : house->GetAuctions())
+         {
+-            if (!a || !a->buyout || !a->itemCount || a->owner == bot->GetGUID())
++            if (!a || !a->buyout || !a->itemCount || a->owner == me || a->buyout > budget)
+                 continue;
+-            uint64 const unit = a->buyout / a->itemCount;
+-            auto itr = market.find(a->item_template);
+-            if (itr == market.end() || unit < itr->second)
+-                market[a->item_template] = unit;
++            if (a->bidder && IsRealPlayerGuid(a->bidder))
++                continue;
++            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(a->item_template);
++            if (!proto || proto->Bonding == BIND_WHEN_PICKED_UP || proto->Bonding == BIND_QUEST_ITEM)
++                continue;
++            if (proto->Class != ITEM_CLASS_TRADE_GOODS && proto->Class != ITEM_CLASS_GEM &&
++                proto->Class != ITEM_CLASS_CONSUMABLE && proto->Class != ITEM_CLASS_REAGENT &&
++                proto->Class != ITEM_CLASS_RECIPE)
++                continue;
++            MarketInfo const mi = Lookup(market, proto);
++            if (mi.offers < 3)
++                continue;
++            uint64 const unit = std::max<uint64>(1, a->buyout / a->itemCount);
++            if (unit * 100 > mi.anchor * belowPct)
++                continue;
++            double const gain = double(mi.anchor) / double(unit) - 1.0;
++            if (gain * 100.0 < double(minProfit))
++                continue;
++            picks.push_back({a->Id, a->buyout, a->item_template, a->itemCount, mi.anchor, gain});
+         }
++        std::sort(picks.begin(), picks.end(), [](Pick const& x, Pick const& y) { return x.gain > y.gain; });
+ 
+-        std::vector<Item*> items = BagItems(bot);
+-        std::shuffle(items.begin(), items.end(), RandomEngine::Instance());
+-        for (Item* item : items)
++        std::unordered_set<uint32> entriesDone;
++        for (Pick const& p : picks)
+         {
+-            if (r.sold >= maxSell)
++            if (r.speculated >= maxN)
+                 break;
+-            ItemTemplate const* proto = item->GetTemplate();
+-            if (!proto || !proto->SellPrice || item->IsSoulBound() || item->IsNotEmptyBag() ||
+-                item->GetUInt32Value(ITEM_FIELD_DURATION) || !item->CanBeTraded() ||
+-                proto->Bonding == BIND_WHEN_PICKED_UP || proto->Bonding == BIND_QUEST_ITEM)
++            if (p.price > budget || entriesDone.count(p.entry))
+                 continue;
+-            // Verbrauchsgüter, Reagenzien und Munition schenkt PlayerbotFactory bei jeder Auffrischung
+-            // nach (Wetzsteine im 20er-Stapel, Essen, Trinken) – die nicht als Gratis-Ware einstellen
+-            if (proto->Class == ITEM_CLASS_CONSUMABLE || proto->Class == ITEM_CLASS_REAGENT ||
+-                proto->Class == ITEM_CLASS_PROJECTILE)
++            AuctionEntry* a = house->GetAuction(p.auctionId);
++            if (!a || a->buyout != p.price || sCharacterCache->GetCharacterAccountIdByGuid(a->owner) == account)
+                 continue;
+-            if (UsageOf(botAI, proto->ItemId, item->GetItemRandomPropertyId()) != ITEM_USAGE_AH)
++            uint32 const before = bot->GetMoney();
++            WorldPacket packet(CMSG_AUCTION_PLACE_BID, 8 + 4 + 4);
++            packet << auctioneer->GetGUID() << p.auctionId << p.price;
++            bot->GetSession()->HandleAuctionPlaceBid(packet);
++            uint32 const after = bot->GetMoney();
++            if (after >= before)
+                 continue;
+-
+-            uint32 const count = item->GetCount();
+-            uint64 const vendor = uint64(proto->SellPrice) * count;
+-            uint64 buyout = vendor * urand(minPct, maxPct) / 100;
+-            auto itr = market.find(proto->ItemId);
+-            if (itr != market.end())
+-            {
+-                // knapp unterbieten, aber nie über den eigenen Preis gehen (Eluna-AH-Bot-Mondpreise)
+-                uint64 const competitor = itr->second * count * urand(95, 99) / 100;
+-                buyout = std::min(buyout, competitor);
+-            }
+-            buyout = std::max(buyout, vendor * floorPct / 100);
+-            // Sofortkauf nie unter den Boden runden; das Startgebot nie unter den Händlerpreis (sonst lohnt
+-            // Ersteigern + Weiterverkaufen an den Händler) und nie über den Sofortkauf
+-            uint32 const finalBuyout = RoundPriceUp(buyout);
+-            uint32 const bid = std::min<uint32>(finalBuyout,
+-                std::max<uint32>(RoundPriceUp(vendor),
+-                                 RoundPrice(uint64(finalBuyout) * urand(bidMinPct, bidMaxPct) / 100)));
+-            static uint32 const durations[] = {12 * 60, 24 * 60, 48 * 60};  // Minuten
+-            uint32 const etime = durations[urand(0, 2)];
+-
+-            ObjectGuid const guid = item->GetGUID();
+-            WorldPacket packet(CMSG_AUCTION_SELL_ITEM, 8 + 4 + 8 + 4 + 4 + 4 + 4);
+-            packet << auctioneer->GetGUID() << uint32(1) << guid << count << bid << finalBuyout << etime;
+-            bot->GetSession()->HandleAuctionSellItem(packet);
+-
+-            if (!bot->GetItemByGuid(guid))
+-            {
+-                ++r.sold;
+-                r.soldValue += finalBuyout;
+-                if (Verbose())
+-                    r.notes.push_back("verkauft " + std::to_string(count) + "x " + proto->Name1 + " für " +
+-                                      std::to_string(finalBuyout) + "c");
+-            }
++            budget -= std::min<uint64>(budget, before - after);
++            r.spent += before - after;
++            ++r.speculated;
++            entriesDone.insert(p.entry);
++            RememberSpec(me.GetCounter(), p.entry, p.price / std::max<uint32>(1, p.count), 0, "Gelegenheit");
++            LogTrade(bot, r.house, p.entry, p.count, p.price, 0, "kauf", "Gelegenheit");
++            RecordTrade(r.house, sObjectMgr->GetItemTemplate(p.entry), p.price / std::max<uint32>(1, p.count));
++            if (Verbose())
++                if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(p.entry))
++                    r.notes.push_back("spekuliert: kauft " + std::to_string(p.count) + "x " + proto->Name1 + " für " +
++                                      std::to_string(p.price) + "c (Marktwert " + std::to_string(p.anchor) + "c/Stück)");
+         }
+     }
+ 
+-    void BuyItems(Player* bot, PlayerbotAI* botAI, Creature* auctioneer, AuctionHouseObject* house, VisitResult& r)
++    // „Wolf der Beutebucht“: handelt nur, was er beobachtet hat (mind. Trader.MinObservedHours Stunden Kursverlauf).
++    //  Schnäppchen (Mean Reversion): billigstes Angebot ≤ Mittel24 − 1,5 σ und ≤ 80 % Mittel24, aber kein fallendes
++    //      Messer (Mittel6 ≥ 85 % Mittel24). Ziel: Mittel24.
++    //  Flip (Spanne): billigstes Angebot ≤ 75 % des zweitbilligsten und ≤ 80 % des Medians. Ziel: knapp unter dem
++    //      zweitbilligsten.
++    //  Trend (Momentum): Mittel6 ≥ 110 % Mittel24, Angebot auf ≤ 70 % des 24-Std-Mittels geschrumpft, Nachfrage ≥ 1,05.
++    //      Kauft bis Mittel6; Ziel: 112 % Mittel6.
++    // Risiko: Budget Trader.SpendPercent % des Golds (höchstens Trader.MaxGold), je Ware höchstens Trader.MaxPerItemPercent %
++    // davon, höchstens Trader.MaxPositions offene Positionen, erwarteter Gewinn nach Gebühr ≥ Trader.MinProfitPercent %.
++    void TraderDeals(Player* bot, Creature* auctioneer, AuctionHouseObject* house, Market const& market, VisitResult& r)
+     {
+-        uint32 const maxBuy = Opt<uint32>("MaxBuyPerVisit", 2);
+-        if (!maxBuy)
++        ObjectGuid const me = bot->GetGUID();
++        uint32 const maxPos = Opt<uint32>("Trader.MaxPositions", 8);
++        uint32 positions = SpecPositions(me.GetCounter());
++        if (positions >= maxPos)
+             return;
+-        uint64 budget = std::min<uint64>(uint64(bot->GetMoney()) * Opt<uint32>("MaxSpendPercent", 15) / 100,
+-                                         uint64(Opt<uint32>("MaxSpendGold", 50)) * SW_GOLD);
++        // Horten: Trader.HoardPercent des Vermögens bleibt unangetastet, gehandelt wird nur mit dem Rest
++        uint64 const money = bot->GetMoney();
++        uint64 budget = std::min<uint64>({money * Opt<uint32>("Trader.SpendPercent", 30) / 100, money - Hoard(bot),
++                                          uint64(Opt<uint32>("Trader.MaxGold", 500)) * SW_GOLD});
+         if (!budget)
+             return;
++        uint64 const perItem = budget * Opt<uint32>("Trader.MaxPerItemPercent", 25) / 100;
++        uint32 const minHours = Opt<uint32>("Trader.MinObservedHours", 6);
++        uint32 const minProfit = Opt<uint32>("Trader.MinProfitPercent", 15);
++        uint32 const maxDeals = Opt<uint32>("Trader.MaxPerVisit", 4);
++        uint32 const account = bot->GetSession()->GetAccountId();
++        Mood const mood = MoodOf(r.house);
+ 
+-        uint32 const maxEval = Opt<uint32>("MaxEvaluate", 150);
+-        uint32 const buyMaxPct = Opt<uint32>("BuyMaxPercent", 1000);
+-        int32 const bidChance = Opt<int32>("BidChance", 30);
+-        bool const outbidPlayers = Opt<bool>("OutbidPlayers", false);
+-        ObjectGuid const me = bot->GetGUID();
++        // Angebotsbuch je Ware: (Stückpreis, Auktion), billigste zuerst
++        struct Offer
++        {
++            uint64 unit;
++            uint32 id;
++            uint32 count;
++            uint32 buyout;
++            ObjectGuid owner;
++        };
++        std::unordered_map<uint32, std::vector<Offer>> book;
++        std::string const myFam = Family(bot);
++        for (auto const& [id, a] : house->GetAuctions())
++        {
++            if (!a || !a->buyout || !a->itemCount || a->owner == me)
++                continue;
++            if (a->bidder && IsRealPlayerGuid(a->bidder))
++                continue;
++            book[a->item_template].push_back({a->buyout / a->itemCount, a->Id, a->itemCount, a->buyout, a->owner});
++        }
+ 
+-        struct Candidate
++        struct Deal
+         {
+-            uint32 auctionId;
+-            uint32 price;
+-            bool isBid;
+-            uint8 prio;
+-            ItemUsage usage;
+             uint32 entry;
++            std::vector<Offer> buy;
++            uint64 target;
++            double gain;
++            std::string strategy;
+         };
+-        std::vector<Candidate> candidates;
+-        std::unordered_map<uint64, ItemUsage> usageCache;
+-        uint32 evaluated = 0;
+-
+-        auto const& auctions = house->GetAuctions();
+-        if (auctions.empty())
+-            return;
+-        // an zufälliger Stelle anfangen, damit nicht alle Bots dieselben Auktionen ansehen
+-        auto itr = auctions.begin();
+-        std::advance(itr, urand(0, uint32(auctions.size()) - 1));
+-        for (size_t i = 0; i < auctions.size() && evaluated < maxEval; ++i, ++itr)
++        std::vector<Deal> deals;
++        for (auto& [entry, offers] : book)
+         {
+-            if (itr == auctions.end())
+-                itr = auctions.begin();
+-            AuctionEntry* a = itr->second;
+-            if (!a || !a->itemCount || a->owner == me || a->bidder == me)
++            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(entry);
++            if (!proto || proto->Bonding == BIND_WHEN_PICKED_UP || proto->Bonding == BIND_QUEST_ITEM)
+                 continue;
+-            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(a->item_template);
+-            if (!proto || !proto->SellPrice || proto->RequiredLevel > bot->GetLevel() || !WorthEvaluating(bot, proto))
++            if (proto->Class != ITEM_CLASS_TRADE_GOODS && proto->Class != ITEM_CLASS_GEM && proto->Class != ITEM_CLASS_CONSUMABLE &&
++                proto->Class != ITEM_CLASS_REAGENT && proto->Class != ITEM_CLASS_RECIPE)
+                 continue;
+-
+-            uint64 const cap = uint64(proto->SellPrice) * a->itemCount * buyMaxPct / 100;
+-            uint64 const nextBid = a->bid ? uint64(a->bid) + a->GetAuctionOutBid() : uint64(a->startbid);
+-            bool const mayBid = !a->bidder || outbidPlayers || !IsRealPlayerGuid(a->bidder);
+-            bool const bidCheaper = !a->buyout || nextBid < a->buyout;
+-
+-            uint64 price = 0;
+-            bool isBid = false;
+-            if (mayBid && bidCheaper && nextBid <= cap && (!a->buyout || a->buyout > cap || roll_chance_i(bidChance)))
++            MarketInfo const mi = Lookup(market, proto);
++            if (mi.offers < 3)
++                continue;
++            Trend const t = TrendOf(house, entry);
++            if (t.n < minHours || t.mean24 <= 0)
++                continue;
++            std::sort(offers.begin(), offers.end(), [](Offer const& x, Offer const& y) { return x.unit < y.unit; });
++            uint64 const c1 = offers[0].unit;
++            uint64 const c2 = offers.size() > 1 ? offers[1].unit : 0;
++            Deal d{entry, {}, 0, 0.0, ""};
++            if (double(c1) <= t.mean24 - 1.5 * t.sd24 && double(c1) <= t.mean24 * 0.8 && t.mean6 >= t.mean24 * 0.85)
+             {
+-                price = nextBid;
+-                isBid = true;
++                d.strategy = "Schnäppchen";
++                d.target = uint64(t.mean24);
++                double const limit = std::min(t.mean24 - 1.5 * t.sd24, t.mean24 * 0.8);
++                for (Offer const& o : offers)
++                    if (double(o.unit) <= limit)
++                        d.buy.push_back(o);
+             }
+-            else if (a->buyout && a->buyout <= cap)
+-                price = a->buyout;
+-            if (!price || price > budget)
++            // Marktleben: Krisenkauf – in der Panik (Belagerung, gefallene Stadt) kaufen Wölfe, was andere verramschen
++            else if (mood.panic > 0.2 && double(c1) <= t.mean24 * 0.88)
++            {
++                d.strategy = "Krisenkauf";
++                d.target = uint64(t.mean24);
++                for (Offer const& o : offers)
++                    if (double(o.unit) <= t.mean24 * 0.88 && d.buy.size() < 3)
++                        d.buy.push_back(o);
++            }
++            else if (c2 && c1 * 100 <= c2 * 75 && c1 * 100 <= mi.median * 80)
++            {
++                d.strategy = "Flip";
++                d.target = c2 * 97 / 100;
++                d.buy.push_back(offers[0]);
++            }
++            // Trend: Wölfe springen früher auf steigende Kurse auf (Herdentrieb) und verstärken sie so
++            else if (t.mean6 >= t.mean24 * 1.06 && double(mi.offers) <= t.offers24 * 0.85 && DemandFactor(entry) >= 1.0)
++            {
++                d.strategy = "Trend";
++                d.target = uint64(t.mean6 * 1.10);
++                for (Offer const& o : offers)
++                    if (double(o.unit) <= t.mean6 && d.buy.size() < 2)
++                        d.buy.push_back(o);
++            }
++            // Duell der Häuser: der eigenen Familie nichts wegkaufen; ein Schnäppchen des Gegenhauses wiegt schwerer
++            std::string rivalFam;
++            d.buy.erase(std::remove_if(d.buy.begin(), d.buy.end(), [&](Offer const& o)
++            {
++                std::string const fam = WolfFamilyOf(o.owner);
++                if (!fam.empty() && fam != myFam)
++                    rivalFam = fam;
++                return !fam.empty() && fam == myFam;
++            }), d.buy.end());
++            if (d.buy.empty())
++                continue;
++            d.gain = double(d.target) * 0.93 / double(d.buy.front().unit) - 1.0 + (rivalFam.empty() ? 0.0 : 0.05);
++            if (d.gain * 100.0 < double(minProfit))
+                 continue;
++            deals.push_back(std::move(d));
++        }
++        std::sort(deals.begin(), deals.end(), [](Deal const& x, Deal const& y) { return x.gain > y.gain; });
+ 
+-            Item* auctionItem = sAuctionMgr->GetAItem(a->item_guid);
+-            int32 const prop = auctionItem ? auctionItem->GetItemRandomPropertyId() : 0;
+-            uint64 const key = (uint64(a->item_template) << 32) | uint32(prop);
+-            ItemUsage usage;
+-            auto cached = usageCache.find(key);
+-            if (cached == usageCache.end())
++        uint32 done = 0;
++        for (Deal const& d : deals)
++        {
++            if (done >= maxDeals || positions >= maxPos || !budget)
++                break;
++            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(d.entry);
++            uint64 spentItem = 0;
++            uint32 boughtCount = 0;
++            uint64 boughtTotal = 0;
++            for (Offer const& o : d.buy)
+             {
+-                usage = UsageOf(botAI, a->item_template, prop);
+-                usageCache[key] = usage;
+-                ++evaluated;
++                if (o.buyout > budget || spentItem + o.buyout > perItem)
++                    continue;
++                AuctionEntry* a = house->GetAuction(o.id);
++                if (!a || a->buyout != o.buyout || sCharacterCache->GetCharacterAccountIdByGuid(a->owner) == account)
++                    continue;
++                uint32 const before = bot->GetMoney();
++                WorldPacket packet(CMSG_AUCTION_PLACE_BID, 8 + 4 + 4);
++                packet << auctioneer->GetGUID() << o.id << o.buyout;
++                bot->GetSession()->HandleAuctionPlaceBid(packet);
++                uint32 const after = bot->GetMoney();
++                if (after >= before)
++                    continue;
++                uint64 const paidNow = before - after;
++                RecordTrade(r.house, proto, paidNow / std::max<uint32>(1, o.count));
++                budget -= std::min<uint64>(budget, paidNow);
++                spentItem += paidNow;
++                r.spent += paidNow;
++                boughtCount += o.count;
++                boughtTotal += paidNow;
++                std::string const fam = WolfFamilyOf(o.owner);
++                if (!fam.empty() && fam != myFam)
++                {
++                    LogTrade(bot, r.house, d.entry, o.count, paidNow, 0, "duell", "schnappt weg", o.owner.GetCounter());
++                    if (Verbose())
++                        r.notes.push_back("schnappt Haus " + fam + " ein Angebot weg");
++                }
+             }
+-            else
+-                usage = cached->second;
+-
+-            if (uint8 prio = BuyPriority(usage))
+-                candidates.push_back({a->Id, uint32(price), isBid, prio, usage, a->item_template});
++            if (!boughtCount)
++                continue;
++            ++done;
++            ++positions;
++            ++r.speculated;
++            RememberSpec(me.GetCounter(), d.entry, boughtTotal / boughtCount, d.target, d.strategy);
++            LogTrade(bot, r.house, d.entry, boughtCount, boughtTotal, 0, "kauf", d.strategy);
++            if (Verbose() && proto)
++                r.notes.push_back("Börsenwolf (" + d.strategy + "): kauft " + std::to_string(boughtCount) + "x " + proto->Name1 +
++                                  " für " + std::to_string(boughtTotal) + "c, Ziel " + std::to_string(d.target) + "c/Stück");
+         }
++    }
+ 
+-        std::sort(candidates.begin(), candidates.end(), [](Candidate const& x, Candidate const& y)
+-                  { return x.prio != y.prio ? x.prio > y.prio : x.price < y.price; });
++    // ---------------------------------------------------------------- Handelsgilden der Wölfe
++    // Haus Preismauerer (Allianz): Bank von Sturmwind, Zwergische Handelskammer, Gnomische Rechenmaschine;
++    // Haus Rothschild (Horde): Basar von Orgrimmar, Goblin-Kartell. Zuordnung nach Volk, Heimat = beim Auktionshaus der Stadt,
++    // Kleidung: Gildenwappenrock, Hemd der Gilde, Umhang in Hausfarbe (ab Stufe 30/31).
++    struct TraderGuild
++    {
++        char const* name;
++        TeamId team;
++        std::vector<uint8> races;
++        uint32 map;
++        float x, y, z, o;
++        uint32 shirt;
++        uint32 cloak;
++        uint32 emblem[5];  // Stil, Farbe, Randstil, Randfarbe, Hintergrund – Stil 1/48/98/109 = eigene Wappen aus Client-patch-g.mpq
++    };
+ 
+-        uint32 const account = bot->GetSession()->GetAccountId();
+-        bool gearDone = false;
+-        std::unordered_set<uint32> entriesDone;
+-        for (Candidate const& c : candidates)
++    std::vector<TraderGuild> const& TraderGuilds()
++    {
++        static std::vector<TraderGuild> const g = {
++            {"Bank von Sturmwind", TEAM_ALLIANCE, {1, 4, 11}, 0, -8817.0f, 659.0f, 97.2f, 0.65f, 6833, 7053, {128, 16, 1, 16, 31}},
++            {"Zwergische Handelskammer", TEAM_ALLIANCE, {3}, 0, -4962.0f, -908.0f, 505.2f, 5.4f, 6384, 7053, {1, 16, 0, 13, 32}},
++            {"Gnomische Rechenmaschine", TEAM_ALLIANCE, {7}, 0, -4950.0f, -899.0f, 505.2f, 5.4f, 4334, 7053, {48, 14, 4, 14, 28}},
++            {"Basar von Orgrimmar", TEAM_HORDE, {2, 6, 8}, 1, 1680.0f, -4458.0f, 20.4f, 1.2f, 4330, 7056, {98, 0, 5, 0, 45}},
++            {"Goblin-Kartell", TEAM_HORDE, {5, 10}, 0, -14419.0f, 430.0f, 6.8f, 4.3f, 6796, 7056, {109, 16, 6, 0, 5}},
++        };
++        return g;
++    }
++
++    TraderGuild const* TraderGuildFor(Player* bot)
++    {
++        if (!Opt<bool>("Trader.Guilds", true) || !IsTraderBot(bot))
++            return nullptr;
++        for (TraderGuild const& tg : TraderGuilds())
++            if (tg.team == bot->GetTeamId() && std::find(tg.races.begin(), tg.races.end(), bot->getRace()) != tg.races.end())
++                return &tg;
++        return nullptr;
++    }
++
++    std::mutex g_setupLock;
++    std::unordered_map<ObjectGuid::LowType, uint32> g_setupNext;
++
++    // World-Thread (Karten ruhen): Gilde, Kleidung, Heimatstadt eines Wolfs in Ordnung bringen
++    class WolfSetupOperation : public PlayerbotOperation
++    {
++    public:
++        explicit WolfSetupOperation(ObjectGuid bot) : m_bot(bot) {}
++
++        bool Execute() override
+         {
+-            if (r.bought + r.bids >= maxBuy)
+-                break;
+-            bool const gear = IsGear(c.usage);
+-            if ((gear && gearDone) || entriesDone.count(c.entry) || c.price > budget)
+-                continue;
+-            AuctionEntry* a = house->GetAuction(c.auctionId);
+-            if (!a || sCharacterCache->GetCharacterAccountIdByGuid(a->owner) == account)
+-                continue;
+-            if (botAI->GetAiObjectContext()->GetValue<uint32>("free money for", int32(MoneyFor(c.usage)))->Get() <
+-                c.price)
+-                continue;
+-            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(c.entry);
++            Player* bot = ObjectAccessor::FindConnectedPlayer(m_bot);
++            if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported())
++                return false;
++            PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
++            if (!botAI || !SwBotAuction::IsEligible(bot, botAI))
++                return false;
++            TraderGuild const* tg = TraderGuildFor(bot);
++            if (!tg)
++                return false;
+ 
+-            uint32 const before = bot->GetMoney();
+-            WorldPacket packet(CMSG_AUCTION_PLACE_BID, 8 + 4 + 4);
+-            packet << auctioneer->GetGUID() << c.auctionId << c.price;
+-            bot->GetSession()->HandleAuctionPlaceBid(packet);
+-            uint32 const after = bot->GetMoney();
+-            if (after >= before)
+-                continue;
++            // 1. Gilde: alte verlassen, der Handelsgilde beitreten – der erste Wolf gründet sie und setzt das Wappen
++            Guild* target = sGuildMgr->GetGuildByName(tg->name);
++            if (!target || bot->GetGuildId() != target->GetId())
++            {
++                if (bot->GetGuildId())
++                    if (Guild* old = sGuildMgr->GetGuildById(bot->GetGuildId()))
++                        old->DeleteMember(bot->GetGUID(), false, false, true);
++                if (!target)
++                {
++                    Guild* g = new Guild();
++                    if (g->Create(bot, tg->name))
++                    {
++                        sGuildMgr->AddGuild(g);
++                        g->HandleSetEmblem(EmblemInfo(tg->emblem[0], tg->emblem[1], tg->emblem[2], tg->emblem[3], tg->emblem[4]));
++                        LOG_INFO("playerbots", "[BotAuction] {} gründet die Handelsgilde „{}“", bot->GetName(), tg->name);
++                    }
++                    else
++                        delete g;
++                }
++                else if (target->AddMember(bot->GetGUID(), GR_MEMBER))
++                    LOG_INFO("playerbots", "[BotAuction] {} tritt der Handelsgilde „{}“ bei", bot->GetName(), tg->name);
++            }
+ 
+-            budget -= std::min<uint64>(budget, before - after);
+-            r.spent += before - after;
+-            entriesDone.insert(c.entry);
+-            if (gear)
+-                gearDone = true;
+-            if (c.isBid)
+-                ++r.bids;
+-            else
+-                ++r.bought;
+-            if (Verbose() && proto)
+-                r.notes.push_back(std::string(c.isBid ? "bietet " : "kauft ") + proto->Name1 + " für " +
+-                                  std::to_string(c.price) + "c");
++            // 2. Kleidung: Wappenrock, Hemd und Umhang der Gilde (Umhang erst ab seiner Mindeststufe)
++            auto ensure = [bot](uint8 slot, uint32 entry)
++            {
++                if (!entry)
++                    return;
++                Item* cur = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
++                if (cur && cur->GetEntry() == entry)
++                    return;
++                ItemTemplate const* p = sObjectMgr->GetItemTemplate(entry);
++                if (!p || p->RequiredLevel > bot->GetLevel())
++                    return;
++                if (cur)
++                    bot->DestroyItem(INVENTORY_SLOT_BAG_0, slot, true);
++                uint16 dest = 0;
++                if (bot->CanEquipNewItem(slot, dest, entry, false) == EQUIP_ERR_OK)
++                    bot->EquipNewItem(dest, entry, true);
++            };
++            if (bot->GetGuildId())
++                ensure(EQUIPMENT_SLOT_TABARD, 5976);
++            ensure(EQUIPMENT_SLOT_BODY, tg->shirt);
++            ensure(EQUIPMENT_SLOT_BACK, tg->cloak);
++
++            // 3. Heimatstadt: wer sich entfernt hat, kehrt zum Auktionshaus seiner Stadt zurück
++            float const radius = float(Opt<uint32>("Trader.HomeRadius", 120));
++            if (bot->IsAlive() && !bot->IsInCombat() && !bot->InBattleground() && !bot->GetMap()->Instanceable() &&
++                (bot->GetMapId() != tg->map || bot->GetDistance2d(tg->x, tg->y) > radius))
++            {
++                bot->TeleportTo(tg->map, tg->x + frand(-6.0f, 6.0f), tg->y + frand(-6.0f, 6.0f), tg->z, tg->o);
++            }
++            return true;
+         }
+-    }
++
++        ObjectGuid GetBotGuid() const override { return m_bot; }
++        uint32 GetPriority() const override { return 4; }
++        std::string GetName() const override { return "SwWolfSetup"; }
++        bool IsValid() const override { return ObjectAccessor::FindConnectedPlayer(m_bot) != nullptr; }
++
++    private:
++        ObjectGuid m_bot;
++    };
+ 
+     class BotAuctionVisitOperation : public PlayerbotOperation
+     {
+@@ -463,12 +2809,31 @@ namespace
+                 return false;
+ 
+             VisitResult r;
++            r.house = HouseId(auctioneer);
++            bool const wolf = IsTraderBot(bot);
++            if (wolf)
++                RegisterWolf(bot);
++            SetHouseId(house, r.house);
++            ConsumeDue(bot, r);
+             CollectMail(bot, botAI, r);
++            Market const market = BuildMarket(house, bot->GetGUID());
++            StoreSnapshot(house, market);
++            Observe(house, market);
++            if (Opt<bool>("Buy", true))
++                FollowUpBids(bot, auctioneer, house, r);
+             if (Opt<bool>("Sell", true))
+-                SellItems(bot, botAI, auctioneer, house, r);
++                SellItems(bot, botAI, auctioneer, market, r);
+             if (Opt<bool>("Buy", true))
+-                BuyItems(bot, botAI, auctioneer, house, r);
+-            if (r.bought)
++            {
++                BuyItems(bot, botAI, auctioneer, house, market, r);
++                ShopNeeds(bot, auctioneer, house, market, r);
++                CraftForMarket(bot, auctioneer, house, market, r);
++            }
++            if (wolf)
++                TraderDeals(bot, auctioneer, house, market, r);
++            else if (Opt<bool>("Speculate", true))
++                Speculate(bot, auctioneer, house, market, r);
++            if (r.bought || r.speculated)
+                 CollectMail(bot, botAI, r);  // Sofortkäufe kommen ohne Verzögerung per Post
+ 
+             if (r.Changed())
+@@ -481,11 +2846,13 @@ namespace
+                 std::string notes;
+                 for (std::string const& n : r.notes)
+                     notes += (notes.empty() ? "" : "; ") + n;
++                if (r.vendorOnly)
++                    notes += (notes.empty() ? "" : "; ") + std::to_string(r.vendorOnly) + " Waren lohnen nur beim Händler";
+                 LOG_INFO("playerbots",
+-                         "[BotAuction] {} (Stufe {}, {}g): {} eingestellt, {} gekauft, {} Gebote, {}c ausgegeben, "
++                         "[BotAuction] {}{} (Stufe {}, {}g): {} eingestellt, {} gekauft, {} Gebote, {} spekuliert, {}c ausgegeben, "
+                          "Post: {}c / {} Gegenstände / {} gelöscht{}{}",
+-                         bot->GetName(), bot->GetLevel(), bot->GetMoney() / SW_GOLD, r.sold, r.bought, r.bids,
+-                         r.spent, r.moneyTaken, r.itemsTaken, r.mailsDeleted, notes.empty() ? "" : " – ", notes);
++                         bot->GetName(), wolf ? std::string(" [Wolf der Beutebucht · ") + Family(bot) + "]" : std::string(), bot->GetLevel(), bot->GetMoney() / SW_GOLD, r.sold, r.bought, r.bids,
++                         r.speculated, r.spent, r.moneyTaken, r.itemsTaken, r.mailsDeleted, notes.empty() ? "" : " – ", notes);
+             }
+             return true;
+         }
+@@ -526,7 +2893,18 @@ namespace SwBotAuction
+     {
+         if (!IsEligible(bot, botAI) || Now() < botAI->rpgInfo.auctionNextVisit)
+             return false;
+-        return roll_chance_i(Opt<int32>("PreferChance", 35));
++        // Mit gutem Grund (Ware, die sich im Auktionshaus lohnt, oder Gold zum Einkaufen/Spekulieren) voll,
++        // sonst nur ein Viertel der PreferChance – wer nichts zu handeln hat, geht seltener hin.
++        int32 const chance = Opt<int32>("PreferChance", 35);
++        bool reason = IsTraderBot(bot) || bot->GetMoney() >= uint64(Opt<uint32>("SpeculateMinGold", 20)) * SW_GOLD;
++        if (!reason)
++            for (Item* item : BagItems(bot))
++                if (PreferAuction(bot, item) || IsSpeculation(bot, item->GetEntry()))
++                {
++                    reason = true;
++                    break;
++                }
++        return roll_chance_i(reason ? chance : chance / 4);
+     }
+ 
+     void OnAuctioneerReached(Player* bot, PlayerbotAI* botAI, Creature* auctioneer)
+@@ -537,17 +2915,109 @@ namespace SwBotAuction
+         uint32 const now = Now();
+         if (now < info.auctionNextVisit)
+             return;
+-        uint32 const cooldown = Opt<uint32>("VisitCooldownMinutes", 20) * MINUTE;
++        // Wölfe beobachten den Markt öfter (halbe Abklingzeit)
++        uint32 const cooldown = Opt<uint32>("VisitCooldownMinutes", 20) * MINUTE / (IsTraderBot(bot) ? 2 : 1);
+         info.auctionNextVisit = now + urand(cooldown / 2, cooldown * 3 / 2);
+         PlayerbotWorldThreadProcessor::instance().QueueOperation(
+             std::make_unique<BotAuctionVisitOperation>(bot->GetGUID(), auctioneer->GetGUID()));
+     }
+ 
+-    void ProcessPending(Player* /*bot*/, PlayerbotAI* botAI)
++    bool IsWolf(Player* bot) { return bot && sRandomPlayerbotMgr.IsRandomBot(bot) && IsTraderBot(bot); }
++
++    bool IsTraderGuildName(std::string const& name)
++    {
++        for (TraderGuild const& tg : TraderGuilds())
++            if (name == tg.name)
++                return true;
++        return false;
++    }
++
++    bool IsTraderGuild(uint32 guildId)
++    {
++        if (!guildId)
++            return false;
++        Guild* g = sGuildMgr->GetGuildById(guildId);
++        return g && IsTraderGuildName(g->GetName());
++    }
++
++    bool PreferAuction(Player* bot, Item* item)
++    {
++        if (!bot || !item)
++            return false;
++        ItemTemplate const* proto = item->GetTemplate();
++        if (!proto || item->IsSoulBound() || !item->CanBeTraded() || IsFactoryGift(proto))
++            return false;
++        bool gaveUp = false;
++        LastAsk(bot->GetGUID().GetCounter(), proto->ItemId, &gaveUp);
++        if (gaveUp)
++            return false;  // Ladenhüter: lieber zum Händler
++        AuctionHouseObject const* house = sAuctionMgr->GetAuctionsMap(bot->GetFaction());
++        std::shared_ptr<Market const> snap = house ? Snapshot(house) : nullptr;
++        return WorthAuction(proto, item->GetCount(), Lookup(snap.get(), proto), DemandFactor(proto->ItemId));
++    }
++
++    bool IsSpeculation(Player* bot, uint32 itemEntry)
++    {
++        uint64 paid = 0;
++        return bot && SpecPaid(bot->GetGUID().GetCounter(), itemEntry, paid);
++    }
++
++    void ProcessPending(Player* bot, PlayerbotAI* botAI)
+     {
++        if (bot && botAI && IsEligible(bot, botAI) && TraderGuildFor(bot))
++        {
++            uint32 const now = Now();
++            bool due = false;
++            {
++                std::lock_guard<std::mutex> lock(g_setupLock);
++                uint32& next = g_setupNext[bot->GetGUID().GetCounter()];
++                if (now >= next)
++                {
++                    next = now + Opt<uint32>("Trader.SetupMinutes", 5) * MINUTE + urand(0, 60);
++                    due = true;
++                }
++            }
++            if (due)
++                PlayerbotWorldThreadProcessor::instance().QueueOperation(std::make_unique<WolfSetupOperation>(bot->GetGUID()));
++        }
+         if (!botAI || !botAI->rpgInfo.auctionEquipPending)
+             return;
+         botAI->rpgInfo.auctionEquipPending = false;
+         botAI->DoSpecificAction("equip upgrades packet action", Event(), true);
+     }
++
++    bool KeepOnRefresh(Player* bot, Item* item, uint32& kept)
++    {
++        if (!bot || !item || !Opt<bool>("Refresh.KeepTradeGoods", true) || !sRandomPlayerbotMgr.IsRandomBot(bot))
++            return false;
++        if (kept >= Opt<uint32>("Refresh.KeepMaxStacks", 16))
++            return false;
++        ItemTemplate const* p = item->GetTemplate();
++        if (!p || item->IsSoulBound() || !item->CanBeTraded() || item->IsNotEmptyBag() ||
++            p->Bonding == BIND_WHEN_PICKED_UP || p->Bonding == BIND_QUEST_ITEM)
++            return false;
++        // Börsenware und Hergestelltes, Handwerksware (Erz, Barren, Stoff, Leder, Kräuter …), Edelsteine;
++        // Ausrüstung ab „selten“ nur, wenn sie sich im Auktionshaus lohnt
++        bool keep = IsSpeculation(bot, p->ItemId) || p->Class == ITEM_CLASS_TRADE_GOODS || p->Class == ITEM_CLASS_GEM;
++        if (!keep && (p->Class == ITEM_CLASS_WEAPON || p->Class == ITEM_CLASS_ARMOR) && p->Quality >= ITEM_QUALITY_UNCOMMON)
++            keep = PreferAuction(bot, item);
++        if (keep)
++            ++kept;
++        return keep;
++    }
++
++    bool GoldEconomy() { return Opt<bool>("Gold.Economy", true); }
++
++    uint32 RandomizedMoney(Player* bot, uint32 rolled)
++    {
++        if (!bot)
++            return rolled;
++        if (IsWolf(bot))  // Wölfe: gleiches Startkapital, Gold nur durch Handel (mit Goldwirtschaft würfelt nichts nach)
++            return GoldEconomy() ? bot->GetMoney() : std::max<uint32>(rolled, bot->GetMoney());
++        if (!sRandomPlayerbotMgr.IsRandomBot(bot) || !GoldEconomy())
++            return rolled;
++        // Goldwirtschaft: behalten, was verdient wurde – nur eine Untergrenze, damit Reparatur und Ausbildung gehen
++        uint32 const floor = bot->GetLevel() * Opt<uint32>("Gold.FloorPerLevelCopper", 2000);
++        return std::max<uint32>(bot->GetMoney(), floor);
++    }
+ }
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+index f64a090..64b384e 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -12,13 +12,23 @@
+  * PlayerbotOperation ein; die eigentliche Arbeit läuft im World-Thread über dieselben
+  * Handler wie bei einem echten Client (HandleAuctionSellItem / HandleAuctionPlaceBid).
+  *
++ * Preise (SW Börse, Patch 0019): jede Ware hat einen Grundwert (Händlerpreis × Faktor nach Warenart und
++ * Qualität, dieselbe Tabelle wie lua_scripts/AHBot.lua). Der Marktwert mischt ihn mit dem Median der laufenden
++ * Angebote – je mehr Angebote, desto mehr zählt der Markt. Verkäufer unterbieten knapp, folgen aber keinem
++ * Verramschen; Spekulanten kaufen deutlich unter Marktwert und stellen später mit Gewinn wieder ein.
++ *
+  * Schalter: Playerbots.BotAuction.* (siehe playerbots.conf).
+  */
+ 
+ #ifndef SW_BOT_AUCTION_H
+ #define SW_BOT_AUCTION_H
+ 
++#include "Define.h"
++
++#include <string>
++
+ class Creature;
++class Item;
+ class Player;
+ class PlayerbotAI;
+ 
+@@ -40,6 +50,32 @@ namespace SwBotAuction
+ 
+     // Map-Thread: Nacharbeit nach einem Besuch (ersteigerte Ausrüstung anlegen)
+     void ProcessPending(Player* bot, PlayerbotAI* botAI);
++
++    // Ware, die der Bot zum Spekulieren gekauft hat (nicht beim Händler verkaufen); thread-sicher
++    bool IsSpeculation(Player* bot, uint32 itemEntry);
++
++    // Händler oder Auktionshaus? true = der erwartete Erlös im Auktionshaus (Marktwert × Nachfrage, abzüglich
++    // Gebühren) schlägt den Händlerpreis deutlich. Nutzt den Markt-Schnappschuss des letzten Besuchs; thread-sicher.
++    bool PreferAuction(Player* bot, Item* item);
++
++    // „Wolf der Beutebucht“ (seltene Händler-Eigenschaft, Haus Rothschild = Horde, Haus Preismauerer = Allianz)
++    bool IsWolf(Player* bot);
++
++    // SW Marktleben (D): Goldwirtschaft – Random-Bots behalten beim Neu-Würfeln ihr verdientes Gold (nur eine
++    // Untergrenze Gold.FloorPerLevelCopper je Stufe), statt es neu ausgewürfelt zu bekommen; das Taschengeld beim
++    // Auffrischen entfällt. Wölfe bekommen wie bisher nie weniger als vorher.
++    bool GoldEconomy();
++
++    // SW Handwerkerkette: Beim Auffrischen (PlayerbotFactory::ClearInventory, alle 1–5 Std) löscht Playerbots die
++    // Taschen. Handelsware bleibt: Börsenware/Hergestelltes, Handwerksware, Edelsteine, lohnende Ausrüstung –
++    // höchstens Refresh.KeepMaxStacks Stapel (kept zählt mit). true = behalten.
++    bool KeepOnRefresh(Player* bot, Item* item, uint32& kept);
++    uint32 RandomizedMoney(Player* bot, uint32 rolled);
++
++    // Handelsgilden der Wölfe (Bank von Sturmwind, Zwergische Handelskammer, Gnomische Rechenmaschine, Basar von Orgrimmar,
++    // Goblin-Kartell): Playerbots verteilt keine fremden Bots hinein und lässt Mitglieder nicht austreten
++    bool IsTraderGuild(uint32 guildId);
++    bool IsTraderGuildName(std::string const& name);
+ }
+ 
+ #endif
+diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFactory.cpp
+index 4871cc2..efa4769 100644
+--- a/src/Bot/Factory/PlayerbotFactory.cpp
++++ b/src/Bot/Factory/PlayerbotFactory.cpp
+@@ -4,6 +4,7 @@
+  * or (at your option) any later version.
+  */
+ 
++#include "SwBotAuction.h"
+ #include "PlayerbotFactory.h"
+ #include "PlayerbotsDatabase.h"
+ #include "AccountMgr.h"
+@@ -1078,7 +1079,11 @@ void PlayerbotFactory::Randomize(bool incremental)
+ 
+     pmo = sPerfMonitor.start(PERF_MON_RNDBOT, "PlayerbotFactory_Save");
+     LOG_DEBUG("playerbots", "Saving to DB...");
+-    bot->SetMoney(urand(level * 100000, level * 5 * 100000));
++    // SW Börse: Wölfe der Beutebucht horten Gold – beim Neu-Würfeln nie weniger als bisher.
++    // SW Marktleben (D): mit Goldwirtschaft behalten alle Random-Bots ihr Gold (Untergrenze je Stufe); nur wer noch
++    // gar nichts hat (neu angelegt), bekommt das ausgewürfelte Startgeld.
++    uint32 const rolledMoney = urand(level * 100000, level * 5 * 100000);
++    bot->SetMoney(bot->GetMoney() ? SwBotAuction::RandomizedMoney(bot, rolledMoney) : rolledMoney);
+     bot->SetHealth(bot->GetMaxHealth());
+     bot->SetPower(POWER_MANA, bot->GetMaxPower(POWER_MANA));
+     bot->SaveToDB(false, false);
+@@ -1965,6 +1970,9 @@ public:
+             keep.insert(id);
+             return true;
+         }
++        // SW Handwerkerkette: Handelsware übersteht das Auffrischen (Rohstoffe, Börsenware, Hergestelltes)
++        if (SwBotAuction::KeepOnRefresh(bot, item, kept))
++            return true;
+ 
+         bot->DestroyItem(item->GetBagSlot(), item->GetSlot(), true);
+         return true;
+@@ -1984,6 +1992,7 @@ private:
+ 
+     Player* bot;
+     std::set<uint32> keep;
++    uint32 kept = 0;
+ };
+ 
+ bool PlayerbotFactory::CanEquipArmor(ItemTemplate const* proto)
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 0a0a28c..1c4a321 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -31,6 +31,7 @@
+ #include "PlayerbotAI.h"
+ #include "PlayerbotAIConfig.h"
+ #include "PlayerbotFactory.h"
++#include "SwBotAuction.h"
+ #include "PlayerbotTextMgr.h"
+ #include "Playerbots.h"
+ #include "Position.h"
+@@ -2453,8 +2454,12 @@ void RandomPlayerbotMgr::Refresh(Player* bot)
+     if (bot->GetMaxPower(POWER_ENERGY) > 0)
+         bot->SetPower(POWER_ENERGY, bot->GetMaxPower(POWER_ENERGY));
+ 
+-    uint32 money = bot->GetMoney();
+-    bot->SetMoney(money + 500 * sqrt(urand(1, bot->GetLevel() * 5)));
++    // SW Marktleben (D): mit Goldwirtschaft kein Taschengeld beim Auffrischen – Gold wird verdient
++    if (!SwBotAuction::GoldEconomy())
++    {
++        uint32 money = bot->GetMoney();
++        bot->SetMoney(money + 500 * sqrt(urand(1, bot->GetLevel() * 5)));
++    }
+ 
+     if (bot->GetGroup())
+         botAI->LeaveOrDisbandGroup();
+diff --git a/src/Mgr/Guild/PlayerbotGuildMgr.cpp b/src/Mgr/Guild/PlayerbotGuildMgr.cpp
+index 378e1e4..adbac94 100644
+--- a/src/Mgr/Guild/PlayerbotGuildMgr.cpp
++++ b/src/Mgr/Guild/PlayerbotGuildMgr.cpp
+@@ -4,6 +4,7 @@
+  * or (at your option) any later version.
+  */
+ 
++#include "SwBotAuction.h"
+ #include "PlayerbotGuildMgr.h"
+ #include "CharacterCache.h"
+ #include "DatabaseEnv.h"
+@@ -202,6 +203,8 @@ void PlayerbotGuildMgr::ValidateGuildCache()
+     for (auto it = dbGuilds.begin(); it != dbGuilds.end(); it++)
+     {
+         uint32 guildId = it->first;
++        if (SwBotAuction::IsTraderGuildName(it->second))  // SW Börse: in Handelsgilden keine zufälligen Bots verteilen
++            continue;
+         GuildCache cache;
+         cache.name = it->second;
+         cache.maxMembers = sPlayerbotAIConfig.RandomBotGuildSizeMax;

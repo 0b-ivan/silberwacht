@@ -1,0 +1,62 @@
+diff -ru a/packages/client/components/rtc/VoiceProcessor.ts b/packages/client/components/rtc/VoiceProcessor.ts
+--- a/packages/client/components/rtc/VoiceProcessor.ts
++++ b/packages/client/components/rtc/VoiceProcessor.ts
+@@ -1,10 +1,17 @@
+ import { AudioProcessorOptions, Track, TrackProcessor } from "livekit-client";
+-import { RNNoiseNode } from "livekit-rnnoise-processor";
++import type { RNNoiseNode } from "livekit-rnnoise-processor";
+ import { createEffect, createRoot, on } from "solid-js";
+ 
+ import { CONFIGURATION } from "@revolt/common";
+ import { Voice } from "@revolt/state/stores/Voice";
+ 
++/**
++ * Silberwacht (SW-782): RNNoise erst beim Sprachchat nachladen. Die Bibliothek leitet beim Laden von AudioWorkletNode ab –
++ * Safari kennt das nur über HTTPS, ein fester Import ließ den ganzen Client auf dem iPhone im LAN (HTTP) abstürzen.
++ * Ohne AudioWorklet gibt es die verbesserte Rauschunterdrückung nicht, der Rest läuft.
++ */
++let SwRNNoise: typeof RNNoiseNode | undefined;
++
+ export class VoiceProcessor implements TrackProcessor<
+   Track.Kind.Audio,
+   AudioProcessorOptions
+@@ -72,10 +79,18 @@
+   }
+ 
+   async init(opts: AudioProcessorOptions): Promise<void> {
+-    await RNNoiseNode.loadModule(
+-      opts.audioContext,
+-      CONFIGURATION.RNNOISE_WORKLET_CDN_URL,
+-    );
++    if (!SwRNNoise && typeof AudioWorkletNode !== "undefined") {
++      try {
++        const { RNNoiseNode: Knoten } = await import("livekit-rnnoise-processor");
++        await Knoten.loadModule(
++          opts.audioContext,
++          CONFIGURATION.RNNOISE_WORKLET_CDN_URL,
++        );
++        SwRNNoise = Knoten;
++      } catch (e) {
++        console.warn("RNNoise nicht verfügbar", e);
++      }
++    }
+     return this.build(opts);
+   }
+ 
+@@ -98,14 +113,14 @@
+       this.sourceNode?.disconnect();
+     }
+ 
+-    if (this.settings.noiseSupression === "enhanced") {
++    if (this.settings.noiseSupression === "enhanced" && SwRNNoise) {
+       // Create a new highpass filter
+       this.highpassNode = context.createBiquadFilter();
+       this.highpassNode.type = "highpass";
+       this.highpassNode.frequency.value = 50;
+       this.highpassNode.Q.value = Math.SQRT1_2;
+ 
+-      this.noiseSuppressionNode = new RNNoiseNode(this.audioContext!);
++      this.noiseSuppressionNode = new SwRNNoise(this.audioContext!);
+       this.highpassNode.connect(this.noiseSuppressionNode);
+ 
+       // Create a new dynamics compressor

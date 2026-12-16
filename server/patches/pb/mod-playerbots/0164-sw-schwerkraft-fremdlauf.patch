@@ -1,0 +1,304 @@
+Silberwacht SW-664: Schwerkraft – fremde Läufe in der Spur, Fremdlauf-in-die-Luft-Meldung, Sturz ohne KI-Abbruch (Schalter schwerkraft-fallruhe)
+
+Auf 0161 (unabhängig von 0162/0163, berührt nur SwSchwerkraft.*). Messung 9.12. 03:11 – 10.12. 01:33 (Server.log,
+47 857 „hing … fällt“, davon 6 023 ab 5 m; Gelände-/Wasserhöhe aus den .map-Dateien nachgemessen): die Fälle sind echt
+(5 392 über freiem Gelände, Bot-Z 6–8 m über dem Boden, kein Messfehler der Höhe). Höhen in festen Stufen (2–3 m im Kampf,
+3,5–4,5 m, 6,5–7,5 m), unabhängig von Volk, Klasse und Ort; derselbe Bot hängt alle 8–20 s erneut (Episoden 3 924).
+62 % der Fälle ab 5 m stehen höher als Start und Ziel jedes gemerkten Laufs – die Bewegung, die sie hinaufbringt, lief
+nicht über DoMovePoint/Sprung/Rückstoß und fehlte in der Spur. Außerdem brach die KI den Sturz meist sofort ab
+(nächster Lauf startete aus der Luft, z. B. Tengin 17:18:24 → 0,8 s später „Punkt kurz“ ab z 136,0 statt 129,4).
+
+1. Spur: jeder Lauf mit neuer Spline-Id, den nicht Merke gestartet hat, wird als „fremd <Erzeuger>“ gemerkt
+   (Verfolgen, Folgen, Punkt, Pfad, Effekt, Flucht, Flug, Fall, direkt). Derselbe fremde Lauf binnen 5 s ersetzt nur
+   das Ziel (Verfolgen startet alle paar hundert ms neu). Kosten: ein Id-Vergleich je KI-Aufruf (Config nur alle 10 s gelesen).
+2. Endet ein fremder Lauf in der Luft (> 2 m über begehbarem Netz, selbst nicht auf dem Netz), wird das im 2-s-Takt
+   einmal je Lauf geprüft und je Bot höchstens alle 10 min gemeldet: „SW Schwerkraft: <Name> Fremdlauf (<Art>) endet
+   x m über dem Boden bei (…) – <Spur>“; Stundenzeile zählt alle. (Kein „hing“/„steht“ im Text: zählt nicht in die
+   Echtheits-Kennzahl.) Schalter Playerbots.SwSchwerkraft.Fremdlauf (1).
+3. Schalter „schwerkraft-fallruhe“ (SwSchalter, Stufe aus/beta/an): beginnt ein Sturz, ruht die KI für die Fallzeit
+   + 150 ms (computeFallTime), damit StopMoving ihn nicht mitten in der Luft anhält. Fallen() leert den
+   Bewegungserzeuger ohnehin. Bei „aus“ läuft dieser Teil nicht. Beta-Bots gegen Rest vergleicht der Echtheitswächter.
+
+diff --git a/src/Bot/SwSchwerkraft.cpp b/src/Bot/SwSchwerkraft.cpp
+index dde44f9..1ca9693 100644
+--- a/src/Bot/SwSchwerkraft.cpp
++++ b/src/Bot/SwSchwerkraft.cpp
+@@ -18,9 +18,11 @@
+ #include "PlayerbotAI.h"
+ #include "ScriptMgr.h"
+ #include "StringFormat.h"
++#include "SwSchalter.h"
+ #include "Timer.h"
+ #include <atomic>
+ #include <cmath>
++#include <cstring>
+ #include <mutex>
+ #include <unordered_map>
+ 
+@@ -35,6 +37,8 @@ namespace
+     std::atomic<uint32> g_gefallen{0}, g_gehoben{0}, g_gelaende{0}, g_hinweis{0}, g_etappe{0};
+     // SW 0125: warum eine gerade Linie blieb (zur Kontrolle im Stundenlog)
+     std::atomic<uint32> g_bleibtAus{0}, g_bleibtBoden{0}, g_halt{0};
++    // SW 0164 (SW-664): fremde Läufe mit Ziel in der Luft, Stürze mit ruhender KI
++    std::atomic<uint32> g_fremdLuft{0}, g_fallruhe{0};
+     uint32 g_naechsteSumme = 0;  // nur Welt-Thread
+ 
+     // Liegt in (x, y) ein begehbares Polygon des Navigationsnetzes nahe der Höhe z (± hoch)? Dieselben Daten, über die
+@@ -126,19 +130,76 @@ namespace
+ {
+     void MerkeIn(Unit* bot, SwSchwerkraftSpur& s, char const* art, float tx, float ty, float tz)
+     {
+-        SwSchwerkraftSpur::Bewegung& b = s.letzte[s.pos];
+-        s.pos = uint8((s.pos + 1) % s.letzte.size());
+-        b.ms = std::max<uint32>(1, getMSTime());
++        uint32 const jetzt = std::max<uint32>(1, getMSTime());
++        // SW 0164: Verfolgen startet alle paar hundert ms einen neuen Lauf – derselbe fremde Lauf binnen 5 s
++        // ersetzt nur das Ziel des letzten Eintrags, statt die eigenen Befehle aus der Spur zu drängen
++        SwSchwerkraftSpur::Bewegung& vor = s.letzte[(s.pos + s.letzte.size() - 1) % s.letzte.size()];
++        bool const fremd = std::strncmp(art, "fremd", 5) == 0;
++        SwSchwerkraftSpur::Bewegung& b = (fremd && vor.ms && vor.art == art && getMSTimeDiff(vor.ms, jetzt) < 5000)
++                                              ? vor
++                                              : s.letzte[s.pos];
++        if (&b != &vor)
++        {
++            s.pos = uint8((s.pos + 1) % s.letzte.size());
++            b.fx = bot->GetPositionX();
++            b.fy = bot->GetPositionY();
++            b.fz = bot->GetPositionZ();
++        }
++        b.ms = jetzt;
+         b.art = art;
+-        b.fx = bot->GetPositionX();
+-        b.fy = bot->GetPositionY();
+-        b.fz = bot->GetPositionZ();
+         b.tx = tx;
+         b.ty = ty;
+         b.tz = tz;
+         b.punkte = (bot->movespline->Initialized() && !bot->movespline->Finalized())
+                        ? uint16(bot->movespline->_Spline().last() - bot->movespline->_Spline().first() + 1)
+                        : 0;
++        if (bot->movespline->Initialized())
++            s.splineId = bot->movespline->GetId();
++    }
++
++    // SW 0164: Schalter .Fremdlauf – wird bei jedem KI-Aufruf gebraucht, daher nur alle 10 s aus der Config gelesen
++    bool FremdlaufAn(uint32 jetzt)
++    {
++        static std::atomic<uint32> stand{0};  // Bit 0: an, übrige Bits: Zeitpunkt der letzten Abfrage
++        uint32 const st = stand.load(std::memory_order_relaxed);
++        if (st && getMSTimeDiff(st & ~1u, jetzt) < 10 * IN_MILLISECONDS)
++            return st & 1u;
++        bool const an = An("Fremdlauf");
++        stand.store((std::max<uint32>(2, jetzt) & ~1u) | (an ? 1u : 0u), std::memory_order_relaxed);
++        return an;
++    }
++
++    // SW 0164 (SW-664): Art eines Laufs, den nicht Merke gestartet hat – nach dem Bewegungserzeuger im Steuer- bzw.
++    // aktiven Platz. „fremd direkt“: ein Spline ohne Erzeuger (MoveSplineInit von Hand, Drehen, Bord-/Kailauf).
++    char const* FremdArt(Unit* u)
++    {
++        if (u->movespline->isFalling())
++            return "fremd Fall";
++        MotionMaster* mm = u->GetMotionMaster();
++        MovementGeneratorType t = mm->GetMotionSlotType(MOTION_SLOT_CONTROLLED);
++        if (t == NULL_MOTION_TYPE)
++            t = mm->GetMotionSlotType(MOTION_SLOT_ACTIVE);
++        switch (t)
++        {
++            case CHASE_MOTION_TYPE:
++                return "fremd Verfolgen";
++            case FOLLOW_MOTION_TYPE:
++                return "fremd Folgen";
++            case POINT_MOTION_TYPE:
++                return "fremd Punkt";
++            case ESCORT_MOTION_TYPE:
++                return "fremd Pfad";
++            case EFFECT_MOTION_TYPE:
++                return "fremd Effekt";
++            case FLEEING_MOTION_TYPE:
++            case TIMED_FLEEING_MOTION_TYPE:
++            case CONFUSED_MOTION_TYPE:
++                return "fremd Flucht";
++            case FLIGHT_MOTION_TYPE:
++                return "fremd Flug";
++            default:
++                return "fremd direkt";
++        }
+     }
+ 
+     // Kern für Bots und Stadtbürger: der eben gestartete Lauf (höchstens maxAlt ms alt) ist eine gerade Notlinie →
+@@ -302,18 +363,53 @@ namespace
+ 
+     // Kern für Bots und Stadtbürger: alle 2 s im Stand – hängt in der Luft → fällt, steckt im Gelände → nach oben.
+     // wer: Vorsatz im Log („“ für Bots, „Bürger “)
+-    void TickKern(Unit* bot, SwSchwerkraftSpur& s, bool ausgenommen, char const* wer)
++    // Rückgabe: Fallhöhe, wenn jetzt ein Sturz begann (sonst 0)
++    float TickKern(Unit* bot, SwSchwerkraftSpur& s, bool ausgenommen, char const* wer)
+     {
+         uint32 const jetzt = getMSTime();
++        Movement::MoveSpline const* ms = bot->movespline;
++        // SW 0164 (SW-664): fremde Läufe in die Spur (bei jedem KI-Aufruf, nur ein Vergleich der Spline-Id)
++        bool const fremdAn = bot->IsPlayer() && FremdlaufAn(jetzt);
++        if (fremdAn && ms->Initialized() && !ms->Finalized() && ms->GetId() != s.splineId)
++        {
++            G3D::Vector3 const ziel = ms->FinalDestination();
++            MerkeIn(bot, s, FremdArt(bot), ziel.x, ziel.y, ziel.z);
++            s.fremdId = ms->GetId();
++        }
+         if (s.letztePruefung && getMSTimeDiff(s.letztePruefung, jetzt) < 2000)
+-            return;
++            return 0.0f;
+         s.letztePruefung = std::max<uint32>(1, jetzt);
+-        if (!An("Enable") || ausgenommen || AusgenommenFigur(bot) || !bot->movespline->Finalized())
+-            return;
++        if (!An("Enable") || ausgenommen || AusgenommenFigur(bot))
++            return 0.0f;
++        if (!ms->Finalized())
++        {
++            // SW 0164: endet ein fremder Lauf in der Luft (über begehbarem Boden, nicht auf dem Netz)? Einmal je Lauf
++            // prüfen und melden – so zeigt das Log, welche Bewegung die Bots hinaufbringt.
++            if (fremdAn && s.fremdId && s.fremdId == ms->GetId() && ms->Initialized())
++            {
++                s.fremdId = 0;
++                G3D::Vector3 const ziel = ms->FinalDestination();
++                float const unten = bot->GetMapHeight(ziel.x, ziel.y, ziel.z + 0.5f, true, 80.0f);
++                if (unten > INVALID_HEIGHT && ziel.z - unten > 2.0f && ziel.z - unten <= 60.0f &&
++                    !AufNetz(bot, ziel.x, ziel.y, ziel.z, 1.2f) && AufNetz(bot, ziel.x, ziel.y, unten, 2.0f))
++                {
++                    ++g_fremdLuft;
++                    if (!s.fremdLogMs || getMSTimeDiff(s.fremdLogMs, jetzt) > 10 * MINUTE * IN_MILLISECONDS)
++                    {
++                        s.fremdLogMs = std::max<uint32>(1, jetzt);
++                        SwSchwerkraftSpur::Bewegung const& b = s.letzte[(s.pos + s.letzte.size() - 1) % s.letzte.size()];
++                        LOG_INFO("playerbots", "SW Schwerkraft: {}{} Fremdlauf ({}) endet {:.1f} m über dem Boden bei "
++                                               "({:.1f} {:.1f} {:.1f}) – {}",
++                                 wer, bot->GetName(), b.art, ziel.z - unten, ziel.x, ziel.y, ziel.z, Spur(bot, s));
++                    }
++                }
++            }
++            return 0.0f;
++        }
+         // ein Steuer-Lauf (Furcht, Verwirrung) gehört dem Kampf – nur ein liegengebliebener Effekt-Lauf zählt als Stand
+         MovementGeneratorType const steuer = bot->GetMotionMaster()->GetMotionSlotType(MOTION_SLOT_CONTROLLED);
+         if (steuer != NULL_MOTION_TYPE && steuer != EFFECT_MOTION_TYPE)
+-            return;
++            return 0.0f;
+ 
+         float const x = bot->GetPositionX();
+         float const y = bot->GetPositionY();
+@@ -323,7 +419,7 @@ namespace
+ 
+         // steht auf etwas Begehbarem (auch dort, wo die Höhenmessung tiefer greift)
+         if (AufNetz(bot, x, y, z, 1.2f))
+-            return;
++            return 0.0f;
+ 
+         if (boden > INVALID_HEIGHT && hoehe > 2.0f)
+         {
+@@ -339,14 +435,14 @@ namespace
+                     bot->GetMotionMaster()->Clear();
+                     bot->NearTeleportTo(x, y, boden + 0.1f, bot->GetOrientation());
+                     ++g_gefallen;
+-                    return;
++                    return 0.0f;
+                 }
+                 s.gefallenMs = std::max<uint32>(1, jetzt);
+                 LOG_INFO("playerbots", "SW Schwerkraft: {}{} hing {:.1f} m über dem Boden → fällt – {}", wer,
+                          bot->GetName(), hoehe, Spur(bot, s));
+                 Fallen(bot, boden);
+                 ++g_gefallen;
+-                return;
++                return hoehe;
+             }
+             if (!s.hinweisMs || getMSTimeDiff(s.hinweisMs, jetzt) > HOUR * IN_MILLISECONDS)
+             {
+@@ -355,13 +451,13 @@ namespace
+                 LOG_INFO("playerbots", "SW Schwerkraft: {}{} {:.1f} m über gemessenem Boden, unten kein Netz (nur Hinweis) – {}",
+                          wer, bot->GetName(), hoehe, Spur(bot, s));
+             }
+-            return;
++            return 0.0f;
+         }
+ 
+         // steckt im Gelände: unter den Füßen gar kein Boden (sonst steht er auf etwas – Hausboden unter dem Gelände,
+         // Höhle), darüber bis 6 m höher begehbarer Geländeboden
+         if (boden > INVALID_HEIGHT)
+-            return;
++            return 0.0f;
+         float const oben = bot->GetMapHeight(x, y, z + 6.0f, true, 6.5f);
+         float const gelaende = bot->GetMap()->GetGridHeight(x, y);
+         if (oben > z + 0.7f && gelaende > z + 0.7f && std::fabs(gelaende - oben) < 1.0f && AufNetz(bot, x, y, oben, 1.0f))
+@@ -372,6 +468,7 @@ namespace
+             bot->NearTeleportTo(x, y, oben + 0.1f, bot->GetOrientation());
+             ++g_gehoben;
+         }
++        return 0.0f;
+     }
+ 
+     // SW 0129 (SW-442): Stadtbürger (Stadtbuerger.lua, Kreaturen 9500001–9520001) laufen per MoveTo wie Bots über
+@@ -445,8 +542,17 @@ namespace SwSchwerkraft
+ 
+     void Tick(Player* bot, PlayerbotAI* botAI)
+     {
+-        if (bot && botAI)
+-            TickKern(bot, botAI->swSchwerkraft, Ausgenommen(bot, botAI), "");
++        if (!bot || !botAI)
++            return;
++        float const fall = TickKern(bot, botAI->swSchwerkraft, Ausgenommen(bot, botAI), "");
++        // SW 0164 (SW-664): den Sturz nicht gleich wieder abbrechen. Bisher startete die KI binnen einer Sekunde den
++        // nächsten Lauf (Nahkampf, Rückzug), StopMoving hielt den Bot mitten im Fall an, und er lief aus der Luft
++        // weiter oder blieb hängen. Fallen() hat den Bewegungserzeuger schon geleert: bis zur Landung ruht nur die KI.
++        if (fall > 0.0f && SwSchalter::Gilt("schwerkraft-fallruhe", bot))
++        {
++            botAI->SetNextCheckDelay(uint32(Movement::computeFallTime(fall, false) * IN_MILLISECONDS) + 150);
++            ++g_fallruhe;
++        }
+     }
+ 
+     class SwSchwerkraftWorldScript : public WorldScript
+@@ -459,13 +565,14 @@ namespace SwSchwerkraft
+             uint32 const now = uint32(GameTime::GetGameTime().count());
+             if (now < g_naechsteSumme)
+                 return;
+-            if (g_naechsteSumme && (g_gefallen || g_gehoben || g_gelaende || g_hinweis))
++            if (g_naechsteSumme && (g_gefallen || g_gehoben || g_gelaende || g_hinweis || g_fremdLuft))
+                 LOG_INFO("playerbots", "SW Schwerkraft (Stunde): {} gefallen, {} aus dem Gelände gehoben, {} Luftlinien "
+                                        "dem Gelände angepasst, {} weite Ziele in Etappen, {} Hinweise ohne Netz; Linie blieb: {} "
+-                                       "ausgenommen, {} Boden unklar/Wasser; {} angehalten (andere Ebene)",
++                                       "ausgenommen, {} Boden unklar/Wasser; {} angehalten (andere Ebene); {} fremde Läufe "
++                                       "mit Ziel in der Luft, {} Stürze mit ruhender KI",
+                          g_gefallen.exchange(0), g_gehoben.exchange(0), g_gelaende.exchange(0), g_etappe.exchange(0),
+                          g_hinweis.exchange(0), g_bleibtAus.exchange(0), g_bleibtBoden.exchange(0),
+-                         g_halt.exchange(0));
++                         g_halt.exchange(0), g_fremdLuft.exchange(0), g_fallruhe.exchange(0));
+             g_naechsteSumme = now + HOUR;
+         }
+     };
+diff --git a/src/Bot/SwSchwerkraft.h b/src/Bot/SwSchwerkraft.h
+index 6cd43e4..745bd31 100644
+--- a/src/Bot/SwSchwerkraft.h
++++ b/src/Bot/SwSchwerkraft.h
+@@ -16,6 +16,13 @@
+  *                       Brücken, Stege und Plateaus, die die Höhenmessung nicht kennt, erkennt das Navigationsnetz.
+  * Jede Korrektur steht mit den letzten Bewegungen im Log („SW Schwerkraft: …“), stündlich eine Summenzeile.
+  * Schalter: Playerbots.SwSchwerkraft.Enable (1), .Gelaende (1), .Buerger (1, Stadtbürger 9500001–9520001).
++ *
++ * SW 0164 (SW-664): Messung 9./10.12.: 62 % der Bots ab 5 m standen höher als jeder gemerkte Lauf (DoMovePoint,
++ * Sprung, Rückstoß) – die Spur kannte die Bewegung nicht, die sie hinaufbrachte. Jetzt merkt sie auch fremde Läufe
++ * (Verfolgen, Folgen, Pfad, Effekt, Flucht, direkte Splines), und ein fremder Lauf, dessen Ziel in der Luft liegt,
++ * wird einmal geprüft und gemeldet („Fremdlauf … endet … über dem Boden“, Schalter .Fremdlauf, 1). Außerdem wurde der
++ * Sturz meist sofort von der KI abgebrochen (nächster Lauf startete aus der Luft): Bots im Beta-Kreis des Schalters
++ * „schwerkraft-fallruhe“ lassen die KI ruhen, bis der Sturz unten ist.
+  */
+ 
+ #ifndef SW_SCHWERKRAFT_H
+@@ -43,6 +50,9 @@ struct SwSchwerkraftSpur
+     uint32 letztePruefung = 0;     // getMSTime der letzten Prüfung (alle 2 s)
+     uint32 gefallenMs = 0;         // letzter Sturz (getMSTime) – hängt er danach noch, wird hart abgesetzt
+     uint32 hinweisMs = 0;          // Schweben ohne Netz: höchstens stündlich ins Log
++    uint32 splineId = 0;           // SW 0164: zuletzt gemerkter Lauf (eigener über Merke, fremder über den Tick)
++    uint32 fremdId = 0;            // SW 0164: fremder Lauf, dessen Ziel noch geprüft wird
++    uint32 fremdLogMs = 0;         // SW 0164: Fremdlauf in die Luft höchstens alle 10 min je Bot ins Log
+ };
+ 
+ namespace SwSchwerkraft

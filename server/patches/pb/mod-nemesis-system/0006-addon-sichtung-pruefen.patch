@@ -1,0 +1,30 @@
+diff --git a/src/NemesisSystem.cpp b/src/NemesisSystem.cpp
+index 8c8d831..edd73a7 100644
+--- a/src/NemesisSystem.cpp
++++ b/src/NemesisSystem.cpp
+@@ -4280,11 +4280,20 @@ public:
+         if (state.lastSeenAt && state.lastSeenAt + GetAddonReportCooldownSeconds() > now)
+             return true;
+ 
+-        state.mapId = player->GetMapId();
+-        state.zoneId = player->GetZoneId();
+-        state.homeX = player->GetPositionX();
+-        state.homeY = player->GetPositionY();
+-        state.homeZ = player->GetPositionZ();
++        // SW: Das Addon liest die Zahl aus der Kreatur-GUID – in AzerothCore ist das der laufende
++        // Objektzähler, NICHT die Spawn-ID. Ohne Prüfung verlegte jede zufällig gleiche Zahl einen
++        // Erzfeind an die Position des Spielers (z. B. Dun-Morogh-Bär nach Durotar). Darum nur
++        // übernehmen, wenn genau dieser Spawn auf der Karte des Spielers geladen und in Sichtweite ist,
++        // und die Position der Kreatur selbst nehmen.
++        Creature* seen = FindLoadedCreatureBySpawnId(player->GetMap(), spawnId);
++        if (!seen || !seen->IsInWorld() || seen->GetEntry() != state.creatureEntry || !player->IsWithinDistInMap(seen, 150.0f))
++            return true;
++
++        state.mapId = seen->GetMapId();
++        state.zoneId = seen->GetZoneId();
++        state.homeX = seen->GetPositionX();
++        state.homeY = seen->GetPositionY();
++        state.homeZ = seen->GetPositionZ();
+         state.lastSeenAt = now;
+ 
+         {

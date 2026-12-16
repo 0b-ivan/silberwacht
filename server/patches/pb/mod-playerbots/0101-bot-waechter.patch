@@ -1,0 +1,336 @@
+SW 0101 Bot-Wächter (SW-404): eingefrorene und schwebende Zufallsbots erkennen, protokollieren und lösen
+
+Anlass 04.12.2026 (Staging): Trihjasin stand nach dem Einloggen 5 m über dem Boden im Baum mit Kampf-Flag, rührte sich
+nicht und wehrte sich nicht, bis ein Bär ihn tötete; Messung 21:45: 24 von 1.120 Bots 90 s lang mit Kampf-Flag ohne
+Bewegung und ohne Lebensänderung.
+Neu: src/Bot/SwBotWaechter.{h,cpp} (Beschreibung im Kopf der .h), Welt-Thread-Takt alle 30 s:
+- eingefroren (still, nichts ändert sich, Kampf- oder Teleport-Flag) seit 3 min → Teleport bestätigen, Kampf beenden,
+  KI zurücksetzen; schwebt im Kampf (zwei Takte still > 3 m über Boden, nicht Wasser/Flug/Transport/Aufzug/Schiff/
+  Instanz) → vorher Gegner zurücksetzen (Evade) und an der letzten Bodenstelle (bis 80 m) absetzen, sonst senkrecht
+  höchstens 15 m tief. Schweben ohne Kampf nur als Hinweis ins Log (Donnerfels, Stege, Unterstadt-Ruinen sind
+  Fehlalarme der Höhenmessung). Jeder Fund mit Zustand im Log („SW Wächter: …“), stündlich eine Summenzeile.
+- Befund im Log: Kampf-/Teleport-Flag, Ziel, Angreifer, KI-Zustand und -Aktivität, RPG-Status, Höhe über Boden.
+- Schalter Playerbots.SwWaechter.Enable/TaktSekunden/Minuten/SchwebenMeter (1/30/3/3).
+
+
+diff --git a/src/Bot/SwBotWaechter.cpp b/src/Bot/SwBotWaechter.cpp
+new file mode 100644
+index 0000000..158b446
+--- /dev/null
++++ b/src/Bot/SwBotWaechter.cpp
+@@ -0,0 +1,261 @@
++/*
++ * SW 0101 Bot-Wächter (SW-404) – Beschreibung im Kopf von SwBotWaechter.h
++ */
++
++#include "SwBotWaechter.h"
++#include "Common.h"
++#include "Config.h"
++#include "Creature.h"
++#include "CreatureAI.h"
++#include "GameTime.h"
++#include "SwSchiff.h"
++#include "Log.h"
++#include "Map.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "Playerbots.h"
++#include "RandomPlayerbotMgr.h"
++#include "ScriptMgr.h"
++#include "StringFormat.h"
++#include <cmath>
++#include <unordered_map>
++#include <vector>
++
++namespace
++{
++    uint32 Opt(char const* key, uint32 def)
++    {
++        return sConfigMgr->GetOption<uint32>(std::string("Playerbots.SwWaechter.") + key, def);
++    }
++
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++
++    struct Spur
++    {
++        float x = 0, y = 0, z = 0;
++        uint32 hp = 0, zielHp = 0;
++        uint64 ziel = 0;
++        uint32 eingefrorenSeit = 0;  // seit wann still mit Kampf-/Teleport-Flag
++        uint8 schwebtTakte = 0;      // Takte in Folge still in der Luft
++        uint32 schwebtGemeldet = 0;  // Schweben ohne Kampf: nur ins Log, höchstens stündlich
++        float bx = 0, by = 0, bz = 0;  // letzte Stelle, an der er nachweislich auf dem Boden stand
++        uint32 bmap = 0xFFFFFFFF;
++        bool gesehen = false;
++    };
++
++    std::unordered_map<uint32, Spur> g_spur;  // nur Welt-Thread
++    uint32 g_naechsterTakt = 0;
++    uint32 g_naechsteSumme = 0;
++    uint32 g_eingefroren = 0, g_schwebend = 0, g_teleport = 0;
++
++    char const* Ja(bool b) { return b ? "ja" : "nein"; }
++
++    // Höhe über dem Boden (Gelände und Gebäude/Bäume per VMap); 0 wenn nicht bestimmbar
++    float UeberBoden(Player* bot, float& boden)
++    {
++        boden = bot->GetMapHeight(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + 0.5f, true, 60.0f);
++        if (boden <= INVALID_HEIGHT + 1.0f)
++            return 0.0f;
++        return bot->GetPositionZ() - boden;
++    }
++
++    bool DarfSchweben(Player* bot, PlayerbotAI* botAI)
++    {
++        return bot->IsFlying() || bot->IsInWater() || bot->GetTransport() || bot->IsInFlight() || bot->Unit::IsFalling() ||
++               !bot->GetMap() || bot->GetMap()->Instanceable() || SwSchiff::Unterwegs(bot) ||
++               (botAI && botAI->rpgInfo.elevState != 0);
++    }
++
++    std::string Zustand(Player* bot, PlayerbotAI* botAI, float hoehe)
++    {
++        Unit* v = bot->GetVictim();
++        static char const* zustaende[] = {"Kampf", "kein Kampf", "tot", "Reaktion"};
++        uint32 const ks = botAI ? uint32(botAI->GetState()) : 9u;
++        return Acore::StringFormat("Kampf {}, Teleport {}{}, Ziel {}, Angreifer {}, KI {} ({}), RPG {}, {:.1f} m über Boden, "
++                                   "Karte {} ({:.1f} {:.1f} {:.1f})",
++                           Ja(bot->IsInCombat()), Ja(bot->IsBeingTeleported()),
++                           bot->IsBeingTeleportedFar() ? " (fern)" : bot->IsBeingTeleportedNear() ? " (nah)" : "",
++                           v ? v->GetName() + " " + std::to_string(uint32(v->GetHealthPct())) + " %" : std::string("keins"),
++                           uint32(bot->getAttackers().size()), ks < 4 ? zustaende[ks] : "?",
++                           botAI ? (botAI->AllowActivity() ? "aktiv" : "ruht") : "ohne KI",
++                           botAI ? uint32(botAI->rpgInfo.GetStatus()) : 0u, hoehe,
++                           bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
++    }
++
++    // Gegner, die unten warten, zurücksetzen (laufen heim, heilen sich) – sonst landet der Bot mitten im Rudel
++    void GegnerZuruecksetzen(Player* bot)
++    {
++        std::vector<Creature*> gegner;
++        for (Unit* a : bot->getAttackers())
++            if (Creature* c = a ? a->ToCreature() : nullptr)
++                gegner.push_back(c);
++        if (Unit* v = bot->GetVictim())
++            if (Creature* c = v->ToCreature())
++                gegner.push_back(c);
++        for (Creature* c : gegner)
++            if (c->IsAlive() && c->IsInWorld() && c->AI() && !c->IsPet() && !c->IsGuardian())
++                c->AI()->EnterEvadeMode();
++    }
++
++    // an die letzte Stelle mit Bodenkontakt (wenn nah), sonst senkrecht auf den Boden – aber nur bis 15 m tief: die
++    // Höhenmessung kennt nicht jedes Bauwerk (Ruinen über Unterstadt, Stege, Brücken), tiefer wäre eine andere Ebene
++    bool AufDenBoden(Player* bot, PlayerbotAI* botAI, Spur const& s, float boden)
++    {
++        if (s.bmap == bot->GetMapId() && bot->GetExactDist2d(s.bx, s.by) < 80.0f)
++            bot->NearTeleportTo(s.bx, s.by, s.bz + 0.3f, bot->GetOrientation());
++        else if (bot->GetPositionZ() - boden <= 15.0f)
++            bot->NearTeleportTo(bot->GetPositionX(), bot->GetPositionY(), boden + 0.3f, bot->GetOrientation());
++        else
++            return false;
++        if (botAI && bot->IsBeingTeleportedNear())
++            botAI->HandleTeleportAck();
++        return true;
++    }
++
++    void Loesen(Player* bot, PlayerbotAI* botAI)
++    {
++        if (bot->IsBeingTeleported() && botAI)
++        {
++            botAI->HandleTeleportAck();
++            ++g_teleport;
++        }
++        if (bot->IsInCombat())
++        {
++            GegnerZuruecksetzen(bot);
++            bot->AttackStop();
++            bot->CombatStop(true);
++        }
++        if (botAI)
++            botAI->Reset();
++    }
++
++    void Takt()
++    {
++        uint32 const now = Now();
++        if (now < g_naechsterTakt)
++            return;
++        uint32 const takt = std::max<uint32>(10, Opt("TaktSekunden", 30));
++        g_naechsterTakt = now + takt;
++        uint32 const grenze = std::max<uint32>(1, Opt("Minuten", 3)) * MINUTE;
++        float const schwebenAb = float(std::max<uint32>(1, Opt("SchwebenMeter", 3)));
++
++        for (auto& [g, s] : g_spur)
++            s.gesehen = false;
++
++        for (auto const& [guid, bot] : sRandomPlayerbotMgr.GetAllBots())
++        {
++            if (!bot || !bot->IsInWorld() || !bot->GetSession() || bot->GetSession()->IsLoggingOut() ||
++                bot->IsDuringRemoveFromWorld() || !bot->IsAlive())
++                continue;
++            PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
++            Spur& s = g_spur[bot->GetGUID().GetCounter()];
++            s.gesehen = true;
++            Unit* v = bot->GetVictim();
++            uint64 const ziel = v ? v->GetGUID().GetRawValue() : 0;
++            uint32 const zielHp = v ? v->GetHealth() : 0;
++            bool const still = std::fabs(s.x - bot->GetPositionX()) < 0.5f && std::fabs(s.y - bot->GetPositionY()) < 0.5f &&
++                               std::fabs(s.z - bot->GetPositionZ()) < 0.5f;
++            bool const gleich = still && s.hp == bot->GetHealth() && s.ziel == ziel && s.zielHp == zielHp;
++
++            // eingefroren: still, nichts ändert sich, aber Kampf- oder Teleport-Flag
++            if (gleich && (bot->IsInCombat() || bot->IsBeingTeleported()))
++            {
++                if (!s.eingefrorenSeit)
++                    s.eingefrorenSeit = now;
++                else if (now - s.eingefrorenSeit >= grenze)
++                {
++                    float boden = 0;
++                    float const hoehe = UeberBoden(bot, boden);
++                    LOG_INFO("playerbots", "SW Wächter: {} eingefroren seit {} s – {} → gelöst", bot->GetName(),
++                             now - s.eingefrorenSeit, Zustand(bot, botAI, hoehe));
++                    Loesen(bot, botAI);
++                    if (hoehe > schwebenAb && !DarfSchweben(bot, botAI) && AufDenBoden(bot, botAI, s, boden))
++                        ++g_schwebend;
++                    ++g_eingefroren;
++                    s.eingefrorenSeit = 0;
++                }
++            }
++            else
++                s.eingefrorenSeit = 0;
++
++            // schwebt: zwei Takte still in der Luft
++            float boden = 0;
++            float const hoehe = UeberBoden(bot, boden);
++            bool const darf = DarfSchweben(bot, botAI);
++            if (!darf && hoehe > -1.0f && hoehe < 1.5f)
++            {
++                s.bx = bot->GetPositionX();
++                s.by = bot->GetPositionY();
++                s.bz = bot->GetPositionZ();
++                s.bmap = bot->GetMapId();
++            }
++            // schwebt und hängt dabei im Kampf fest (Gegner unten unverändert) – nur das ist schädlich; Schweben ohne
++            // Kampf kann auch ein Bauwerk sein, das die Höhenmessung nicht kennt: nur protokollieren
++            if (still && hoehe > schwebenAb && !darf)
++            {
++                if (++s.schwebtTakte >= 2)
++                {
++                    if (gleich && (bot->IsInCombat() || bot->IsBeingTeleported()))
++                    {
++                        std::string const z = Zustand(bot, botAI, hoehe);
++                        Loesen(bot, botAI);
++                        bool const ab = AufDenBoden(bot, botAI, s, boden);
++                        LOG_INFO("playerbots", "SW Wächter: {} schwebt im Kampf – {} → {}", bot->GetName(), z,
++                                 ab ? "Gegner zurückgesetzt, auf den Boden" : "Kampf beendet (zu hoch zum Absetzen)");
++                        if (ab)
++                            ++g_schwebend;
++                        else
++                            ++g_eingefroren;
++                        s.eingefrorenSeit = 0;
++                    }
++                    else if (now >= s.schwebtGemeldet + HOUR)
++                    {
++                        s.schwebtGemeldet = now;
++                        LOG_INFO("playerbots", "SW Wächter: {} steht {:.1f} m über gemessenem Boden (ohne Kampf, nur Hinweis) – {}",
++                                 bot->GetName(), hoehe, Zustand(bot, botAI, hoehe));
++                    }
++                    s.schwebtTakte = 0;
++                }
++            }
++            else
++                s.schwebtTakte = 0;
++
++            s.x = bot->GetPositionX();
++            s.y = bot->GetPositionY();
++            s.z = bot->GetPositionZ();
++            s.hp = bot->GetHealth();
++            s.ziel = ziel;
++            s.zielHp = zielHp;
++        }
++
++        for (auto it = g_spur.begin(); it != g_spur.end();)
++            it = it->second.gesehen ? std::next(it) : g_spur.erase(it);
++
++        if (now >= g_naechsteSumme)
++        {
++            if (g_naechsteSumme && (g_eingefroren || g_schwebend))
++                LOG_INFO("playerbots", "SW Wächter (Stunde): {} eingefroren gelöst (davon {} Teleport bestätigt), {} vom "
++                                       "Schweben auf den Boden gesetzt",
++                         g_eingefroren, g_teleport, g_schwebend);
++            g_eingefroren = g_schwebend = g_teleport = 0;
++            g_naechsteSumme = now + HOUR;
++        }
++    }
++
++    class SwBotWaechterWorldScript : public WorldScript
++    {
++    public:
++        SwBotWaechterWorldScript() : WorldScript("SwBotWaechterWorldScript", {WORLDHOOK_ON_UPDATE}) {}
++
++        void OnUpdate(uint32 /*diff*/) override
++        {
++            if (Opt("Enable", 1))
++                Takt();
++        }
++    };
++}
++
++namespace SwBotWaechter
++{
++    void AddScripts() { new SwBotWaechterWorldScript(); }
++}
+diff --git a/src/Bot/SwBotWaechter.h b/src/Bot/SwBotWaechter.h
+new file mode 100644
+index 0000000..9a8a1b7
+--- /dev/null
++++ b/src/Bot/SwBotWaechter.h
+@@ -0,0 +1,28 @@
++/*
++ * SW 0101 Bot-Wächter (SW-404): eingefrorene und schwebende Zufallsbots erkennen, protokollieren und lösen
++ *
++ * Anlass 04.12.2026 (Staging): Trihjasin stand nach dem Einloggen 5 m über dem Boden im Baum, mit Kampf-Flag, rührte
++ * sich nicht und wehrte sich nicht, bis ein Bär ihn tötete. Der Wächter läuft im Welt-Thread (WorldScript::OnUpdate,
++ * zeitlich getrennt von den Map-Updates) alle Waechter.TaktSekunden und prüft jeden Zufallsbot:
++ *   eingefroren: lebt, Position (±0,5 m), eigenes Leben und Leben des Ziels seit Waechter.Minuten unverändert und dabei
++ *                durchgehend Kampf-Flag oder „wird teleportiert“ → Teleport bestätigen, Kampf beenden, KI zurücksetzen
++ *   schwebt:     steht seit zwei Takten still über Waechter.SchwebenMeter über dem Boden (nicht im Wasser, nicht fliegend,
++ *                nicht auf einem Transport, nicht im Flug, nicht in einer Instanz) und hängt dabei im Kampf fest → Gegner
++ *                zurücksetzen, auf den Boden setzen. Schweben ohne Kampf wird nur protokolliert (stündlich je Bot): die
++ *                Höhenmessung kennt nicht jedes Bauwerk (Donnerfels-Plateaus, Stege, Ruinen über Unterstadt).
++ * Vorher werden die Gegner, die unten warten, zurückgesetzt (Evade), und der Bot landet an der letzten Stelle, an der er
++ * nachweislich Boden unter den Füßen hatte (bis 80 m), sonst senkrecht darunter, aber höchstens 15 m tief – erster Versuch
++ * ließ ihn ins Rudel fallen.
++ * Jeder Fund steht mit Zustand im Log („SW Wächter: …“), damit die Ursache sichtbar wird; stündlich eine Summenzeile.
++ * Schalter: Playerbots.SwWaechter.Enable (1), .TaktSekunden (30), .Minuten (3), .SchwebenMeter (3).
++ */
++
++#ifndef SW_BOT_WAECHTER_H
++#define SW_BOT_WAECHTER_H
++
++namespace SwBotWaechter
++{
++    void AddScripts();
++}
++
++#endif
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index 0c97561..313a057 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "Playerbots.h"
+ #include "SwLebensglut.h"
++#include "SwBotWaechter.h"
+ #include "BattleGroundTactics.h"
+ #include "BattlefieldScript.h"
+ #include "Channel.h"
+@@ -667,6 +668,7 @@ void AddPlayerbotsScripts()
+     new PlayerbotsDatabaseScript();
+     new PlayerbotsPlayerScript();
+     SwLebensglut::AddScripts();  // SW 0100
++    SwBotWaechter::AddScripts();  // SW 0101 (SW-404)
+     new PlayerbotsMiscScript();
+     new PlayerbotsServerScript();
+     new PlayerbotsSessionScript();

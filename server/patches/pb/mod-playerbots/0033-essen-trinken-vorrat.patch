@@ -1,0 +1,392 @@
+SW 0033: Essen und Trinken kosten Gold (Vorrat beim Händler, Notration, Ö3)
+
+Bisher kamen Essen und Trinken aus dem Nichts (Schummelei „food“) oder als zwei geschenkte Stapel aus der Fabrik
+(InitFood). Mit Playerbots.BotAuction.Food.Enable = 1 (und ohne „food“ in Playerbots.BotCheats):
+- InitFood (Auswürfeln, Stufenaufstieg, Lehrer) und jeder Besuch am Auktionshaus füllen den Vorrat beim Händler
+  auf: beste Händlerware der eigenen Stufe, bis Food.Stock Stück je Sorte (Trinken nur für Manaklassen), sobald
+  weniger als die Hälfte da ist; bezahlt wird der Händlerpreis je Stück, höchstens Food.MaxSpendPercent % des Golds.
+  Das Gold verschwindet aus der Welt (Geldsenke).
+- Im Auktionshaus kaufen Bots mit knappem Vorrat auch Gekochtes/Getränke (ShopNeeds, Ware::Food), wenn es je Stück
+  höchstens Food.AhMaxVendorPercent % des Händleressens ihrer Stufe kostet. Das wird gegessen, nicht nach Stunden
+  „verbraucht“.
+- Gekauftes Essen übersteht das Auffrischen (KeepOnRefresh), sonst zahlte der Bot doppelt.
+- Notration: Wer nichts in der Tasche hat, isst/trinkt wie mit der Schummelei (Food.EmergencyRation), damit kein
+  Bot hängen bleibt.
+- Statistik je Tag in acore_characters.sw_bot_essen (kauf_essen, kauf_trinken, ah_essen, notration_essen,
+  notration_trinken, pleite; Anzahl und Kupfer), einmal je Minute geschrieben.
+- Ö3: Händlerpreise je Stück vergleichen (BuyPrice gilt für BuyCount Stück) – in BuyItems und ShopNeeds kauften
+  Bots im Auktionshaus bis zum BuyCount-Fachen teurer als beim Händler.
+
+diff --git a/src/Ai/Base/Actions/NonCombatActions.cpp b/src/Ai/Base/Actions/NonCombatActions.cpp
+index c537d9c..3182e42 100644
+--- a/src/Ai/Base/Actions/NonCombatActions.cpp
++++ b/src/Ai/Base/Actions/NonCombatActions.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "NonCombatActions.h"
+ #include "Event.h"
++#include "SwBotAuction.h"
+ #include "Playerbots.h"
+ 
+ namespace
+@@ -35,7 +36,11 @@ bool IsDisallowedShapeshiftForm(Player* bot)
+ 
+ bool DrinkAction::Execute(Event event)
+ {
+-    if (botAI->HasCheat(BotCheatMask::food))
++    // SW 0033: ohne Getränk in der Tasche eine Notration (wie die Schummelei), gezählt
++    bool const ration = !botAI->HasCheat(BotCheatMask::food) && !UseItemAction::isPossible() && SwBotAuction::EmergencyRation(bot);
++    if (ration)
++        SwBotAuction::CountEmergencyRation(true);
++    if (botAI->HasCheat(BotCheatMask::food) || ration)
+     {
+         // if (bot->IsNonMeleeSpellCast(true))
+         //     return false;
+@@ -89,12 +94,16 @@ bool DrinkAction::isPossible()
+         return false;
+     }
+ 
+-    return botAI->HasCheat(BotCheatMask::food) || UseItemAction::isPossible();
++    return botAI->HasCheat(BotCheatMask::food) || UseItemAction::isPossible() || SwBotAuction::EmergencyRation(bot);
+ }
+ 
+ bool EatAction::Execute(Event event)
+ {
+-    if (botAI->HasCheat(BotCheatMask::food))
++    // SW 0033: ohne Essen in der Tasche eine Notration (wie die Schummelei), gezählt
++    bool const ration = !botAI->HasCheat(BotCheatMask::food) && !UseItemAction::isPossible() && SwBotAuction::EmergencyRation(bot);
++    if (ration)
++        SwBotAuction::CountEmergencyRation(false);
++    if (botAI->HasCheat(BotCheatMask::food) || ration)
+     {
+         // if (bot->IsNonMeleeSpellCast(true))
+         //     return false;
+@@ -148,5 +157,5 @@ bool EatAction::isPossible()
+         return false;
+     }
+ 
+-    return botAI->HasCheat(BotCheatMask::food) || UseItemAction::isPossible();
++    return botAI->HasCheat(BotCheatMask::food) || UseItemAction::isPossible() || SwBotAuction::EmergencyRation(bot);
+ }
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 8aba02e..33b810d 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -11,6 +11,7 @@
+ #include <cstdio>
+ #include <ctime>
+ #include <deque>
++#include <map>
+ #include <memory>
+ #include <mutex>
+ #include <string>
+@@ -558,6 +559,178 @@ namespace
+         return itr == g_vendorPrice.end() ? 0 : itr->second;
+     }
+ 
++    // SW 0033 (Ö3): Händlerpreis je Stück. VendorBuyPrice gilt für eine ganze Händlerpackung (BuyCount Stück) –
++    // wer ihn mit einem Stückpreis im Auktionshaus vergleicht, kauft dort bis zum BuyCount-Fachen zu teuer.
++    uint32 VendorUnitPrice(uint32 entry)
++    {
++        uint32 const vb = VendorBuyPrice(entry);
++        if (!vb)
++            return 0;
++        ItemTemplate const* p = sObjectMgr->GetItemTemplate(entry);
++        return std::max<uint32>(1, vb / std::max<uint32>(1, p ? p->BuyCount : 1));
++    }
++
++    // ---------------------------------------------------------------- SW Essen und Trinken (0033)
++    // Ohne die Schummelei „food“ essen und trinken Bots echte Ware aus der Tasche. Sie kaufen sie beim Händler
++    // (Gastwirt/Lebensmittel, fester Preis – das Gold verschwindet aus der Welt) oder Gekochtes im Auktionshaus.
++    // Haben sie nichts dabei, gibt es eine Notration aus dem Nichts (wie früher), damit kein Bot hängen bleibt –
++    // gezählt in acore_characters.sw_bot_essen. Schalter: Playerbots.BotAuction.Food.*
++    bool IsAlcohol(ItemTemplate const* p)
++    {
++        uint32 const s = p->Spells[0].SpellId;
++        return s == 11007 || s == 11008 || s == 11009 || s == 11629 || s == 50986;
++    }
++
++    uint8 FoodCategory(ItemTemplate const* p)  // 11 = Essen, 59 = Trinken, 0 = keins von beidem
++    {
++        if (!p || p->Class != ITEM_CLASS_CONSUMABLE || p->SubClass != ITEM_SUBCLASS_FOOD || IsAlcohol(p))
++            return 0;
++        uint32 const c = p->Spells[0].SpellCategory;
++        return c == 11 || c == 59 ? uint8(c) : 0;
++    }
++
++    struct FoodWare
++    {
++        uint32 entry;
++        uint8 cat;
++        uint32 reqLevel;
++        uint32 unit;
++        uint32 skill;
++    };
++    std::once_flag g_foodOnce;
++    std::vector<FoodWare> g_foodWares;
++
++    // Händlerware für den Vorrat (unbegrenzt beim NPC zu haben, ohne Bindung und Ortsbeschränkung). Einmal aufgebaut.
++    std::vector<FoodWare> const& FoodWares()
++    {
++        std::call_once(g_foodOnce, []()
++        {
++            for (auto const& kv : *sObjectMgr->GetItemTemplateStore())
++            {
++                ItemTemplate const* p = sObjectMgr->GetItemTemplate(kv.first);
++                uint8 const cat = FoodCategory(p);
++                if (!cat || p->Bonding != NO_BIND || p->Area || p->Map || p->RequiredCityRank || p->RequiredHonorRank)
++                    continue;
++                if (uint32 const unit = VendorUnitPrice(kv.first))
++                    g_foodWares.push_back({kv.first, cat, p->RequiredLevel, unit, p->RequiredSkill});
++            }
++        });
++        return g_foodWares;
++    }
++
++    bool WantsDrink(Player* bot) { return bot->getPowerType() == POWER_MANA; }
++
++    // beste Händlerware der eigenen Stufe (höchste Stufe, bei Gleichstand die billigste)
++    FoodWare const* BestVendorFood(Player* bot, uint8 cat)
++    {
++        uint32 const lvl = bot->GetLevel();
++        FoodWare const* best = nullptr;
++        for (FoodWare const& w : FoodWares())
++            if (w.cat == cat && w.reqLevel <= lvl && (!w.skill || bot->HasSkill(w.skill)) &&
++                (!best || w.reqLevel > best->reqLevel || (w.reqLevel == best->reqLevel && w.unit < best->unit)))
++                best = &w;
++        return best;
++    }
++
++    uint32 FoodStock(Player* bot, uint8 cat)
++    {
++        uint32 n = 0;
++        auto add = [&](Item* it)
++        {
++            if (it && FoodCategory(it->GetTemplate()) == cat)
++                n += it->GetCount();
++        };
++        for (uint8 s = INVENTORY_SLOT_ITEM_START; s < INVENTORY_SLOT_ITEM_END; ++s)
++            add(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, s));
++        for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
++            if (Bag* bag = bot->GetBagByPos(b))
++                for (uint32 s = 0; s < bag->GetBagSize(); ++s)
++                    add(bag->GetItemByPos(uint8(s)));
++        return n;
++    }
++
++    bool FoodLow(Player* bot, uint8 cat) { return FoodStock(bot, cat) < std::max<uint32>(1, Opt<uint32>("Food.Stock", 20) / 2); }
++
++    // Statistik je Tag und Art (kauf_essen, kauf_trinken, ah_essen, notration_essen, notration_trinken, pleite):
++    // im Speicher sammeln, höchstens einmal je Minute schreiben (Notrationen kommen sehr oft)
++    std::mutex g_foodStatMx;
++    std::map<std::string, std::pair<uint64, uint64>> g_foodStat;
++    uint32 g_foodStatFlush = 0;
++    std::once_flag g_foodTableOnce;
++
++    void FoodStat(char const* art, uint32 anzahl, uint64 kupfer)
++    {
++        if (!Opt<bool>("Food.Stats", true))
++            return;
++        std::call_once(g_foodTableOnce, []()
++        {
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS sw_bot_essen (tag DATE NOT NULL, art VARCHAR(20) NOT NULL, "
++                "anzahl INT UNSIGNED NOT NULL DEFAULT 0, kupfer BIGINT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (tag, art)) ENGINE=InnoDB");
++        });
++        std::lock_guard<std::mutex> lock(g_foodStatMx);
++        auto& e = g_foodStat[art];
++        e.first += anzahl;
++        e.second += kupfer;
++        uint32 const now = Now();
++        if (now < g_foodStatFlush + 60)
++            return;
++        g_foodStatFlush = now;
++        for (auto const& [a, v] : g_foodStat)
++            if (v.first || v.second)
++                CharacterDatabase.Execute("INSERT INTO sw_bot_essen (tag, art, anzahl, kupfer) VALUES (CURDATE(), '" + a + "', " +
++                                          std::to_string(v.first) + ", " + std::to_string(v.second) +
++                                          ") ON DUPLICATE KEY UPDATE anzahl = anzahl + VALUES(anzahl), kupfer = kupfer + VALUES(kupfer)");
++        g_foodStat.clear();
++    }
++
++    // Vorrat beim Händler auffüllen, sobald weniger als die Hälfte von Food.Stock da ist. Bezahlt wird der
++    // Händlerpreis je Stück, höchstens Food.MaxSpendPercent % des Golds. Rückgabe: gekaufte Stück.
++    uint32 RestockFoodNow(Player* bot, char const* anlass)
++    {
++        uint32 const target = std::max<uint32>(2, Opt<uint32>("Food.Stock", 20));
++        uint64 budget = uint64(bot->GetMoney()) * Opt<uint32>("Food.MaxSpendPercent", 30) / 100;
++        uint32 bought = 0;
++        for (uint8 const cat : {uint8(11), uint8(59)})
++        {
++            if (cat == 59 && !WantsDrink(bot))
++                continue;
++            uint32 const have = FoodStock(bot, cat);
++            if (have >= target / 2)
++                continue;
++            FoodWare const* w = BestVendorFood(bot, cat);
++            if (!w)
++                continue;
++            uint32 n = uint32(std::min<uint64>(target - have, budget / w->unit));
++            if (!n)
++            {
++                FoodStat("pleite", 1, 0);
++                continue;
++            }
++            ItemPosCountVec dest;
++            uint32 noSpace = 0;
++            if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, w->entry, n, &noSpace) != EQUIP_ERR_OK)
++            {
++                n = noSpace < n ? n - noSpace : 0;
++                dest.clear();
++                if (!n || bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, w->entry, n) != EQUIP_ERR_OK)
++                    continue;
++            }
++            if (!bot->StoreNewItem(dest, w->entry, true))
++                continue;
++            uint64 const cost = uint64(w->unit) * n;
++            bot->ModifyMoney(-int32(cost));
++            budget -= std::min(budget, cost);
++            bought += n;
++            FoodStat(cat == 11 ? "kauf_essen" : "kauf_trinken", n, cost);
++            if (Verbose())
++                if (ItemTemplate const* p = sObjectMgr->GetItemTemplate(w->entry))
++                    LOG_INFO("playerbots", "SW Essen: {} ({}) kauft {}x {} für {}c ({})", bot->GetName(), bot->GetLevel(), n,
++                             p->Name1, cost, anlass);
++        }
++        return bought;
++    }
++
+     // ---------------------------------------------------------------- SW Börse: „Wolf der Beutebucht“
+     // Seltene Händler-Eigenschaft. Fest je Bot: (guid × 2654435761) mod 1000 < Promille der Rasse
+     // (Playerbots.BotAuction.Trader.ChanceRace<Rasse>, sonst Trader.Chance). Dieselbe Formel nutzt die Website.
+@@ -1975,8 +2148,8 @@ namespace
+             if (!price || price > budget)
+                 continue;
+             // beim NPC-Händler billiger zu haben? Dann dort kaufen, nicht im Auktionshaus
+-            if (uint32 vb = VendorBuyPrice(a->item_template))
+-                if (price >= uint64(vb) * a->itemCount)
++            if (uint32 vu = VendorUnitPrice(a->item_template))  // SW 0033 (Ö3): je Stück vergleichen
++                if (price >= uint64(vu) * a->itemCount)
+                     continue;
+             // SW Börse H4: Liegt der Sofortkauf deutlich über dem billigsten Angebot derselben Ware, bleibt er
+             // liegen (Ladenhüter) – gekauft wird das Günstige. Ausrüstung nicht (Zufallswerte machen Stücke ungleich).
+@@ -2113,6 +2286,9 @@ namespace
+             {Ware::MetalStone, 0.8 * mood.rebuild},
+             {Ware::Leather, mood.faire ? 0.5 : 0.0},
+             {Ware::Meat, mood.feast ? 0.4 : 0.0},
++            // SW 0033: Gekochtes/Getränke, wenn der Vorrat zur Neige geht (Händlerware kauft der Bot beim Händler)
++            {Ware::Food, Opt<bool>("Food.Enable", false) && (FoodLow(bot, 11) || (WantsDrink(bot) && FoodLow(bot, 59)))
++                             ? double(Opt<uint32>("Food.AhWeight", 150)) / 100.0 : 0.0},
+         };
+         double total = 0.0;
+         for (auto const& [w, g] : list)
+@@ -2159,6 +2335,9 @@ namespace
+             ItemTemplate const* p = sObjectMgr->GetItemTemplate(a->item_template);
+             if (!p || WareOf(p) != want || a->buyout > budget)
+                 continue;
++            uint8 const foodCat = want == Ware::Food ? FoodCategory(p) : 0;
++            if (want == Ware::Food && (!foodCat || (foodCat == 59 && !WantsDrink(bot)) || !FoodLow(bot, foodCat)))
++                continue;
+             bool const consumable = p->Class == ITEM_CLASS_CONSUMABLE;
+             uint32 const rank = consumable ? p->RequiredLevel : p->ItemLevel;
+             if (consumable && (p->RequiredLevel > lvl || p->RequiredLevel + 20 < lvl || bot->CanUseItem(p) != EQUIP_ERR_OK))
+@@ -2174,8 +2353,16 @@ namespace
+             boost = std::min(boost, Opt<uint32>("Market.PanicBuyMaxPercent", 200) / 100.0);
+             if (double(unit) > double(mi.anchor) * needPct / 100.0 * boost)
+                 continue;
+-            if (uint32 vb = VendorBuyPrice(p->ItemId))
+-                if (unit >= vb)
++            if (want == Ware::Food)
++            {
++                // Essen: höchstens Food.AhMaxVendorPercent % des Händleressens der eigenen Stufe je Stück
++                FoodWare const* ref = BestVendorFood(bot, foodCat);
++                uint64 const refUnit = VendorUnitPrice(p->ItemId) ? VendorUnitPrice(p->ItemId) : (ref ? ref->unit : 0);
++                if (refUnit && unit * 100 > refUnit * Opt<uint32>("Food.AhMaxVendorPercent", 150))
++                    continue;
++            }
++            else if (uint32 vu = VendorUnitPrice(p->ItemId))  // SW 0033 (Ö3): je Stück vergleichen
++                if (unit >= vu)
+                     continue;  // beim Händler billiger
+             picks.push_back({a->Id, p->ItemId, a->itemCount, a->buyout, unit, rank});
+         }
+@@ -2213,6 +2400,11 @@ namespace
+         }
+         if (!got)
+             return;
++        if (want == Ware::Food)
++        {
++            FoodStat("ah_essen", got, paidAll);  // wird wirklich gegessen, nicht nach Stunden verbraucht
++            return;
++        }
+         // verbraucht nach 2–10 Stunden, im Krieg doppelt so schnell
+         uint32 const hours = std::max<uint32>(1, uint32(double(urand(2, 10)) / (1.0 + mood.war)));
+         g_use[me.GetCounter()].push_back({entry, got, Now() + hours * HOUR});
+@@ -2902,6 +3094,8 @@ namespace
+             {
+                 BuyItems(bot, botAI, auctioneer, house, market, r);
+                 ShopNeeds(bot, auctioneer, house, market, r);
++                if (Opt<bool>("Food.Enable", false))
++                    RestockFoodNow(bot, "stadt");
+                 CraftForMarket(bot, auctioneer, house, market, r);
+             }
+             if (wolf)
+@@ -3088,8 +3282,25 @@ namespace SwBotAuction
+         botAI->DoSpecificAction("equip upgrades packet action", Event(), true);
+     }
+ 
++    bool FoodNeeds() { return Opt<bool>("Food.Enable", false); }
++
++    uint32 RestockFood(Player* bot, char const* anlass)
++    {
++        return bot && FoodNeeds() && sRandomPlayerbotMgr.IsRandomBot(bot) ? RestockFoodNow(bot, anlass) : 0;
++    }
++
++    bool EmergencyRation(Player* bot)
++    {
++        return bot && FoodNeeds() && Opt<bool>("Food.EmergencyRation", true) && sRandomPlayerbotMgr.IsRandomBot(bot);
++    }
++
++    void CountEmergencyRation(bool drink) { FoodStat(drink ? "notration_trinken" : "notration_essen", 1, 0); }
++
+     bool KeepOnRefresh(Player* bot, Item* item, uint32& kept)
+     {
++        // SW 0033: gekauftes Essen und Trinken übersteht das Auffrischen (sonst bezahlt der Bot es doppelt)
++        if (bot && item && FoodNeeds() && FoodCategory(item->GetTemplate()) && sRandomPlayerbotMgr.IsRandomBot(bot))
++            return true;
+         if (!bot || !item || !Opt<bool>("Refresh.KeepTradeGoods", true) || !sRandomPlayerbotMgr.IsRandomBot(bot))
+             return false;
+         if (kept >= Opt<uint32>("Refresh.KeepMaxStacks", 16))
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+index 6dd9f06..6c85bcf 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -38,6 +38,12 @@ class PlayerbotAI;
+ namespace SwBotAuction
+ {
+     bool Enabled();
++    // SW 0033 Essen und Trinken (Playerbots.BotAuction.Food.*): Vorrat beim Händler kaufen statt geschenkt,
++    // Notration aus dem Nichts nur, wenn nichts in der Tasche ist (gezählt in sw_bot_essen)
++    bool FoodNeeds();
++    uint32 RestockFood(Player* bot, char const* anlass);
++    bool EmergencyRation(Player* bot);
++    void CountEmergencyRation(bool drink);
+ 
+     // Random-Bot ohne echten Spieler als Meister, ab Playerbots.BotAuction.MinLevel
+     bool IsEligible(Player* bot, PlayerbotAI* botAI);
+diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFactory.cpp
+index 4428dcf..5d9dc13 100644
+--- a/src/Bot/Factory/PlayerbotFactory.cpp
++++ b/src/Bot/Factory/PlayerbotFactory.cpp
+@@ -4338,6 +4338,12 @@ void PlayerbotFactory::InitFood()
+     {
+         return;
+     }
++    // SW 0033: Vorrat beim Händler kaufen statt zwei volle Stapel geschenkt (Playerbots.BotAuction.Food.Enable)
++    if (SwBotAuction::FoodNeeds() && sRandomPlayerbotMgr.IsRandomBot(bot))
++    {
++        SwBotAuction::RestockFood(bot, "fabrik");
++        return;
++    }
+     std::unordered_map<uint32, std::vector<uint32>> items;
+     ItemTemplateContainer const* itemTemplateContainer = sObjectMgr->GetItemTemplateStore();
+     for (ItemTemplateContainer::const_iterator i = itemTemplateContainer->begin(); i != itemTemplateContainer->end();

@@ -1,0 +1,936 @@
+SW 0074: Bots fahren mit der Tiefenbahn (SW-100, Epic SW-46)
+
+Die Tiefenbahn (Karte 369) fehlte im Navi: Eisenschmiede → Beutebucht lief über zwei Schiffe. Jetzt:
+- Navi-Kante Eingang Eisenschmiede ↔ Ausgang Sturmwind (AreaTrigger 2175/2166 und 2173/2171), nur Allianz,
+  Kosten Playerbots.Sw.Bahn.Kosten (5 s – die Bots sollen die Bahn vorziehen); Karawanen nicht (das Gespann kommt nicht durch den Eingang).
+- Abschnitt BAHN: zum Eingang laufen, hinein, auf den Mittelbahnsteig, auf einen haltenden Wagen warten
+  (StaticTransport 176080–176085, Halt aus TransportAnimation.dbc), einsteigen und Fahrgast werden, am anderen
+  Bahnhof aussteigen, hinaus. Einsteigen/Fahrt/Aussteigen im eigenen Takt (SwSchiff::Step), Notlösung: an den
+  Ausgang des Zielbahnhofs.
+- Bahnsteig-Leben: Reisende verweilen manchmal (VerweilChance/AnkunftChance), Stadtbewohner besuchen den Bahnhof
+  (Besucher je Bahnhof, BesuchMin/Max, BesuchFahrt = Anteil, der in die andere Stadt fährt). Bots, die ohne Reise in
+  der Bahn stehen (Neustart), gehen hinaus.
+- Navi: in Hauptstädten zählen Fußwege zwischen Stadtknoten wie Straße (Playerbots.Sw.Navi.Strasse.Stadt, an) –
+  die Gassen fehlen im Straßennetz, sonst rechnete das Navi den Weg vom Bahnausgang zum Handelsdistrikt 2,5-fach.
+- Live-Karte: Route mit Abschnitt „b“ (Tiefenbahn) auf der Linie zwischen den Eingängen.
+- Konsole: „rndbot schiff bahn“ (Wagen, Halte), „rndbot schiff bahn <Name> [besuch]“.
+
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 53d4b20..825bfaa 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -429,6 +429,8 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
+ 
+     // SW 0021: Vorhut vor dem Dunklen Portal nach dem Start einloggen (sie geht dann selbst hindurch)
+     SwPortal::VorhutTakt();
++    // SW 0074: Tiefenbahn – Besucher in den Bahnhöfen, Bots ohne Reise hinaus
++    SwSchiff::BahnTakt();
+     // SW 0046: Spieler hören auf, kommen zum neuen Zeitalter zurück
+     SwRetire::SpielerTakt();
+ 
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 57b2685..f8faa40 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -287,6 +287,78 @@ namespace
+     }
+     constexpr int PORTALE_N = int(sizeof(PORTALE) / sizeof(PORTALE[0]));
+ 
++    // ------------------------------------------------------------------------------------------------ SW 0074 Tiefenbahn
++    // Die Tiefenbahn (Karte 369) verbindet Eisenschmiede und Sturmwind. Eingang per AreaTrigger in der Stadt, dahinter ein
++    // Mittelbahnsteig zwischen zwei Gleisen (Navmesh: x −39,7 … −1,1). Je Gleis ein Zug aus drei Wagen (gameobject Typ 11,
++    // StaticTransport mit Fahrplan aus TransportAnimation.dbc: Umlauf 143,3 s, 58,6 s Fahrt, ~13 s Halt; die Züge fahren
++    // gegenläufig, an jedem Bahnhof hält alle ~72 s einer). Bots warten auf dem Mittelbahnsteig, steigen in einen haltenden
++    // Wagen (Fahrgast, der Core trägt sie mit), steigen am anderen Bahnhof aus und gehen hinaus. Manche verweilen am Bahnsteig,
++    // einige Stadtbewohner besuchen den Bahnhof (Playerbots.Sw.Bahn.*).
++    constexpr uint32 BAHN_MAP = 369;
++    struct Bahnhof
++    {
++        char const* name;
++        uint32 ein, aus;      // AreaTrigger Stadt → Bahn (Karte 0), Bahn → Stadt (Karte 369)
++        uint32 zone;          // Stadt (Besucher)
++        float y0, y1;         // Mittelbahnsteig (Karte 369)
++        float halt;           // y der Zugmitte am Halt
++        float ax, ay, az;     // Laufziel im Ausgangs-Trigger (Karte 369)
++    };
++    Bahnhof const BAHNHOEFE[2] = {
++        {"Eisenschmiede", 2175, 2166, 1537, -16.0f, 40.0f, 9.0f, 73.0f, 10.4f, -4.2f},
++        {"Sturmwind", 2173, 2171, 1519, 2460.0f, 2518.0f, 2491.0f, 72.0f, 2490.9f, -4.2f},
++    };
++    // je Gleis die drei Wagen, Mittelwagen zuerst (Gleis 0 x 4,5, Gleis 1 x −45,4)
++    uint32 const BAHN_WAGEN[2][3] = {{176081, 176080, 176085}, {176082, 176083, 176084}};
++    constexpr float BAHN_INSEL_X0 = -35.0f, BAHN_INSEL_X1 = -6.0f;
++    constexpr float BAHN_BODEN_Z = -4.2f;
++    // Eingänge auf Karte 0 (AreaTrigger 2175/2173) und die y-Werte der Bahnhöfe: Karte 369 → Linie auf Karte 0
++    constexpr float BAHN_IF_X = -4840.3f, BAHN_IF_Y = -1330.5f, BAHN_SW_X = -8346.5f, BAHN_SW_Y = 514.0f;
++    constexpr float BAHN_IF_T = 10.3f, BAHN_SW_T = 2490.9f;
++
++    bool BahnAn() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Bahn.Enable", true); }
++    bool BahnLog() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Bahn.Log", true); }
++
++    // Position in der Tiefenbahn als Punkt auf der geraden Linie zwischen den Eingängen (Live-Karte, Route)
++    void BahnAufKarte(float y369, float& mx, float& my)
++    {
++        float const t = std::clamp((y369 - BAHN_IF_T) / (BAHN_SW_T - BAHN_IF_T), 0.0f, 1.0f);
++        mx = BAHN_IF_X + t * (BAHN_SW_X - BAHN_IF_X);
++        my = BAHN_IF_Y + t * (BAHN_SW_Y - BAHN_IF_Y);
++    }
++
++    // Eingang in der Stadt: Ort des AreaTriggers, Höhe vom Boden davor (der Trigger schwebt bis zu 6 yd darüber –
++    // Eisenschmiede 508,2 über 501,9 –, ein Fußweg dorthin käme sonst nie an)
++    bool BahnEingang(int b, float& x, float& y, float& z)
++    {
++        AreaTrigger const* at = sObjectMgr->GetAreaTrigger(BAHNHOEFE[b].ein);
++        AreaTriggerTeleport const* aus = sObjectMgr->GetAreaTriggerTeleport(BAHNHOEFE[b].aus);
++        if (!at)
++            return false;
++        x = at->x; y = at->y; z = at->z;
++        if (Map* m = sMapMgr->CreateBaseMap(at->map))
++        {
++            float const boden = m->GetHeight(PHASEMASK_NORMAL, x, y, at->z + 1.0f, true, 12.0f);
++            if (boden > at->z - 12.0f && boden <= at->z + 1.0f)
++            {
++                z = boden;
++                return true;
++            }
++        }
++        if (aus && aus->target_mapId == at->map && aus->target_Z < z)
++            z = aus->target_Z;
++        return true;
++    }
++
++    bool BahnZiel(uint32 trigger, uint32& m, float& x, float& y, float& z, float& o)
++    {
++        AreaTriggerTeleport const* at = sObjectMgr->GetAreaTriggerTeleport(trigger);
++        if (!at)
++            return false;
++        m = at->target_mapId; x = at->target_X; y = at->target_Y; z = at->target_Z; o = at->target_Orientation;
++        return true;
++    }
++
+     // Fahrplan je Linie aus dem Transporter-Template (beim ersten Gebrauch)
+     struct Fahrplan
+     {
+@@ -380,7 +452,7 @@ namespace
+     }
+ 
+     // ------------------------------------------------------------------------------------------------ Reise
+-    enum LegArt : uint8 { GEHEN, SCHIFF, PORTAL, FLUG };
++    enum LegArt : uint8 { GEHEN, SCHIFF, PORTAL, FLUG, BAHN };  // SW 0074 BAHN: route = Bahnhof ab, seite = Bahnhof an
+     struct Leg
+     {
+         LegArt art;
+@@ -438,6 +510,11 @@ namespace
+         uint32 karteMs = 0;                  // letzte Route für die Live-Karte
+         uint32 ohneMs = 0;                   // SW 0064: echte Reisezeit ohne Fortschritt (ohne Kampf, Essen …)
+         uint32 wachMs = 0;                   // letzter Takt des Fortschrittswächters
++        // SW 0074 Tiefenbahn
++        uint32 bahnWagen = 0;                // Wagen (Eintrag), in den der Bot steigt bzw. in dem er fährt
++        uint32 bahnBis = 0;                  // verweilt am Bahnsteig bis (getMSTime, 0 = nicht)
++        uint32 bummelMs = 0;                 // nächster Platzwechsel beim Verweilen
++        uint32 bummelNr = 0;
+     };
+     std::mutex gMutex;
+     std::unordered_map<uint32, Reise> gReisen;
+@@ -478,6 +555,9 @@ namespace
+                   << ROUTEN[l.route].kai[1 - l.seite].name;
+             else if (l.art == PORTAL)
+                 o << "Portal " << PORTALE[l.portal].name;
++            else if (l.art == BAHN)
++                o << "Tiefenbahn " << BAHNHOEFE[l.route].name
++                  << (l.route == l.seite ? " (Besuch)" : std::string("–") + BAHNHOEFE[l.seite].name);
+             else if (l.art == FLUG)
+             {
+                 TaxiNodesEntry const* a = l.knoten.empty() ? nullptr : sTaxiNodesStore.LookupEntry(l.knoten.front());
+@@ -739,7 +819,7 @@ namespace
+     bool NaviLog() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Navi.Log", false); }
+ 
+     enum NArt : uint8 { N_NETZ, N_FM, N_KAI, N_PORTAL, N_STRASSE };
+-    enum EArt : uint8 { E_GEHEN, E_FLUG, E_SCHIFF, E_PORTAL };
++    enum EArt : uint8 { E_GEHEN, E_FLUG, E_SCHIFF, E_PORTAL, E_BAHN };
+     struct NKnoten
+     {
+         uint32 map;
+@@ -1423,6 +1503,31 @@ namespace
+             e.ref = p;
+             gA[ke].push_back(e);
+         }
++        // SW 0074 Tiefenbahn: Eingang Eisenschmiede → Ausgang Sturmwind und umgekehrt (nur Allianz)
++        for (int b = 0; b < 2; ++b)
++        {
++            float ex = 0, ey = 0, ez = 0, ax = 0, ay = 0, az = 0, ao = 0;
++            uint32 am = 0;
++            if (!BahnEingang(b, ex, ey, ez) || !BahnZiel(BAHNHOEFE[1 - b].aus, am, ax, ay, az, ao) || am != 0)
++            {
++                LOG_ERROR("playerbots", "[SW Navi] Tiefenbahn {}: AreaTrigger fehlt – nicht im Netz", BAHNHOEFE[b].name);
++                continue;
++            }
++            NKnoten ein{0, ex, ey, ez, LandAm(0, ex, ey, ez), N_PORTAL};
++            ein.fraktion = F_ALLI;
++            ein.stadt = true;
++            NKnoten aus{0, ax, ay, az, LandAm(0, ax, ay, az), N_PORTAL};
++            aus.stadt = true;
++            uint32 const ke = NeuerKnoten(ein), ka = NeuerKnoten(aus);
++            AnsNetz(ke);
++            AnsNetz(ka);
++            NKante e{};
++            e.nach = ka;
++            e.art = E_BAHN;
++            e.ref = b;
++            e.fraktion = F_ALLI;
++            gA[ke].push_back(e);
++        }
+         LOG_INFO("playerbots", "[SW Navi] Netz: {} Knoten ({} Wegenetz, {} Flugmeister), {} Fußwege ({} mit Gefahr neu bestimmt), {} Brücken, {} Flüge, {} Linien – {} ms",
+                  gK.size(), netz, gFM.size(), kanten, gefahrKanten, bruecken, fluege, ROUTEN_N, GetMSTimeDiffToNow(t0));
+         LOG_INFO("playerbots", "[SW Navi] Straßen: {} Knoten, {} Kanten ({:.0f} km), {} Anschlüsse ans Wegenetz", strKnoten, strKanten,
+@@ -1582,6 +1687,9 @@ namespace
+                                     ? std::clamp(sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Strasse.FaktorKarawane", 0.2f), 0.1f, 1.0f)
+                                     : std::clamp(sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Strasse.Faktor", 0.6f), 0.3f, 1.0f);
+         float const aufschlag = fliegtSelbst ? 1.0f : 1.0f / strFaktor;
++        // SW 0074: in Hauptstädten gibt es Gassen statt Straßen im Straßennetz – dort zählt die echte Laufzeit
++        // (sonst rechnete das Navi den Weg vom Ausgang der Tiefenbahn zum Handelsdistrikt 2,5-fach und nahm den Greifen)
++        bool const stadtWie = sConfigMgr->GetOption<bool>("Playerbots.Sw.Navi.Strasse.Stadt", true);
+         auto kosten = [&](NKante const& e, uint32 von) -> float
+         {
+             if (gesperrt.count(KantenSchluessel(von, e.nach)))
+@@ -1606,7 +1714,7 @@ namespace
+                     }
+                     // SW 0068: Straße = echte Zeit, querfeldein mit Aufschlag; der Trampelpfad-Rabatt (0067) mindert nur den
+                     // Aufschlag und kommt nicht obendrauf – es zählt der günstigere
+-                    float faktor = e.zug >= 0 ? 1.0f : aufschlag;
++                    float faktor = (e.zug >= 0 || (stadtWie && gK[von].stadt && gK[e.nach].stadt)) ? 1.0f : aufschlag;
+                     if (trampel && rabatt > 0)   // SW 0067: ausgetretene Wege sind „kürzer“
+                     {
+                         auto it = trampel->find(KantenSchluessel(von, e.nach));
+@@ -1646,6 +1754,14 @@ namespace
+                         return -1.0f;
+                     return 10.0f;
+                 }
++                case E_BAHN:
++                {
++                    // SW 0074: Wege im Bahnhof, Warten (~36 s im Mittel), 59 s Fahrt. Karawanen nicht: das Gespann
++                    // kommt nicht durch den Eingang.
++                    if (!BahnAn() || !(e.fraktion & bit) || SwBotAuction::InKarawane(bot))
++                        return -1.0f;
++                    return sConfigMgr->GetOption<float>("Playerbots.Sw.Bahn.Kosten", 5.0f);
++                }
+             }
+             return -1.0f;
+         };
+@@ -1800,7 +1916,7 @@ namespace
+             NKante const* e = (ki >= 0 && u < S) ? &gA[u][ki] : nullptr;
+             {
+                 float const vx = v == G ? x : gK[v].x, vy = v == G ? y : gK[v].y, vz = v == G ? z : gK[v].z;
+-                det << "\n   " << (e ? (e->zug >= 0 ? 'S' : char("GFSP"[e->art])) : '-') << " " << int32(vx) << "," << int32(vy) << "," << int32(vz)
++                det << "\n   " << (e ? (e->zug >= 0 ? 'S' : char("GFSPB"[e->art])) : '-') << " " << int32(vx) << "," << int32(vy) << "," << int32(vz)
+                     << (e ? " " + std::to_string(int32(e->dist)) + "yd m" + std::to_string(e->mob) + " a" +
+                                 std::to_string(e->wacheA) + " h" + std::to_string(e->wacheH)
+                           : std::string(" Anschluss"));
+@@ -1842,6 +1958,14 @@ namespace
+                 l.map = nach.map;
+                 l.x = nach.wx; l.y = nach.wy; l.z = nach.wz;
+             }
++            else if (e->art == E_BAHN)
++            {
++                l.art = BAHN;
++                l.route = int8(e->ref);
++                l.seite = int8(1 - e->ref);
++                l.map = gK[v].map;
++                l.x = gK[v].x; l.y = gK[v].y; l.z = gK[v].z;
++            }
+             else
+             {
+                 l.art = PORTAL;
+@@ -2061,7 +2185,14 @@ namespace
+             erst = false;
+             lm = m; lx = x; ly = y; la = a;
+         };
+-        add(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), 'g');
++        if (bot->GetMapId() == BAHN_MAP)  // SW 0074: in der Tiefenbahn auf der Linie zwischen den Eingängen
++        {
++            float mx = 0, my = 0;
++            BahnAufKarte(bot->GetPositionY(), mx, my);
++            add(0, mx, my, 'g');
++        }
++        else
++            add(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), 'g');
+         for (size_t i = r.idx; i < r.legs.size(); ++i)
+         {
+             Leg const& l = r.legs[i];
+@@ -2137,6 +2268,16 @@ namespace
+                     add(l.map, l.x, l.y, 'p');
+                     break;
+                 }
++                case BAHN:
++                {
++                    float ex = 0, ey = 0, ez = 0, mx = 0, my = 0;
++                    if (bot->GetMapId() != BAHN_MAP && BahnEingang(l.route, ex, ey, ez))
++                        add(0, ex, ey, 'g');
++                    BahnAufKarte(BAHNHOEFE[l.seite].halt, mx, my);
++                    add(0, mx, my, 'b');
++                    add(l.map, l.x, l.y, 'g');
++                    break;
++                }
+             }
+         }
+         o << "]";
+@@ -2238,6 +2379,336 @@ namespace
+         RouteSchreiben(bot, r);
+         return true;
+     }
++    // ------------------------------------------------------------------------------------------------ SW 0074 Tiefenbahn: Ablauf
++    StaticTransport* BahnWagen(Map* map, uint32 entry)
++    {
++        if (!map || map->GetId() != BAHN_MAP || !entry)
++            return nullptr;
++        for (Transport* t : map->GetAllTransports())
++            if (t && t->IsInWorld() && t->IsStaticTransport() && t->GetEntry() == entry)
++                return t->ToStaticTransport();
++        return nullptr;
++    }
++
++    // Versatz laut Fahrplan zum Zeitpunkt t (ms im Umlauf)
++    G3D::Vector3 BahnVersatz(TransportAnimation const* anim, uint32 t)
++    {
++        TransportAnimationEntry const* vor = nullptr;
++        for (auto const& [zeit, k] : anim->Path)
++        {
++            if (zeit >= t)
++            {
++                if (!vor || zeit == t)
++                    return G3D::Vector3(k->X, k->Y, k->Z);
++                float const f = float(t - vor->TimeSeg) / float(zeit - vor->TimeSeg);
++                return G3D::Vector3(vor->X + f * (k->X - vor->X), vor->Y + f * (k->Y - vor->Y), vor->Z + f * (k->Z - vor->Z));
++            }
++            vor = k;
++        }
++        return vor ? G3D::Vector3(vor->X, vor->Y, vor->Z) : G3D::Vector3(0, 0, 0);
++    }
++
++    // ms, die der Wagen noch am Bahnhof b steht (0 = fährt oder ist woanders)
++    uint32 BahnHalt(StaticTransport* st, int b)
++    {
++        if (!st || std::fabs(st->GetPositionY() - BAHNHOEFE[b].halt) > 45.0f)
++            return 0;
++        TransportAnimation const* anim = st->GetGOValue()->Transport.AnimationInfo;
++        if (!anim || anim->Path.size() < 2 || !anim->TotalTime)
++            return 0;
++        uint32 const per = anim->TotalTime, jetzt = st->GetPathProgress() % per;
++        G3D::Vector3 const a = BahnVersatz(anim, jetzt);
++        for (uint32 dt = 250; dt < per; dt += 250)
++            if ((BahnVersatz(anim, (jetzt + dt) % per) - a).length() > 0.3f)
++                return dt - 250;
++        return per;
++    }
++
++    // fester Stehplatz je Bot im Wagen (Modell ±9,2 längs, ±5,7 quer), Boden aus dem Modell, sonst Bahnsteighöhe
++    G3D::Vector3 BahnPlatzImWagen(Player* bot, StaticTransport* st)
++    {
++        uint32 const k = Hash(bot, 47);
++        float const lx = -6.5f + float(k % 1000) / 1000.0f * 13.0f;
++        float const ly = -3.0f + float((k >> 10) % 1000) / 1000.0f * 6.0f;
++        float const o = st->GetOrientation();
++        float const x = st->GetPositionX() + std::cos(o) * lx - std::sin(o) * ly;
++        float const y = st->GetPositionY() + std::sin(o) * lx + std::cos(o) * ly;
++        float z = BAHN_BODEN_Z;
++        float const boden = st->GetMap()->GetHeight(st->GetPhaseMask(), x, y, BAHN_BODEN_Z + 3.0f, true, 6.0f);
++        if (boden > BAHN_BODEN_Z - 2.0f && boden < BAHN_BODEN_Z + 2.5f)
++            z = boden;
++        return G3D::Vector3(x, y, z + 0.05f);
++    }
++
++    // Warteplatz in der Mitte des Bahnsteigs (je Bot fest) bzw. ein Platz irgendwo darauf (Verweilen, Aussteigen)
++    G3D::Vector3 BahnWarteplatz(Player* bot, int b)
++    {
++        uint32 const k = Hash(bot, 31);
++        return G3D::Vector3(-26.0f + float(k % 1000) / 1000.0f * 12.0f,
++                            BAHNHOEFE[b].halt - 18.0f + float((k >> 10) % 1000) / 1000.0f * 36.0f, BAHN_BODEN_Z);
++    }
++
++    G3D::Vector3 BahnPlatz(Player* bot, int b, uint32 salz)
++    {
++        uint32 const k = Hash(bot, 53 + salz * 7919);
++        Bahnhof const& h = BAHNHOEFE[b];
++        return G3D::Vector3(BAHN_INSEL_X0 + float(k % 1000) / 1000.0f * (BAHN_INSEL_X1 - BAHN_INSEL_X0),
++                            h.y0 + float((k >> 10) % 1000) / 1000.0f * (h.y1 - h.y0), BAHN_BODEN_Z);
++    }
++
++    bool AufBahnsteig(Player* bot, int b)
++    {
++        Bahnhof const& h = BAHNHOEFE[b];
++        return bot->GetMapId() == BAHN_MAP && bot->GetPositionX() > -39.5f && bot->GetPositionX() < -1.3f &&
++               bot->GetPositionY() > h.y0 - 8.0f && bot->GetPositionY() < h.y1 + 8.0f &&
++               std::fabs(bot->GetPositionZ() - BAHN_BODEN_Z) < 2.5f;
++    }
++
++    void BahnLogZeile(Player* bot, char const* was, Leg const& l)
++    {
++        if (BahnLog())
++            LOG_INFO("playerbots", "[SW Bahn] {} {} ({} → {})", bot->GetName(), was, BAHNHOEFE[l.route].name,
++                     BAHNHOEFE[l.seite].name);
++    }
++
++    // Verweilen? (Reisende vor der Abfahrt bzw. nach der Ankunft, Besucher immer)
++    void BahnVerweilen(Reise& r, bool ankunft)
++    {
++        Leg const& l = r.legs[r.idx];
++        r.bahnBis = 0;
++        r.bummelMs = 0;
++        uint32 chance = 0, von = 0, bis = 0;
++        if (l.route == l.seite)
++        {
++            chance = 100;
++            von = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Bahn.BesuchMin", 180);
++            bis = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Bahn.BesuchMax", 480);
++        }
++        else
++        {
++            chance = sConfigMgr->GetOption<uint32>(ankunft ? "Playerbots.Sw.Bahn.AnkunftChance" : "Playerbots.Sw.Bahn.VerweilChance",
++                                                   ankunft ? 20 : 30);
++            von = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Bahn.VerweilMin", 45);
++            bis = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Bahn.VerweilMax", 200);
++        }
++        if (urand(1, 100) <= chance && bis)
++            r.bahnBis = (getMSTime() + urand(std::min(von, bis), bis) * IN_MILLISECONDS) | 1;
++    }
++
++    bool BahnVerweilt(Reise const& r) { return r.bahnBis && getMSTimeDiff(getMSTime(), r.bahnBis) < 3600 * IN_MILLISECONDS; }
++
++    // Notlösung (Wagen fehlt, vom Wagen gefallen, zu lange): an den Ausgang des Zielbahnhofs in der Stadt
++    void BahnRaus(Player* bot, PlayerbotAI* botAI, Reise& r, char const* warum)
++    {
++        Leg const& l = r.legs[r.idx];
++        if (Transport* t = bot->GetTransport())
++            t->RemovePassenger(bot, true);
++        if (BahnLog())
++            LOG_INFO("playerbots", "[SW Bahn] {} verlässt die Tiefenbahn ohne Fahrt ({}): {} → {}", bot->GetName(), warum,
++                     BAHNHOEFE[l.route].name, BAHNHOEFE[l.seite].name);
++        uint32 m = 0;
++        float x = 0, y = 0, z = 0, o = 0;
++        if (BahnZiel(BAHNHOEFE[l.seite].aus, m, x, y, z, o))
++            Springen(bot, m, x, y, z);
++        r.idx++;
++        r.fehl = 0;
++        r.bahnWagen = 0;
++        r.bahnBis = 0;
++        Setze(r, P_LAUF);
++        if (r.idx >= r.legs.size())
++            Beenden(bot, botAI, "am Ziel");
++    }
++
++    // Einsteigen, Fahrt, Aussteigen im eigenen Takt (alle ~200 ms aus PlayerbotAI::UpdateAI); true = KI ruht
++    bool BahnStep(Player* bot, PlayerbotAI* botAI, Reise& r)
++    {
++        Leg const& leg = r.legs[r.idx];
++        bool const anBord = r.phase >= P_EINSTEIGEN && r.phase <= P_AUSSTEIGEN;
++        if (bot->IsBeingTeleported() || !bot->IsInWorld() || bot->GetMapId() != BAHN_MAP)
++            return anBord;
++        uint32 const now = getMSTime();
++        if (r.lastStep && now - r.lastStep < 200)
++            return anBord;
++        r.lastStep = now;
++        int const von = leg.route, nach = leg.seite;
++        uint32 const seit = GetMSTimeDiffToNow(r.phaseMs);
++        auto zurueck = [&](char const* warum)
++        {
++            BahnLogZeile(bot, warum, leg);
++            if (Transport* t = bot->GetTransport())
++                t->RemovePassenger(bot, true);
++            r.bahnWagen = 0;
++            if (++r.fehl >= 3)
++            {
++                BahnRaus(bot, botAI, r, "dreimal verpasst");
++                return false;
++            }
++            G3D::Vector3 const w = BahnWarteplatz(bot, von);
++            if (AufBahnsteig(bot, von) || bot->GetExactDist(w.x, w.y, w.z) < 40.0f)
++                Laufen(bot, botAI, w);
++            else
++                Springen(bot, BAHN_MAP, w.x, w.y, w.z);
++            Setze(r, P_WARTEN);
++            return false;
++        };
++        if (!bot->IsAlive())
++        {
++            if (anBord)
++                return zurueck("ist in der Bahn gestorben");
++            return false;
++        }
++
++        switch (r.phase)
++        {
++            case P_WARTEN:
++            {
++                // Besucher steigen nicht ein; wer verweilt, wartet noch; nur vom Bahnsteig aus, nicht im Lauf
++                if (von == nach || BahnVerweilt(r) || bot->IsInCombat() || !AufBahnsteig(bot, von) || InBewegung(bot) ||
++                    bot->HasUnitState(UNIT_STATE_CASTING))
++                    return false;
++                float const speed = std::max(1.0f, bot->GetSpeed(MOVE_RUN));
++                for (int g = 0; g < 2; ++g)
++                {
++                    StaticTransport* w = BahnWagen(bot->GetMap(), BAHN_WAGEN[g][Hash(bot, 61) % 3]);
++                    if (!BahnHalt(w, von))
++                        w = BahnWagen(bot->GetMap(), BAHN_WAGEN[g][0]);
++                    uint32 const rest = BahnHalt(w, von);
++                    if (!rest)
++                        continue;
++                    G3D::Vector3 const p = BahnPlatzImWagen(bot, w);
++                    if (rest < uint32(bot->GetExactDist(p.x, p.y, p.z) / speed * IN_MILLISECONDS) + 2500)
++                        continue;  // reicht nicht mehr – auf den nächsten Zug warten
++                    if (bot->IsMounted())
++                        bot->Dismount();
++                    botAI->RemoveShapeshift();
++                    Laufen(bot, botAI, p);
++                    r.bahnWagen = w->GetEntry();
++                    Setze(r, P_EINSTEIGEN);
++                    BahnLogZeile(bot, "steigt ein", leg);
++                    return true;
++                }
++                return false;
++            }
++            case P_EINSTEIGEN:
++            {
++                StaticTransport* w = BahnWagen(bot->GetMap(), r.bahnWagen);
++                if (!w)
++                    return zurueck("findet den Wagen nicht");
++                G3D::Vector3 const p = BahnPlatzImWagen(bot, w);
++                float const d = bot->GetExactDist(p.x, p.y, p.z);
++                uint32 const rest = BahnHalt(w, von);
++                if (InBewegung(bot) && d > 1.0f && rest && seit < 9 * IN_MILLISECONDS)
++                    return true;
++                if (d < 2.5f)
++                {
++                    if (InBewegung(bot))
++                        bot->StopMovingOnCurrentPos();
++                    w->AddPassenger(bot, true);
++                    bot->SendMovementFlagUpdate();  // Position relativ zum Wagen: Spieler sehen den Bot mitfahren
++                    Setze(r, P_FAHREN);
++                    if (BahnLog())
++                        LOG_INFO("playerbots", "[SW Bahn] {} fährt mit Wagen {} ({:.1f} {:.1f} {:.1f}, Boden {:.1f}) nach {}",
++                                 bot->GetName(), w->GetEntry(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
++                                 p.z, BAHNHOEFE[nach].name);
++                    return true;
++                }
++                if (!rest || seit > 9 * IN_MILLISECONDS)
++                    return zurueck("hat den Zug verpasst");
++                Laufen(bot, botAI, p);  // Lauf unterbrochen: weiter in den Wagen
++                return true;
++            }
++            case P_FAHREN:
++            {
++                StaticTransport* w = BahnWagen(bot->GetMap(), r.bahnWagen);
++                if (!w)
++                {
++                    BahnRaus(bot, botAI, r, "Wagen verschwunden");
++                    return false;
++                }
++                if (bot->GetTransport() != w)
++                {
++                    if (bot->GetExactDist2d(w) > 9.0f)
++                    {
++                        BahnRaus(bot, botAI, r, "vom Wagen gefallen");
++                        return false;
++                    }
++                    w->AddPassenger(bot, true);
++                }
++                if (InBewegung(bot))
++                    bot->StopMovingOnCurrentPos();
++                if (seit > 5 * IN_MILLISECONDS && BahnHalt(w, nach) > 0)
++                {
++                    w->RemovePassenger(bot, true);
++                    G3D::Vector3 const a = BahnPlatz(bot, nach, 0);
++                    Laufen(bot, botAI, G3D::Vector3(a.x, std::clamp(bot->GetPositionY(), BAHNHOEFE[nach].y0, BAHNHOEFE[nach].y1), a.z));
++                    Setze(r, P_AUSSTEIGEN);
++                    BahnLogZeile(bot, "steigt aus", leg);
++                    return true;
++                }
++                if (seit > 150 * IN_MILLISECONDS)
++                {
++                    BahnRaus(bot, botAI, r, "Fahrt dauert zu lange");
++                    return false;
++                }
++                return true;
++            }
++            case P_AUSSTEIGEN:
++            {
++                if (Transport* t = bot->GetTransport())
++                    t->RemovePassenger(bot, true);
++                if (InBewegung(bot) && seit < 9 * IN_MILLISECONDS)
++                    return true;
++                if (!AufBahnsteig(bot, nach))
++                {
++                    BahnLogZeile(bot, "kommt nicht auf den Bahnsteig – dorthin gesetzt", leg);
++                    G3D::Vector3 const a = BahnPlatz(bot, nach, 0);
++                    Springen(bot, BAHN_MAP, a.x, std::clamp(bot->GetPositionY(), BAHNHOEFE[nach].y0, BAHNHOEFE[nach].y1), a.z);
++                }
++                r.bahnWagen = 0;
++                r.fehl = 0;
++                BahnVerweilen(r, true);
++                Setze(r, P_ZUM_PLATZ);
++                BahnLogZeile(bot, BahnVerweilt(r) ? "ist angekommen und bleibt eine Weile" : "ist angekommen", leg);
++                return false;
++            }
++            default:
++                return false;
++        }
++    }
++
++    // Besuch des Bahnhofs b (Stadtbewohner) bzw. Weg hinaus für Bots, die ohne Reise in der Bahn stehen (Neustart)
++    bool BahnBesuchStarten(Player* bot, int b, bool drin)
++    {
++        uint32 m = 0;
++        float ax = 0, ay = 0, az = 0, ao = 0;
++        if (!BahnZiel(BAHNHOEFE[b].aus, m, ax, ay, az, ao))
++            return false;
++        Reise r;
++        Leg l{};
++        l.art = BAHN;
++        l.route = int8(b);
++        l.seite = int8(b);
++        l.map = m;
++        l.x = ax; l.y = ay; l.z = az;
++        l.ziel = true;
++        r.legs = {l};
++        r.map = m;
++        r.x = ax; r.y = ay; r.z = az;
++        r.start = Jetzt();
++        r.grund = drin ? "Bahnhof verlassen" : "Bahnhof";
++        Setze(r, drin ? P_ZUM_PLATZ : P_LAUF);
++        uint32 const guid = bot->GetGUID().GetCounter();
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            if (gReisen.count(guid))
++                return false;
++            gReisen[guid] = std::move(r);
++        }
++        if (BahnLog())
++            LOG_INFO("playerbots", "[SW Bahn] {} (Stufe {}) {} {}", bot->GetName(), bot->GetLevel(),
++                     drin ? "geht aus der Tiefenbahn hinaus nach" : "besucht den Bahnhof der Tiefenbahn in", BAHNHOEFE[b].name);
++        return true;
++    }
+ }  // namespace
+ 
+ namespace SwSchiff
+@@ -2255,6 +2726,8 @@ namespace SwSchiff
+     bool Faehrt(Player* bot)
+     {
+         Reise* r = bot ? Finde(bot->GetGUID().GetCounter()) : nullptr;
++        if (r && r->idx < r->legs.size() && r->legs[r->idx].art == BAHN)  // SW 0074: Ein-/Aussteigen, Fahrt
++            return r->phase >= P_EINSTEIGEN && r->phase <= P_AUSSTEIGEN;
+         return r && r->idx < r->legs.size() && r->legs[r->idx].art == SCHIFF && r->phase >= P_KANTE;
+     }
+ 
+@@ -2398,6 +2871,80 @@ namespace SwSchiff
+         return false;
+     }
+ 
++    // SW 0074: alle 30 s im Welt-Thread – Bahnhöfe beleben (Playerbots.Sw.Bahn.Besucher je Bahnhof), Bots ohne Reise in
++    // der Tiefenbahn (nach einem Neustart dort gespeichert) hinausführen
++    void BahnTakt()
++    {
++        static uint32 naechster = 0;
++        uint32 const jetzt = getMSTime();
++        if (!Aktiv() || !BahnAn() || (naechster && getMSTimeDiff(jetzt, naechster) < 60 * IN_MILLISECONDS))
++            return;
++        naechster = jetzt + 30 * IN_MILLISECONDS;
++        uint32 const soll = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Bahn.Besucher", 3);
++        uint32 am[2] = {0, 0};
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            for (auto const& [guid, r] : gReisen)
++                if (r.idx < r.legs.size() && r.legs[r.idx].art == BAHN && r.legs[r.idx].route >= 0 && r.legs[r.idx].route < 2)
++                    ++am[r.legs[r.idx].route];
++        }
++        float ex[2], ey[2], ez[2];
++        for (int b = 0; b < 2; ++b)
++            if (!BahnEingang(b, ex[b], ey[b], ez[b]))
++                return;
++        std::vector<Player*> kandidat[2];
++        for (auto const& [g, p] : sRandomPlayerbotMgr.GetAllBots())
++        {
++            if (!p || !p->IsInWorld() || !p->IsAlive() || p->IsBeingTeleported() || p->IsInCombat() || p->IsInFlight())
++                continue;
++            if (p->GetMapId() == BAHN_MAP)
++            {
++                if (!Unterwegs(p) && ZufallsBotOhneSpieler(p))
++                    BahnBesuchStarten(p, std::fabs(p->GetPositionY() - BAHNHOEFE[1].halt) < std::fabs(p->GetPositionY() - BAHNHOEFE[0].halt), true);
++                continue;
++            }
++            if (p->GetMapId() != 0 || p->GetTeamId() != TEAM_ALLIANCE || p->GetGroup() || p->InBattleground() ||
++                p->InBattlegroundQueue() || Unterwegs(p) || !ZufallsBotOhneSpieler(p) || SwBotAuction::IsWolf(p) ||
++                SwBotAuction::InKarawane(p) || SwPortal::Unterwegs(p))
++                continue;
++            PlayerbotAI* ai = GET_PLAYERBOT_AI(p);
++            if (!ai || ai->rpgInfo.elevState != SwElevator::NONE)
++                continue;
++            for (int b = 0; b < 2; ++b)
++                if (am[b] < soll && p->GetZoneId() == BAHNHOEFE[b].zone && p->GetExactDist2d(ex[b], ey[b]) < 700.0f)
++                    kandidat[b].push_back(p);
++        }
++        for (int b = 0; b < 2; ++b)
++        {
++            if (am[b] >= soll || kandidat[b].empty())
++                continue;
++            Player* p = kandidat[b][urand(0, uint32(kandidat[b].size() - 1))];
++            // die meisten schauen sich um, manche fahren in die andere Stadt (das Navi nimmt die Bahn)
++            if (urand(1, 100) <= sConfigMgr->GetOption<uint32>("Playerbots.Sw.Bahn.BesuchFahrt", 35))
++            {
++                float const tx = b == 0 ? -8833.4f : -4918.9f, ty = b == 0 ? 628.6f : -940.4f, tz = b == 0 ? 94.0f : 501.6f;
++                if (Reisen(p, 0, tx, ty, tz, "Tiefenbahn"))
++                {
++                    bool bahn = false;
++                    if (Reise* rr = Finde(p->GetGUID().GetCounter()))
++                        for (Leg const& l : rr->legs)
++                            bahn = bahn || l.art == BAHN;
++                    if (!bahn)  // das Navi nahm doch den Greifen: dann nur den Bahnhof besuchen
++                    {
++                        Loeschen(p->GetGUID().GetCounter());
++                        BahnBesuchStarten(p, b, false);
++                        continue;
++                    }
++                    if (BahnLog())
++                        LOG_INFO("playerbots", "[SW Bahn] {} (Stufe {}) fährt mit der Tiefenbahn nach {}", p->GetName(),
++                                 p->GetLevel(), BAHNHOEFE[1 - b].name);
++                    continue;
++                }
++            }
++            BahnBesuchStarten(p, b, false);
++        }
++    }
++
+     bool StattTeleport(Player* bot, uint32 mapId, float x, float y, float z)
+     {
+         if (AnderesLand(bot, mapId, x, y, z))
+@@ -2422,6 +2969,8 @@ namespace SwSchiff
+         if (r.idx >= r.legs.size())
+             return false;
+         Leg const& leg = r.legs[r.idx];
++        if (leg.art == BAHN)  // SW 0074 Tiefenbahn
++            return BahnStep(bot, botAI, r);
+         if (leg.art != SCHIFF)
+             return false;
+         bool const anBord = r.phase >= P_KANTE;
+@@ -2635,6 +3184,42 @@ namespace SwSchiff
+         std::istringstream in(args);
+         std::string name;
+         in >> name;
++        if (name == "bahn")  // SW 0074
++        {
++            std::string wer, was;
++            in >> wer >> was;
++            if (!wer.empty())
++            {
++                Player* p = ObjectAccessor::FindPlayerByName(wer, true);
++                if (!p || !GET_PLAYERBOT_AI(p) || p->GetMapId() != 0)
++                    return false;
++                if (Unterwegs(p))
++                    Loeschen(p->GetGUID().GetCounter());
++                float ex = 0, ey = 0, ez = 0, fx = 0, fy = 0, fz = 0;
++                BahnEingang(0, ex, ey, ez);
++                BahnEingang(1, fx, fy, fz);
++                int const b = p->GetExactDist2d(ex, ey) < p->GetExactDist2d(fx, fy) ? 0 : 1;
++                if (was == "besuch")
++                    return BahnBesuchStarten(p, b, false);
++                float const tx = b == 0 ? -8833.4f : -4918.9f, ty = b == 0 ? 628.6f : -940.4f, tz = b == 0 ? 94.0f : 501.6f;
++                return StarteIntern(p, 0, tx, ty, tz, "Konsole", true, true);
++            }
++            Map* m = sMapMgr->FindBaseMap(BAHN_MAP);
++            for (int g = 0; g < 2; ++g)
++                for (uint32 e : BAHN_WAGEN[g])
++                {
++                    StaticTransport* w = BahnWagen(m, e);
++                    if (!w)
++                    {
++                        LOG_INFO("playerbots", "[SW Bahn] Wagen {} fehlt (Karte geladen: {})", e, m ? 1 : 0);
++                        continue;
++                    }
++                    LOG_INFO("playerbots", "[SW Bahn] Gleis {} Wagen {}: {:.1f} {:.1f} {:.1f} o {:.2f}, Takt {} ms, Halt Eisenschmiede {} ms, "
++                             "Sturmwind {} ms, Fahrgäste {}", g, e, w->GetPositionX(), w->GetPositionY(), w->GetPositionZ(),
++                             w->GetOrientation(), w->GetPathProgress(), BahnHalt(w, 0), BahnHalt(w, 1), w->GetPassengers().size());
++                }
++            return true;
++        }
+         if (name.empty() || name == "status")
+         {
+             std::vector<std::pair<uint32, std::string>> zeilen;
+@@ -2729,6 +3314,8 @@ bool SwSchiffReiseTrigger::IsActive()
+         return false;
+     if (r->idx < r->legs.size() && r->legs[r->idx].art == SCHIFF && r->phase >= P_KANTE)
+         return false;  // macht SwSchiff::Step
++    if (r->idx < r->legs.size() && r->legs[r->idx].art == BAHN && r->phase >= P_EINSTEIGEN && r->phase <= P_AUSSTEIGEN)
++        return false;  // SW 0074: macht SwSchiff::Step
+     return true;
+ }
+ 
+@@ -2760,7 +3347,9 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+         return false;
+     }
+     // Schlachtfeld, Arena, Instanz: die Reise ruht und geht danach vom aktuellen Ort weiter (Auslöser ist dort aus)
+-    if (LandVon(bot) == L_KEINS)
++    // SW 0074: in der Tiefenbahn (Karte 369) führt der Bahn-Abschnitt weiter
++    bool const inBahn = bot->GetMapId() == BAHN_MAP && r.idx < r.legs.size() && r.legs[r.idx].art == BAHN;
++    if (LandVon(bot) == L_KEINS && !inBahn)
+         return false;
+ 
+     {
+@@ -2798,6 +3387,7 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+     // Ziel auf einer anderen Karte als erwartet: neu planen
+     uint32 const sollMap = leg.art == SCHIFF ? ROUTEN[leg.route].kai[leg.seite].map
+                          : leg.art == PORTAL ? PORTALE[leg.portal].map
++                         : inBahn            ? BAHN_MAP
+                                              : leg.map;
+     if (bot->GetMapId() != sollMap)
+     {
+@@ -2985,6 +3575,139 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+                 return MoveTo(po.map, po.x, po.y, po.z, false, false, false, true);
+             return MoveFarTo(WorldPosition(po.map, po.x, po.y, po.z));
+         }
++        case BAHN:
++        {
++            // SW 0074 Tiefenbahn: zum Eingang in der Stadt, hinein, auf den Bahnsteig, warten (Einsteigen, Fahrt und
++            // Aussteigen macht SwSchiff::Step), hinaus
++            int const von = leg.route, nach = leg.seite;
++            uint32 const seit = GetMSTimeDiffToNow(r.phaseMs);
++            uint32 const jetzt = getMSTime();
++            auto durchTrigger = [&](uint32 trigger, char const* was)
++            {
++                uint32 tm = 0;
++                float tx = 0, ty = 0, tz = 0, to = 0;
++                if (!BahnZiel(trigger, tm, tx, ty, tz, to))
++                    return false;
++                BahnLogZeile(bot, was, leg);
++                if (bot->IsMounted())
++                    bot->Dismount();
++                bot->GetMotionMaster()->Clear();
++                SwTeleLog(bot, "bahn-areatrigger", tm, tx, ty, tz);
++                return bot->TeleportTo(tm, tx, ty, tz, to);
++            };
++            if (bot->GetMapId() != BAHN_MAP)
++            {
++                float ex = 0, ey = 0, ez = 0;
++                if (!BahnEingang(von, ex, ey, ez))
++                {
++                    BahnRaus(bot, botAI, r, "Eingang fehlt");
++                    return true;
++                }
++                // der AreaTrigger liegt bis zu 6 yd über dem Boden (Eisenschmiede 508,2 über 501,9): nur waagrecht messen
++                float const d = bot->GetExactDist2d(ex, ey);
++                if (d < 4.5f && std::fabs(bot->GetPositionZ() - ez) < 10.0f)
++                {
++                    Setze(r, P_LAUF);
++                    return durchTrigger(BAHNHOEFE[von].ein, "geht in die Tiefenbahn");
++                }
++                if (keinFortschritt(d, 0))
++                    return true;
++                if (d < 40.0f && std::fabs(bot->GetPositionZ() - ez) < 10.0f)
++                    return MoveTo(0, ex, ey, ez, false, false, false, true);
++                return MoveFarTo(WorldPosition(0, ex, ey, ez));
++            }
++            // Verweilen: alle 20–45 s ein anderer Platz auf dem Bahnsteig, dazwischen stehen, sitzen, plaudern
++            auto bummeln = [&](int b)
++            {
++                if (!r.bummelMs || getMSTimeDiff(r.bummelMs, jetzt) < 3600 * IN_MILLISECONDS)
++                {
++                    r.bummelMs = jetzt + urand(20, 45) * IN_MILLISECONDS;
++                    G3D::Vector3 const p = BahnPlatz(bot, b, ++r.bummelNr);
++                    if (bot->IsSitState())
++                        bot->SetStandState(UNIT_STAND_STATE_STAND);
++                    return MoveTo(BAHN_MAP, p.x, p.y, p.z, false, false, false, true);
++                }
++                if (!InBewegung(bot) && GetMSTimeDiffToNow(r.lastSit) > 15 * IN_MILLISECONDS)
++                {
++                    r.lastSit = jetzt;
++                    uint32 const w = urand(1, 6);
++                    if (w == 1)
++                        bot->SetStandState(bot->IsSitState() ? UNIT_STAND_STATE_STAND : UNIT_STAND_STATE_SIT);
++                    else if (w == 2 && !bot->IsSitState())
++                        bot->HandleEmoteCommand(urand(0, 1) ? EMOTE_ONESHOT_TALK : EMOTE_ONESHOT_POINT);
++                }
++                return true;
++            };
++            if (r.phase == P_ZUM_PLATZ)
++            {
++                if (BahnVerweilt(r))
++                    return bummeln(nach);
++                Bahnhof const& h = BAHNHOEFE[nach];
++                float const d = bot->GetExactDist(h.ax, h.ay, h.az);
++                if (d < 4.0f || seit > 150 * IN_MILLISECONDS)
++                {
++                    r.idx++;
++                    r.fehl = 0;
++                    r.bahnBis = 0;
++                    Setze(r, P_LAUF);
++                    bool const ok = durchTrigger(h.aus, d < 4.0f ? "geht hinaus" : "findet den Ausgang nicht – hinausgesetzt");
++                    if (r.idx >= r.legs.size())
++                        Beenden(bot, botAI, "am Ziel");
++                    return ok;
++                }
++                if (bot->IsSitState())
++                    bot->SetStandState(UNIT_STAND_STATE_STAND);
++                return MoveTo(BAHN_MAP, h.ax, h.ay, h.az, false, false, false, true);
++            }
++            G3D::Vector3 const wp = BahnWarteplatz(bot, von);
++            if (r.phase == P_LAUF)
++            {
++                if (bot->GetExactDist2d(wp.x, wp.y) < 3.0f || (seit > 20 * IN_MILLISECONDS && AufBahnsteig(bot, von)))
++                {
++                    BahnVerweilen(r, false);
++                    Setze(r, P_WARTEN);
++                    BahnLogZeile(bot, von == nach ? "schaut sich am Bahnsteig um" : BahnVerweilt(r) ? "wartet am Bahnsteig und lässt sich Zeit"
++                                                                                                    : "wartet am Bahnsteig", leg);
++                    return true;
++                }
++                if (seit > 90 * IN_MILLISECONDS)
++                {
++                    BahnLogZeile(bot, "findet nicht auf den Bahnsteig – dorthin gesetzt", leg);
++                    Springen(bot, BAHN_MAP, wp.x, wp.y, wp.z);
++                    Setze(r, P_LAUF);
++                    return true;
++                }
++                return MoveTo(BAHN_MAP, wp.x, wp.y, wp.z, false, false, false, true);
++            }
++            // P_WARTEN
++            if (von == nach && !BahnVerweilt(r))
++            {
++                Setze(r, P_ZUM_PLATZ);  // Besuch vorbei: hinaus
++                return true;
++            }
++            if (BahnVerweilt(r))
++                return bummeln(von);
++            if (seit > sConfigMgr->GetOption<uint32>("Playerbots.Sw.Bahn.WartenMax", 600) * IN_MILLISECONDS)
++            {
++                BahnRaus(bot, botAI, r, "kein Zug gekommen");
++                return true;
++            }
++            if (!AufBahnsteig(bot, von) || bot->GetExactDist2d(wp.x, wp.y) > 12.0f)
++                return MoveTo(BAHN_MAP, wp.x, wp.y, wp.z, false, false, false, true);
++            if (!InBewegung(bot))
++            {
++                // zu den Gleisen schauen, ab und zu hinsetzen
++                Position const gleis(bot->GetPositionX() > -20.0f ? 4.5f : -45.4f, bot->GetPositionY(), bot->GetPositionZ());
++                if (!bot->IsSitState() && !bot->HasInArc(float(M_PI) / 4.0f, &gleis))
++                    bot->SetFacingTo(bot->GetAngle(&gleis));
++                if (GetMSTimeDiffToNow(r.lastSit) > 40 * IN_MILLISECONDS && urand(1, 8) == 1)
++                {
++                    r.lastSit = jetzt;
++                    bot->SetStandState(bot->IsSitState() ? UNIT_STAND_STATE_STAND : UNIT_STAND_STATE_SIT);
++                }
++            }
++            return true;
++        }
+         case SCHIFF:
+         {
+             Kai const& von = ROUTEN[leg.route].kai[leg.seite];
+diff --git a/src/Mgr/Travel/SwSchiff.h b/src/Mgr/Travel/SwSchiff.h
+index e8fd69c..b625e90 100644
+--- a/src/Mgr/Travel/SwSchiff.h
++++ b/src/Mgr/Travel/SwSchiff.h
+@@ -55,6 +55,8 @@ namespace SwSchiff
+     bool NaviWeg(Player* bot, uint32 mapId, float x, float y, float z);
+     // Netz des Navis bauen (einmal, Welt-Thread beim Start)
+     void NaviVorbereiten();
++    // SW 0074 Tiefenbahn: Bahnhöfe beleben, Bots ohne Reise aus der Bahn führen (Welt-Thread, alle 30 s)
++    void BahnTakt();
+     // aus RandomTeleport: statt des Teleports hinreisen (Playerbots.Sw.Schiff.Chance, Playerbots.Sw.Reisen.*)
+     bool StattTeleport(Player* bot, uint32 mapId, float x, float y, float z);
+     // Ein-/Aussteigen und Überfahrt im eigenen Takt (alle ~200 ms aus PlayerbotAI::UpdateAI); true = KI ruht

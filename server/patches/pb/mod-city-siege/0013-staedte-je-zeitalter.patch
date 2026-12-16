@@ -1,0 +1,101 @@
+SW (29.11.2026, SW-120): Exodar und Silbermond erst ab The Burning Crusade, Heerführer passend zum Zeitalter.
+
+SelectRandomCity() wählte aus allen Städten mit CitySiege.<Stadt>.Enabled = 1 - auch Exodar und Silbermond, die es in
+Classic noch nicht gibt (Live hat Silbermond am 12.11. und 20.11. belagert). Jetzt gilt wie in SW_Zeitalter.lua:
+MaxPlayerLevel bis 60 = Classic. Dann lässt die Zufallsauswahl beide Städte aus, StartSiegeEvent mit Ziel bricht ab
+und .citysiege start Exodar|Silvermoon meldet "gehört zu einem späteren Zeitalter". Die Enabled-Schalter bleiben
+unverändert, nach dem Wechsel zu TBC sind die Städte ohne Konfigurationsänderung dabei.
+
+Ebenso der zufällige Heerführer der Angreifer: Velen und Lor'themar erst ab TBC, Varian Wrynn erst ab WotLK.
+
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -502,6 +502,33 @@
+     return cityId <= CITY_EXODAR;
+ }
+ 
++// SW (Patch 0013, SW-120): Exodar und Silbermond gibt es erst ab The Burning Crusade. Maßgeblich ist MaxPlayerLevel
++// wie in SW_Zeitalter.lua (bis 60 = Classic) - im Classic-Zeitalter weder Zufallsbelagerung noch .citysiege start.
++static bool SwStadtImZeitalter(uint32 cityId)
++{
++    if (cityId != CITY_EXODAR && cityId != CITY_SILVERMOON)
++        return true;
++    return sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL) > 60;
++}
++
++// SW (Patch 0013): Heerführer der Angreifer nur aus dem aktiven Zeitalter - Velen und Lor'themar ab TBC, Varian ab WotLK
++// (vorher führte Velen in Classic die Allianz nach Orgrimmar, SW-115 hat das auf der Website nur umbenannt)
++static uint32 SwHeerfuehrer(std::vector<uint32> const& pool)
++{
++    uint32 const maxLevel = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
++    std::vector<uint32> erlaubt;
++    for (uint32 entry : pool)
++    {
++        if ((entry == 17468 || entry == 16802) && maxLevel <= 60) // Velen, Lor'themar
++            continue;
++        if (entry == 29611 && maxLevel <= 70) // Varian Wrynn
++            continue;
++        erlaubt.push_back(entry);
++    }
++    std::vector<uint32> const& wahl = erlaubt.empty() ? pool : erlaubt;
++    return wahl[urand(0, wahl.size() - 1)];
++}
++
+ // SW (Patch 0011): Register aller jemals von der Belagerung gespawnten NPCs (Angreifer, Verteidiger, Nachspawns) je
+ // Stadt. Am Ende jeder Belagerung und bei ".citysiege cleanup" wird alles daraus entfernt, was noch lebt – auch NPCs, die
+ // aus den Listen der Belagerung gefallen sind (z. B. ein Nachspawn, dessen alter Eintrag nicht mehr gefunden wurde).
+@@ -1173,7 +1200,7 @@
+ 
+     for (auto& city : g_Cities)
+     {
+-        if (g_CityEnabled[city.name])
++        if (g_CityEnabled[city.name] && SwStadtImZeitalter(city.id)) // SW (Patch 0013)
+         {
+             // Check if city already has an active siege (if multiple sieges not allowed)
+             if (!g_AllowMultipleCities)
+@@ -1493,8 +1520,7 @@
+     if (isAllianceCity)
+     {
+         // Horde attacking Alliance city - pick random Horde leader
+-        uint32 randomIndex = urand(0, g_HordeCityLeaders.size() - 1);
+-        leaderEntry = g_HordeCityLeaders[randomIndex];
++        leaderEntry = SwHeerfuehrer(g_HordeCityLeaders); // SW (Patch 0013)
+         
+         if (g_DebugMode)
+         {
+@@ -1505,8 +1531,7 @@
+     else
+     {
+         // Alliance attacking Horde city - pick random Alliance leader
+-        uint32 randomIndex = urand(0, g_AllianceCityLeaders.size() - 1);
+-        leaderEntry = g_AllianceCityLeaders[randomIndex];
++        leaderEntry = SwHeerfuehrer(g_AllianceCityLeaders); // SW (Patch 0013)
+         
+         if (g_DebugMode)
+         {
+@@ -3058,6 +3083,12 @@
+             }
+             return;
+         }
++        // SW (Patch 0013): Stadt gibt es im aktiven Zeitalter noch nicht
++        if (!SwStadtImZeitalter(city->id))
++        {
++            LOG_INFO("server.loading", "[City Siege] Keine Belagerung von {} - die Stadt gehört zu einem späteren Zeitalter", city->name);
++            return;
++        }
+     }
+     else
+     {
+@@ -5454,6 +5485,12 @@
+                 handler->PSendSysMessage(("City '" + g_Cities[cityId].name + "' is disabled in configuration.").c_str());
+                 return true;
+             }
++            // SW (Patch 0013): Exodar/Silbermond erst ab The Burning Crusade
++            if (!SwStadtImZeitalter(cityId))
++            {
++                handler->PSendSysMessage(("'" + g_Cities[cityId].name + "' gehört zu einem späteren Zeitalter (erst ab The Burning Crusade) - keine Belagerung.").c_str());
++                return true;
++            }
+         }
+ 
+         // Check if already active

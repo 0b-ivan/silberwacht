@@ -1,0 +1,136 @@
+/*
+ * Spielerbereich (WP-Admin) im Aussehen der Website – geladen von sw-admin.php nach den Stilen von acore-cms.
+ * Farben wie theme.json: base #14110E, contrast #F1E6CF, accent-1 #E2B04A (Gold), accent-2 #8F1D14, accent-3 #2A231B,
+ * accent-4 #CDBFA4, accent-5 #1C1813.
+ */
+body.sw-admin {
+	--g-bg: #14110e; --g-surface: #1c1813; --g-surface-2: #2a231b; --g-line: rgba(241, 230, 207, .13);
+	--g-text: #f1e6cf; --g-muted: #b3a68c; --g-gold: #e2b04a; --g-gold-2: #f0cd7a; --g-red: #8f1d14;
+	--acore-bg: var(--g-bg); --acore-surface: var(--g-surface); --acore-surface-2: var(--g-surface-2);
+	--acore-text: #e8dcc4; --acore-muted: var(--g-muted); --acore-border: #3a3128; --acore-border-strong: #5a4c3c;
+	--acore-accent: var(--g-gold);
+	background: var(--g-bg) !important; color: #e8dcc4;
+	font-family: "Fira Sans", system-ui, sans-serif;
+}
+body.sw-admin #wpwrap, body.sw-admin #wpcontent, body.sw-admin #wpbody, body.sw-admin #wpbody-content { background: transparent !important; }
+body.sw-admin #wpcontent { background:
+	radial-gradient(900px 300px at 70% -120px, rgba(226, 176, 74, .10), transparent 70%) !important; }
+body.sw-admin a { color: var(--g-gold); }
+body.sw-admin a:hover, body.sw-admin a:focus { color: var(--g-gold-2); }
+body.sw-admin h1, body.sw-admin h2, body.sw-admin h3, body.sw-admin .wrap h1, body.sw-admin .postbox-header .hndle {
+	font-family: "Vollkorn", Georgia, serif !important; color: var(--g-text) !important; font-weight: 600; letter-spacing: 0;
+}
+body.sw-admin .wrap h1 { font-size: 2rem; margin-bottom: .6rem; }
+body.sw-admin p, body.sw-admin td, body.sw-admin th, body.sw-admin label, body.sw-admin li { color: inherit; }
+body.sw-admin .description, body.sw-admin p.description { color: var(--g-muted) !important; }
+
+/* ---------------------------------------------------------------- Werkzeugleiste */
+body.sw-admin #wpadminbar { background: #0e0c0a !important; border-bottom: 1px solid rgba(226, 176, 74, .35); }
+body.sw-admin #wpadminbar .ab-item, body.sw-admin #wpadminbar a.ab-item, body.sw-admin #wpadminbar .ab-label,
+body.sw-admin #wpadminbar #adminbarsearch:before, body.sw-admin #wpadminbar .ab-icon:before, body.sw-admin #wpadminbar .ab-item:before {
+	color: #e8dcc4 !important;
+}
+body.sw-admin #wpadminbar .ab-top-menu > li:hover > .ab-item, body.sw-admin #wpadminbar .ab-top-menu > li.hover > .ab-item,
+body.sw-admin #wpadminbar .ab-top-menu > li > .ab-item:focus { background: var(--g-surface-2) !important; color: var(--g-gold) !important; }
+body.sw-admin #wpadminbar #wp-admin-bar-site-name > .ab-item { font-family: "Vollkorn", Georgia, serif; font-weight: 600; color: var(--g-gold) !important; }
+body.sw-admin #wpadminbar .ab-sub-wrapper, body.sw-admin #wpadminbar .menupop .ab-sub-wrapper { background: var(--g-surface) !important; border: 1px solid var(--g-line); }
+body.sw-admin #wpadminbar #wp-admin-bar-sw-shop > .ab-item { color: var(--g-gold) !important; }
+
+/* ---------------------------------------------------------------- Seitenmenü */
+body.sw-admin #adminmenuback, body.sw-admin #adminmenuwrap, body.sw-admin #adminmenu { background: var(--g-surface) !important; }
+body.sw-admin #adminmenuback { border-right: 1px solid var(--g-line); }
+body.sw-admin #adminmenu a { color: #e8dcc4 !important; }
+body.sw-admin #adminmenu div.wp-menu-image:before { color: var(--g-muted) !important; }
+body.sw-admin #adminmenu li.menu-top:hover > a, body.sw-admin #adminmenu li > a.menu-top:focus { background: var(--g-surface-2) !important; color: var(--g-gold) !important; }
+body.sw-admin #adminmenu li.menu-top:hover div.wp-menu-image:before { color: var(--g-gold) !important; }
+body.sw-admin #adminmenu li.wp-has-current-submenu a.wp-has-current-submenu, body.sw-admin #adminmenu li.current a.menu-top,
+body.sw-admin #adminmenu .wp-has-current-submenu .wp-submenu .wp-submenu-head {
+	background: linear-gradient(90deg, rgba(226, 176, 74, .22), rgba(226, 176, 74, .06)) !important; color: var(--g-gold) !important;
+	box-shadow: inset 3px 0 0 var(--g-gold);
+}
+body.sw-admin #adminmenu li.wp-has-current-submenu div.wp-menu-image:before, body.sw-admin #adminmenu li.current div.wp-menu-image:before { color: var(--g-gold) !important; }
+body.sw-admin #adminmenu .wp-submenu, body.sw-admin #adminmenu .wp-has-current-submenu .wp-submenu { background: #16130f !important; }
+body.sw-admin #adminmenu .wp-submenu a { color: var(--g-muted) !important; }
+body.sw-admin #adminmenu .wp-submenu a:hover, body.sw-admin #adminmenu .wp-submenu a:focus { color: var(--g-gold) !important; }
+body.sw-admin #adminmenu .wp-submenu li.current a { color: var(--g-text) !important; font-weight: 600; }
+body.sw-admin #adminmenu li.wp-has-current-submenu .wp-menu-arrow, body.sw-admin #adminmenu li.wp-has-current-submenu a:after,
+body.sw-admin #adminmenu li.current a.menu-top:after { border-right-color: var(--g-bg) !important; }
+body.sw-admin #collapse-button { color: var(--g-muted) !important; }
+
+/* ---------------------------------------------------------------- Knöpfe und Felder */
+body.sw-admin .button, body.sw-admin .button-secondary, body.sw-admin input[type=submit].button {
+	background: transparent !important; color: var(--g-gold) !important; border: 1px solid rgba(226, 176, 74, .55) !important;
+	border-radius: 6px !important; box-shadow: none !important; font-weight: 500;
+}
+body.sw-admin .button:hover, body.sw-admin .button:focus { background: rgba(226, 176, 74, .12) !important; border-color: var(--g-gold) !important; color: var(--g-gold-2) !important; }
+body.sw-admin .button-primary, body.sw-admin .button.button-primary, body.sw-admin input[type=submit].button-primary {
+	background: var(--g-gold) !important; color: #14110e !important; border-color: var(--g-gold) !important; font-weight: 600;
+}
+body.sw-admin .button-primary:hover, body.sw-admin .button.button-primary:hover { background: var(--g-gold-2) !important; color: #14110e !important; }
+body.sw-admin input[type=text], body.sw-admin input[type=email], body.sw-admin input[type=password], body.sw-admin input[type=url],
+body.sw-admin input[type=number], body.sw-admin input[type=search], body.sw-admin select, body.sw-admin textarea {
+	background: var(--g-bg) !important; color: var(--g-text) !important; border: 1px solid #4a3e30 !important; border-radius: 6px !important;
+}
+body.sw-admin input:focus, body.sw-admin select:focus, body.sw-admin textarea:focus {
+	border-color: var(--g-gold) !important; box-shadow: 0 0 0 1px var(--g-gold) !important; outline: none;
+}
+body.sw-admin input[readonly], body.sw-admin input:disabled { color: var(--g-muted) !important; opacity: .8; }
+
+/* ---------------------------------------------------------------- Boxen, Karten, Tabellen, Hinweise */
+body.sw-admin .postbox, body.sw-admin .card, body.sw-admin .wrap .card {
+	background: var(--g-surface) !important; border: 1px solid var(--g-line) !important; border-radius: 10px !important;
+	box-shadow: 0 6px 22px rgba(0, 0, 0, .25) !important; color: #e8dcc4 !important; max-width: none;
+}
+body.sw-admin .postbox-header { border-bottom: 1px solid var(--g-line) !important; }
+body.sw-admin .postbox .handle-order-higher, body.sw-admin .postbox .handle-order-lower, body.sw-admin .postbox .handlediv { color: var(--g-muted) !important; }
+body.sw-admin .card-body { background: transparent !important; color: inherit; }
+body.sw-admin hr { border-color: var(--g-line) !important; opacity: 1; }
+body.sw-admin .form-table th { color: var(--g-text) !important; font-weight: 500; }
+body.sw-admin .form-table td { color: #e8dcc4; }
+body.sw-admin .widefat, body.sw-admin .widefat td, body.sw-admin .widefat th, body.sw-admin table.wp-list-table {
+	background: var(--g-surface) !important; color: #e8dcc4 !important; border-color: var(--g-line) !important;
+}
+body.sw-admin .widefat thead th, body.sw-admin .widefat tfoot th { color: var(--g-gold) !important; }
+body.sw-admin .striped > tbody > :nth-child(odd) { background: var(--g-surface-2) !important; }
+body.sw-admin .notice, body.sw-admin div.updated, body.sw-admin div.error {
+	background: var(--g-surface) !important; color: #e8dcc4 !important; border: 1px solid var(--g-line) !important;
+	border-left: 4px solid var(--g-gold) !important; border-radius: 6px; box-shadow: none !important;
+}
+body.sw-admin .notice-error, body.sw-admin div.error { border-left-color: #c0392b !important; }
+body.sw-admin .notice-success, body.sw-admin div.updated { border-left-color: #5fa36a !important; }
+body.sw-admin .notice-warning { border-left-color: #e2b04a !important; }
+body.sw-admin #wpfooter { color: var(--g-muted); border-top: 1px solid var(--g-line); }
+body.sw-admin #wpfooter a { color: var(--g-gold); }
+body.sw-admin .sw-adm-foot { font-style: normal; }
+body.sw-admin #screen-meta-links .show-settings { background: var(--g-surface) !important; color: var(--g-muted) !important; border-color: var(--g-line) !important; }
+
+/* Profilseite: Abschnitte als Karten */
+body.sw-player #your-profile .form-table { background: var(--g-surface); border: 1px solid var(--g-line); border-radius: 10px; }
+body.sw-player #your-profile .form-table th { padding-left: 20px; }
+body.sw-player #your-profile h2 { margin-top: 2rem; }
+
+/* acore-cms: Charakterlisten in den Klassenfarben bleiben, nur Rahmen/Flächen angleichen */
+body.sw-admin .acore-char-row { background: var(--g-surface-2) !important; border-radius: 8px !important; }
+body.sw-admin .acore-char-name { font-family: "Vollkorn", Georgia, serif; font-size: 1.1rem; }
+
+/* ---------------------------------------------------------------- Eigenes Dashboard */
+body.sw-player #dashboard-widgets .postbox-container { width: 50% !important; }
+@media (max-width: 1100px) { body.sw-player #dashboard-widgets .postbox-container { width: 100% !important; } }
+body.sw-player #dashboard-widgets #postbox-container-3, body.sw-player #dashboard-widgets #postbox-container-4 { display: none; }
+.sw-adm-facts { display: grid; grid-template-columns: max-content 1fr; gap: .55rem 1.5rem; margin: .4rem 0 1rem; }
+.sw-adm-facts dt { color: var(--g-muted); }
+.sw-adm-facts dd { margin: 0; color: var(--g-text); }
+.sw-adm-gold { color: var(--g-gold); font-weight: 700; }
+.sw-adm-warn { color: #ffb4a8; }
+.sw-adm-muted, a.sw-adm-muted { color: var(--g-muted) !important; font-size: .9em; }
+.sw-adm-links { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.sw-adm-chars { margin: 0; }
+.sw-adm-chars li { padding: .55rem 0; border-bottom: 1px solid var(--g-line); margin: 0; }
+.sw-adm-chars li:last-child { border-bottom: 0; }
+.sw-adm-chars li > a:first-child { font-family: "Vollkorn", Georgia, serif; font-size: 1.1rem; font-weight: 600; text-decoration: none; }
+.sw-adm-lvl { display: inline-block; margin-left: .3rem; padding: 0 .45rem; border-radius: 999px; font-size: .78rem; background: var(--g-surface-2); color: var(--g-gold); }
+.sw-adm-online { display: inline-block; padding: 0 .45rem; border-radius: 999px; font-size: .75rem; background: #2e7d32; color: #fff; }
+.sw-adm-alarm { padding: .5rem .75rem; border-radius: 6px; background: repeating-linear-gradient(-45deg, #7d1810 0 14px, #8f1d14 14px 28px); color: #fff; }
+.sw-adm-alarm a { color: #ffe08a !important; }
+/* myCred-Guthaben im Profil */
+body.sw-admin .mycred-wrapper.balance-wrapper { background: var(--g-surface-2) !important; border: 1px solid var(--g-line) !important; border-radius: 8px; color: var(--g-text) !important; }

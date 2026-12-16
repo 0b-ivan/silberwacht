@@ -1,0 +1,176 @@
+diff --git a/crates/delta/src/routes/session/mod.rs b/crates/delta/src/routes/session/mod.rs
+index 9e11561..3c52b15 100644
+--- a/crates/delta/src/routes/session/mod.rs
++++ b/crates/delta/src/routes/session/mod.rs
+@@ -7,6 +7,7 @@ pub mod login;
+ pub mod logout;
+ pub mod revoke;
+ pub mod revoke_all;
++pub mod silberwacht; // Silberwacht (SW-700)
+ 
+ pub fn routes() -> (Vec<Route>, OpenApi) {
+     openapi_get_routes_spec![
+@@ -15,6 +16,7 @@ pub fn routes() -> (Vec<Route>, OpenApi) {
+         fetch_all::fetch_all,
+         revoke::revoke,
+         revoke_all::revoke_all,
+-        edit::edit
++        edit::edit,
++        silberwacht::silberwacht
+     ]
+ }
+diff --git a/crates/delta/src/routes/session/silberwacht.rs b/crates/delta/src/routes/session/silberwacht.rs
+new file mode 100644
+index 0000000..40c1d39
+--- /dev/null
++++ b/crates/delta/src/routes/session/silberwacht.rs
+@@ -0,0 +1,149 @@
++//! Silberwacht (SW-700): Anmeldung über das Website-Konto
++//! POST /auth/session/silberwacht
++//!
++//! Caddy fragt vor dieser Route WordPress (`/?sw_gate=schankraum`), ob der Browser angemeldet ist, und reicht das
++//! Ergebnis als Köpfe durch: `X-Sw-Nutzer` (WordPress-ID), `X-Sw-Name` (Anzeigename, URL-kodiert) und
++//! `X-Sw-Schluessel` (gemeinsames Geheimnis aus `SW_SCHANKRAUM_TOR`). Köpfe aus dem Browser verwirft Caddy vorher.
++//! Ohne gesetztes `SW_SCHANKRAUM_TOR` ist die Route aus.
++//!
++//! Beim ersten Besuch entstehen Konto (`wp-<id>@silberwacht.invalid`, zufälliges Passwort, bestätigt) und Nutzer
++//! (Benutzername aus dem Anzeigenamen, Anzeigename unverändert); jede Anmeldung erzeugt eine neue Sitzung.
++use revolt_database::{util::email::normalise_email, Account, Database, PartialUser, User};
++use revolt_models::v0;
++use revolt_result::{create_error, Error, Result};
++use rocket::{
++    http::Status,
++    outcome::Outcome,
++    request::{self, FromRequest},
++    serde::json::Json,
++    Request, State,
++};
++
++/// Website-Ausweis, von Caddy nach der WordPress-Prüfung gesetzt
++pub struct SwAusweis {
++    wp_id: u64,
++    name: String,
++}
++
++#[rocket::async_trait]
++impl<'r> FromRequest<'r> for SwAusweis {
++    type Error = Error;
++
++    async fn from_request(request: &'r Request<'_>) -> request::Outcome<Self, Self::Error> {
++        let erwartet = std::env::var("SW_SCHANKRAUM_TOR").unwrap_or_default();
++        let kopf = |n: &str| request.headers().get_one(n).unwrap_or("").to_string();
++
++        if erwartet.len() < 16 || kopf("x-sw-schluessel") != erwartet {
++            return Outcome::Error((Status::Unauthorized, create_error!(NotAuthenticated)));
++        }
++
++        let Ok(wp_id) = kopf("x-sw-nutzer").parse::<u64>() else {
++            return Outcome::Error((Status::Unauthorized, create_error!(NotAuthenticated)));
++        };
++
++        let name = prozent_dekodieren(&kopf("x-sw-name"));
++
++        Outcome::Success(SwAusweis { wp_id, name })
++    }
++}
++
++/// Für die API-Beschreibung: der Ausweis kommt nicht vom Aufrufer, sondern von Caddy
++impl<'r> revolt_rocket_okapi::request::OpenApiFromRequest<'r> for SwAusweis {
++    fn from_request_input(
++        _gen: &mut revolt_rocket_okapi::r#gen::OpenApiGenerator,
++        _name: String,
++        _required: bool,
++    ) -> revolt_rocket_okapi::Result<revolt_rocket_okapi::request::RequestHeaderInput> {
++        Ok(revolt_rocket_okapi::request::RequestHeaderInput::None)
++    }
++}
++
++/// `%XX`-Kodierung (PHP `rawurlencode`) auflösen; ungültiges UTF-8 wird ersetzt
++fn prozent_dekodieren(s: &str) -> String {
++    let b = s.as_bytes();
++    let mut aus = Vec::with_capacity(b.len());
++    let mut i = 0;
++    while i < b.len() {
++        if b[i] == b'%' && i + 2 < b.len() {
++            let ziffer = |c: u8| (c as char).to_digit(16);
++            if let (Some(h), Some(l)) = (ziffer(b[i + 1]), ziffer(b[i + 2])) {
++                aus.push((h * 16 + l) as u8);
++                i += 3;
++                continue;
++            }
++        }
++        aus.push(b[i]);
++        i += 1;
++    }
++    String::from_utf8_lossy(&aus).into_owned()
++}
++
++/// Benutzername aus dem Anzeigenamen: nur Buchstaben, Ziffern, `_ . -`, 2–32 Zeichen
++fn benutzername(name: &str, wp_id: u64) -> String {
++    let mut n: String = name
++        .trim()
++        .chars()
++        .map(|c| if c.is_whitespace() { '_' } else { c })
++        .filter(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '-'))
++        .take(32)
++        .collect();
++    if n.chars().count() < 2 {
++        n = format!("Abenteurer{wp_id}");
++    }
++    n
++}
++
++/// # Anmelden über Silberwacht
++///
++/// Meldet den auf der Website angemeldeten Spieler im Schankraum an.
++#[openapi(tag = "Session")]
++#[post("/silberwacht")]
++pub async fn silberwacht(
++    db: &State<Database>,
++    ausweis: SwAusweis,
++) -> Result<Json<v0::ResponseLogin>> {
++    let email = format!("wp-{}@silberwacht.invalid", ausweis.wp_id);
++
++    let account = match db
++        .fetch_account_by_normalised_email(&normalise_email(email.clone()))
++        .await?
++    {
++        Some(account) => account,
++        None => Account::new(db, email, nanoid::nanoid!(48), false).await?,
++    };
++
++    if account.disabled {
++        return Ok(Json(v0::ResponseLogin::Disabled {
++            user_id: account.id,
++        }));
++    }
++
++    if db.fetch_user(&account.id).await.is_err() {
++        let anzeige: String = ausweis.name.trim().chars().take(32).collect();
++        let daten = PartialUser {
++            display_name: (anzeige.chars().count() >= 2).then_some(anzeige),
++            ..Default::default()
++        };
++
++        let erster = benutzername(&ausweis.name, ausweis.wp_id);
++        if User::create(db, erster, account.id.clone(), daten.clone())
++            .await
++            .is_err()
++        {
++            User::create(
++                db,
++                format!("Abenteurer{}", ausweis.wp_id),
++                account.id.clone(),
++                daten,
++            )
++            .await?;
++        }
++    }
++
++    Ok(Json(v0::ResponseLogin::Success(
++        account
++            .create_session(db, "Silberwacht (Website)".to_string())
++            .await?
++            .into(),
++    )))
++}

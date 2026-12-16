@@ -1,0 +1,21 @@
+--- a/src/server/game/Entities/Unit/Unit.cpp
++++ b/src/server/game/Entities/Unit/Unit.cpp
+@@ -7337,7 +7337,17 @@
+ 
+ void Unit::UpdatePetCombatState()
+ {
+-    ASSERT(!IsPet()); // player pets do not use UNIT_FLAG_PET_IN_COMBAT for this purpose
++    // Silberwacht: Pets von Bots (Teufelsjäger, Jäger-Wolf) hatten selbst kontrollierte Einheiten, das ASSERT riss
++    // dann den ganzen Weltserver mit (14.11.2026 um 05:15 und 07:20). Pets nutzen das Flag nicht – melden und weiter.
++    if (IsPet())
++    {
++        std::string controlled;
++        for (Unit* minion : m_Controlled)
++            controlled += Acore::StringFormat(" {}({})", minion->GetName(), minion->GetEntry());
++        LOG_ERROR("entities.unit", "UpdatePetCombatState auf Pet {} (Eintrag {}, Besitzer {}), kontrolliert:{}",
++            GetName(), GetEntry(), GetOwnerGUID().ToString(), controlled.empty() ? " nichts" : controlled);
++        return;
++    }
+ 
+     bool state = false;
+     for (Unit* minion : m_Controlled)

@@ -1,0 +1,221 @@
+/* Wochenaufgaben (/wochenaufgaben/) */
+.sw-wa { --wa-gold: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); --wa-card: var(--wp--preset--color--accent-5, var(--wp--preset--color--accent-5));
+  --wa-line: rgba(205, 191, 164, .22); --wa-soft: var(--wp--preset--color--accent-4, #CDBFA4); --wa-ok: #6fd36f;
+  overflow-x: clip; }
+.sw-wa *, .sw-wa *::before, .sw-wa *::after { box-sizing: border-box; }
+.sw-wa h2, .sw-wa h3 { font-family: var(--wp--preset--font-family--vollkorn, serif); }
+
+.sw-wa-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .3rem 1.2rem;
+  margin: 1.8rem 0 .4rem; padding-bottom: .5rem; border-bottom: 1px solid var(--wa-line); }
+.sw-wa-head h2 { margin: 0; }
+.sw-wa-head h2 .sw-muted { font-size: .7em; font-weight: 400; }
+.sw-wa-rest { margin: 0; font-size: .95rem; }
+.sw-wa-rest strong { color: var(--wa-gold); }
+
+.sw-wa-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 1rem; margin: 1.2rem 0 1.4rem; padding: 0; list-style: none; }
+.sw-wa-task { position: relative; overflow: hidden; display: flex; gap: .9rem; align-items: flex-start; margin: 0; padding: 1rem; background: var(--wa-card);
+  border: 1px solid var(--wa-line); border-radius: 8px; }
+.sw-wa-task.is-done { border-color: rgba(111, 211, 111, .55); background: linear-gradient(180deg, rgba(111, 211, 111, .07), transparent 70%), var(--wa-card); }
+.sw-wa-icon { flex: 0 0 auto; width: 56px; height: 56px; border: 2px solid #5c4a2e; border-radius: 6px; box-shadow: 0 0 0 1px #000, 0 2px 6px rgba(0, 0, 0, .6); }
+.sw-wa-task.is-done .sw-wa-icon { border-color: var(--wa-ok); }
+.sw-wa-body { flex: 1; min-width: 0; }
+.sw-wa-where { margin: 0; font-size: .7rem; text-transform: uppercase; letter-spacing: .08em; color: var(--wa-soft); opacity: .75; }
+.sw-wa-body h3 { margin: .05rem 0 .3rem; font-size: 1.12rem; line-height: 1.2; color: var(--wa-gold); overflow-wrap: anywhere; }
+.sw-wa-desc { margin: 0 0 .5rem; font-size: .9rem; }
+.sw-wa-go { white-space: nowrap; }
+.sw-wa-reward { margin: 0; font-size: .78rem; text-transform: uppercase; letter-spacing: .07em; color: var(--wa-soft); }
+.sw-wa-reward strong { font-size: 1.25rem; letter-spacing: 0; color: var(--wa-gold); }
+.sw-wa-bar { height: 6px; margin: .55rem 0 .3rem; overflow: hidden; background: rgba(0, 0, 0, .45); border-radius: 3px; }
+.sw-wa-bar span { display: block; height: 100%; background: linear-gradient(90deg, #a87a2a, var(--wa-gold)); }
+.sw-wa-task.is-done .sw-wa-bar span { background: var(--wa-ok); }
+.sw-wa-me { margin: 0; font-size: .86rem; overflow-wrap: anywhere; }
+.sw-wa-me.is-done { color: var(--wa-ok); font-weight: 600; }
+.sw-wa-count { margin: .45rem 0 0; font-size: .8rem; }
+
+.sw-wa-bonus { position: relative; overflow: hidden; display: flex; gap: .9rem; align-items: flex-start; margin: 0 0 1.5rem; padding: 1rem 1.1rem; border: 1px dashed var(--wa-gold);
+  border-radius: 8px; background: rgba(var(--sw-akzent-rgb), .06); }
+.sw-wa-bonus h3 { margin: 0 0 .25rem; font-size: 1.1rem; color: var(--wa-gold); }
+.sw-wa-bonus p { margin: 0 0 .3rem; font-size: .92rem; }
+.sw-wa-bonus.is-done { border-style: solid; border-color: var(--wa-ok); }
+
+.sw-wa-past { margin: .6rem 0 1.4rem; padding: 0; list-style: none; }
+.sw-wa-past li { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; padding: .4rem .1rem; border-bottom: 1px solid var(--wa-line); font-size: .92rem; }
+.sw-wa-past img { width: 28px; height: 28px; border: 1px solid #5c4a2e; border-radius: 4px; }
+.sw-wa-past-t { flex: 1; min-width: 8rem; }
+.sw-wa-yes { color: var(--wa-ok); font-weight: 700; width: 1.1em; }
+.sw-wa-no { opacity: .5; width: 1.1em; text-align: center; }
+.sw-wa-foot { margin-top: 1.4rem; font-size: .85rem; }
+
+/* Belohnung abholen */
+.sw-wa-claim { margin: .6rem 0 0; }
+.sw-wa-claim-btn { display: inline-flex; align-items: center; gap: .55rem; max-width: 100%; margin: 0; padding: .5rem .95rem .5rem .5rem;
+  font: inherit; font-size: .93rem; font-weight: 700; line-height: 1.25; text-align: left; color: #1d1405; cursor: pointer;
+  background: linear-gradient(180deg, #f8dc8c 0%, #e8b84f 48%, #b8852c 100%); border: 1px solid #6e4b15; border-radius: 6px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 0 12px rgba(var(--sw-akzent-rgb), .4), inset 0 1px 0 rgba(255, 255, 255, .5);
+  text-shadow: 0 1px 0 rgba(255, 240, 200, .45); animation: sw-wa-glow 2.6s ease-in-out infinite; }
+.sw-wa-claim-btn img { flex: 0 0 auto; width: 24px; height: 24px; border: 1px solid #5c4a2e; border-radius: 4px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); }
+.sw-wa-claim-btn b { white-space: nowrap; }
+.sw-wa-claim-btn:hover { filter: brightness(1.08) saturate(1.1); }
+.sw-wa-claim-btn:active { transform: translateY(1px); }
+.sw-wa-claim-btn:focus-visible { outline: 2px solid var(--wp--preset--color--contrast, #F1E6CF); outline-offset: 2px; }
+.sw-wa-claim-btn:disabled { cursor: progress; filter: grayscale(.35); opacity: .75; animation: none; }
+.sw-wa-claim-btn.is-small { padding: .3rem .7rem .3rem .35rem; font-size: .84rem; }
+.sw-wa-claim-btn.is-small img { width: 20px; height: 20px; }
+@keyframes sw-wa-glow {
+  50% { box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 0 22px rgba(var(--sw-akzent-rgb), .75), inset 0 1px 0 rgba(255, 255, 255, .5); }
+}
+.sw-wa-task.is-claimable, .sw-wa-bonus.is-claimable { border-color: rgba(var(--sw-akzent-rgb), .75); border-style: solid;
+  background: linear-gradient(180deg, rgba(var(--sw-akzent-rgb), .1), transparent 70%), var(--wa-card); }
+.sw-wa-task.is-claimable .sw-wa-icon, .sw-wa-bonus.is-claimable .sw-wa-icon { border-color: var(--wa-gold); }
+.sw-wa-got { margin: .4rem 0 0; font-size: .88rem; font-weight: 700; color: var(--wa-gold); overflow-wrap: anywhere; }
+.sw-wa-got.is-wait { font-weight: 400; color: var(--wa-soft); }
+.sw-wa-got.is-lost { font-weight: 400; color: var(--wa-soft); opacity: .7; }
+.sw-wa-msg { margin: .35rem 0 0; font-size: .82rem; color: var(--wa-soft); }
+.sw-wa-msg:empty { display: none; }
+.sw-wa-msg.is-bad { color: #f0a08f; }
+.sw-wa-msg.is-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.sw-wa-frist { margin: -.2rem 0 .4rem; font-size: .9rem; color: var(--wa-gold); }
+.sw-wa-wait strong { color: var(--wa-gold); }
+.sw-wa-past-r { flex: 0 1 auto; max-width: 100%; }
+.sw-wa-past-r .sw-wa-claim, .sw-wa-past-r .sw-wa-got { margin: 0; }
+.sw-wa-past li.is-claimable { background: linear-gradient(90deg, rgba(var(--sw-akzent-rgb), .1), transparent 80%); }
+
+/* Rückmeldung beim Abholen: Aufleuchten, Münzen, „+15 Ruhm“ */
+.sw-wa .is-fresh { animation: sw-wa-flash 1.4s ease-out; }
+@keyframes sw-wa-flash {
+  0% { box-shadow: 0 0 0 0 rgba(var(--sw-akzent-rgb), .9), inset 0 0 0 999px rgba(var(--sw-akzent-rgb), .22); }
+  60% { box-shadow: 0 0 0 6px rgba(var(--sw-akzent-rgb), 0), inset 0 0 0 999px rgba(var(--sw-akzent-rgb), .06); }
+  100% { box-shadow: 0 0 0 0 rgba(var(--sw-akzent-rgb), 0), inset 0 0 0 999px rgba(var(--sw-akzent-rgb), 0); }
+}
+.sw-wa .is-fresh .sw-wa-got { animation: sw-wa-pop .5s ease-out; }
+@keyframes sw-wa-pop { 0% { transform: scale(.85); opacity: 0; } 60% { transform: scale(1.06); opacity: 1; } 100% { transform: none; } }
+.sw-wa-burst { position: absolute; z-index: 2; width: 0; height: 0; pointer-events: none; }
+.sw-wa-burst b { position: absolute; left: 0; top: -.6rem; transform: translateX(-50%); white-space: nowrap;
+  font-family: var(--wp--preset--font-family--vollkorn, serif); font-size: 1.15rem; font-weight: 700; color: #ffe39a;
+  text-shadow: 0 0 8px rgba(var(--sw-akzent-rgb), .9), 0 1px 2px #000; animation: sw-wa-rise 1.5s ease-out forwards; }
+.sw-wa-burst i { position: absolute; left: -6px; top: -6px; width: 12px; height: 12px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff6cf 0 18%, #f3c757 40%, #a8741f 100%); box-shadow: 0 0 6px rgba(255, 210, 110, .8);
+  opacity: 0; animation: sw-wa-coin 1.1s cubic-bezier(.2, .7, .3, 1) forwards; }
+@keyframes sw-wa-rise { 0% { opacity: 0; transform: translate(-50%, .4rem) scale(.8); } 20% { opacity: 1; transform: translate(-50%, 0) scale(1.08); }
+  100% { opacity: 0; transform: translate(-50%, -2.4rem) scale(1); } }
+@keyframes sw-wa-coin { 0% { opacity: 1; transform: translate(0, 0) scale(.6); } 70% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--dx, 0), var(--dy, -40px)) scale(1) rotate(200deg); } }
+.sw-account a.sw-wa-bump, a.sw-ruhm-chip.sw-wa-bump { animation: sw-wa-head 1.4s ease-out; border-radius: 4px; }
+@keyframes sw-wa-head { 0%, 40% { color: #ffe39a; text-shadow: 0 0 10px rgba(var(--sw-akzent-rgb), .9); } 100% { text-shadow: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .sw-wa-claim-btn, .sw-wa .is-fresh, .sw-wa .is-fresh .sw-wa-got, .sw-account a.sw-wa-bump, a.sw-ruhm-chip.sw-wa-bump { animation: none; }
+  .sw-wa-burst { display: none; }
+}
+
+@media (max-width: 480px) {
+  .sw-wa-list { grid-template-columns: 1fr; }
+  .sw-wa-task, .sw-wa-bonus { padding: .85rem; gap: .7rem; }
+  .sw-wa-icon { width: 44px; height: 44px; }
+  .sw-wa-past-r { flex-basis: 100%; }
+}
+
+/* ---- SW-331: großer Katalog, Abholen oder Verfall, Stand, Filter, Ausblick, Regeln, Katalog (Festungs-Look: Rahmen --sw-frame) ---- */
+.sw-wa { --wa-leicht: #86c97a; --wa-mittel: var(--wa-gold); --wa-schwer: #e5835a; --wa-warn: #f0a08f; }
+.sw-wa[data-f="spiel"] [data-ort="web"], .sw-wa[data-f="web"] [data-ort="spiel"] { display: none !important; }
+
+/* Dein Stand: Punkte je Aufgabe (Raute), Bonus als Stern, Summen daneben */
+.sw-wa-stand { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem 1.1rem; margin: 1rem 0 .9rem; padding: .7rem 1rem;
+	border: 6px solid var(--sw-border, #9f7640); border-image: var(--sw-frame) 22 / 6px / 0 stretch;
+	background: linear-gradient(rgba(var(--sw-bg-rgb, 23, 18, 14), .55), rgba(var(--sw-bg-rgb, 23, 18, 14), .55)), var(--sw-tile) 0 0 / 512px 512px, var(--sw-bg, #17120e); }
+.sw-wa-pips { display: flex; flex-wrap: wrap; gap: 9px; margin: 0; padding: 0 0 0 3px; list-style: none; }
+.sw-wa-pips li { width: 15px; height: 15px; margin: 0; transform: rotate(45deg); border: 1px solid color-mix(in srgb, var(--wa-gold) 70%, transparent);
+	background: rgba(0, 0, 0, .45); box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); }
+.sw-wa-pips li.is-done { background: var(--wa-ok); border-color: #b9f0b2; box-shadow: 0 0 8px rgba(111, 211, 111, .55); }
+.sw-wa-pips li.is-claimed { background: linear-gradient(135deg, #fff0bf, var(--wa-gold) 55%, #9c6d22); border-color: #ffe7a6; }
+.sw-wa-pips li.is-bonus { margin-left: 8px; border-radius: 50% 0; }
+.sw-wa-stand-t { flex: 1 1 18rem; margin: 0 !important; font-size: .95rem; }
+.sw-wa-stand-t strong { color: var(--wa-gold); }
+.sw-wa-offen strong { color: #ffe39a; }
+.sw-wa-filter { margin: .2rem 0 0; }
+.sw-wa-filter .sw-chip { cursor: pointer; font: inherit; font-size: .86rem; }
+.sw-wa-filter .sw-chip[aria-pressed="true"] { border-color: var(--sw-accent, var(--wa-gold)) !important; color: var(--sw-accent, var(--wa-gold)) !important;
+	background: color-mix(in srgb, var(--sw-accent, #e7ba62) 14%, rgba(var(--sw-bg-rgb, 23, 18, 14), .9)) !important; }
+.sw-wa-chip-n { opacity: .7; font-size: .8em; }
+
+/* Karte: Schwierigkeit + Ruhm in einer Zeile, Frist unter dem Knopf */
+.sw-wa .sw-wa-list .sw-wa-task .sw-wa-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .9rem; margin: .65rem 0 0; }
+.sw-wa .sw-wa-list .sw-wa-task .sw-wa-desc { margin-top: .45rem !important; }
+.sw-wa-meta .sw-wa-reward { margin: 0; }
+.sw-wa-stufe { display: inline-flex; align-items: center; gap: .4rem; font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; color: var(--wa-mittel); }
+.sw-wa-pkt { display: inline-flex; gap: 3px; }
+.sw-wa-pkt i { width: 7px; height: 7px; transform: rotate(45deg); background: currentColor; box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); }
+.sw-wa-pkt i.is-leer { background: transparent; box-shadow: inset 0 0 0 1px currentColor; opacity: .45; }
+.sw-wa-stufe.is-leicht { color: var(--wa-leicht); }
+.sw-wa-stufe.is-schwer { color: var(--wa-schwer); }
+.sw-wa-due { margin: .4rem 0 0; font-size: .8rem; line-height: 1.35; color: var(--wa-soft); text-align: center; }
+.sw-wa-due strong { color: var(--wa-gold); font-weight: 700; }
+.sw-wa-due.is-knapp, .sw-wa-due.is-knapp strong { color: var(--wa-warn); }
+.sw-wa-past .sw-wa-due { text-align: left; margin: .2rem 0 0; }
+.sw-wa > .sw-wa-sec > .sw-wa-due { text-align: left; font-size: .9rem; margin: -.1rem 0 .5rem; }
+.sw-wa-task.is-lost { opacity: .75; }
+.sw-wa-got.is-lost { color: var(--wa-warn); opacity: .9; }
+.sw-wa-got.is-miss { font-weight: 400; color: var(--wa-soft); opacity: .65; }
+
+/* Abschnitte unter den Karten */
+.sw-wa-sec { margin: 2rem 0 0; }
+.sw-wa-sec > h2 { margin: 0 0 .5rem; padding-bottom: .4rem; border-bottom: 1px solid var(--wa-line); }
+.sw-wa-sec > h2 .sw-muted { font-size: .7em; font-weight: 400; }
+.sw-wa-sub { margin: 0 0 .8rem; font-size: .92rem; max-width: 52rem; }
+.sw-wa-past-n { font-size: .82rem; }
+
+/* Ausblick: kleine Karten im Rahmen des Zeitalters */
+.sw-wa-next-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: .8rem; margin: 0; padding: 0; list-style: none; }
+.sw-wa-next-item { display: flex; gap: .7rem; align-items: flex-start; margin: 0; padding: .55rem .7rem;
+	border: 5px solid var(--sw-border, #9f7640); border-image: var(--sw-frame) 22 / 5px / 0 stretch;
+	background: linear-gradient(rgba(var(--sw-bg-rgb, 23, 18, 14), .5), rgba(var(--sw-bg-rgb, 23, 18, 14), .5)), var(--sw-tile) 0 0 / 512px 512px, var(--sw-bg, #17120e); }
+.sw-wa-next-item img { flex: 0 0 auto; width: 36px; height: 36px; border: 1px solid #5c4a2e; border-radius: 4px; box-shadow: 0 0 0 1px #000; }
+.sw-wa-next-item > div { min-width: 0; }
+.sw-wa-next-item h3 { margin: .05rem 0 .2rem; font-size: .98rem; line-height: 1.25; color: var(--wa-gold); overflow-wrap: anywhere; }
+.sw-wa-next-r { display: flex; flex-wrap: wrap; gap: .2rem .8rem; align-items: baseline; margin: 0; font-size: .82rem; color: var(--wa-soft); }
+.sw-wa-next-r strong { color: var(--wa-gold); }
+
+/* Ältere Wochen */
+.sw-wa-old-h { margin: 1.1rem 0 .3rem; font-size: 1rem; color: var(--wa-soft); }
+.sw-wa-old { margin: 0; padding: 0; list-style: none; }
+.sw-wa-old li { display: flex; flex-wrap: wrap; gap: .2rem 1rem; padding: .35rem .1rem; border-bottom: 1px solid var(--wa-line); font-size: .9rem; }
+.sw-wa-old-kw { min-width: 4.2rem; font-weight: 700; }
+.sw-wa-old-ab { color: var(--wa-gold); }
+.sw-wa-old-lost { color: var(--wa-warn); }
+
+/* Regeln */
+.sw-wa-regeln dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); gap: .9rem; margin: .4rem 0 0; }
+.sw-wa-regeln dl > div { padding: .1rem 0 .1rem .8rem; border-left: 2px solid color-mix(in srgb, var(--sw-border, #9f7640) 80%, transparent); }
+.sw-wa-regeln dl > div.is-wichtig { border-left-color: var(--wa-gold); background: linear-gradient(90deg, rgba(var(--sw-akzent-rgb, 231, 186, 98), .1), transparent 85%); }
+.sw-wa-regeln dt { margin: 0 0 .2rem; font-family: var(--wp--preset--font-family--vollkorn, serif); font-size: 1.05rem; font-weight: 700; color: var(--wa-gold); }
+.sw-wa-regeln dd { margin: 0; font-size: .9rem; line-height: 1.5; }
+
+/* Katalog */
+.sw-wa-katalog { margin: 1.6rem 0 0; }
+.sw-wa-katalog > summary { display: inline-flex; align-items: center; gap: .4rem; min-height: 40px; padding: .35rem 1rem; cursor: pointer; list-style: none;
+	font-family: var(--wp--preset--font-family--vollkorn, serif); font-size: 1.08rem; font-weight: 700; color: var(--wa-gold);
+	border: 5px solid var(--sw-border, #9f7640); border-image: var(--sw-frame) 22 / 5px / 0 stretch; background: rgba(var(--sw-bg-rgb, 23, 18, 14), .85); }
+.sw-wa-katalog > summary::-webkit-details-marker { display: none; }
+.sw-wa-katalog > summary::before { content: "▸"; transition: transform .15s ease; }
+.sw-wa-katalog[open] > summary::before { transform: rotate(90deg); }
+.sw-wa-katalog > summary:focus-visible { outline: 2px solid var(--sw-accent, var(--wa-gold)); outline-offset: 2px; }
+.sw-wa-katalog > .sw-wa-sub { margin-top: .8rem; }
+.sw-wa-kat { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: .4rem 2rem; }
+.sw-wa-kat h3 { margin: .3rem 0 .3rem; font-size: 1.05rem; color: var(--wa-gold); }
+.sw-wa-kat ul { margin: 0; padding: 0; list-style: none; }
+.sw-wa-kat li { display: flex; align-items: center; gap: .6rem; margin: 0; padding: .3rem .1rem; border-bottom: 1px solid var(--wa-line); font-size: .9rem; }
+.sw-wa-kat li img { flex: 0 0 auto; width: 28px; height: 28px; border: 1px solid #5c4a2e; border-radius: 4px; }
+.sw-wa-kat-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sw-wa-kat .sw-wa-stufe { flex: 0 0 5.6rem; font-size: .66rem; }
+.sw-wa-kat-r { flex: 0 0 2rem; text-align: right; font-weight: 700; color: var(--wa-gold); }
+.sw-wa-kat li.is-zu { opacity: .45; }
+
+@media (max-width: 480px) {
+	.sw-wa-stand { padding: .6rem .7rem; }
+	.sw-wa-kat .sw-wa-stufe { flex-basis: auto; }
+	.sw-wa-past-n { display: none; }
+	.sw-wa-past .sw-wa-past-r:has(> .is-miss) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .sw-wa-katalog > summary::before { transition: none; } }
+/* SW-331: auf Tablets (um 820 px) zwei Karten nebeneinander statt einer langen Spalte */
+.sw-wa .sw-wa-list.sw-wa-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }

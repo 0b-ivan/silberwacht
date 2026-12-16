@@ -1,0 +1,1610 @@
+SW 0052: Bots reisen mit Schiffen und Zeppelinen – wirklich an Bord – und durchs Mondportal von Rut'theran
+
+Staging 24.11.2026: Die Bots nutzten keinen Hafen. Die Transporter standen nur in der ungenutzten Wegekarte; Ziele jenseits
+des Wassers erreichten sie per Teleport oder erst, wenn MoveFarTo sie nach 90 s ohne Fortschritt ans Ziel setzte
+(Darnassus ↔ Rut'theran ↔ Dunkelküste). Wunsch des Users: alle Häfen und Zeppeline, die Bots sollen sie nutzen.
+- SwSchiff (neu, src/Mgr/Travel): Landmassen (Östliche Königreiche, Kalimdor, Teldrassil, Rut'theran, Mondfederfeste,
+  Azurmythos, Nordend …), 16 Linien (alle Schiffe, Zeppeline und Schildkröten zwischen Häfen, ohne Kanonenboote und
+  Questfähren) mit Warteplatz am Kai und Stehfläche an Deck, das Mondportal (Auslöser 527/542). Fahrplan (An-/Ablegen)
+  aus dem Transporter-Template; Wegeplaner (Dijkstra) über Kais und Portale, Fraktion und Erweiterung des Kontos beachtet.
+- Reise: zum Warteplatz laufen (Auslöser/Aktion „sw schiff reise“, Relevanz 12), warten, bis der Transporter anlegt,
+  über die Kaikante an Deck laufen und Fahrgast werden (MotionTransport::AddPassenger – der Core trägt den Bot mit, auch
+  über Kartengrenzen), am Zielkai aussteigen, weiter. Während der Fahrt ruht die KI (SwSchiff::Step aus UpdateAI, auch
+  die Transport-Prüfung von PlayerbotAI).
+- Auslöser: RandomTeleport (Stufen-Teleport, Stadt, Gasthaus) mit Ziel auf anderer Landmasse → Reise statt Teleport
+  (Playerbots.Sw.Schiff.Chance); MoveFarTo mit Ziel auf anderer Landmasse → Reise. 0045: Weg zum Nordend-Kai und
+  Überfahrt mit dem echten Schiff (Fallback wie bisher, wenn kein Weg, z. B. aus der Scherbenwelt).
+- Unbeobachtete Abkürzungen: Landwege über Playerbots.Sw.Schiff.LaufenMax, kein Schiff nach .WartenMax, von Bord
+  gefallen oder dreimal verpasst → Teleport ans andere Ufer, nur ohne echten Spieler in 150 m (sonst weiter warten).
+- Während der Reise kein Zufalls-Teleport und kein Ausloggen (SwPortal::WantsOnline).
+- Konsole: „rndbot schiff status“, „rndbot schiff <Name> <Karte> <x> <y> <z>“.
+- Linien nach der Erweiterung des Zeitalters (Höchststufe der Welt wie in SwPortal), nicht nach der Bot-Sitzung –
+  die legt Playerbots immer mit WotLK an. Vorgezogen aus 0062 (25.11.2026), damit 0052 allein live gehen kann.
+
+diff --git a/src/Ai/Base/ActionContext.h b/src/Ai/Base/ActionContext.h
+index 724e41a..e9a40bf 100644
+--- a/src/Ai/Base/ActionContext.h
++++ b/src/Ai/Base/ActionContext.h
+@@ -71,6 +71,7 @@
+ #include "WorldBuffAction.h"
+ #include "XpGainAction.h"
+ #include "SwPortal.h"
++#include "SwSchiff.h"
+ 
+ class PlayerbotAI;
+ 
+@@ -280,6 +281,7 @@ public:
+         creators["new rpg status update"] = &ActionContext::new_rpg_status_update;
+         creators["new rpg go grind"] = &ActionContext::new_rpg_go_grind;
+         creators["sw portal laufen"] = &ActionContext::sw_portal_laufen;
++        creators["sw schiff reise"] = &ActionContext::sw_schiff_reise;
+         creators["sw portal ankunft"] = &ActionContext::sw_portal_ankunft;
+         creators["sw treppe flug"] = &ActionContext::sw_treppe_flug;
+         creators["new rpg go camp"] = &ActionContext::new_rpg_go_camp;
+@@ -495,6 +497,7 @@ private:
+     static Action* new_rpg_status_update(PlayerbotAI* botAI) { return new NewRpgStatusUpdateAction(botAI); }
+     static Action* new_rpg_go_grind(PlayerbotAI* botAI) { return new NewRpgGoGrindAction(botAI); }
+     static Action* sw_portal_laufen(PlayerbotAI* botAI) { return new SwPortalLaufenAction(botAI); }
++    static Action* sw_schiff_reise(PlayerbotAI* botAI) { return new SwSchiffReiseAction(botAI); }
+     static Action* sw_portal_ankunft(PlayerbotAI* botAI) { return new SwPortalAnkunftAction(botAI); }
+     static Action* sw_treppe_flug(PlayerbotAI* botAI) { return new SwTreppeFlugAction(botAI); }
+     static Action* new_rpg_go_camp(PlayerbotAI* botAI) { return new NewRpgGoCampAction(botAI); }
+diff --git a/src/Ai/Base/TriggerContext.h b/src/Ai/Base/TriggerContext.h
+index aa57521..4e44746 100644
+--- a/src/Ai/Base/TriggerContext.h
++++ b/src/Ai/Base/TriggerContext.h
+@@ -26,6 +26,7 @@
+ #include "StuckTriggers.h"
+ #include "TravelTriggers.h"
+ #include "SwPortal.h"
++#include "SwSchiff.h"
+ #include "WaitForAttackTriggers.h"
+ 
+ class PlayerbotAI;
+@@ -242,6 +243,7 @@ public:
+         creators["rpg duel"] = &TriggerContext::rpg_duel;
+         creators["go grind status"] = &TriggerContext::go_grind_status;
+         creators["sw portal laufen"] = &TriggerContext::sw_portal_laufen;
++        creators["sw schiff reise"] = &TriggerContext::sw_schiff_reise;
+         creators["sw portal ankunft"] = &TriggerContext::sw_portal_ankunft;
+         creators["sw treppe flug"] = &TriggerContext::sw_treppe_flug;
+         creators["go camp status"] = &TriggerContext::go_camp_status;
+@@ -461,6 +463,7 @@ private:
+     static Trigger* rpg_duel(PlayerbotAI* botAI) { return new RpgDuelTrigger(botAI); }
+     static Trigger* go_grind_status(PlayerbotAI* botAI) { return new NewRpgStatusTrigger(botAI, RPG_GO_GRIND); }
+     static Trigger* sw_portal_laufen(PlayerbotAI* botAI) { return new SwPortalLaufenTrigger(botAI); }
++    static Trigger* sw_schiff_reise(PlayerbotAI* botAI) { return new SwSchiffReiseTrigger(botAI); }
+     static Trigger* sw_portal_ankunft(PlayerbotAI* botAI) { return new SwPortalAnkunftTrigger(botAI); }
+     static Trigger* sw_treppe_flug(PlayerbotAI* botAI) { return new SwTreppeFlugTrigger(botAI); }
+     static Trigger* go_camp_status(PlayerbotAI* botAI) { return new NewRpgStatusTrigger(botAI, RPG_GO_CAMP); }
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index 2b44662..a915df9 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -48,6 +48,7 @@
+ #include "G3D/Vector2.h"
+ #include "SwRoadNetwork.h"
+ #include "SwElevator.h"
++#include "SwSchiff.h"
+ #include "Transport.h"
+ #include "MotionMaster.h"
+ #include "MoveSpline.h"
+@@ -64,6 +65,12 @@ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
+     if (bot->IsInFlight())
+         return true;
+ 
++    // SW 0052: Ziel jenseits des Wassers (andere Insel, anderer Kontinent): mit Schiff, Zeppelin oder Mondportal hin
++    // statt nach 90 s ohne Fortschritt ans Ziel teleportiert zu werden
++    if (SwSchiff::AnderesLand(bot, dest.GetMapId(), dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ()) &&
++        SwSchiff::Starte(bot, dest.GetMapId(), dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ(), "Weg"))
++        return true;
++
+     // SW Aufzüge: Ebenenwechsel (Unterstadt ↔ oben) mit dem Aufzug statt Herumirren und Teleport
+     {
+         bool elevResult = false;
+diff --git a/src/Ai/World/Rpg/Strategy/NewRpgStrategy.cpp b/src/Ai/World/Rpg/Strategy/NewRpgStrategy.cpp
+index b11ed1a..1f3bf35 100644
+--- a/src/Ai/World/Rpg/Strategy/NewRpgStrategy.cpp
++++ b/src/Ai/World/Rpg/Strategy/NewRpgStrategy.cpp
+@@ -22,6 +22,8 @@ void NewRpgStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
+     triggers.push_back(new TriggerNode("sw portal ankunft", {NextAction("sw portal ankunft", 13.0f)}));
+     triggers.push_back(new TriggerNode("sw portal laufen", {NextAction("sw portal laufen", 12.0f)}));
+     triggers.push_back(new TriggerNode("sw treppe flug", {NextAction("sw treppe flug", 12.0f)}));
++    // SW 0052: Reise mit Schiff/Zeppelin/Mondportal (Weg zum Kai, Warten, weiter nach der Ankunft)
++    triggers.push_back(new TriggerNode("sw schiff reise", {NextAction("sw schiff reise", 12.0f)}));
+     triggers.push_back(
+         new TriggerNode(
+             "go grind status",
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index fcafa8d..06b438d 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -56,6 +56,7 @@
+ #include "SpellInfo.h"
+ #include "Transport.h"
+ #include "SwElevator.h"
++#include "SwSchiff.h"
+ #include "SwPortal.h"
+ #include "Unit.h"
+ #include "UpdateTime.h"
+@@ -294,6 +295,13 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
+     if (rpgInfo.elevState != SwElevator::NONE && !bot->IsBeingTeleported())
+         SwElevator::Step(bot, this);
+ 
++    // SW 0052: an Bord eines Schiffs/Zeppelins (Einsteigen, Überfahrt, Aussteigen) steuert SwSchiff – die KI ruht
++    if (SwSchiff::Step(bot, this))
++    {
++        YieldThread(bot, GetReactDelay());
++        return;
++    }
++
+     // Wake up if combat state changed (unless casting).
+     bool isCasting = bot->IsNonMeleeSpellCast(true);
+     if (bot->IsInCombat())
+@@ -436,7 +444,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
+         // SW Aufzüge: während einer Aufzugsfahrt steuert TryElevator Ein- und Aussteigen selbst;
+         // führt MoveFarTo die Fahrt nicht mehr weiter (Status gewechselt …), den Bot herausholen
+         Transport* newTransport = nullptr;
+-        bool const elevActive = rpgInfo.elevState != SwElevator::NONE;
++        // SW 0052: ebenso während einer Schiffs-/Zeppelinfahrt (SwSchiff setzt Fahrgast selbst)
++        bool const elevActive = rpgInfo.elevState != SwElevator::NONE || SwSchiff::Faehrt(bot);
+         // nur Warten hängt am MoveFarTo-Takt; Einsteigen/Fahren/Aussteigen laufen über SwElevator::Step weiter
+         if (elevActive && rpgInfo.elevState == SwElevator::WAIT &&
+             GetMSTimeDiffToNow(rpgInfo.elevLastTick) > 60 * IN_MILLISECONDS)
+@@ -4798,6 +4807,10 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
+     if (!WorldPosition(bot).isOverworld())
+         return true;
+ 
++    // SW 0052: unterwegs mit Schiff/Zeppelin – bis zur Ankunft aktiv (sonst bliebe die Reise ewig stehen)
++    if (SwSchiff::Unterwegs(bot))
++        return true;
++
+     // bot is waiting in a BG queue — stay active to speed up join
+     if (bot->InBattlegroundQueue())
+         return true;
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 4edf769..7869651 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -7,6 +7,7 @@
+ #include "RandomPlayerbotMgr.h"
+ #include "SwPortal.h"
+ namespace SwPortal { bool WantsOnline(uint32 guid); }
++#include "SwSchiff.h"
+ #include "SwBotBuddy.h"
+ #include "SwGuildAdmin.h"
+ #include "SwRetire.h"
+@@ -2177,6 +2178,10 @@ void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
+     if (bot->IsBeingTeleported() || !bot->IsInWorld())
+         return;
+ 
++    // SW 0052: unterwegs mit Schiff/Zeppelin – nicht mittendrin woandershin teleportieren
++    if (SwSchiff::Unterwegs(bot))
++        return;
++
+     // no teleport / movement update when rooted.
+     if (bot->IsRooted())
+         return;
+@@ -2292,6 +2297,14 @@ void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
+             bot->SetHomebind(loc, zone->ID);
+         }
+ 
++        // SW 0052: Ziel auf einer anderen Insel / einem anderen Kontinent – mit Schiff/Zeppelin hinreisen
++        if (SwSchiff::StattTeleport(bot, loc.GetMapId(), x, y, z))
++        {
++            if (pmo)
++                pmo->finish();
++            return;
++        }
++
+         // Prevent blink to be detected by visible real players
+         if (botAI->HasPlayerNearby(150.0f))
+         {
+@@ -2393,6 +2406,10 @@ void RandomPlayerbotMgr::RandomTeleportForLevel(Player* bot)
+     if (SwRetire::BleibtImStartgebiet(bot))
+         return;
+ 
++    // SW 0052: schon mit Schiff/Zeppelin unterwegs
++    if (SwSchiff::Unterwegs(bot))
++        return;
++
+     // SW 0021: ab Stufe 58 ohne Merker vor das Dunkle Portal statt in ein Gasthaus der Scherbenwelt
+     if (SwPortal::Aufbruch(bot))
+         return;
+@@ -3269,6 +3286,10 @@ bool RandomPlayerbotMgr::HandlePlayerbotConsoleCommand(ChatHandler* /*handler*/,
+         return true;
+     }
+ 
++    // SW 0052: „schiff status“ / „schiff <Name> <Karte> <x> <y> <z>“
++    if (cmd.rfind("schiff", 0) == 0)
++        return SwSchiff::Konsole(cmd.size() > 7 ? cmd.substr(7) : std::string());
++
+     std::map<std::string, ConsoleCommandHandler> handlers;
+     // handlers["initmin"] = &RandomPlayerbotMgr::RandomizeMin;
+     handlers["init"] = &RandomPlayerbotMgr::RandomizeFirst;
+diff --git a/src/Mgr/Travel/SwPortal.cpp b/src/Mgr/Travel/SwPortal.cpp
+index 31b4a24..d127640 100644
+--- a/src/Mgr/Travel/SwPortal.cpp
++++ b/src/Mgr/Travel/SwPortal.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "SwPortal.h"
+ #include "SwRetire.h"
++#include "SwSchiff.h"
+ 
+ #include <mutex>
+ #include <sstream>
+@@ -350,6 +351,8 @@ namespace SwPortal
+     // ~20 s) einloggen – höchstens Playerbots.Sw.Portal.Vorhut. Eingeloggt schickt RandomTeleportForLevel sie los.
+     bool WantsOnline(uint32 guid)
+     {
++        if (SwSchiff::Unterwegs(guid))   // SW 0052: mit Schiff/Zeppelin unterwegs
++            return true;
+         std::lock_guard<std::mutex> lock(gMutex);
+         if (gHafen.count(guid))   // SW 0045: wartet am Kai auf die Überfahrt
+             return true;
+@@ -400,15 +403,21 @@ namespace SwPortal
+             if (gHafen.count(guid))
+                 return true;  // wartet schon am Kai – kein anderer Teleport
+         }
++        if (SwSchiff::Unterwegs(bot))
++            return true;  // SW 0052: schon mit Schiff/Zeppelin auf dem Weg
+         static uint32 const chance = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Hafen.Chance", 100);
+         if (urand(1, 100) > chance)
+             return false;
+-        PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
+-        if (botAI && botAI->HasPlayerNearby(150.0f))
+-            return true;  // nicht vor den Augen echter Spieler verschwinden; beim nächsten Mal
+         bool const alli = bot->GetTeamId() == TEAM_ALLIANCE;
+         int const i = (alli ? 0 : 2) + int(urand(0, 1));   // je Fraktion zwei Häfen: Tundra oder Fjord
+         Hafen const& h = HAEFEN[i];
++        // SW 0052: zu Fuß zum Kai und mit dem echten Schiff/Zeppelin hinüber; geht das nicht (z. B. aus der Scherbenwelt
++        // ohne Weg nach Azeroth), wie bisher an den Kai setzen
++        if (SwSchiff::Starte(bot, 571, h.zx, h.zy, h.zz, "Nordend"))
++            return true;
++        PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
++        if (botAI && botAI->HasPlayerNearby(150.0f))
++            return true;  // nicht vor den Augen echter Spieler verschwinden; beim nächsten Mal
+         bot->GetMotionMaster()->Clear();
+         if (botAI)
+             botAI->Reset(true);
+@@ -428,6 +437,8 @@ namespace SwPortal
+     {
+         if (!HafenAktiv() || (bot->GetMapId() != 0 && bot->GetMapId() != 1))
+             return;
++        if (SwSchiff::Unterwegs(bot))   // SW 0052: die Reise bringt ihn hinüber
++            return;
+         uint32 const guid = bot->GetGUID().GetCounter();
+         HafenZustand z;
+         bool hat = false;
+@@ -461,12 +472,15 @@ namespace SwPortal
+         }
+         if (Jetzt() < z.abfahrt || !bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported())
+             return;
+-        // Überfahrt: der Bot geht an Bord und kommt am Kai in Nordend an (Ausbau: echte Schiffe und Zeppeline)
++        // Überfahrt: der Bot geht an Bord und kommt am Kai in Nordend an
+         Hafen const& h = HAEFEN[z.hafen];
+         {
+             std::lock_guard<std::mutex> lock(gMutex);
+             gHafen.erase(guid);
+         }
++        // SW 0052: mit dem echten Schiff/Zeppelin (warten, bis er anlegt, an Bord, Ankunft am Zielkai)
++        if (SwSchiff::Starte(bot, 571, h.zx, h.zy, h.zz, "Nordend"))
++            return;
+         if (bot->IsMounted())
+             bot->Dismount();
+         if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
+@@ -481,6 +495,19 @@ namespace SwPortal
+         LOG_INFO("playerbots", "[SW Hafen] {} (Stufe {}) legt in {} an", bot->GetName(), bot->GetLevel(), h.nach);
+     }
+ 
++    void SchiffAngekommen(Player* bot)
++    {
++        if (!bot || bot->GetMapId() != 571 || !sPlayerbotAIConfig.SwPortalEnable)
++            return;
++        Merken(bot->GetGUID().GetCounter(), WELT_NORDEND, 1);
++        if (uint32 node = Knoten(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), 571, bot->GetTeamId()))
++            if (TaxiNodesEntry const* n = sTaxiNodesStore.LookupEntry(node))
++                if (bot->GetDistance(n->x, n->y, n->z) < 250.0f)
++                    bot->m_taxi.SetTaximaskNode(node);   // Flugpunkt am Ankunftsort kennt jeder, der dort anlegt
++        LOG_INFO("playerbots", "[SW Hafen] {} (Stufe {}) legt in Nordend an ({})", bot->GetName(), bot->GetLevel(),
++                 bot->GetZoneId());
++    }
++
+     void VorhutTakt()
+     {
+         if (!gStartMs)
+diff --git a/src/Mgr/Travel/SwPortal.h b/src/Mgr/Travel/SwPortal.h
+index ffcd6e6..a0b111a 100644
+--- a/src/Mgr/Travel/SwPortal.h
++++ b/src/Mgr/Travel/SwPortal.h
+@@ -49,6 +49,8 @@ namespace SwPortal
+     bool HafenAktiv();
+     bool HafenAufbruch(Player* bot);
+     void HafenTick(Player* bot);   // Welt-Thread (RandomPlayerbotMgr::UpdateAIInternal)
++    // SW 0052: mit Schiff/Zeppelin in Nordend angelegt – Merker welt 2 art 1, Flugpunkt am Kai
++    void SchiffAngekommen(Player* bot);
+ }
+ 
+ class SwPortalLaufenTrigger : public Trigger
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+new file mode 100644
+index 0000000..ed1346f
+--- /dev/null
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -0,0 +1,1203 @@
++/*
++ * SW 0052: Bots reisen mit Schiffen und Zeppelinen – siehe SwSchiff.h.
++ */
++
++#include "SwSchiff.h"
++
++#include <algorithm>
++#include <cfloat>
++#include <cmath>
++#include <mutex>
++#include <sstream>
++#include <unordered_map>
++#include <vector>
++
++#include "AiObjectContext.h"
++#include "Config.h"
++#include "DBCStores.h"
++#include "G3D/Vector3.h"
++#include "GameTime.h"
++#include "Group.h"
++#include "SwPortal.h"
++#include "LastMovementValue.h"
++#include "Log.h"
++#include "Map.h"
++#include "MapMgr.h"
++#include "MotionMaster.h"
++#include "MoveSpline.h"
++#include "MoveSplineInit.h"
++#include "ObjectAccessor.h"
++#include "ObjectMgr.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "PlayerbotAIConfig.h"
++#include "Playerbots.h"
++#include "Random.h"
++#include "RandomPlayerbotMgr.h"
++#include "Timer.h"
++#include "Transport.h"
++#include "TransportMgr.h"
++#include "World.h"
++
++namespace
++{
++    // ------------------------------------------------------------------------------------------------ Landmassen
++    enum Land : uint8
++    {
++        L_KEINS = 0,
++        L_OSTKOENIGREICHE,
++        L_KALIMDOR,
++        L_TELDRASSIL,     // Krone des Baums: Darnassus, Dolanaar, Schattenhain
++        L_RUTTHERAN,      // Rut'theran am Fuß des Baums (nur Mondportal und Schiff)
++        L_MONDFEDER,      // Sardorinsel mit der Mondfederfeste (Feralas), Insel des Schreckens
++        L_AZURMYTHOS,     // Azurmythos-, Blutmythosinsel, Exodar
++        L_IMMERSANG,      // Immersangwald, Geisterlande, Silbermond (kein Transporter – Kugel der Translokation fehlt)
++        L_QUELDANAS,
++        L_SCHERBENWELT,
++        L_NORDEND,
++    };
++    char const* const LAND_NAME[] = {"?", "Östliche Königreiche", "Kalimdor", "Teldrassil", "Rut'theran", "Mondfederfeste",
++                                     "Azurmythos", "Immersang", "Quel'Danas", "Scherbenwelt", "Nordend"};
++
++    bool InGebiet(uint32 area, uint32 ziel)
++    {
++        for (int i = 0; i < 6 && area; ++i)
++        {
++            if (area == ziel)
++                return true;
++            AreaTableEntry const* e = sAreaTableStore.LookupEntry(area);
++            if (!e)
++                break;
++            area = e->zone;
++        }
++        return false;
++    }
++
++    uint8 LandAus(uint32 map, uint32 zone, uint32 area, float z)
++    {
++        switch (map)
++        {
++            case 0:
++                return L_OSTKOENIGREICHE;
++            case 1:
++                if (zone == 141 || zone == 1657)  // Teldrassil, Darnassus
++                    return (InGebiet(area, 702) || z < 400.0f) ? L_RUTTHERAN : L_TELDRASSIL;
++                if (InGebiet(area, 1116) || InGebiet(area, 1120) || InGebiet(area, 1121))
++                    return L_MONDFEDER;
++                return L_KALIMDOR;
++            case 530:
++                switch (zone)
++                {
++                    case 3524: case 3525: case 3557: return L_AZURMYTHOS;
++                    case 3430: case 3433: case 3487: return L_IMMERSANG;
++                    case 4080: return L_QUELDANAS;
++                    default: return zone ? L_SCHERBENWELT : L_KEINS;
++                }
++            case 571:
++                return L_NORDEND;
++            default:
++                return L_KEINS;  // Instanzen, Schlachtfelder, Acherus …
++        }
++    }
++
++    uint8 LandVon(Player* bot)
++    {
++        return LandAus(bot->GetMapId(), bot->GetZoneId(), bot->GetAreaId(), bot->GetPositionZ());
++    }
++
++    uint8 LandVon(Player* bot, uint32 map, float x, float y, float z)
++    {
++        if (map != 0 && map != 1 && map != 530 && map != 571)
++            return L_KEINS;
++        if (map == 0 || map == 571)
++            return LandAus(map, 0, 0, z);
++        Map* m = sMapMgr->CreateBaseMap(map);
++        if (!m)
++            return L_KEINS;
++        uint32 zone = 0, area = 0;
++        m->GetZoneAndAreaId(bot->GetPhaseMask(), zone, area, x, y, z);
++        return LandAus(map, zone, area, z);
++    }
++
++    // ------------------------------------------------------------------------------------------------ Linien
++    enum Fraktion : uint8 { F_ALLI = 1, F_HORDE = 2, F_BEIDE = 3 };
++
++    struct Kai
++    {
++        char const* name;
++        uint32 map;
++        float sx, sy, sz;  // Mitte des Transporters, wenn er hier anlegt (TaxiPathNode-Halt)
++        float wx, wy, wz;  // Warteplatz an Land (Hafen-/Zeppelinmeister, Wache oder Kai-Auslöser)
++    };
++
++    struct Deck
++    {
++        float x0, x1, y0, y1, z;  // Stehfläche an Deck in Transporter-Koordinaten (aus den Positionen der Besatzung)
++    };
++    constexpr Deck BOOT = {-6.0f, 12.0f, -3.0f, 3.0f, 6.1f};           // Modell 3015 (Menschen-/Goblinboot)
++    constexpr Deck ELFENBOOT = {-14.0f, -3.0f, -3.0f, 3.0f, 4.6f};     // Modell 7087 (Nachtelfen)
++    constexpr Deck GROSSSCHIFF = {-8.0f, 2.0f, -4.0f, 4.0f, 9.4f};     // Modell 7446 (Nordend-Schiffe)
++    constexpr Deck ZEPPELIN = {-4.0f, 6.0f, -11.0f, -5.0f, -17.7f};    // Modell 3031
++    constexpr Deck ZEPPELIN_NEU = {-3.0f, 5.0f, -12.0f, -3.0f, -17.7f}; // Modell 7546
++    constexpr Deck SCHILDKROETE = {-12.0f, 4.0f, -1.5f, 1.5f, 17.0f};  // Modell 7636
++
++    struct Route
++    {
++        uint32 entry;       // gameobject_template (Typ 15, MotionTransport)
++        char const* name;
++        uint8 fraktion;
++        uint8 erweiterung;  // nötige Erweiterung des Kontos: 0 Classic, 1 TBC (Karte 530), 2 WotLK (571)
++        Deck deck;
++        Kai kai[2];
++    };
++
++    // Halte aus TaxiPathNode.dbc (Flag 2, je 60 s, Fähre 30 s), Warteplätze aus creature (Staging-DB 24.11.2026)
++    Route const ROUTEN[] = {
++        {20808, "Maiden's Fancy", F_BEIDE, 0, BOOT,
++         {{"Ratschet", 1, -1005.6f, -3841.6f, 0.0f, -996.1f, -3815.6f, 5.3f},              // Grimble
++          {"Beutebucht", 0, -14277.7f, 582.9f, 0.0f, -14289.1f, 556.6f, 9.0f}}},          // Grizzlowe
++        {164871, "Thundercaller", F_HORDE, 0, ZEPPELIN,
++         {{"Orgrimmar", 1, 1318.1f, -4658.0f, 71.9f, 1331.1f, -4649.5f, 53.6f},            // Frezza
++          {"Unterstadt", 0, 2062.4f, 293.0f, 115.0f, 2064.0f, 288.6f, 97.1f}}},           // Zapetta
++        {175080, "Iron Eagle", F_HORDE, 0, ZEPPELIN,
++         {{"Grom'gol", 0, -12464.0f, 231.6f, 49.5f, -12441.3f, 215.0f, 31.3f},             // Nez'raz
++          {"Orgrimmar", 1, 1360.9f, -4631.3f, 71.9f, 1354.0f, -4642.6f, 53.6f}}},          // Snurk Bucksquick
++        {176231, "Lady Mehley", F_ALLI, 0, BOOT,
++         {{"Menethil", 0, -3905.2f, -585.8f, 0.0f, -3904.1f, -605.2f, 5.3f},               // Wache am Kai
++          {"Theramore", 1, -4016.4f, -4740.6f, 0.0f, -4012.7f, -4722.9f, 5.3f}}},          // Wache am Kai
++        {176244, "Moonspray", F_ALLI, 0, ELFENBOOT,
++         {{"Rut'theran", 1, 8534.3f, 1018.0f, 0.0f, 8558.2f, 1014.4f, 5.6f},               // Lagerbanner am Steg
++          {"Auberdine", 1, 6594.6f, 769.8f, 0.0f, 6577.2f, 774.9f, 5.6f}}},                // Schildwache am Kai
++        {176310, "Bravery", F_ALLI, 0, BOOT,
++         {{"Sturmwind", 0, -8650.7f, 1346.1f, 0.0f, -8641.2f, 1331.1f, 5.3f},              // Nayura
++          {"Auberdine", 1, 6406.0f, 822.9f, 0.0f, 6422.6f, 826.2f, 6.2f}}},                // Kai-Auslöser
++        {176495, "Purple Princess", F_HORDE, 0, ZEPPELIN,
++         {{"Grom'gol", 0, -12406.9f, 211.8f, 49.7f, -12417.8f, 208.3f, 31.3f},             // Squibby Overspeck
++          {"Unterstadt", 0, 2062.6f, 235.3f, 117.7f, 2054.6f, 241.7f, 99.9f}}},           // Hin Denburg
++        {177233, "Mondfederfähre", F_ALLI, 0, ELFENBOOT,
++         {{"Vergessene Küste", 1, -4352.4f, 2441.2f, 0.0f, -4355.4f, 2429.2f, 6.5f},       // Kai-Auslöser
++          {"Mondfederfeste", 1, -4200.3f, 3281.4f, 0.0f, -4212.1f, 3292.7f, 6.2f}}},       // Kai-Auslöser
++        {181646, "Elune's Blessing", F_ALLI, 1, ELFENBOOT,
++         {{"Valaars Anlegestelle", 530, -4265.0f, -11317.2f, 0.0f, -4270.1f, -11333.1f, 5.6f},
++          {"Auberdine", 1, 6550.4f, 938.2f, 0.0f, 6550.8f, 924.9f, 6.2f}}},
++        {181688, "Northspear", F_ALLI, 2, GROSSSCHIFF,
++         {{"Menethil", 0, -3712.7f, -569.5f, 0.0f, -3726.6f, -576.8f, 4.6f},               // Ludin Farrow
++          {"Valgarde", 571, 584.0f, -5118.9f, 0.0f, 594.5f, -5104.7f, 5.3f}}},             // Basil Crowe
++        {181689, "Cloudkisser", F_HORDE, 2, ZEPPELIN_NEU,
++         {{"Vengeance Landing", 571, 1989.4f, -6082.8f, 85.6f, 1975.0f, -6095.2f, 67.2f},  // Drenk Spannerspark
++          {"Unterstadt", 0, 2056.5f, 381.6f, 100.4f, 2058.0f, 357.8f, 82.6f}}},           // Meefi Farthrottle
++        {186238, "Mighty Wind", F_HORDE, 2, ZEPPELIN_NEU,
++         {{"Kriegshymnenfeste", 571, 2837.9f, 6187.4f, 140.2f, 2817.7f, 6177.1f, 122.2f},  // Nargo Screwbore
++          {"Orgrimmar", 1, 1185.0f, -4144.2f, 70.6f, 1174.1f, -4152.4f, 51.7f}}},          // Greeb Ramrocket
++        {187568, "Walker of Waves", F_BEIDE, 2, SCHILDKROETE,
++         {{"Moa'ki", 571, 2618.5f, 954.8f, 0.0f, 2657.0f, 891.8f, 4.5f},                   // Kanosak
++          {"Unu'pe", 571, 2817.8f, 4014.6f, 0.0f, 2839.4f, 4019.4f, 5.1f}}},               // Agloolik
++        {188511, "Green Island", F_BEIDE, 2, SCHILDKROETE,
++         {{"Moa'ki", 571, 2635.7f, 824.3f, 0.0f, 2657.0f, 891.8f, 4.5f},                   // Kanosak
++          {"Kamagua", 571, 791.8f, -2796.8f, 0.0f, 783.2f, -2816.4f, 4.8f}}},              // Nutaaq
++        {190536, "Kraken", F_ALLI, 2, GROSSSCHIFF,
++         {{"Sturmwind", 0, -8288.8f, 1424.7f, 0.0f, -8302.7f, 1402.0f, 5.3f},              // Leesha Tannerby
++          {"Valianzfeste", 571, 2218.4f, 5119.6f, 0.0f, 2235.7f, 5129.3f, 5.4f}}},         // Nelno Copperbeam
++        {190549, "Zephyr", F_HORDE, 2, ZEPPELIN,
++         {{"Donnerfels", 1, -1026.9f, 375.8f, 150.4f, -1032.5f, 313.1f, 135.0f},           // Krendle Bigpockets
++          {"Orgrimmar", 1, 1125.4f, -4134.9f, 70.3f, 1149.0f, -4152.0f, 51.7f}}},          // Zelli Hotnozzle
++    };
++    constexpr int ROUTEN_N = int(sizeof(ROUTEN) / sizeof(ROUTEN[0]));
++
++    // Mondportal am Fuß und in der Krone von Teldrassil (AreaTrigger.dbc, Radius 10)
++    struct Portal
++    {
++        uint32 trigger;
++        uint32 map;
++        float x, y, z;
++        char const* name;
++    };
++    Portal const PORTALE[] = {
++        {527, 1, 9947.5f, 2630.0f, 1318.6f, "Darnassus → Rut'theran"},
++        {542, 1, 8799.4f, 969.8f, 30.2f, "Rut'theran → Darnassus"},
++    };
++    constexpr int PORTALE_N = int(sizeof(PORTALE) / sizeof(PORTALE[0]));
++
++    // Fahrplan je Linie aus dem Transporter-Template (beim ersten Gebrauch)
++    struct Fahrplan
++    {
++        bool ok = false;
++        uint32 periode = 0;
++        uint32 an[2] = {0, 0}, ab[2] = {0, 0};  // ms im Umlauf: legt an / legt ab
++        uint32 fahrt[2] = {0, 0};               // ms von Seite s bis zur anderen Seite
++    };
++    Fahrplan gPlan[ROUTEN_N];
++    std::once_flag gPlanOnce;
++
++    void PlaeneLaden()
++    {
++        for (int r = 0; r < ROUTEN_N; ++r)
++        {
++            Route const& ro = ROUTEN[r];
++            Fahrplan& p = gPlan[r];
++            TransportTemplate const* t = sTransportMgr->GetTransportTemplate(ro.entry);
++            if (!t || t->keyFrames.empty() || !t->pathTime)
++            {
++                LOG_INFO("playerbots", "[SW Schiff] Linie {} ({}): kein Transporter-Template – nicht genutzt", ro.name, ro.entry);
++                continue;
++            }
++            bool gefunden[2] = {false, false};
++            for (KeyFrame const& k : t->keyFrames)
++            {
++                if (!k.IsStopFrame())
++                    continue;
++                for (int s = 0; s < 2; ++s)
++                {
++                    Kai const& kai = ro.kai[s];
++                    float dx = k.Node->x - kai.sx, dy = k.Node->y - kai.sy;
++                    if (k.Node->mapid == kai.map && dx * dx + dy * dy < 100.0f)
++                    {
++                        p.an[s] = k.ArriveTime;
++                        p.ab[s] = k.DepartureTime;
++                        gefunden[s] = true;
++                    }
++                }
++            }
++            if (!gefunden[0] || !gefunden[1])
++            {
++                LOG_ERROR("playerbots", "[SW Schiff] Linie {} ({}): Halte passen nicht zum Fahrplan – nicht genutzt", ro.name,
++                          ro.entry);
++                continue;
++            }
++            p.periode = t->pathTime;
++            for (int s = 0; s < 2; ++s)
++                p.fahrt[s] = (p.an[1 - s] + p.periode - p.ab[s]) % p.periode;
++            p.ok = true;
++            LOG_INFO("playerbots", "[SW Schiff] Linie {}: {} ↔ {}, Umlauf {} s, Fahrt {} s / {} s", ro.name, ro.kai[0].name,
++                     ro.kai[1].name, p.periode / 1000, p.fahrt[0] / 1000, p.fahrt[1] / 1000);
++        }
++    }
++
++    Fahrplan const& Plan(int r)
++    {
++        std::call_once(gPlanOnce, PlaeneLaden);
++        return gPlan[r];
++    }
++
++    // ------------------------------------------------------------------------------------------------ Schalter
++    bool LogAn() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Schiff.Log", true); }
++    float LaufenMax() { return sConfigMgr->GetOption<float>("Playerbots.Sw.Schiff.LaufenMax", 2500.0f); }
++    uint32 WartenMax() { return sConfigMgr->GetOption<uint32>("Playerbots.Sw.Schiff.WartenMax", 900); }
++    uint32 ReiseMax() { return sConfigMgr->GetOption<uint32>("Playerbots.Sw.Schiff.ReiseMax", 5400); }
++    uint32 Jetzt() { return uint32(GameTime::GetGameTime().count()); }
++
++    bool ZufallsBotOhneSpieler(Player* bot)
++    {
++        if (!bot || !sRandomPlayerbotMgr.IsRandomBot(bot))
++            return false;
++        if (Group* g = bot->GetGroup())
++            for (GroupReference* ref = g->GetFirstMember(); ref; ref = ref->next())
++                if (Player* m = ref->GetSource())
++                    if (!GET_PLAYERBOT_AI(m))
++                        return false;  // mit einem echten Spieler bestimmt der Spieler den Weg
++        return true;
++    }
++
++    // SW 0062: Erweiterung, die der Bot nutzen darf. Playerbots legt jede Bot-Sitzung fest mit WotLK an
++    // (EXPANSION_WRATH_OF_THE_LICH_KING) – maßgeblich ist das Zeitalter der Welt, erkennbar an der Höchststufe wie in
++    // SwPortal (bis 60 Classic, bis 70 TBC, darüber WotLK). Staging 25.11.: ein Classic-Bot plante über den
++    // Nordend-Zeppelin.
++    uint8 Erweiterung(Player* bot)
++    {
++        uint32 const cap = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
++        uint8 const welt = cap > 70 ? 2 : cap > 60 ? 1 : 0;
++        uint8 const sitzung = bot && bot->GetSession() ? bot->GetSession()->Expansion() : 0;
++        return std::min(welt, sitzung);
++    }
++
++    // ------------------------------------------------------------------------------------------------ Reise
++    enum LegArt : uint8 { GEHEN, SCHIFF, PORTAL };
++    struct Leg
++    {
++        LegArt art;
++        uint32 map;
++        float x, y, z;
++        int8 route = -1;
++        int8 seite = -1;
++        int8 portal = -1;
++        bool ziel = false;
++    };
++    enum Phase : uint8
++    {
++        P_LAUF = 0,       // auf dem Weg (zum Warteplatz, zum Portal, zum Ziel)
++        P_WARTEN,         // am Warteplatz, bis der Transporter anlegt
++        P_KANTE,          // läuft an die Kaikante
++        P_EINSTEIGEN,     // läuft an Deck
++        P_FAHREN,         // Fahrgast
++        P_AUSSTEIGEN,     // läuft von Deck an die Kaikante
++        P_ZUM_PLATZ,      // von der Kante zum Warteplatz am Zielkai
++    };
++    char const* const PHASE_NAME[] = {"unterwegs", "wartet", "zur Kante", "steigt ein", "fährt", "steigt aus", "geht an Land"};
++
++    struct Reise
++    {
++        std::vector<Leg> legs;
++        uint32 idx = 0;
++        uint8 phase = P_LAUF;
++        uint32 phaseMs = 0;
++        uint32 start = 0;          // Spielzeit (s)
++        uint32 map = 0;            // Endziel
++        float x = 0, y = 0, z = 0;
++        std::string grund;
++        uint8 fehl = 0;
++        uint32 lastStep = 0;
++        uint32 lastSit = 0;
++    };
++    std::mutex gMutex;
++    std::unordered_map<uint32, Reise> gReisen;
++
++    Reise* Finde(uint32 guid)
++    {
++        std::lock_guard<std::mutex> lock(gMutex);
++        auto it = gReisen.find(guid);
++        return it == gReisen.end() ? nullptr : &it->second;  // Elemente bleiben beim Einfügen anderer an ihrem Platz
++    }
++
++    void Loeschen(uint32 guid)
++    {
++        std::lock_guard<std::mutex> lock(gMutex);
++        gReisen.erase(guid);
++    }
++
++    void Setze(Reise& r, uint8 phase)
++    {
++        r.phase = phase;
++        r.phaseMs = getMSTime();
++    }
++
++    std::string Beschreibung(Reise const& r)
++    {
++        std::ostringstream o;
++        for (size_t i = 0; i < r.legs.size(); ++i)
++        {
++            Leg const& l = r.legs[i];
++            o << (i ? " → " : "") << (i == r.idx ? "[" : "");
++            if (l.art == SCHIFF)
++                o << ROUTEN[l.route].name << " " << ROUTEN[l.route].kai[l.seite].name << "–"
++                  << ROUTEN[l.route].kai[1 - l.seite].name;
++            else if (l.art == PORTAL)
++                o << "Portal " << PORTALE[l.portal].name;
++            else
++                o << (l.ziel ? "Ziel" : "laufen");
++            o << (i == r.idx ? "]" : "");
++        }
++        return o.str();
++    }
++
++    // ------------------------------------------------------------------------------------------------ Wegeplaner
++    struct Knoten
++    {
++        uint32 map;
++        float x, y, z;
++        uint8 land;
++        int route = -1, seite = -1, portalEin = -1, portalAus = -1;
++    };
++
++    float Abstand(Knoten const& a, Knoten const& b)
++    {
++        float dx = a.x - b.x, dy = a.y - b.y;
++        return std::sqrt(dx * dx + dy * dy);
++    }
++
++    bool Planen(Player* bot, uint32 map, float x, float y, float z, std::vector<Leg>& legs)
++    {
++        uint8 const vonLand = LandVon(bot);
++        uint8 const zuLand = LandVon(bot, map, x, y, z);
++        if (vonLand == L_KEINS || zuLand == L_KEINS || vonLand == zuLand)
++            return false;
++        bool const alli = bot->GetTeamId() == TEAM_ALLIANCE;
++        uint8 const erw = Erweiterung(bot);
++        float const tempo = bot->GetLevel() >= 20 ? 12.0f : 7.0f;  // yd/s zu Fuß bzw. beritten
++        float const laufenMax = LaufenMax();
++        auto gehKosten = [&](float d)
++        {
++            return d <= laufenMax ? d / tempo : laufenMax / tempo + 60.0f;  // weiter: Teleport, wenn keiner zusieht
++        };
++
++        std::vector<Knoten> k;
++        k.push_back({bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), vonLand});
++        k.push_back({map, x, y, z, zuLand});
++        for (int r = 0; r < ROUTEN_N; ++r)
++        {
++            Route const& ro = ROUTEN[r];
++            if (!(ro.fraktion & (alli ? F_ALLI : F_HORDE)) || ro.erweiterung > erw || !Plan(r).ok)
++                continue;
++            for (int s = 0; s < 2; ++s)
++            {
++                Kai const& kai = ro.kai[s];
++                Knoten n{kai.map, kai.wx, kai.wy, kai.wz, LandVon(bot, kai.map, kai.wx, kai.wy, kai.wz)};
++                n.route = r;
++                n.seite = s;
++                k.push_back(n);
++            }
++        }
++        for (int p = 0; p < PORTALE_N; ++p)
++        {
++            Portal const& po = PORTALE[p];
++            AreaTriggerTeleport const* at = sObjectMgr->GetAreaTriggerTeleport(po.trigger);
++            if (!at)
++                continue;
++            Knoten ein{po.map, po.x, po.y, po.z, LandVon(bot, po.map, po.x, po.y, po.z)};
++            ein.portalEin = p;
++            Knoten aus{at->target_mapId, at->target_X, at->target_Y, at->target_Z,
++                       LandVon(bot, at->target_mapId, at->target_X, at->target_Y, at->target_Z)};
++            aus.portalAus = p;
++            k.push_back(ein);
++            k.push_back(aus);
++        }
++
++        // Dijkstra (≤ 40 Knoten)
++        size_t const n = k.size();
++        std::vector<float> dist(n, FLT_MAX);
++        std::vector<int> vor(n, -1);
++        std::vector<uint8> art(n, GEHEN);  // wie man den Knoten erreicht
++        std::vector<bool> fertig(n, false);
++        dist[0] = 0.0f;
++        for (size_t runde = 0; runde < n; ++runde)
++        {
++            int u = -1;
++            for (size_t i = 0; i < n; ++i)
++                if (!fertig[i] && dist[i] < FLT_MAX && (u < 0 || dist[i] < dist[u]))
++                    u = int(i);
++            if (u < 0 || u == 1)
++                break;
++            fertig[u] = true;
++            auto entspannen = [&](size_t v, float kosten, uint8 a)
++            {
++                if (dist[u] + kosten < dist[v])
++                {
++                    dist[v] = dist[u] + kosten;
++                    vor[v] = u;
++                    art[v] = a;
++                }
++            };
++            for (size_t v = 0; v < n; ++v)
++            {
++                if (v == size_t(u) || fertig[v])
++                    continue;
++                if (k[v].land == k[u].land && k[v].map == k[u].map && k[u].land != L_KEINS)
++                    entspannen(v, gehKosten(Abstand(k[u], k[v])), GEHEN);
++                // Überfahrt: Seite s → Seite 1-s derselben Linie (Warten im Schnitt ein halber Umlauf)
++                if (k[u].route >= 0 && k[v].route == k[u].route && k[v].seite == 1 - k[u].seite)
++                {
++                    Fahrplan const& p = Plan(k[u].route);
++                    entspannen(v, p.periode / 2000.0f + p.fahrt[k[u].seite] / 1000.0f, SCHIFF);
++                }
++                if (k[u].portalEin >= 0 && k[v].portalAus == k[u].portalEin)
++                    entspannen(v, 5.0f, PORTAL);
++            }
++        }
++        if (vor[1] < 0)
++            return false;
++
++        std::vector<int> pfad;
++        for (int v = 1; v >= 0; v = vor[v])
++            pfad.push_back(v);
++        std::reverse(pfad.begin(), pfad.end());
++        legs.clear();
++        bool transporter = false;
++        for (size_t i = 1; i < pfad.size(); ++i)
++        {
++            int const u = pfad[i - 1], v = pfad[i];
++            Leg l{};
++            if (art[v] == SCHIFF)
++            {
++                l.art = SCHIFF;
++                l.route = int8(k[u].route);
++                l.seite = int8(k[u].seite);
++                Kai const& nach = ROUTEN[l.route].kai[1 - l.seite];
++                l.map = nach.map;
++                l.x = nach.wx; l.y = nach.wy; l.z = nach.wz;
++                transporter = true;
++            }
++            else if (art[v] == PORTAL)
++            {
++                l.art = PORTAL;
++                l.portal = int8(k[u].portalEin);
++                l.map = k[v].map;
++                l.x = k[v].x; l.y = k[v].y; l.z = k[v].z;
++                transporter = true;
++            }
++            else
++            {
++                l.art = GEHEN;
++                l.map = k[v].map;
++                l.x = k[v].x; l.y = k[v].y; l.z = k[v].z;
++                l.ziel = (v == 1);
++            }
++            legs.push_back(l);
++        }
++        return transporter;
++    }
++
++    // ------------------------------------------------------------------------------------------------ Transporter
++    MotionTransport* FindeSchiff(Map* map, uint32 entry)
++    {
++        if (!map)
++            return nullptr;
++        for (Transport* t : map->GetAllTransports())
++            if (t && t->GetEntry() == entry && t->IsInWorld() && !t->IsStaticTransport())
++                return t->ToMotionTransport();
++        return nullptr;
++    }
++
++    // ms, die der Transporter noch an Seite s liegt (0 = nicht dort)
++    uint32 HaltRest(MotionTransport* t, int r, int s)
++    {
++        Fahrplan const& p = Plan(r);
++        Kai const& kai = ROUTEN[r].kai[s];
++        if (!t || !p.ok || t->GetMapId() != kai.map || t->GetExactDist2d(kai.sx, kai.sy) > 20.0f)
++            return 0;
++        uint32 const periode = t->GetPeriod() ? t->GetPeriod() : p.periode;
++        uint32 const jetzt = t->GetPathProgress() % periode;
++        uint32 const an = p.an[s], ab = p.ab[s];
++        if (an <= ab ? (jetzt >= an && jetzt < ab) : (jetzt >= an || jetzt < ab))
++            return (ab + periode - jetzt) % periode;
++        return 0;     // nahe am Kai, aber noch in Fahrt (legt gerade an oder ab)
++    }
++
++    uint32 Hash(Player* bot, uint32 salz) { return (bot->GetGUID().GetCounter() + salz) * 2654435761u; }
++
++    // fester Stehplatz je Bot an Deck (Transporter-Koordinaten)
++    void DeckLokal(Player* bot, Deck const& d, float& x, float& y, float& z)
++    {
++        uint32 const h = Hash(bot, 17);
++        x = d.x0 + float(h % 1000) / 1000.0f * (d.x1 - d.x0);
++        y = d.y0 + float((h >> 10) % 1000) / 1000.0f * (d.y1 - d.y0);
++        z = d.z + 0.1f;
++    }
++
++    G3D::Vector3 DeckWelt(Player* bot, MotionTransport* t, Route const& ro)
++    {
++        float x, y, z, o = 0.0f;
++        DeckLokal(bot, ro.deck, x, y, z);
++        t->CalculatePassengerPosition(x, y, z, &o);
++        return G3D::Vector3(x, y, z);
++    }
++
++    // an seinen Stehplatz an Deck stellen und Fahrgast werden (der Core trägt ihn dann mit, auch über Kartengrenzen)
++    void AnBord(Player* bot, MotionTransport* t, Route const& ro)
++    {
++        if (bot->movespline && !bot->movespline->Finalized())
++            bot->StopMovingOnCurrentPos();
++        float lx, ly, lz;
++        DeckLokal(bot, ro.deck, lx, ly, lz);
++        G3D::Vector3 const w = DeckWelt(bot, t, ro);
++        bot->GetMap()->PlayerRelocation(bot, w.x, w.y, w.z, t->GetOrientation());
++        t->AddPassenger(bot, true);
++        bot->m_movementInfo.transport.pos.Relocate(lx, ly, lz, 0.0f);
++        bot->SendMovementFlagUpdate();  // Position relativ zum Schiff: Spieler sehen den Bot mitfahren
++    }
++
++    // Kaikante: vom Warteplatz Richtung Liegeplatz, solange der Boden auf Kaihöhe bleibt (je Kai einmal berechnet)
++    struct Kante
++    {
++        bool fertig = false;
++        G3D::Vector3 p;
++    };
++    Kante gKante[ROUTEN_N][2];
++    std::mutex gKanteMutex;
++
++    G3D::Vector3 KanteVon(Player* bot, int r, int s)
++    {
++        Kai const& kai = ROUTEN[r].kai[s];
++        {
++            std::lock_guard<std::mutex> lock(gKanteMutex);
++            if (gKante[r][s].fertig)
++                return gKante[r][s].p;
++        }
++        G3D::Vector3 p(kai.wx, kai.wy, kai.wz);
++        Map* map = bot->GetMap();
++        if (map && map->GetId() == kai.map)
++        {
++            float dx = kai.sx - kai.wx, dy = kai.sy - kai.wy;
++            float const len = std::sqrt(dx * dx + dy * dy);
++            if (len > 1.0f)
++            {
++                dx /= len;
++                dy /= len;
++                for (float d = 1.0f; d < len - 2.0f; d += 1.0f)
++                {
++                    float const px = kai.wx + dx * d, py = kai.wy + dy * d;
++                    float const h = map->GetHeight(bot->GetPhaseMask(), px, py, kai.wz + 3.0f, true, 8.0f);
++                    if (h <= INVALID_HEIGHT || std::fabs(h - kai.wz) > 1.6f ||
++                        map->IsInWater(bot->GetPhaseMask(), px, py, h + 0.5f, bot->GetCollisionHeight()))
++                        break;
++                    p = G3D::Vector3(px - dx, py - dy, h);  // einen Schritt vor dem Rand
++                }
++            }
++            std::lock_guard<std::mutex> lock(gKanteMutex);
++            gKante[r][s].fertig = true;
++            gKante[r][s].p = p;
++            if (LogAn())
++                LOG_INFO("playerbots", "[SW Schiff] Kaikante {} ({}): {:.1f} {:.1f} {:.1f}, {:.0f} yd vom Warteplatz",
++                         kai.name, ROUTEN[r].name, p.x, p.y, p.z, std::sqrt((p.x - kai.wx) * (p.x - kai.wx) + (p.y - kai.wy) * (p.y - kai.wy)));
++        }
++        return p;
++    }
++
++    // Warteplatz je Bot leicht versetzt (nur, wo der Boden auf Kaihöhe liegt)
++    G3D::Vector3 Warteplatz(Player* bot, Kai const& kai)
++    {
++        G3D::Vector3 p(kai.wx, kai.wy, kai.wz);
++        Map* map = bot->GetMap();
++        if (!map || map->GetId() != kai.map)
++            return p;
++        uint32 const h = Hash(bot, 91);
++        float const a = float(h % 360) * float(M_PI) / 180.0f;
++        float const d = 1.0f + float((h >> 9) % 100) / 100.0f * 2.5f;
++        float const px = kai.wx + std::cos(a) * d, py = kai.wy + std::sin(a) * d;
++        float const z = map->GetHeight(bot->GetPhaseMask(), px, py, kai.wz + 3.0f, true, 8.0f);
++        if (z > INVALID_HEIGHT && std::fabs(z - kai.wz) < 1.5f &&
++            !map->IsInWater(bot->GetPhaseMask(), px, py, z + 0.5f, bot->GetCollisionHeight()))
++            p = G3D::Vector3(px, py, z);
++        return p;
++    }
++
++    bool InBewegung(Player* bot) { return bot->movespline && !bot->movespline->Finalized(); }
++
++    bool Laufen(Player* bot, PlayerbotAI* botAI, G3D::Vector3 const& p)
++    {
++        if (bot->IsSitState())
++            bot->SetStandState(UNIT_STAND_STATE_STAND);
++        MotionMaster* mm = bot->GetMotionMaster();
++        if (!mm)
++            return false;
++        mm->Clear();
++        // immer rennen und ohne Wegsuche: Decks und Stege liegen nicht im Navmesh. Nicht über MovePoint – der
++        // PointMovementGenerator sucht immer einen Weg und kürzt ein Ziel in der Luft (Zeppelin-Deck) auf die Turmkante
++        float const speed = std::max(1.0f, bot->GetSpeed(MOVE_RUN));
++        Movement::MoveSplineInit init(bot);
++        init.MoveTo(p.x, p.y, p.z, false, true);
++        init.SetWalk(false);
++        init.SetVelocity(speed);
++        init.Launch();
++        float delay = IN_MILLISECONDS * bot->GetExactDist(p.x, p.y, p.z) / speed;
++        delay = std::clamp(delay, 0.0f, static_cast<float>(sPlayerbotAIConfig.MaxWaitForMove));
++        botAI->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get().Set(
++            bot->GetMapId(), p.x, p.y, p.z, bot->GetOrientation(), delay, MovementPriority::MOVEMENT_NORMAL);
++        return true;
++    }
++
++    void Springen(Player* bot, uint32 map, float x, float y, float z)
++    {
++        if (bot->IsMounted())
++            bot->Dismount();
++        bot->GetMotionMaster()->Clear();
++        bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++        bot->TeleportTo(map, x, y, z + 0.3f, bot->GetOrientation());
++    }
++
++    void Angekommen(Player* bot, Reise& r, Kai const& nach)
++    {
++        if (nach.map == 571)
++            SwPortal::SchiffAngekommen(bot);
++        r.idx++;
++        r.fehl = 0;
++        Setze(r, P_LAUF);
++    }
++
++    // Überfahrt ohne Transporter (kein Schiff, mehrfach verpasst, ins Wasser gefallen): ans andere Ufer
++    void Ueberbruecken(Player* bot, Reise& r, char const* warum)
++    {
++        Leg const& leg = r.legs[r.idx];
++        Route const& ro = ROUTEN[leg.route];
++        Kai const& nach = ro.kai[1 - leg.seite];
++        if (Transport* t = bot->GetTransport())
++            t->RemovePassenger(bot, true);
++        if (LogAn())
++            LOG_INFO("playerbots", "[SW Schiff] {} setzt ohne {} nach {} über ({})", bot->GetName(), ro.name, nach.name, warum);
++        Springen(bot, nach.map, nach.wx, nach.wy, nach.wz);
++        Angekommen(bot, r, nach);
++    }
++
++    void Beenden(Player* bot, PlayerbotAI* botAI, char const* wie)
++    {
++        if (LogAn())
++            LOG_INFO("playerbots", "[SW Schiff] {} – Reise {}", bot->GetName(), wie);
++        Loeschen(bot->GetGUID().GetCounter());
++        if (botAI)
++            botAI->rpgInfo.ChangeToIdle();
++    }
++}  // namespace
++
++namespace SwSchiff
++{
++    bool Aktiv() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Schiff.Enable", true); }
++
++    bool Unterwegs(uint32 guid)
++    {
++        std::lock_guard<std::mutex> lock(gMutex);
++        return gReisen.count(guid) != 0;
++    }
++
++    bool Unterwegs(Player* bot) { return bot && Unterwegs(bot->GetGUID().GetCounter()); }
++
++    bool Faehrt(Player* bot)
++    {
++        Reise* r = bot ? Finde(bot->GetGUID().GetCounter()) : nullptr;
++        return r && r->idx < r->legs.size() && r->legs[r->idx].art == SCHIFF && r->phase >= P_KANTE;
++    }
++
++    bool AnderesLand(Player* bot, uint32 mapId, float x, float y, float z)
++    {
++        if (!bot || !bot->IsInWorld())
++            return false;
++        // schnell raus (MoveFarTo ruft das bei jedem Schritt): gleiche Karte ohne Inseln
++        uint32 const botMap = bot->GetMapId();
++        if (botMap == mapId && (mapId == 0 || mapId == 571))
++            return false;
++        uint8 const a = LandVon(bot);
++        if (botMap == mapId && mapId == 1 && a == L_KALIMDOR)
++        {
++            bool const vielleichtInsel = (x > 7500.0f && y > -1000.0f && y < 3500.0f) ||                 // Teldrassil
++                                         (x > -5800.0f && x < -3600.0f && y > 2600.0f && y < 4700.0f);  // Sardorinsel
++            if (!vielleichtInsel)
++                return false;
++        }
++        if (!Aktiv() || !ZufallsBotOhneSpieler(bot) || Unterwegs(bot))
++            return false;
++        uint8 const b = LandVon(bot, mapId, x, y, z);
++        return a != L_KEINS && b != L_KEINS && a != b;
++    }
++
++    bool Starte(Player* bot, uint32 mapId, float x, float y, float z, char const* grund)
++    {
++        if (!Aktiv() || !bot || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->InBattleground() ||
++            !ZufallsBotOhneSpieler(bot) || Unterwegs(bot))
++            return false;
++        Reise r;
++        if (!Planen(bot, mapId, x, y, z, r.legs))
++            return false;
++        r.start = Jetzt();
++        r.map = mapId;
++        r.x = x; r.y = y; r.z = z;
++        r.grund = grund;
++        Setze(r, P_LAUF);
++        uint32 const guid = bot->GetGUID().GetCounter();
++        std::string const plan = Beschreibung(r);
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            gReisen[guid] = std::move(r);
++        }
++        // online bleibt er über SwPortal::WantsOnline (SwKeepOnline ist nicht für die Karten-Threads gedacht)
++        if (LogAn())
++            LOG_INFO("playerbots", "[SW Schiff] {} (Stufe {}, {}) reist von {} nach {} ({}): {}", bot->GetName(), bot->GetLevel(),
++                     grund, LAND_NAME[LandVon(bot)], LAND_NAME[LandVon(bot, mapId, x, y, z)], bot->GetZoneId(), plan);
++        return true;
++    }
++
++    bool StattTeleport(Player* bot, uint32 mapId, float x, float y, float z)
++    {
++        if (!AnderesLand(bot, mapId, x, y, z))
++            return false;
++        if (urand(1, 100) > sConfigMgr->GetOption<uint32>("Playerbots.Sw.Schiff.Chance", 100))
++            return false;
++        return Starte(bot, mapId, x, y, z, "Teleport");
++    }
++
++    bool Step(Player* bot, PlayerbotAI* botAI)
++    {
++        Reise* rp = Finde(bot->GetGUID().GetCounter());
++        if (!rp)
++            return false;
++        Reise& r = *rp;
++        if (r.idx >= r.legs.size())
++            return false;
++        Leg const& leg = r.legs[r.idx];
++        if (leg.art != SCHIFF)
++            return false;
++        bool const anBord = r.phase >= P_KANTE;
++        if (bot->IsBeingTeleported() || !bot->IsInWorld())
++            return anBord;
++        uint32 const now = getMSTime();
++        if (r.lastStep && now - r.lastStep < 200)
++            return anBord;
++        r.lastStep = now;
++
++        Route const& ro = ROUTEN[leg.route];
++        int const s = leg.seite;
++        Kai const& von = ro.kai[s];
++        Kai const& nach = ro.kai[1 - s];
++        uint32 const seit = GetMSTimeDiffToNow(r.phaseMs);
++        auto log = [&](char const* was)
++        {
++            if (LogAn())
++                LOG_INFO("playerbots", "[SW Schiff] {} {} ({}, {} → {})", bot->GetName(), was, ro.name, von.name, nach.name);
++        };
++        auto zurueckWarten = [&](char const* warum)
++        {
++            log(warum);
++            if (Transport* t = bot->GetTransport())
++                t->RemovePassenger(bot, true);
++            if (++r.fehl >= 3)
++            {
++                Ueberbruecken(bot, r, "dreimal verpasst");
++                return false;
++            }
++            G3D::Vector3 const w = Warteplatz(bot, von);
++            // vom Steg gefallen oder ins Wasser gelaufen: zurück an den Warteplatz
++            if (bot->GetMapId() != von.map || bot->GetExactDist(w.x, w.y, w.z) > 60.0f || bot->IsInWater())
++                Springen(bot, von.map, w.x, w.y, w.z);
++            else
++                Laufen(bot, botAI, w);
++            Setze(r, P_WARTEN);
++            return false;
++        };
++
++        if (!bot->IsAlive())
++        {
++            if (anBord)
++                return zurueckWarten("ist an Bord gestorben");
++            return false;
++        }
++
++        switch (r.phase)
++        {
++            case P_WARTEN:
++            {
++                if (bot->IsInCombat() || bot->GetMapId() != von.map)
++                    return false;
++                MotionTransport* t = FindeSchiff(bot->GetMap(), ro.entry);
++                // vom Kai aus schon mitgenommen (Transport-Prüfung): einfach mitfahren
++                if (t && bot->GetTransport() == t)
++                {
++                    Setze(r, P_FAHREN);
++                    log("ist an Bord");
++                    return true;
++                }
++                if (seit > WartenMax() * IN_MILLISECONDS && !botAI->HasPlayerNearby(150.0f))
++                {
++                    Ueberbruecken(bot, r, "kein Schiff gekommen");
++                    return false;
++                }
++                G3D::Vector3 const w = Warteplatz(bot, von);
++                if (!t || bot->GetExactDist(w.x, w.y, w.z) > 8.0f || InBewegung(bot) || bot->HasUnitState(UNIT_STATE_CASTING))
++                    return false;
++                uint32 const rest = HaltRest(t, leg.route, s);
++                if (!rest)
++                    return false;
++                G3D::Vector3 const kante = KanteVon(bot, leg.route, s);
++                G3D::Vector3 const deck = DeckWelt(bot, t, ro);
++                float const speed = std::max(1.0f, bot->GetSpeed(MOVE_RUN));
++                float const weg = bot->GetExactDist(kante.x, kante.y, kante.z) +
++                                  std::sqrt((deck.x - kante.x) * (deck.x - kante.x) + (deck.y - kante.y) * (deck.y - kante.y) +
++                                            (deck.z - kante.z) * (deck.z - kante.z));
++                if (rest < uint32(weg / speed * IN_MILLISECONDS) + 3000)
++                    return false;  // reicht nicht mehr – auf den nächsten warten
++                if (bot->IsMounted())
++                    bot->Dismount();
++                botAI->RemoveShapeshift();
++                Laufen(bot, botAI, kante);
++                Setze(r, P_KANTE);
++                log("geht an Bord");
++                return true;
++            }
++            case P_KANTE:
++            {
++                MotionTransport* t = FindeSchiff(bot->GetMap(), ro.entry);
++                if (!t || !HaltRest(t, leg.route, s))
++                    return zurueckWarten("hat das Schiff verpasst (Kante)");
++                if (seit > 15 * IN_MILLISECONDS)
++                    return zurueckWarten("kommt nicht an die Kante");
++                G3D::Vector3 const kante = KanteVon(bot, leg.route, s);
++                if (InBewegung(bot) && bot->GetExactDist2d(kante.x, kante.y) > 1.0f)
++                    return true;
++                Laufen(bot, botAI, DeckWelt(bot, t, ro));
++                Setze(r, P_EINSTEIGEN);
++                return true;
++            }
++            case P_EINSTEIGEN:
++            {
++                MotionTransport* t = FindeSchiff(bot->GetMap(), ro.entry);
++                if (!t)
++                    return zurueckWarten("findet das Schiff nicht mehr");
++                G3D::Vector3 const deck = DeckWelt(bot, t, ro);
++                float const d = bot->GetExactDist(deck.x, deck.y, deck.z);
++                bool const liegt = HaltRest(t, leg.route, s) > 0;
++                if (InBewegung(bot) && d > 1.5f && liegt && seit < 12 * IN_MILLISECONDS)
++                    return true;
++                if (d < 4.0f || (InBewegung(bot) && d < 8.0f))
++                {
++                    AnBord(bot, t, ro);
++                    Setze(r, P_FAHREN);
++                    log("ist an Bord");
++                    return true;
++                }
++                if (!liegt || seit > 12 * IN_MILLISECONDS)
++                {
++                    if (LogAn())
++                        LOG_INFO("playerbots",
++                                 "[SW Schiff] {} Deck verfehlt: Bot {:.1f} {:.1f} {:.1f}, Deck {:.1f} {:.1f} {:.1f} (Abstand {:.1f}), "
++                                 "Schiff {:.1f} {:.1f} {:.1f} o {:.2f}, liegt {}, {} ms, bewegt {}",
++                                 bot->GetName(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), deck.x, deck.y,
++                                 deck.z, d, t->GetPositionX(), t->GetPositionY(), t->GetPositionZ(), t->GetOrientation(),
++                                 liegt ? 1 : 0, seit, InBewegung(bot) ? 1 : 0);
++                    return zurueckWarten("hat das Schiff verpasst (Deck)");
++                }
++                Laufen(bot, botAI, deck);  // Lauf unterbrochen: weiter an Deck
++                return true;
++            }
++            case P_FAHREN:
++            {
++                Transport* tr = bot->GetTransport();
++                MotionTransport* t = tr ? tr->ToMotionTransport() : nullptr;
++                if (!t || t->GetEntry() != ro.entry)
++                {
++                    // nicht mehr Fahrgast (Core hat ihn verloren, z. B. nach einem Kartenwechsel)
++                    MotionTransport* nah = FindeSchiff(bot->GetMap(), ro.entry);
++                    if (nah && bot->GetExactDist2d(nah) < 40.0f && !bot->IsInWater())
++                    {
++                        AnBord(bot, nah, ro);
++                        log("wieder an Bord gesetzt");
++                        return true;
++                    }
++                    if (!botAI->HasPlayerNearby(150.0f))
++                    {
++                        Ueberbruecken(bot, r, "ist von Bord gefallen");
++                        return false;
++                    }
++                    return zurueckWarten("ist von Bord gefallen");
++                }
++                if (InBewegung(bot))
++                    bot->StopMovingOnCurrentPos();
++                if (t->GetMapId() == nach.map && HaltRest(t, leg.route, 1 - s) > 0 && seit > 5 * IN_MILLISECONDS)
++                {
++                    t->RemovePassenger(bot, true);
++                    Laufen(bot, botAI, KanteVon(bot, leg.route, 1 - s));
++                    Setze(r, P_AUSSTEIGEN);
++                    log("legt an und steigt aus");
++                    return true;
++                }
++                Fahrplan const& p = Plan(leg.route);
++                if (seit > p.periode + 120 * IN_MILLISECONDS)
++                {
++                    Ueberbruecken(bot, r, "Fahrt dauert zu lange");
++                    return false;
++                }
++                return true;
++            }
++            case P_AUSSTEIGEN:
++            {
++                if (Transport* t = bot->GetTransport())
++                    t->RemovePassenger(bot, true);
++                G3D::Vector3 const kante = KanteVon(bot, leg.route, 1 - s);
++                if (InBewegung(bot) && bot->GetExactDist2d(kante.x, kante.y) > 1.0f && seit < 15 * IN_MILLISECONDS)
++                    return true;
++                G3D::Vector3 const w = Warteplatz(bot, nach);
++                if (bot->GetMapId() != nach.map || bot->GetExactDist2d(kante.x, kante.y) > 6.0f || bot->IsInWater())
++                {
++                    log("kommt nicht an Land – an den Kai gesetzt");
++                    Springen(bot, nach.map, w.x, w.y, w.z);
++                    Angekommen(bot, r, nach);
++                    return false;
++                }
++                Laufen(bot, botAI, w);
++                Setze(r, P_ZUM_PLATZ);
++                return true;
++            }
++            case P_ZUM_PLATZ:
++            {
++                G3D::Vector3 const w = Warteplatz(bot, nach);
++                if (InBewegung(bot) && bot->GetExactDist2d(w.x, w.y) > 1.5f && seit < 10 * IN_MILLISECONDS)
++                    return true;
++                log("ist angekommen");
++                Angekommen(bot, r, nach);
++                return false;
++            }
++            default:
++                return false;
++        }
++    }
++
++    bool Konsole(std::string const& args)
++    {
++        std::istringstream in(args);
++        std::string name;
++        in >> name;
++        if (name.empty() || name == "status")
++        {
++            std::vector<std::pair<uint32, std::string>> zeilen;
++            {
++                std::lock_guard<std::mutex> lock(gMutex);
++                for (auto const& [guid, r] : gReisen)
++                    zeilen.emplace_back(guid, std::string(PHASE_NAME[r.phase]) + " seit " +
++                                                  std::to_string(GetMSTimeDiffToNow(r.phaseMs) / 1000) + " s, " + r.grund + ": " +
++                                                  Beschreibung(r));
++            }
++            LOG_INFO("playerbots", "[SW Schiff] {} Reisen unterwegs", zeilen.size());
++            for (auto const& [guid, z] : zeilen)
++            {
++                Player* p = ObjectAccessor::FindPlayerByLowGUID(guid);
++                LOG_INFO("playerbots", "[SW Schiff]   {} ({}): {}", p ? p->GetName() : "?", guid, z);
++            }
++            for (int r = 0; r < ROUTEN_N; ++r)
++                Plan(r);
++            return true;
++        }
++        uint32 map = 0;
++        float x = 0, y = 0, z = 0;
++        if (!(in >> map >> x >> y >> z))
++        {
++            LOG_ERROR("playerbots", "[SW Schiff] Aufruf: rndbot schiff <Name> <Karte> <x> <y> <z> | rndbot schiff status");
++            return false;
++        }
++        Player* bot = ObjectAccessor::FindPlayerByName(name, true);
++        if (!bot || !GET_PLAYERBOT_AI(bot))
++        {
++            LOG_ERROR("playerbots", "[SW Schiff] {} ist kein Bot in der Welt", name);
++            return false;
++        }
++        if (Unterwegs(bot))
++            Loeschen(bot->GetGUID().GetCounter());
++        if (!Starte(bot, map, x, y, z, "Konsole"))
++        {
++            LOG_ERROR("playerbots", "[SW Schiff] {}: kein Weg mit Schiff/Zeppelin von {} nach {}", name, LAND_NAME[LandVon(bot)],
++                      LAND_NAME[LandVon(bot, map, x, y, z)]);
++            return false;
++        }
++        return true;
++    }
++}  // namespace SwSchiff
++
++// ---------------------------------------------------------------------------------------------------- Auslöser/Aktion
++
++bool SwSchiffReiseTrigger::IsActive()
++{
++    Reise* r = Finde(bot->GetGUID().GetCounter());
++    if (!r)
++        return false;
++    if (!bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported())
++        return false;
++    if (r->idx < r->legs.size() && r->legs[r->idx].art == SCHIFF && r->phase >= P_KANTE)
++        return false;  // macht SwSchiff::Step
++    return true;
++}
++
++bool SwSchiffReiseAction::Execute(Event /*event*/)
++{
++    uint32 const guid = bot->GetGUID().GetCounter();
++    Reise* rp = Finde(guid);
++    if (!rp)
++        return false;
++    Reise& r = *rp;
++
++    // zu lange unterwegs (hängt irgendwo): ankommen, als wäre er gereist – nur, wenn kein Spieler zusieht
++    if (Jetzt() - r.start > ReiseMax() || r.idx >= r.legs.size())
++    {
++        if (r.idx < r.legs.size() && !botAI->HasPlayerNearby(150.0f))
++            Springen(bot, r.map, r.x, r.y, r.z);
++        Beenden(bot, botAI, r.idx < r.legs.size() ? "abgebrochen (zu lange)" : "beendet");
++        return true;
++    }
++
++    Leg const& leg = r.legs[r.idx];
++    float const laufenMax = LaufenMax();
++
++    // Ziel auf einer anderen Karte als erwartet (gestorben und woanders belebt, Teleport von außen …): neu planen
++    uint32 const sollMap = leg.art == SCHIFF ? ROUTEN[leg.route].kai[leg.seite].map
++                         : leg.art == PORTAL ? PORTALE[leg.portal].map
++                                             : leg.map;
++    if (bot->GetMapId() != sollMap)
++    {
++        uint32 const m = r.map;
++        float const x = r.x, y = r.y, z = r.z;
++        std::string const grund = r.grund;
++        Loeschen(guid);
++        if (!SwSchiff::Starte(bot, m, x, y, z, grund.c_str()))
++            botAI->rpgInfo.ChangeToIdle();
++        return true;
++    }
++
++    switch (leg.art)
++    {
++        case GEHEN:
++        {
++            float const d = bot->GetExactDist(leg.x, leg.y, leg.z);
++            if (d < (leg.ziel ? 25.0f : 4.0f))
++            {
++                r.idx++;
++                Setze(r, P_LAUF);
++                if (r.idx >= r.legs.size())
++                    Beenden(bot, botAI, "am Ziel");
++                return true;
++            }
++            if (d > laufenMax && !botAI->HasPlayerNearby(150.0f))
++            {
++                Springen(bot, leg.map, leg.x, leg.y, leg.z);
++                return true;
++            }
++            return MoveFarTo(WorldPosition(leg.map, leg.x, leg.y, leg.z));
++        }
++        case PORTAL:
++        {
++            Portal const& po = PORTALE[leg.portal];
++            if (bot->GetExactDist(po.x, po.y, po.z) < 5.0f)
++            {
++                AreaTriggerTeleport const* at = sObjectMgr->GetAreaTriggerTeleport(po.trigger);
++                if (!at)
++                    return false;
++                if (LogAn())
++                    LOG_INFO("playerbots", "[SW Schiff] {} geht durchs Mondportal {}", bot->GetName(), po.name);
++                r.idx++;
++                Setze(r, P_LAUF);
++                if (bot->IsMounted())
++                    bot->Dismount();
++                bot->GetMotionMaster()->Clear();
++                return bot->TeleportTo(at->target_mapId, at->target_X, at->target_Y, at->target_Z, at->target_Orientation);
++            }
++            return MoveFarTo(WorldPosition(po.map, po.x, po.y, po.z));
++        }
++        case SCHIFF:
++        {
++            Kai const& von = ROUTEN[leg.route].kai[leg.seite];
++            G3D::Vector3 const w = Warteplatz(bot, von);
++            float const d = bot->GetExactDist(w.x, w.y, w.z);
++            if (r.phase == P_LAUF)
++            {
++                if (d < 3.0f)
++                {
++                    Setze(r, P_WARTEN);
++                    if (LogAn())
++                        LOG_INFO("playerbots", "[SW Schiff] {} wartet in {} auf die {}", bot->GetName(), von.name,
++                                 ROUTEN[leg.route].name);
++                    return true;
++                }
++                if (d > laufenMax && !botAI->HasPlayerNearby(150.0f))
++                {
++                    Springen(bot, von.map, w.x, w.y, w.z);
++                    return true;
++                }
++                if (d < 40.0f && std::fabs(bot->GetPositionZ() - w.z) < 4.0f)
++                    return MoveTo(von.map, w.x, w.y, w.z, false, false, false, true);
++                return MoveFarTo(WorldPosition(von.map, w.x, w.y, w.z));
++            }
++            // P_WARTEN: am Warteplatz bleiben (nach einem Kampf zurück), aufs Wasser schauen, ab und zu hinsetzen
++            if (d > 6.0f)
++            {
++                if (d < 40.0f && std::fabs(bot->GetPositionZ() - w.z) < 4.0f)
++                    return MoveTo(von.map, w.x, w.y, w.z, false, false, false, true);
++                return MoveFarTo(WorldPosition(von.map, w.x, w.y, w.z));
++            }
++            if (!bot->isMoving() && !(bot->movespline && !bot->movespline->Finalized()))
++            {
++                Position const liegeplatz(von.sx, von.sy, bot->GetPositionZ());
++                if (!bot->IsSitState() && !bot->HasInArc(float(M_PI) / 4.0f, &liegeplatz))
++                    bot->SetFacingTo(bot->GetAngle(&liegeplatz));
++                uint32 const now = getMSTime();
++                if (GetMSTimeDiffToNow(r.lastSit) > 40 * IN_MILLISECONDS && urand(1, 8) == 1)
++                {
++                    r.lastSit = now;
++                    bot->SetStandState(bot->IsSitState() ? UNIT_STAND_STATE_STAND : UNIT_STAND_STATE_SIT);
++                }
++            }
++            return true;
++        }
++    }
++    return false;
++}
+diff --git a/src/Mgr/Travel/SwSchiff.h b/src/Mgr/Travel/SwSchiff.h
+new file mode 100644
+index 0000000..4c32440
+--- /dev/null
++++ b/src/Mgr/Travel/SwSchiff.h
+@@ -0,0 +1,66 @@
++/*
++ * SW 0052: Bots reisen mit Schiffen und Zeppelinen – wirklich an Bord, nicht per Teleport.
++ *
++ * Bisher kannten die Bots die Transporter nur in der (ungenutzten) Wegekarte: Ziele jenseits des Wassers erreichten sie
++ * per Teleport (Stufen-Teleport, Stadtbesuch) oder blieben hängen, bis MoveFarTo sie nach 90 s ans Ziel setzte
++ * (Darnassus ↔ Rut'theran, Teldrassil ↔ Dunkelküste). Jetzt:
++ *  - Landmassen (Östliche Königreiche, Kalimdor, Teldrassil oben, Rut'theran, Mondfederfeste, Azurmythos, Nordend …)
++ *    und 16 Linien (alle Schiffe, Zeppeline und Schildkröten zwischen Häfen, ohne Kanonenboote) plus das Mondportal
++ *    Darnassus ↔ Rut'theran. Ein Wegeplaner (Dijkstra über Kais und Portale) sucht den schnellsten Weg.
++ *  - Liegt das Ziel eines Stufen-Teleports (RandomTeleport) oder eines weiten RPG-Wegs (MoveFarTo) auf einer anderen
++ *    Landmasse, reist der Bot: zum Warteplatz am Kai laufen, warten, bis der Transporter anlegt, an Bord laufen
++ *    (Fahrgast des MotionTransport – der Core trägt ihn mit, auch über Kartengrenzen), am Zielkai aussteigen und weiter.
++ *  - Sehr weite Landwege (Playerbots.Sw.Schiff.LaufenMax) überbrückt ein Teleport, wenn kein echter Spieler zusieht.
++ *    Kommt kein Schiff (Playerbots.Sw.Schiff.WartenMax), geht es ebenso unbeobachtet ans andere Ufer.
++ *  - 0045 (Häfen nach Nordend) nutzt das: Überfahrt mit dem echten Schiff statt Teleport nach der Wartezeit.
++ * Schalter: Playerbots.Sw.Schiff.Enable, .Chance, .LaufenMax, .WartenMax, .ReiseMax, .Log (bei jedem Aufruf gelesen).
++ * Test: Konsole „rndbot schiff <Name> <Karte> <x> <y> <z>“ bzw. „rndbot schiff status“.
++ */
++
++#ifndef _PLAYERBOT_SWSCHIFF_H
++#define _PLAYERBOT_SWSCHIFF_H
++
++#include <string>
++
++#include "Define.h"
++#include "NewRpgBaseAction.h"
++#include "Trigger.h"
++
++class Player;
++class PlayerbotAI;
++
++namespace SwSchiff
++{
++    bool Aktiv();
++    // Bot hat eine Reise (Weg zum Kai, Warten, Überfahrt …) – keine Zufalls-Teleports, kein Ausloggen
++    bool Unterwegs(Player* bot);
++    bool Unterwegs(uint32 guid);
++    // Bot läuft gerade an Bord, fährt oder steigt aus: die KI ruht, die Transport-Prüfung von PlayerbotAI ebenso
++    bool Faehrt(Player* bot);
++    // Ziel liegt auf einer anderen Landmasse als der Bot (Zufallsbot ohne echten Spieler in der Gruppe)
++    bool AnderesLand(Player* bot, uint32 mapId, float x, float y, float z);
++    // Reise planen und beginnen; false = kein Weg mit Transporter (dann wie bisher)
++    bool Starte(Player* bot, uint32 mapId, float x, float y, float z, char const* grund);
++    // aus RandomTeleport: statt des Teleports hinreisen (Playerbots.Sw.Schiff.Chance)
++    bool StattTeleport(Player* bot, uint32 mapId, float x, float y, float z);
++    // Ein-/Aussteigen und Überfahrt im eigenen Takt (alle ~200 ms aus PlayerbotAI::UpdateAI); true = KI ruht
++    bool Step(Player* bot, PlayerbotAI* botAI);
++    // Konsole: „schiff status“ / „schiff <Name> <Karte> <x> <y> <z>“
++    bool Konsole(std::string const& args);
++}
++
++class SwSchiffReiseTrigger : public Trigger
++{
++public:
++    SwSchiffReiseTrigger(PlayerbotAI* botAI) : Trigger(botAI, "sw schiff reise", 1) {}
++    bool IsActive() override;
++};
++
++class SwSchiffReiseAction : public NewRpgBaseAction
++{
++public:
++    SwSchiffReiseAction(PlayerbotAI* botAI) : NewRpgBaseAction(botAI, "sw schiff reise") {}
++    bool Execute(Event event) override;
++};
++
++#endif

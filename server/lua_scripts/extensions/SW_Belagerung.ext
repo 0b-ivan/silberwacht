@@ -1,0 +1,74 @@
+--
+-- German Unity Core: Phase laufender Stadtbelagerungen (mod-city-siege) für alle Lua-Skripte (SW 17.11.2026).
+-- Quelle: sw_livemap_events (mod-sw-livemap schreibt alle 3 s). Vorwarnung und Belagerung stehen dort beide mit
+-- cinematic = 1; unterscheiden lassen sie sich an der Dauer: Vorwarnung = Warning.Minutes (endet mit Belagerungsbeginn),
+-- Belagerung = EventDuration.
+--
+--   SW_Belagerung()  -> { [stadtKey] = { phase = "anmarsch"|"lager"|"ansprache"|"kampf", rest = Sekunden bis
+--                          Belagerungsbeginn (nur Vorwarnung), feind = "Horde"/"Allianz", stadt = "Sturmwind", ... } }
+--
+--   anmarsch   Späher haben das Heer gemeldet, es ist noch unterwegs (Vorwarnung, mehr als 5 min)
+--   lager      das Heer lagert vor der Stadt, die Alarmglocken läuten (letzte 5 min der Vorwarnung)
+--   ansprache  das Heer steht an den Toren, die Anführer reden, gleich beginnt der Angriff
+--   kampf      in den Straßen wird gekämpft
+--
+local WARN_SEK  = (tonumber(GetConfigValue("CitySiege.Warning.Minutes")) or 10) * 60
+local DAUER_SEK = (tonumber(GetConfigValue("CitySiege.EventDuration")) or 30) * 60
+SW_BELAGERUNG_LAGER_SEK = 300   -- ab hier "lager" (Glocken)
+
+SW_BELAGERUNG_STADT = {
+    Stormwind = "sturmwind", Ironforge = "eisenschmiede", Darnassus = "darnassus", Exodar = "exodar",
+    Orgrimmar = "orgrimmar", Undercity = "unterstadt", ThunderBluff = "donnerfels", Silvermoon = "silbermond",
+}
+SW_BELAGERUNG_NAME = {
+    sturmwind = "Sturmwind", eisenschmiede = "Eisenschmiede", darnassus = "Darnassus", exodar = "Die Exodar",
+    orgrimmar = "Orgrimmar", unterstadt = "Unterstadt", donnerfels = "Donnerfels", silbermond = "Silbermond",
+}
+local ALLIANZ = { sturmwind = true, eisenschmiede = true, darnassus = true, exodar = true }
+
+local stand, zeit = {}, -100
+
+local function lesen()
+    local neu = {}
+    local ok, q = pcall(CharDBQuery, "SELECT name, cinematic, started, ends FROM sw_livemap_events "
+        .. "WHERE type = 'siege' AND active = 1 AND upd >= UNIX_TIMESTAMP() - 20")
+    if ok and q then
+        local jetzt = os.time()
+        repeat
+            local key = SW_BELAGERUNG_STADT[q:GetString(0)]
+            if key then
+                local cine, started, ends = q:GetUInt32(1) == 1, q:GetUInt32(2), q:GetUInt32(3)
+                local dauer = ends - started
+                -- Vorwarnung: so lang wie Warning.Minutes und deutlich kürzer als eine Belagerung
+                local warnung = cine and dauer <= WARN_SEK + 30 and dauer < DAUER_SEK - 30
+                local b = { feind = ALLIANZ[key] and "Horde" or "Allianz", stadt = SW_BELAGERUNG_NAME[key],
+                            beginn = warnung and ends or started, ende = ends }
+                if warnung then
+                    b.rest = math.max(0, ends - jetzt)
+                    b.phase = b.rest > SW_BELAGERUNG_LAGER_SEK and "anmarsch" or "lager"
+                else
+                    b.phase = cine and "ansprache" or "kampf"
+                end
+                neu[key] = b
+            end
+        until not q:NextRow()
+    end
+    stand = neu
+end
+
+-- höchstens alle 2 s aus der Datenbank, dazwischen nur die Restzeit fortschreiben
+function SW_Belagerung()
+    local jetzt = os.time()
+    if jetzt - zeit >= 2 then
+        zeit = jetzt
+        lesen()
+    else
+        for _, b in pairs(stand) do
+            if b.rest then
+                b.rest = math.max(0, b.beginn - jetzt)
+                if b.rest <= SW_BELAGERUNG_LAGER_SEK then b.phase = "lager" end
+            end
+        end
+    end
+    return stand
+end

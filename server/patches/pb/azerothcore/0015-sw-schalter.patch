@@ -1,0 +1,621 @@
+Silberwacht SW-593/595: Schalter aus/beta/an + Baumeister (SwSchalter::Gilt, .sw schalter, .sw baumeister, Hinweis beim Einloggen; docs/schalter.md)
+
+diff --git a/src/server/game/Sw/SwSchalter.cpp b/src/server/game/Sw/SwSchalter.cpp
+new file mode 100644
+index 0000000..6e667d4
+--- /dev/null
++++ b/src/server/game/Sw/SwSchalter.cpp
+@@ -0,0 +1,348 @@
++/*
++ * Silberwacht SW-592/SW-593: Schalter aus/beta/an – siehe SwSchalter.h und docs/schalter.md im Repo.
++ */
++
++#include "SwSchalter.h"
++#include "Config.h"
++#include "DatabaseEnv.h"
++#include "Log.h"
++#include "Player.h"
++#include "WorldSession.h"
++#include <algorithm>
++#include <atomic>
++#include <ctime>
++#include <mutex>
++#include <shared_mutex>
++#include <unordered_map>
++#include <unordered_set>
++
++namespace
++{
++    struct Schalter
++    {
++        SwSchalter::Stufe stufe = SwSchalter::Stufe::Aus;
++        uint8 botAnteil = 10;
++        std::string beschreibung;
++    };
++
++    struct Stand
++    {
++        std::unordered_map<std::string, Schalter> schalter;
++        std::unordered_set<uint32> baumeister;
++        bool notbremse = false;
++    };
++
++    std::shared_mutex standSperre;
++    Stand stand;                                   // unter standSperre
++    std::mutex ladeSperre;                         // nur ein Thread lädt
++    std::atomic<time_t> naechstesLaden{ 0 };
++    std::atomic<bool> tabellenDa{ false };
++
++    std::mutex neuSperre;
++    std::unordered_set<std::string> schonAngelegt; // unter neuSperre
++
++    std::shared_mutex botSperre;
++    std::function<bool(Player const*)> botErkennung; // unter botSperre
++
++    void TabellenAnlegen()
++    {
++        if (tabellenDa.exchange(true))
++            return;
++        LoginDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_schalter ("
++            "name VARCHAR(64) NOT NULL PRIMARY KEY, "
++            "stufe ENUM('aus','beta','an') NOT NULL DEFAULT 'aus', "
++            "bot_anteil TINYINT UNSIGNED NOT NULL DEFAULT 10, "
++            "ticket VARCHAR(16) NOT NULL DEFAULT '', "
++            "beschreibung VARCHAR(255) NOT NULL DEFAULT '', "
++            "von VARCHAR(40) NOT NULL DEFAULT '', "
++            "angelegt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, "
++            "geaendert TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, "
++            "an_seit TIMESTAMP NULL DEFAULT NULL"
++            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
++        LoginDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_baumeister ("
++            "konto INT UNSIGNED NOT NULL PRIMARY KEY, "
++            "seit TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, "
++            "von VARCHAR(40) NOT NULL DEFAULT ''"
++            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
++        LoginDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_schalter_verlauf ("
++            "id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, "
++            "name VARCHAR(64) NOT NULL, "
++            "alt VARCHAR(16) NOT NULL DEFAULT '', "
++            "neu VARCHAR(16) NOT NULL DEFAULT '', "
++            "von VARCHAR(40) NOT NULL DEFAULT '', "
++            "zeit TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, "
++            "KEY name (name)"
++            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
++    }
++
++    void Laden()
++    {
++        TabellenAnlegen();
++        Stand neu;
++        neu.notbremse = sConfigMgr->GetOption<bool>("SwSchalter.Notbremse", false, false);
++        if (QueryResult r = LoginDatabase.Query("SELECT name, stufe, bot_anteil, beschreibung FROM sw_schalter"))
++        {
++            do
++            {
++                Schalter s;
++                SwSchalter::AusText((*r)[1].Get<std::string>(), s.stufe);
++                s.botAnteil = std::min<uint8>((*r)[2].Get<uint8>(), 100);
++                s.beschreibung = (*r)[3].Get<std::string>();
++                neu.schalter[(*r)[0].Get<std::string>()] = s;
++            } while (r->NextRow());
++        }
++        if (QueryResult r = LoginDatabase.Query("SELECT konto FROM sw_baumeister"))
++        {
++            do
++                neu.baumeister.insert((*r)[0].Get<uint32>());
++            while (r->NextRow());
++        }
++        std::unique_lock lock(standSperre);
++        stand = std::move(neu);
++    }
++
++    // Höchstens einmal je Minute; der erste Thread lädt, alle anderen lesen weiter den alten Stand.
++    void Takt()
++    {
++        time_t const jetzt = time(nullptr);
++        if (jetzt < naechstesLaden.load(std::memory_order_relaxed))
++            return;
++        std::unique_lock lade(ladeSperre, std::try_to_lock);
++        if (!lade.owns_lock())
++            return;
++        if (jetzt < naechstesLaden.load())
++            return;
++        naechstesLaden = jetzt + 60;
++        Laden();
++    }
++
++    // Unbekannte Namen als „aus“ eintragen, damit die Verwaltung sie zeigt (einmal je Name und Laufzeit).
++    void Anlegen(std::string_view name)
++    {
++        if (!SwSchalter::GueltigerName(name))
++            return;
++        {
++            std::lock_guard lock(neuSperre);
++            if (!schonAngelegt.emplace(name).second)
++                return;
++        }
++        LoginDatabase.Execute("INSERT IGNORE INTO sw_schalter (name, von) VALUES ('{}', 'Welt')", std::string(name));
++        LOG_INFO("server.loading", "[SW Schalter] {} neu angelegt (aus)", name);
++    }
++
++    bool IstBot(Player const* wer)
++    {
++        std::shared_lock lock(botSperre);
++        return botErkennung && botErkennung(wer);
++    }
++
++    // Kern der Abfrage: Stufe holen, unbekannte Namen anlegen.
++    bool Holen(std::string_view name, Schalter& s, bool& notbremse)
++    {
++        Takt();
++        bool bekannt;
++        {
++            std::shared_lock lock(standSperre);
++            notbremse = stand.notbremse;
++            auto it = stand.schalter.find(std::string(name));
++            bekannt = it != stand.schalter.end();
++            if (bekannt)
++                s = it->second;
++        }
++        if (!bekannt)
++            Anlegen(name);
++        return bekannt;
++    }
++
++    std::string Kurz(std::string_view von)
++    {
++        std::string v(von.substr(0, 40));
++        LoginDatabase.EscapeString(v);
++        return v;
++    }
++}
++
++namespace SwSchalter
++{
++    bool Gilt(std::string_view name, Player const* wer)
++    {
++        Schalter s;
++        bool notbremse = false;
++        if (!Holen(name, s, notbremse) || notbremse)
++            return false;
++        switch (s.stufe)
++        {
++            case Stufe::An:
++                return true;
++            case Stufe::Aus:
++                return false;
++            case Stufe::Beta:
++                break;
++        }
++        if (!wer)
++            return false;
++        if (IstBot(wer))
++            return wer->GetGUID().GetCounter() % 100 < s.botAnteil;
++        WorldSession const* sitzung = wer->GetSession();
++        return sitzung && IstBaumeister(sitzung->GetAccountId());
++    }
++
++    bool GiltKonto(std::string_view name, uint32 kontoId)
++    {
++        Schalter s;
++        bool notbremse = false;
++        if (!Holen(name, s, notbremse) || notbremse)
++            return false;
++        return s.stufe == Stufe::An || (s.stufe == Stufe::Beta && IstBaumeister(kontoId));
++    }
++
++    Stufe StufeVon(std::string_view name)
++    {
++        Schalter s;
++        bool notbremse = false;
++        if (!Holen(name, s, notbremse) || notbremse)
++            return Stufe::Aus;
++        return s.stufe;
++    }
++
++    bool IstBaumeister(uint32 kontoId)
++    {
++        Takt();
++        std::shared_lock lock(standSperre);
++        return stand.baumeister.count(kontoId) != 0;
++    }
++
++    bool Notbremse()
++    {
++        Takt();
++        std::shared_lock lock(standSperre);
++        return stand.notbremse;
++    }
++
++    void SetzeBotErkennung(std::function<bool(Player const*)> erkennung)
++    {
++        std::unique_lock lock(botSperre);
++        botErkennung = std::move(erkennung);
++    }
++
++    bool Setze(std::string_view name, Stufe stufe, std::string_view von, int32 botAnteil)
++    {
++        if (!GueltigerName(name))
++            return false;
++        TabellenAnlegen();
++        std::string const n(name), v = Kurz(von);
++        std::string alt = "neu";
++        if (QueryResult r = LoginDatabase.Query("SELECT stufe FROM sw_schalter WHERE name = '{}'", n))
++            alt = (*r)[0].Get<std::string>();
++        LoginDatabase.DirectExecute(
++            "INSERT INTO sw_schalter (name, stufe, von, an_seit) VALUES ('{0}', '{1}', '{2}', {3}) "
++            "ON DUPLICATE KEY UPDATE stufe = VALUES(stufe), von = VALUES(von), "
++            "an_seit = IF(VALUES(stufe) = 'an', IFNULL(an_seit, NOW()), NULL)",
++            n, Text(stufe), v, stufe == Stufe::An ? "NOW()" : "NULL");
++        if (botAnteil >= 0)
++            LoginDatabase.DirectExecute("UPDATE sw_schalter SET bot_anteil = {} WHERE name = '{}'", std::min<int32>(botAnteil, 100), n);
++        LoginDatabase.DirectExecute("INSERT INTO sw_schalter_verlauf (name, alt, neu, von) VALUES ('{}', '{}', '{}', '{}')",
++                                    n, alt, Text(stufe), v);
++        LOG_INFO("server.loading", "[SW Schalter] {} {} → {} (von {})", n, alt, Text(stufe), v);
++        NeuLaden();
++        return true;
++    }
++
++    bool SetzeBaumeister(uint32 kontoId, bool dabei, std::string_view von)
++    {
++        if (!kontoId)
++            return false;
++        TabellenAnlegen();
++        std::string const v = Kurz(von);
++        if (dabei)
++            LoginDatabase.DirectExecute("INSERT IGNORE INTO sw_baumeister (konto, von) VALUES ({}, '{}')", kontoId, v);
++        else
++            LoginDatabase.DirectExecute("DELETE FROM sw_baumeister WHERE konto = {}", kontoId);
++        LOG_INFO("server.loading", "[SW Schalter] Baumeister {} {} (von {})", kontoId, dabei ? "rein" : "raus", v);
++        NeuLaden();
++        return true;
++    }
++
++    std::vector<Eintrag> Liste()
++    {
++        TabellenAnlegen();
++        std::vector<Eintrag> liste;
++        if (QueryResult r = LoginDatabase.Query("SELECT name, stufe, bot_anteil, ticket, von, DATE_FORMAT(geaendert, '%d.%m. %H:%i') "
++                                                "FROM sw_schalter ORDER BY name"))
++        {
++            do
++            {
++                Eintrag e;
++                e.name = (*r)[0].Get<std::string>();
++                AusText((*r)[1].Get<std::string>(), e.stufe);
++                e.botAnteil = (*r)[2].Get<uint8>();
++                e.ticket = (*r)[3].Get<std::string>();
++                e.von = (*r)[4].Get<std::string>();
++                e.geaendert = (*r)[5].Get<std::string>();
++                liste.push_back(std::move(e));
++            } while (r->NextRow());
++        }
++        return liste;
++    }
++
++    uint32 AnzahlBaumeister()
++    {
++        Takt();
++        std::shared_lock lock(standSperre);
++        return uint32(stand.baumeister.size());
++    }
++
++    std::vector<std::string> BetaFuer(Player const* wer)
++    {
++        std::vector<std::string> namen;
++        if (!wer || !wer->GetSession() || !IstBaumeister(wer->GetSession()->GetAccountId()))
++            return namen;
++        std::shared_lock lock(standSperre);
++        if (stand.notbremse)
++            return namen;
++        for (auto const& [name, s] : stand.schalter)
++            if (s.stufe == Stufe::Beta)
++                namen.push_back(s.beschreibung.empty() ? name : s.beschreibung);
++        std::sort(namen.begin(), namen.end());
++        return namen;
++    }
++
++    void NeuLaden()
++    {
++        std::lock_guard lade(ladeSperre);
++        naechstesLaden = time(nullptr) + 60;
++        Laden();
++    }
++
++    // klein, Ziffern und Bindestrich, 1–64 Zeichen (keine Umlaute, keine Ticketnummer nötig)
++    bool GueltigerName(std::string_view name)
++    {
++        if (name.empty() || name.size() > 64)
++            return false;
++        for (char c : name)
++            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'))
++                return false;
++        return true;
++    }
++
++    char const* Text(Stufe stufe)
++    {
++        switch (stufe)
++        {
++            case Stufe::An:   return "an";
++            case Stufe::Beta: return "beta";
++            default:          return "aus";
++        }
++    }
++
++    bool AusText(std::string_view text, Stufe& stufe)
++    {
++        if (text == "aus")  { stufe = Stufe::Aus;  return true; }
++        if (text == "beta") { stufe = Stufe::Beta; return true; }
++        if (text == "an")   { stufe = Stufe::An;   return true; }
++        return false;
++    }
++}
+diff --git a/src/server/game/Sw/SwSchalter.h b/src/server/game/Sw/SwSchalter.h
+new file mode 100644
+index 0000000..5d14d1c
+--- /dev/null
++++ b/src/server/game/Sw/SwSchalter.h
+@@ -0,0 +1,72 @@
++/*
++ * Silberwacht SW-592/SW-593: Schalter aus/beta/an für Neuerungen direkt auf Live (Regeln: docs/schalter.md im Repo).
++ *
++ *   if (SwSchalter::Gilt("verbindlichkeiten", wer)) { … neuer Code … }
++ *
++ * - aus:  gilt für niemanden (Stand nach dem Neubau; unbekannte Namen gelten als aus und werden in der Tabelle angelegt)
++ * - beta: gilt für Baumeister (Konten in acore_auth.sw_baumeister) und für einen festen Anteil der Zufallsbots
++ *         (GUID % 100 < bot_anteil; derselbe Bot ist also immer dabei oder nie)
++ * - an:   gilt für alle
++ * Notbremse: SwSchalter.Notbremse = 1 in worldserver.conf → alles wie „aus“.
++ *
++ * Gelesen wird höchstens einmal je Minute (wie SW 0092), aus jedem Thread aufrufbar. Bei Neuerungen zwischen Spieler
++ * und Bot den beteiligten Spieler übergeben, nicht den Bot.
++ */
++
++#ifndef SW_SCHALTER_H
++#define SW_SCHALTER_H
++
++#include "Define.h"
++#include <functional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++class Player;
++
++namespace SwSchalter
++{
++    enum class Stufe : uint8
++    {
++        Aus  = 0,
++        Beta = 1,
++        An   = 2,
++    };
++
++    struct Eintrag
++    {
++        std::string name;
++        Stufe stufe = Stufe::Aus;
++        uint8 botAnteil = 10;
++        std::string ticket;
++        std::string von;
++        std::string geaendert;
++    };
++
++    // Gilt der Schalter für wer (Spieler oder Bot)? wer == nullptr: nur bei „an“.
++    AC_GAME_API bool Gilt(std::string_view name, Player const* wer);
++    // Für Stellen ohne Player-Objekt (Konto bekannt, z. B. Website-Abgleich, Post an Offline-Spieler).
++    AC_GAME_API bool GiltKonto(std::string_view name, uint32 kontoId);
++
++    AC_GAME_API Stufe StufeVon(std::string_view name);
++    AC_GAME_API bool IstBaumeister(uint32 kontoId);
++    AC_GAME_API bool Notbremse();
++
++    // Playerbots meldet hier, woran ein Zufallsbot zu erkennen ist (der Kern kennt keine Bots).
++    AC_GAME_API void SetzeBotErkennung(std::function<bool(Player const*)> erkennung);
++
++    // Verwaltung (Konsole „.sw schalter“, „.sw baumeister“). Schreiben sofort, danach neu laden.
++    AC_GAME_API bool Setze(std::string_view name, Stufe stufe, std::string_view von, int32 botAnteil = -1);
++    AC_GAME_API bool SetzeBaumeister(uint32 kontoId, bool dabei, std::string_view von);
++    AC_GAME_API std::vector<Eintrag> Liste();
++    AC_GAME_API uint32 AnzahlBaumeister();
++    // Neuerungen auf „beta“ für einen Baumeister: Beschreibung, sonst Name (Hinweis beim Einloggen, SW-595).
++    AC_GAME_API std::vector<std::string> BetaFuer(Player const* wer);
++    AC_GAME_API void NeuLaden();
++
++    AC_GAME_API bool GueltigerName(std::string_view name);
++    AC_GAME_API char const* Text(Stufe stufe);
++    AC_GAME_API bool AusText(std::string_view text, Stufe& stufe);
++}
++
++#endif
+diff --git a/src/server/scripts/Commands/cs_script_loader.cpp b/src/server/scripts/Commands/cs_script_loader.cpp
+index bd76bf1..2fe61b6 100644
+--- a/src/server/scripts/Commands/cs_script_loader.cpp
++++ b/src/server/scripts/Commands/cs_script_loader.cpp
+@@ -70,6 +70,7 @@ void AddSC_cache_commandscript();
+ void AddSC_item_commandscript();
+ void AddSC_player_settings_commandscript();
+ void AddSC_worldstate_commandscript();
++void AddSC_sw_commandscript(); // Silberwacht SW-593
+ 
+ // The name of this function should match:
+ // void Add${NameOfDirectory}Scripts()
+@@ -129,4 +130,5 @@ void AddCommandsScripts()
+     AddSC_item_commandscript();
+     AddSC_player_settings_commandscript();
+     AddSC_worldstate_commandscript();
++    AddSC_sw_commandscript();
+ }
+diff --git a/src/server/scripts/Commands/cs_sw.cpp b/src/server/scripts/Commands/cs_sw.cpp
+new file mode 100644
+index 0000000..44b8a1a
+--- /dev/null
++++ b/src/server/scripts/Commands/cs_sw.cpp
+@@ -0,0 +1,163 @@
++/*
++ * Silberwacht SW-593: Konsole für Schalter und Baumeister (docs/schalter.md im Repo).
++ *
++ *   .sw schalter                              alle Schalter mit Stufe
++ *   .sw schalter <name>                       einen Schalter zeigen
++ *   .sw schalter <name> aus|beta|an [anteil]  umschalten (anteil = Bot-Anteil in Prozent bei „beta“)
++ *   .sw baumeister                            Anzahl der Baumeister
++ *   .sw baumeister <konto> [rein|raus]        Konto (Name oder Nummer) zeigen, aufnehmen oder entfernen
++ */
++
++#include "AccountMgr.h"
++#include "Chat.h"
++#include "CommandScript.h"
++#include "PlayerScript.h"
++#include "Player.h"
++#include "StringConvert.h"
++#include "SwSchalter.h"
++#include "WorldSession.h"
++
++using namespace Acore::ChatCommands;
++
++class sw_commandscript : public CommandScript
++{
++public:
++    sw_commandscript() : CommandScript("sw_commandscript") { }
++
++    ChatCommandTable GetCommands() const override
++    {
++        static ChatCommandTable swCommandTable =
++        {
++            { "schalter",   HandleSchalter,   SEC_ADMINISTRATOR, Console::Yes },
++            { "baumeister", HandleBaumeister, SEC_ADMINISTRATOR, Console::Yes },
++        };
++        static ChatCommandTable commandTable =
++        {
++            { "sw", swCommandTable },
++        };
++        return commandTable;
++    }
++
++    static std::string Wer(ChatHandler* handler)
++    {
++        if (WorldSession* s = handler->GetSession())
++            if (Player* p = s->GetPlayer())
++                return p->GetName();
++        return "Konsole";
++    }
++
++    static bool HandleSchalter(ChatHandler* handler, Optional<std::string> name, Optional<std::string> stufeText, Optional<uint32> anteil)
++    {
++        if (SwSchalter::Notbremse())
++            handler->SendSysMessage("[SW Schalter] NOTBREMSE aktiv (SwSchalter.Notbremse = 1): alles gilt als „aus“.");
++
++        if (!name)
++        {
++            std::vector<SwSchalter::Eintrag> liste = SwSchalter::Liste();
++            if (liste.empty())
++                handler->SendSysMessage("[SW Schalter] keine Schalter.");
++            for (SwSchalter::Eintrag const& e : liste)
++                handler->PSendSysMessage("[SW Schalter] {} = {}{}{} ({} von {})", e.name, SwSchalter::Text(e.stufe),
++                                         e.stufe == SwSchalter::Stufe::Beta ? Acore::StringFormat(", Bots {} %", e.botAnteil) : "",
++                                         e.ticket.empty() ? "" : " · " + e.ticket, e.geaendert, e.von.empty() ? "?" : e.von);
++            handler->PSendSysMessage("[SW Schalter] Baumeister: {}", SwSchalter::AnzahlBaumeister());
++            return true;
++        }
++
++        if (!SwSchalter::GueltigerName(*name))
++        {
++            handler->SendSysMessage("[SW Schalter] Name nur klein, Ziffern und Bindestrich (bis 64 Zeichen).");
++            return false;
++        }
++
++        if (!stufeText)
++        {
++            for (SwSchalter::Eintrag const& e : SwSchalter::Liste())
++                if (e.name == *name)
++                {
++                    handler->PSendSysMessage("[SW Schalter] {} = {} (Bots {} %, {} von {})", e.name, SwSchalter::Text(e.stufe),
++                                             e.botAnteil, e.geaendert, e.von.empty() ? "?" : e.von);
++                    return true;
++                }
++            handler->PSendSysMessage("[SW Schalter] {} unbekannt (gilt als „aus“).", *name);
++            return true;
++        }
++
++        SwSchalter::Stufe stufe;
++        if (!SwSchalter::AusText(*stufeText, stufe))
++        {
++            handler->SendSysMessage("[SW Schalter] Stufe: aus, beta oder an.");
++            return false;
++        }
++        if (anteil && *anteil > 100)
++        {
++            handler->SendSysMessage("[SW Schalter] Bot-Anteil 0–100.");
++            return false;
++        }
++        if (!SwSchalter::Setze(*name, stufe, Wer(handler), anteil ? int32(*anteil) : -1))
++            return false;
++        handler->PSendSysMessage("[SW Schalter] {} = {}", *name, SwSchalter::Text(stufe));
++        return true;
++    }
++
++    static bool HandleBaumeister(ChatHandler* handler, Optional<std::string> konto, Optional<std::string> aktion)
++    {
++        if (!konto)
++        {
++            handler->PSendSysMessage("[SW Baumeister] {} Konten.", SwSchalter::AnzahlBaumeister());
++            return true;
++        }
++
++        uint32 id = Acore::StringTo<uint32>(*konto).value_or(0);
++        std::string kontoName = *konto;
++        if (id)
++            AccountMgr::GetName(id, kontoName);
++        else
++            id = AccountMgr::GetId(*konto);
++        if (!id)
++        {
++            handler->PSendSysMessage("[SW Baumeister] Konto {} nicht gefunden.", *konto);
++            return false;
++        }
++
++        if (!aktion)
++        {
++            handler->PSendSysMessage("[SW Baumeister] {} ({}) ist {}Baumeister.", kontoName, id, SwSchalter::IstBaumeister(id) ? "" : "kein ");
++            return true;
++        }
++        if (*aktion != "rein" && *aktion != "raus")
++        {
++            handler->SendSysMessage("[SW Baumeister] rein oder raus.");
++            return false;
++        }
++        bool const dabei = *aktion == "rein";
++        SwSchalter::SetzeBaumeister(id, dabei, Wer(handler));
++        handler->PSendSysMessage("[SW Baumeister] {} ({}) {}.", kontoName, id, dabei ? "aufgenommen" : "entfernt");
++        return true;
++    }
++};
++
++// SW-595: Baumeister sehen beim Einloggen, was gerade für sie neu ist (Schalter auf „beta“).
++class sw_baumeister_playerscript : public PlayerScript
++{
++public:
++    sw_baumeister_playerscript() : PlayerScript("sw_baumeister_playerscript", { PLAYERHOOK_ON_LOGIN }) { }
++
++    void OnPlayerLogin(Player* player) override
++    {
++        std::vector<std::string> neu = SwSchalter::BetaFuer(player);
++        if (neu.empty())
++            return;
++        ChatHandler handler(player->GetSession());
++        handler.SendSysMessage("|cffe6b34dBaumeister:|r Du erprobst gerade, was noch nicht alle haben:");
++        for (std::string const& n : neu)
++            handler.PSendSysMessage("|cffe6b34d·|r {}", n);
++        handler.SendSysMessage("Fällt dir etwas auf? Hilfe-Fenster → „Fehler melden“ oder in der Taverne.");
++    }
++};
++
++void AddSC_sw_commandscript()
++{
++    new sw_commandscript();
++    new sw_baumeister_playerscript();
++}

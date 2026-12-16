@@ -1,0 +1,317 @@
+SW pbc 0021 Seelenfaden Stufe 6 (SW-471): Erinnerungsabruf nach Bezug × Wichtigkeit × Frische, Nachladen
+
+Auf 0020. Syntaxprüfung 6.12. ohne Fehler.
+- Abruf wie Generative Agents: Bezug zur Nachricht (SW-18-Wertung, auf 0…1) × PBC.Wissen.GewichtBezug + Wichtigkeit/10
+  + Frische × PBC.Wissen.GewichtFrisch. Frische = 0,995 je Stunde seit Entstehen oder letzter Verwendung (usedTs, nur
+  im Speicher). Ohne Nachricht (PBC.Wissen.Erinnerungen = 0) zählen Wichtigkeit und Frische statt Wichtigkeit allein.
+- Nachladen: Zeilen, die andere in mod_pbc_memories schreiben (Tagebuch-Merksätze aus dem CMS, SW-471), alle
+  PBC.Wissen.NachladenSekunden (300) im Welt-Takt; eigene Einträge (Cache mit dbId 0) bekommen nur ihre id.
+
+diff --git a/conf/playerbots_characters.conf.dist b/conf/playerbots_characters.conf.dist
+index 0a23a72..933dfcd 100644
+--- a/conf/playerbots_characters.conf.dist
++++ b/conf/playerbots_characters.conf.dist
+@@ -222,6 +222,18 @@ PBC.Wissen.EntryChars = 300
+ PBC.Wissen.MemoryTokens = 800
+ PBC.Wissen.MemoryHits = 8
+ 
++# PBC.Wissen.GewichtBezug / PBC.Wissen.GewichtFrisch
++#     SW-471: Erinnerungsabruf = Bezug zur Nachricht × GewichtBezug + Wichtigkeit/10 + Frische × GewichtFrisch (je 0…1).
++#     Frische = 0,995 je Stunde seit Entstehen oder letzter Verwendung. Ohne Nachricht zählen Wichtigkeit und Frische.
++#     Default: 1.0 / 1.0
++PBC.Wissen.GewichtBezug = 1.0
++PBC.Wissen.GewichtFrisch = 1.0
++
++# PBC.Wissen.NachladenSekunden
++#     SW-471: Erinnerungen, die andere schreiben (Tagebuch-Merksätze aus dem CMS), alle so viele Sekunden nachladen.
++#     0 = nur beim Start. Default: 300
++PBC.Wissen.NachladenSekunden = 300
++
+ # PBC.Wissen.Log
+ #     Description: Log every lookup (words, hits, memories and tokens before/after, milliseconds).
+ #     Default:     0
+diff --git a/src/character/pbc_character.cpp b/src/character/pbc_character.cpp
+index dfbc5d8..fdbbb6a 100644
+--- a/src/character/pbc_character.cpp
++++ b/src/character/pbc_character.cpp
+@@ -12,6 +12,7 @@
+ #include "pbc_wissen.h"
+ #include "pbc_spieler.h"
+ #include "pbc_gemuet.h"
++#include "Config.h"
+ #include "WorldSession.h"
+ #include "DatabaseEnv.h"
+ #include "Player.h"
+@@ -25,6 +26,7 @@
+ #include <unordered_set>
+ #include <ctime>
+ #include <algorithm>
++#include <cmath>
+ 
+ // ---------------------------------------------------------------------------
+ // Variable substitution — var map
+@@ -136,8 +138,19 @@ std::string PBC_GetCharacterCard(Player* bot)
+     return PBC_SubstituteVars(g_PBC_DefaultCharacterDescription, bot, "", false);
+ }
+ 
++double PBC_MemoryFrische(const PBC_MemoryEntry& e, time_t now)
++{
++    const time_t t = std::max(e.createdTs, e.usedTs);
++    if (t <= 0)
++        return 0.5;
++    const double stunden = std::max(0.0, std::difftime(now, t) / 3600.0);
++    return std::pow(0.995, stunden);
++}
++
+ // Builds the [MEMORIES] block for a character's prompt.
+ // Selection: most important memories within token budget, output chronologically.
++// SW-471 (pbc 0021): importance/10 + recency (PBC.Wissen.GewichtFrisch) instead of importance alone – fresh diary
++// notes and recently used memories come first among equally important ones.
+ std::string PBC_GetMemoriesBlock(uint64_t botGuid)
+ {
+     // We need both the entries and their original positions for chronological
+@@ -161,12 +174,17 @@ std::string PBC_GetMemoriesBlock(uint64_t botGuid)
+             entries.push_back({i, it->second[i]});
+     }
+ 
+-    // Sort by importance DESC (most important first) for selection
++    // Sort by importance/10 + recency DESC for selection
++    const double gewichtFrisch = sConfigMgr->GetOption<float>("PBC.Wissen.GewichtFrisch", 1.0f);
++    const time_t now = std::time(nullptr);
++    std::vector<double> wert(entries.size());
++    for (const auto& ie : entries)
++        wert[ie.origIndex] = ie.entry.importance / 10.0 + gewichtFrisch * PBC_MemoryFrische(ie.entry, now);
+     std::sort(entries.begin(), entries.end(),
+-        [](const IndexedEntry& a, const IndexedEntry& b)
++        [&](const IndexedEntry& a, const IndexedEntry& b)
+         {
+-            if (a.entry.importance != b.entry.importance)
+-                return a.entry.importance > b.entry.importance;
++            if (wert[a.origIndex] != wert[b.origIndex])
++                return wert[a.origIndex] > wert[b.origIndex];
+             return a.origIndex < b.origIndex; // tie-break: earlier first
+         });
+ 
+diff --git a/src/character/pbc_character.h b/src/character/pbc_character.h
+index 043d1fd..fad4feb 100644
+--- a/src/character/pbc_character.h
++++ b/src/character/pbc_character.h
+@@ -137,6 +137,8 @@ std::string PBC_GetCharacterName(uint64_t guid);
+ // high-importance one.
+ // ---------------------------------------------------------------------------
+ std::string PBC_GetMemoriesBlock(uint64_t botGuid);
++// SW-471 (pbc 0021): recency 0…1 – 0.995 per hour since the memory was made or last used (Generative Agents)
++double PBC_MemoryFrische(const PBC_MemoryEntry& e, time_t now);
+ 
+ // ---------------------------------------------------------------------------
+ // Relationship mutation (thread-safe, also updates the database)
+diff --git a/src/character/pbc_wissen.cpp b/src/character/pbc_wissen.cpp
+index 9d8894e..703f0bd 100644
+--- a/src/character/pbc_wissen.cpp
++++ b/src/character/pbc_wissen.cpp
+@@ -38,6 +38,8 @@ namespace
+     uint32_t g_EntryChars      = 300;
+     uint32_t g_MemoryTokens    = 800;
+     uint32_t g_MemoryHits      = 8;
++    double   g_GewichtBezug    = 1.0;   // SW-471 (pbc 0021): weights of the retrieval score
++    double   g_GewichtFrisch   = 1.0;
+     bool     g_Log             = false;
+ 
+     // Words that say nothing about the topic. Anything under 4 letters is dropped anyway.
+@@ -446,6 +448,8 @@ void PBC_Wissen_LoadConfig()
+     g_EntryChars   = sConfigMgr->GetOption<uint32_t>("PBC.Wissen.EntryChars", 300);
+     g_MemoryTokens = sConfigMgr->GetOption<uint32_t>("PBC.Wissen.MemoryTokens", 800);
+     g_MemoryHits   = sConfigMgr->GetOption<uint32_t>("PBC.Wissen.MemoryHits", 8);
++    g_GewichtBezug  = sConfigMgr->GetOption<float>("PBC.Wissen.GewichtBezug", 1.0f);
++    g_GewichtFrisch = sConfigMgr->GetOption<float>("PBC.Wissen.GewichtFrisch", 1.0f);
+     g_Log          = sConfigMgr->GetOption<bool>("PBC.Wissen.Log", false);
+     if (g_Enable || g_Erinnerungen)
+         PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Wissen (SW-18): Nachschlagen {}, Erinnerungen nach Nachricht {} (bis {} Token), Zustand {}",
+@@ -496,16 +500,20 @@ PBC_WissenAuswahl PBC_Wissen_Erinnerungen(uint64_t botGuid, const std::string& m
+         texte.push_back(m.text);
+     const std::vector<double> punkte = Punkte(texte, stems);
+ 
+-    // Order of choice: hits (score, then importance), then the most important, newer first.
++    // SW-471 (pbc 0021): order of choice = relevance × GewichtBezug + importance/10 + recency × GewichtFrisch
++    // (Generative Agents: relevance, importance, recency – each 0…1; recency also counts the last use).
++    const double maxP = punkte.empty() ? 0.0 : *std::max_element(punkte.begin(), punkte.end());
++    const time_t now = std::time(nullptr);
++    std::vector<double> wert(mem.size());
++    for (size_t i = 0; i < mem.size(); ++i)
++        wert[i] = g_GewichtBezug * (maxP > 0 ? punkte[i] / maxP : 0.0) + mem[i].importance / 10.0 +
++                  g_GewichtFrisch * PBC_MemoryFrische(mem[i], now);
+     std::vector<size_t> idx(mem.size());
+     for (size_t i = 0; i < idx.size(); ++i)
+         idx[i] = i;
+     std::sort(idx.begin(), idx.end(), [&](size_t x, size_t y)
+     {
+-        const bool hx = punkte[x] > 0, hy = punkte[y] > 0;
+-        if (hx != hy) return hx;
+-        if (hx && punkte[x] != punkte[y]) return punkte[x] > punkte[y];
+-        if (mem[x].importance != mem[y].importance) return mem[x].importance > mem[y].importance;
++        if (wert[x] != wert[y]) return wert[x] > wert[y];
+         return x > y;
+     });
+ 
+@@ -527,6 +535,20 @@ PBC_WissenAuswahl PBC_Wissen_Erinnerungen(uint64_t botGuid, const std::string& m
+     }
+     std::sort(wahl.begin(), wahl.end());   // back to chronological order
+ 
++    // SW-471: remember the use (recency) – match by id, else by text (pbc's own entries have id 0)
++    {
++        std::lock_guard<std::mutex> lock(g_PBC_MemoriesMutex);
++        auto it = g_PBC_Memories.find(botGuid);
++        if (it != g_PBC_Memories.end())
++            for (size_t i : wahl)
++                for (auto& e : it->second)
++                    if ((mem[i].dbId && e.dbId == mem[i].dbId) || (!mem[i].dbId && e.text == mem[i].text))
++                    {
++                        e.usedTs = now;
++                        break;
++                    }
++    }
++
+     std::ostringstream oss;
+     for (size_t i : wahl)
+         oss << mem[i].text << "\n";
+diff --git a/src/core/pbc_config.h b/src/core/pbc_config.h
+index e6ec1f6..0332957 100644
+--- a/src/core/pbc_config.h
++++ b/src/core/pbc_config.h
+@@ -465,6 +465,8 @@ struct PBC_MemoryEntry
+     std::string text;
+     uint8_t     importance = 5;
+     std::string createdAt;       // YYYY-MM-DD
++    time_t      createdTs = 0;   // SW-471 (pbc 0021): for recency
++    time_t      usedTs    = 0;   // SW-471: last time it went into a prompt (in memory only, not persisted)
+ };
+ 
+ extern std::unordered_map<uint64_t, std::vector<PBC_MemoryEntry>> g_PBC_Memories;
+diff --git a/src/core/pbc_database.cpp b/src/core/pbc_database.cpp
+index 0c10839..c6408f2 100644
+--- a/src/core/pbc_database.cpp
++++ b/src/core/pbc_database.cpp
+@@ -3,8 +3,12 @@
+ #include "pbc_log.h"
+ #include "pbc_utils.h"
+ 
++#include "Config.h"
+ #include "DatabaseEnv.h"
+ 
++#include <atomic>
++#include <fmt/core.h>
++
+ #include <string>
+ #include <vector>
+ #include <cstdint>
+@@ -303,6 +307,9 @@ void PBC_LoadHistoryFromDB()
+              g_PBC_History.size(), g_PBC_LastHistoryTime.size());
+ }
+ 
++// SW-471 (pbc 0021): highest id seen by the loader / the reload (pbc's own inserts are appended with dbId 0)
++static std::atomic<uint64_t> s_MemNachladenId{0};
++
+ void PBC_LoadMemoriesFromDB()
+ {
+     QueryResult result = CharacterDatabase.Query(
+@@ -327,7 +334,10 @@ void PBC_LoadMemoriesFromDB()
+         entry.text       = std::move(memText);
+         entry.importance = importance;
+         entry.createdAt  = PBC_FormatDate(createdAt);
++        entry.createdTs  = createdAt;
+         g_PBC_Memories[botGuid].push_back(std::move(entry));
++        if (dbId > s_MemNachladenId)
++            s_MemNachladenId = dbId;
+         ++count;
+     } while (result->NextRow());
+ 
+@@ -446,3 +456,51 @@ void PBC_LoadRelationshipsFromDB()
+ 
+     PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Relationships loaded from DB ({} entries).", count);
+ }
++
++// SW-471 (pbc 0021): other writers (CMS: diary notes of the bots) insert into mod_pbc_memories while the world runs.
++// Every PBC.Wissen.NachladenSekunden (300, 0 = off) fetch rows above the last seen id. A row whose text the bot already
++// has (pbc's own condensation, cached with dbId 0) only gets its id.
++void PBC_MemoriesNachladen()
++{
++    static time_t s_naechster = 0;
++    const uint32_t sek = sConfigMgr->GetOption<uint32_t>("PBC.Wissen.NachladenSekunden", 300);
++    const time_t now = std::time(nullptr);
++    if (!sek || now < s_naechster)
++        return;
++    s_naechster = now + sek;
++    QueryResult result = CharacterDatabase.Query(fmt::format(
++        "SELECT id, bot_guid, memory_text, importance, UNIX_TIMESTAMP(created_at) FROM mod_pbc_memories WHERE id > {} "
++        "ORDER BY id LIMIT 5000", s_MemNachladenId.load()));
++    if (!result)
++        return;
++    size_t neu = 0;
++    std::lock_guard<std::mutex> lock(g_PBC_MemoriesMutex);
++    do {
++        const uint64_t dbId    = (*result)[0].Get<uint64_t>();
++        const uint64_t botGuid = (*result)[1].Get<uint64_t>();
++        std::string    text    = (*result)[2].Get<std::string>();
++        if (dbId > s_MemNachladenId)
++            s_MemNachladenId = dbId;
++        auto& v = g_PBC_Memories[botGuid];
++        bool hat = false;
++        for (auto& e : v)
++            if (e.dbId == dbId || (e.dbId == 0 && e.text == text))
++            {
++                e.dbId = dbId;
++                hat = true;
++                break;
++            }
++        if (hat)
++            continue;
++        PBC_MemoryEntry entry;
++        entry.dbId       = dbId;
++        entry.text       = std::move(text);
++        entry.importance = static_cast<uint8_t>((*result)[3].Get<uint32_t>());
++        entry.createdTs  = static_cast<time_t>((*result)[4].Get<uint64_t>());
++        entry.createdAt  = PBC_FormatDate(entry.createdTs);
++        v.push_back(std::move(entry));
++        ++neu;
++    } while (result->NextRow());
++    if (neu)
++        PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Memories: {} new from other writers (diary) loaded.", neu);
++}
+diff --git a/src/core/pbc_database.h b/src/core/pbc_database.h
+index 7387000..246c236 100644
+--- a/src/core/pbc_database.h
++++ b/src/core/pbc_database.h
+@@ -95,6 +95,8 @@ void PBC_LoadHistoryFromDB();
+ 
+ // Load all memories from DB into g_PBC_Memories.
+ void PBC_LoadMemoriesFromDB();
++// SW-471 (pbc 0021): rows other writers added since the last load (CMS diary notes) – world thread, interval inside
++void PBC_MemoriesNachladen();
+ 
+ // Chronicle (diary chapters)
+ uint64_t DB_InsertChronicleChapter(uint64_t botGuid, uint32_t chapter, const std::string& title, const std::string& text);
+diff --git a/src/core/pbc_world.cpp b/src/core/pbc_world.cpp
+index 0933fa6..d3b930b 100644
+--- a/src/core/pbc_world.cpp
++++ b/src/core/pbc_world.cpp
+@@ -107,6 +107,8 @@ void PBC_WorldScript::OnUpdate(uint32_t diff)
+     }
+     s_tickTimer = 100; // 100 ms gate
+ 
++    PBC_MemoriesNachladen();  // SW-471 (pbc 0021): diary notes from the CMS, own interval inside
++
+     // Bot-to-bot relationships from game data, no LLM (own wall-clock interval inside)
+     PBC_BotBondsTick();
+ 
+diff --git a/src/events/pbc_condense.cpp b/src/events/pbc_condense.cpp
+index fe176d0..cda48b3 100644
+--- a/src/events/pbc_condense.cpp
++++ b/src/events/pbc_condense.cpp
+@@ -45,6 +45,7 @@ int PBC_ParseMemoryLines(const std::string& text, uint64_t botGuid)
+         entry.text       = std::move(memText);
+         entry.importance = importance;
+         entry.createdAt  = PBC_FormatDate(std::time(nullptr));
++        entry.createdTs  = std::time(nullptr);  // SW-471
+ 
+         {
+             std::lock_guard<std::mutex> lock(g_PBC_MemoriesMutex);

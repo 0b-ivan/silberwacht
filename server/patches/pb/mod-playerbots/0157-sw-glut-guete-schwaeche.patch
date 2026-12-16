@@ -1,0 +1,279 @@
+Silberwacht SW-630: Lebensglut für Spieler – Essen/Trinken nach Güte, Alkohol im Gasthaus, Schwäche bei erloschener Glut
+
+Schalter glut-essen (wie 0156):
+- Glut je Mahlzeit nach Gegenstandsstufe: Mahlzeit.PunkteMin (15, Stufe 5) bis Mahlzeit.PunkteMax (40, Stufe 75),
+  „Wohlgenährt“-Essen (Zauber löst einen weiteren aus) +Mahlzeit.BuffProzent (50 %), Trinken Mahlzeit.TrinkenProzent (70 %).
+  Abnahme je Mahlzeit seit dem Schlaf wie 0156 (100/80/60/40/25 %).
+- Alkohol (Wirkung Betrunken): Alkohol.Punkte (5) nur im Gasthaus/in der Hauptstadt, höchstens je Alkohol.AbstandSekunden
+  (300), keine Sättigungsstufe; draußen Hinweis.
+Schalter glut-schwaeche (neu, Entscheidung 04.12. „keine Strafe“ vom User am 09.12. geändert):
+- Glut 0 → erloschen: zu Fuß Spieler.Schwaeche.TempoProzent (15 %) langsamer (Zauber 52443 „Abkühlen“ mit eigenem Wert,
+  sichtbarer Debuff, ohne Client-Änderung), Spieler.Schwaeche.ErfahrungProzent (25 %) weniger Erfahrung, kein Bonus.
+  Frei erst über Spieler.Schwaeche.ErholtAb (10). Beritten, auf Flugrouten, in Fahrzeugen und tot keine Bremse;
+  der Sekundentakt passt sie bei Auf-/Absitzen sofort an. Beim Ausloggen und bei Schalter aus wird sie abgenommen.
+- Meldungen beim Erlöschen und Erholen, .glut zeigt die Erschöpfung.
+
+diff --git a/src/Ai/World/Rpg/SwLebensglutSpieler.cpp b/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
+--- a/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
++++ b/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
+@@ -80,6 +80,9 @@
+         };
+         Laufend essen, trinken;
+         uint32 letzteStufe = 0;     // Beginn der Mahlzeit, die zuletzt eine Sättigungsstufe kostete
++        // SW-630: Alkohol nur im Gasthaus/in der Stadt, Schwäche bei erloschener Glut (Schalter glut-schwaeche)
++        uint32 alkoholAb = 0;       // nächster Schluck zählt frühestens
++        bool erloschen = false;     // Glut auf 0 gefallen, erst über Schwaeche.ErholtAb wieder frei
+     };
+ 
+     std::mutex g_mx;
+@@ -90,6 +93,13 @@
+     constexpr char const* GLUT_ESSEN = "glut-essen";
+     bool EssenLaufend(Player const* p) { return SwSchalter::Gilt(GLUT_ESSEN, p); }
+     std::atomic<bool> g_essenLaeuft{false};  // irgendeine laufende Mahlzeit – sonst tut der Sekundentakt nichts
++
++    // SW-630: Schalter „glut-schwaeche“ – bei erloschener Glut (0) zu Fuß langsamer und weniger Erfahrung.
++    // Bremse ist der vorhandene Zauber 52443 „Abkühlen“ (auf sich selbst, nicht bannbar, dauerhaft, ohne Tooltip),
++    // mit eigenem Wert gezaubert – sichtbar als Debuff, ohne Client-Änderung.
++    constexpr char const* GLUT_SCHWAECHE = "glut-schwaeche";
++    constexpr uint32 SCHWAECHE_ZAUBER = 52443;
++    std::atomic<bool> g_schwaecheAktiv{false};  // irgendein Spieler erloschen – dann prüft der Sekundentakt Reittiere
+     uint32 g_naechsterEssTakt = 0;
+ 
+     float BonusAb() { return float(S("BonusAb", 75)); }
+@@ -180,6 +190,8 @@
+                           " – der Erfahrungsbonus ruht. Essen facht sie an, Schlaf im Gasthaus entzündet sie neu.");
+     }
+ 
++    bool SchwaechePruefen(Player* p, Glut& g);  // SW-630, unten
++
+     // Welt-Thread: Verbrauch der eingeloggten echten Spieler
+     void Takt()
+     {
+@@ -252,6 +264,8 @@
+                 PlusSenden(p, plus, "nickerchen");
+             }
+             BonusPruefen(p, g);
++            if (SchwaechePruefen(p, g))  // SW-630
++                g_schwaecheAktiv = true;
+             feuer.emplace_back(p, g.glut);
+             if (now >= g.loginZeit + 10 &&
+                 (int32(std::lround(g.glut)) != g.gesendet || g.geaendert || now >= g.gesendetZeit + 300))
+@@ -284,6 +298,76 @@
+         return k == 11 || k == 59;
+     }
+ 
++    // SW-630: Alkohol (Wirkung „Betrunken machen“) aus der Tasche
++    bool IstAlkohol(Spell* spell)
++    {
++        Item* it = spell ? spell->m_CastItem : nullptr;
++        ItemTemplate const* t = it ? it->GetTemplate() : nullptr;
++        if (!t || t->Class != ITEM_CLASS_CONSUMABLE || t->SubClass != ITEM_SUBCLASS_FOOD)
++            return false;
++        uint32 const z = t->Spells[0].SpellId;
++        if (z == 11007 || z == 11008 || z == 11009 || z == 11629 || z == 50986)
++            return true;
++        SpellInfo const* si = sSpellMgr->GetSpellInfo(z);
++        return si && si->HasEffect(SPELL_EFFECT_INEBRIATE);
++    }
++
++    // SW-630: Güte von Essen/Trinken – nach Gegenstandsstufe Mahlzeit.PunkteMin…PunkteMax (Stufe 5…75),
++    // mit „Wohlgenährt“-Buff (Zauber löst einen weiteren aus) +Mahlzeit.BuffProzent, Trinken Mahlzeit.TrinkenProzent
++    float Guete(ItemTemplate const* t, SpellInfo const* si, bool trinken, bool& buff)
++    {
++        float const lo = float(U("Mahlzeit.PunkteMin", 15)), hi = float(U("Mahlzeit.PunkteMax", 40));
++        float const f = std::clamp((float(t->ItemLevel) - 5.0f) / 70.0f, 0.0f, 1.0f);
++        float punkte = lo + (std::max(hi, lo) - lo) * f;
++        buff = false;
++        if (si)
++            for (SpellEffectInfo const& e : si->GetEffects())
++                if (e.Effect == SPELL_EFFECT_TRIGGER_SPELL || e.ApplyAuraName == SPELL_AURA_PERIODIC_TRIGGER_SPELL)
++                    buff = true;
++        if (buff)
++            punkte *= (100 + U("Mahlzeit.BuffProzent", 50)) / 100.0f;
++        if (trinken)
++            punkte *= U("Mahlzeit.TrinkenProzent", 70) / 100.0f;
++        return punkte;
++    }
++
++    // SW-630: Schwäche prüfen (Welt-Thread, unter g_mx; die Karten laufen dann nicht). Liefert, ob erloschen.
++    bool SchwaechePruefen(Player* p, Glut& g)
++    {
++        if (!SwSchalter::Gilt(GLUT_SCHWAECHE, p))
++        {
++            if (g.erloschen)
++            {
++                g.erloschen = false;
++                p->RemoveAurasDueToSpell(SCHWAECHE_ZAUBER);
++            }
++            return false;
++        }
++        if (!g.erloschen && g.glut <= 0.05f)
++        {
++            g.erloschen = true;
++            SwLebensglut::Zaehle("spieler_erloschen", 1, 0);
++            Melden(p, "Deine Glut ist erloschen – du bist erschöpft: zu Fuß " + std::to_string(S("Schwaeche.TempoProzent", 15)) +
++                          " % langsamer, " + std::to_string(S("Schwaeche.ErfahrungProzent", 25)) +
++                          " % weniger Erfahrung. Essen und Trinken fachen sie an, Schlaf im Gasthaus entzündet sie neu.");
++        }
++        else if (g.erloschen && g.glut > float(S("Schwaeche.ErholtAb", 10)))
++        {
++            g.erloschen = false;
++            Melden(p, "Die Glut flackert wieder auf – die Erschöpfung weicht.");
++        }
++        bool const bremsen = g.erloschen && p->IsAlive() && !p->IsMounted() && !p->IsInFlight() && !p->GetVehicle();
++        bool const hat = p->HasAura(SCHWAECHE_ZAUBER);
++        if (bremsen && !hat)
++        {
++            int32 const bp = -int32(std::min<uint32>(S("Schwaeche.TempoProzent", 15), 90));
++            p->CastCustomSpell(p, SCHWAECHE_ZAUBER, &bp, nullptr, nullptr, true);
++        }
++        else if (!bremsen && hat)
++            p->RemoveAurasDueToSpell(SCHWAECHE_ZAUBER);
++        return g.erloschen;
++    }
++
+     // SW-628: laufende Mahlzeit abschließen – aufgegessen oder abgebrochen (unter g_mx)
+     void MahlzeitAbschliessen(Player* p, Glut& g, bool trinken, uint32 now)
+     {
+@@ -326,7 +410,8 @@
+         l.zauber = zauber;
+         l.start = l.zuletzt = now;
+         l.dauer = dauer;
+-        l.ziel = U("Mahlzeit.Punkte", 30) * WirkungProzent(stufe, true) / 100.0f * (trinken ? 0.6f : 1.0f);
++        bool buff = false;
++        l.ziel = Guete(spell->m_CastItem->GetTemplate(), si, trinken, buff) * WirkungProzent(stufe, true) / 100.0f;
+         l.erhalten = 0;
+         l.vorher = g.glut;
+         g.letzteMahlzeit = now;
+@@ -334,23 +419,48 @@
+         g.geaendert = true;
+         g_essenLaeuft = true;
+         Melden(p, std::string(trinken ? "Du trinkst" : "Du isst") + " – die Glut steigt, solange du sitzen bleibst (bis +" +
+-                      std::to_string(int32(std::lround(l.ziel))) + " in " + std::to_string(dauer) + " s).");
++                      std::to_string(int32(std::lround(l.ziel))) + " in " + std::to_string(dauer) + " s" +
++                      (buff ? ", Festmahl +" + std::to_string(U("Mahlzeit.BuffProzent", 50)) + " %" : "") + ").");
++    }
++
++    // SW-630: Alkohol – wenig Glut, nur im Gasthaus/in der Hauptstadt, höchstens je Alkohol.AbstandSekunden
++    // (Map-Thread, unter g_mx; keine Sättigungsstufe)
++    void AlkoholTrinken(Player* p, Glut& g, uint32 now)
++    {
++        if (now < g.alkoholAb)
++            return;
++        g.alkoholAb = now + U("Alkohol.AbstandSekunden", 300);
++        if (!p->HasRestFlag(REST_FLAG_IN_TAVERN) && !p->HasRestFlag(REST_FLAG_IN_CITY))
++        {
++            Melden(p, "Draußen wärmt der Schluck die Glut nicht – im Gasthaus oder in der Stadt schon.");
++            return;
++        }
++        float const plus = std::min(100.0f - g.glut, float(U("Alkohol.Punkte", 5)));
++        g.glut += plus;
++        g.geaendert = true;
++        SwLebensglut::Zaehle("spieler_alkohol", 1, 0);
++        if (plus >= 0.5f)
++            PlusSenden(p, plus, "trinken");
++        Melden(p, "Ein Schluck in geselliger Runde – die Glut steigt auf " + std::to_string(int32(std::lround(g.glut))) +
++                      " (der nächste wärmt in " + std::to_string(U("Alkohol.AbstandSekunden", 300) / 60) + " Minuten).");
++        BonusPruefen(p, g);
++        GlutSenden(p, g, now);
+     }
+ 
+     // SW-628: Welt-Thread, einmal je Sekunde, nur solange jemand isst oder trinkt
+     void EssTakt()
+     {
+-        if (!g_essenLaeuft)
++        if (!g_essenLaeuft && !g_schwaecheAktiv)
+             return;
+         uint32 const now = Now();
+         if (now < g_naechsterEssTakt)
+             return;
+         g_naechsterEssTakt = now + 1;
+-        bool noch = false;
++        bool noch = false, schwach = false;
+         std::lock_guard<std::mutex> lock(g_mx);
+         for (auto& [guid, g] : g_sp)
+         {
+-            if (!g.essen.zauber && !g.trinken.zauber)
++            if (!g.essen.zauber && !g.trinken.zauber && !g.erloschen)
+                 continue;
+             Player* p = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(guid));
+             if (!p || !p->IsInWorld())
+@@ -390,8 +500,12 @@
+                 g.geaendert = true;
+                 GlutSenden(p, g, now);  // Leiste im Addon steigt sichtbar mit
+             }
++            // SW-630: auf-/absitzen, sterben, wieder angefacht – Bremse sofort anpassen
++            if (g.erloschen && SchwaechePruefen(p, g))
++                schwach = true;
+         }
+         g_essenLaeuft = noch;
++        g_schwaecheAktiv = schwach;
+     }
+ 
+     bool HandleGlutCommand(ChatHandler* handler)
+@@ -424,6 +538,11 @@
+                                 (bonus ? ": +" + std::to_string(S("BonusProzent", 5)) + " % Erfahrung."
+                                        : ". Kein Bonus – " + BonusText() + "."));
+         bool const laufend = EssenLaufend(p);
++        if (g.erloschen)
++            handler->SendSysMessage("Erschöpft: zu Fuß " + std::to_string(S("Schwaeche.TempoProzent", 15)) +
++                                    " % langsamer, " + std::to_string(S("Schwaeche.ErfahrungProzent", 25)) +
++                                    " % weniger Erfahrung, bis die Glut wieder über " +
++                                    std::to_string(S("Schwaeche.ErholtAb", 10)) + " steigt.");
+         handler->SendSysMessage("Mahlzeiten seit dem Schlaf: " + std::to_string(g.mahlzeiten) +
+                                 " – die nächste wirkt " + Wirkung(g.mahlzeiten, laufend) + ".");
+         if (g.letzterSchlaf)
+@@ -508,6 +627,8 @@
+                 return;
+             Glut g = it->second;
+             g_sp.erase(it);
++            if (g.erloschen)  // SW-630: Bremse nicht mit ins Charakter-Speichern nehmen
++                p->RemoveAurasDueToSpell(SCHWAECHE_ZAUBER);
+             g.schlafOrt = p->HasRestFlag(REST_FLAG_IN_TAVERN) || p->HasRestFlag(REST_FLAG_IN_CITY) ? 1 : 2;
+             g.letzterSchlaf = Now();
+             Schreiben(guid, g, Now());
+@@ -521,7 +642,9 @@
+         void OnPlayerSpellCast(Player* p, Spell* spell, bool /*skipCheck*/) override
+         {
+             bool trinken = false;
+-            if (!IstMahlzeit(spell, trinken))
++            bool const mahl = IstMahlzeit(spell, trinken);
++            bool const alkohol = !mahl && IstAlkohol(spell);  // SW-630
++            if (!mahl && !alkohol)
+                 return;
+             uint32 const now = Now();
+             std::lock_guard<std::mutex> lock(g_mx);
+@@ -532,9 +655,14 @@
+             // SW-628 (glut-essen): Glut steigt, solange gegessen/getrunken wird
+             if (EssenLaufend(p))
+             {
+-                MahlzeitBeginnen(p, g, spell, trinken, now);
++                if (alkohol)
++                    AlkoholTrinken(p, g, now);
++                else
++                    MahlzeitBeginnen(p, g, spell, trinken, now);
+                 return;
+             }
++            if (alkohol)
++                return;
+             // Essen und Trinken kurz hintereinander sind eine Mahlzeit
+             if (g.letzteMahlzeit && now < g.letzteMahlzeit + U("Mahlzeit.AbstandSekunden", 600))
+                 return;
+@@ -561,11 +689,14 @@
+             if (!amount)
+                 return;
+             uint32 const prozent = S("BonusProzent", 5);
+-            if (!prozent)
+-                return;
+             std::lock_guard<std::mutex> lock(g_mx);
+             auto it = g_sp.find(p->GetGUID().GetCounter());
+-            if (it != g_sp.end() && it->second.glut >= BonusAb())
++            if (it == g_sp.end())
++                return;
++            // SW-630: erloschen (nur bei Schalter glut-schwaeche gesetzt) → weniger Erfahrung
++            if (it->second.erloschen)
++                amount -= amount * std::min<uint32>(S("Schwaeche.ErfahrungProzent", 25), 100) / 100;
++            else if (prozent && it->second.glut >= BonusAb())
+                 amount += std::max<uint32>(1, amount * prozent / 100);
+         }
+ 

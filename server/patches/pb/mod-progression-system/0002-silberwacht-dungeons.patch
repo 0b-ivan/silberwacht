@@ -1,0 +1,26 @@
+mod-progression-system (nur pb), Silberwacht SW-236: Dungeons je Prolog-Kapitel enger verteilt.
+1_19 öffnet nur Todesminen (36) und Flammenschlund (389); Burg Schattenfang (33), Höhlen des Wehklagens (43)
+und Tiefschwarze Grotte (48) erst mit 20_29. Nur neue Dateien – das Modul spielt sie beim Start der aktiven Brackets ein.
+
+diff --git a/src/Bracket_1_19/sql/world/progression_1_19_silberwacht_dungeons.sql b/src/Bracket_1_19/sql/world/progression_1_19_silberwacht_dungeons.sql
+new file mode 100644
+index 0000000..8cabaf9
+--- /dev/null
++++ b/src/Bracket_1_19/sql/world/progression_1_19_silberwacht_dungeons.sql
+@@ -0,0 +1,7 @@
++-- Silberwacht SW-236: im Prolog-Kapitel 1_19 nur Todesminen und Flammenschlund.
++-- Burg Schattenfang, Höhlen des Wehklagens und Tiefschwarze Grotte folgen mit 20_29.
++DELETE FROM `disables` WHERE `sourceType` = 2 AND `entry` IN (33, 43, 48);
++INSERT INTO `disables` (`sourceType`, `entry`, `flags`, `params_0`, `params_1`, `comment`) VALUES
++(2, 33, 1, "", "", "SW-236 Shadowfang Keep – erst ab 20_29"),
++(2, 43, 1, "", "", "SW-236 Wailing Caverns – erst ab 20_29"),
++(2, 48, 1, "", "", "SW-236 Blackfathom Deeps – erst ab 20_29");
+diff --git a/src/Bracket_20_29/sql/world/progression_20_29_silberwacht_dungeons.sql b/src/Bracket_20_29/sql/world/progression_20_29_silberwacht_dungeons.sql
+new file mode 100644
+index 0000000..14ffb32
+--- /dev/null
++++ b/src/Bracket_20_29/sql/world/progression_20_29_silberwacht_dungeons.sql
+@@ -0,0 +1,3 @@
++-- Silberwacht SW-236: Burg Schattenfang, Höhlen des Wehklagens und Tiefschwarze Grotte freigeben
++-- (in 1_19 von progression_1_19_silberwacht_dungeons.sql gesperrt).
++DELETE FROM `disables` WHERE `sourceType` = 2 AND `entry` IN (33, 43, 48);

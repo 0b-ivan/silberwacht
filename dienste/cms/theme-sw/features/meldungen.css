@@ -1,0 +1,60 @@
+/* Silberwacht – „Meine Meldungen“ (meldungen.js) */
+.sw-mm { --mm-gold: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); --mm-card: var(--wp--preset--color--accent-5, var(--wp--preset--color--accent-5));
+  --mm-line: rgba(205, 191, 164, .2); --mm-ok: #6fd36f; --mm-blue: #6fb6ff; --mm-violet: #b79cff; --mm-hot: #e0574a;
+  max-width: 820px; margin-inline: auto; }
+.sw-mm-intro { opacity: .85; }
+.sw-mm code { padding: 0 .3rem; border-radius: 3px; background: rgba(255, 255, 255, .08); font-size: .88em; }
+.sw-mm-liste { display: flex; flex-direction: column; gap: 1rem; margin-top: 1.2rem; }
+.sw-mm-leer { opacity: .75; }
+.sw-mm-karte { padding: 1rem 1.1rem; border: 1px solid var(--mm-line); border-left: 3px solid var(--mm-blue); border-radius: 10px; background: var(--mm-card); }
+.sw-mm-karte.is-geplant, .sw-mm-karte.is-arbeit { border-left-color: var(--mm-gold); }
+.sw-mm-karte.is-test { border-left-color: var(--mm-violet); }
+.sw-mm-karte.is-live, .sw-mm-karte.is-erledigt { border-left-color: var(--mm-ok); }
+.sw-mm-karte.is-verworfen { border-left-color: var(--mm-line); opacity: .8; }
+.sw-mm-karte.is-busy { opacity: .6; cursor: progress; }
+.sw-mm-karte header { display: flex; justify-content: space-between; align-items: center; gap: .6rem; font-size: .82rem; }
+.sw-mm-nr { opacity: .7; letter-spacing: .03em; }
+.sw-mm-pill { padding: .1rem .6rem; border-radius: 999px; background: rgba(111, 182, 255, .18); color: var(--mm-blue); font-size: .78rem; }
+.sw-mm-pill.is-geplant, .sw-mm-pill.is-arbeit { background: rgba(var(--sw-akzent-rgb), .18); color: var(--mm-gold); }
+.sw-mm-pill.is-test { background: rgba(183, 156, 255, .18); color: var(--mm-violet); }
+.sw-mm-pill.is-live, .sw-mm-pill.is-erledigt { background: rgba(111, 211, 111, .16); color: var(--mm-ok); }
+.sw-mm-pill.is-verworfen { background: rgba(255, 255, 255, .08); color: inherit; }
+.sw-mm-karte h2 { margin: .4rem 0 .2rem; font-size: 1.15rem; overflow-wrap: anywhere; }
+.sw-mm-meta { margin: 0 0 .5rem; font-size: .85rem; opacity: .7; }
+.sw-mm-text summary { cursor: pointer; color: var(--mm-gold); font-size: .9rem; }
+.sw-mm-text div { margin-top: .4rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .92rem; line-height: 1.5; }
+.sw-mm-nach { margin: .6rem 0 0; padding: 0; list-style: none; font-size: .9rem; }
+.sw-mm-nach li { padding: .35rem .6rem; margin-bottom: .3rem; border-radius: 6px; background: rgba(255, 255, 255, .04); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sw-mm-nach time { opacity: .6; font-size: .8rem; }
+.sw-mm-bilder { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .5rem; margin-top: .7rem; }
+.sw-mm-bilder img { display: block; width: 100%; height: 100px; object-fit: cover; border-radius: 6px; border: 1px solid var(--mm-line); background: #000; }
+.sw-mm-drop { margin-top: .7rem; padding: .7rem 1rem; border: 1px dashed var(--mm-line); border-radius: 8px; text-align: center; font-size: .9rem; cursor: pointer; opacity: .85; }
+.sw-mm-drop:hover, .sw-mm-drop:focus-visible, .sw-mm-drop.is-over { border-color: var(--mm-gold); background: rgba(var(--sw-akzent-rgb), .06); opacity: 1; outline: none; }
+.sw-mm-hint { margin: .6rem 0 0; font-size: .85rem; opacity: .7; }
+.sw-mm-row { display: flex; gap: .5rem; align-items: flex-start; margin-top: .6rem; }
+.sw-mm-row textarea { flex: 1; min-width: 0; box-sizing: border-box; padding: .5rem .6rem; border: 1px solid var(--mm-line); border-radius: 6px; background: rgba(0, 0, 0, .25); color: inherit; font: inherit; font-size: .92rem; resize: vertical; }
+.sw-mm-btn { padding: .5rem .9rem; border: 1px solid var(--mm-gold); border-radius: 6px; background: transparent; color: var(--mm-gold); font: inherit; font-size: .9rem; cursor: pointer; }
+.sw-mm-btn:hover { background: rgba(var(--sw-akzent-rgb), .12); }
+.sw-mm-toasts { position: fixed; left: 50%; bottom: 1rem; z-index: 100000; display: flex; flex-direction: column; gap: .4rem; transform: translateX(-50%); width: min(520px, calc(100vw - 32px)); pointer-events: none; }
+.sw-mm-toast { padding: .6rem 1rem; border: 1px solid var(--mm-line); border-left: 3px solid var(--mm-ok); border-radius: 8px; background: #1f1a14; box-shadow: 0 8px 24px rgba(0, 0, 0, .5); font-size: .92rem; }
+.sw-mm-toast.is-bad { border-left-color: var(--mm-hot); }
+@media (max-width: 560px) { .sw-mm-row { flex-direction: column; } .sw-mm-btn { align-self: flex-end; } }
+
+/* SW-247: Archiv der abgeschlossenen Meldungen */
+.sw-mm-archiv { margin-top: 1.6rem; border-top: 1px solid rgba(205, 191, 164, .2); padding-top: .8rem; }
+.sw-mm-archiv > summary { cursor: pointer; font-weight: 600; opacity: .85; }
+.sw-mm-karte.is-archiv { opacity: .78; }
+
+/* Aufgeräumt 01.12.: Titel bündig mit dem Inhalt, kein Leerraum oben; Ergänzen eingeklappt; Weg der Meldung als Leiste */
+main:has(.sw-mm) > .wp-block-group:has(.sw-mm) { padding-top: 1.5rem !important; }
+.sw-mm .sw-mm-titel { max-width: none !important; margin: 0 0 .3rem !important; text-align: left !important; }
+main:has(.sw-mm) > .wp-block-group:has(.sw-mm) { padding-top: 0 !important; }
+.sw-mm-ergaenzen { margin-top: .8rem; }
+.sw-mm-ergaenzen > summary { display: inline-block; padding: .35rem .8rem; border: 1px solid rgba(205, 191, 164, .25); border-radius: 999px; color: var(--wp--preset--color--accent-1, #E2B04A); font-size: .88rem; cursor: pointer; list-style: none; }
+.sw-mm-ergaenzen > summary::-webkit-details-marker { display: none; }
+.sw-mm-ergaenzen[open] > summary { margin-bottom: .6rem; }
+.sw-mm-weg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: .7rem 0 .2rem; padding: 0; list-style: none; font-size: .78rem; }
+.sw-mm-weg li { padding-top: 6px; border-top: 3px solid rgba(255, 255, 255, .1); color: rgba(205, 191, 164, .6); }
+.sw-mm-weg li.is-fertig { border-top-color: var(--mm-ok, #6fd36f); color: #CDBFA4; }
+.sw-mm-weg li.is-jetzt { border-top-color: var(--wp--preset--color--accent-1, #E2B04A); color: #EFE4CF; font-weight: 600; }
+.sw-mm-weg li.is-bald { border-top-style: dashed; border-top-color: var(--wp--preset--color--accent-1, #E2B04A); }

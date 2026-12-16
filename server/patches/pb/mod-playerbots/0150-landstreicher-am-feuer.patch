@@ -1,0 +1,189 @@
+SW 0150 Landstreicher bleiben am Lagerfeuer (SW-564)
+
+Auf 0149. Messung 7.12. (SW-563): von 84 Landstreichern auf Staging saß einer am Feuer, die meisten schliefen 100–500 m
+davon entfernt. Ursache: am Feuer saß ein Landstreicher nur eine Rast (statusRestDuration 30 s), danach schickte ihn die
+RPG-Logik zu Händlern oder zur Jagd; bei der Ankunft (Ende RPG_GO_CAMP) ging er sofort zu den Händlern (WANDER_NPC);
+und ein neues Feuer suchte er erst Lager.Minuten (90) nach dem Losgehen – jede Ablenkung unterwegs kostete 90 min.
+Neu: das Feuer bleibt Ziel bis zur Ankunft (Lager.WegMinuten 30), nach Ablenkung neu hingeschickt; Ankunft setzt ihn
+hin (LagerAngekommen), die Rast endet dort nicht nach 30 s (AmFeuerBleibt), Aufenthalt Lager.Minuten ab Ankunft,
+danach Lager.PauseMinuten (30) ohne Feuer. Statistik lager_angekommen / lager_verfehlt.
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index a1d1629..00abd0a 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -623,6 +623,8 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+             // GO_CAMP -> WANDER_NPC
+             if (bot->GetExactDist(originalPos) < 10.0f)
+             {
++                if (SwLebensglut::LagerAngekommen(bot, info))  // SW 0150: Landstreicher setzen sich ans Lagerfeuer
++                    return true;
+                 if (SwGasthaus::Angekommen(bot, info))  // SW 0147: im Gasthaus hinsetzen
+                     return true;
+                 info.ChangeToWanderNpc();
+@@ -674,6 +676,8 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+         }
+         case RPG_REST:
+         {
++            if (SwLebensglut::AmFeuerBleibt(bot))  // SW 0150 (SW-564): am Lagerfeuer sitzen bleiben
++                break;
+             SwPlatz::RastSchritt(bot, info);  // SW 0066: zum Rastplatz gehen, dort hinsetzen
+             if (SwGasthaus::Bleibt(bot))      // SW 0147: Gasthausbesuch – sitzen bleiben
+                 break;
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index c0263c4..ce969da 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -85,6 +85,8 @@ namespace
+         uint32 bettelnAb = 0, bettelGang = 0, lagerAb = 0, inkassoAb = 0, hungerSatzAb = 0, goldTag = 0;
+         float lagerX = 0, lagerY = 0, lagerZ = 0;
+         uint32 lagerMap = 0xFFFFFFFF;
++        // 0150 (SW-564): Lager als Ziel bis zur Ankunft (lagerWegBis), dann Aufenthalt lagerSeit…lagerBis
++        uint32 lagerSeit = 0, lagerBis = 0, lagerWegBis = 0;
+         // zuletzt geschrieben
+         int32 wGlut = -1;
+         uint8 wLage = 255;
+@@ -1010,29 +1012,68 @@ namespace
+             {
+                 if (!z.abgelegt && B("Landstreicher.Ablegen", true))
+                     Ablegen(bot, z);
+-                // zum nächsten Lagerfeuer ziehen, dort sitzen
+-                if (z.lagerMap == bot->GetMapId() && bot->GetDistance2d(z.lagerX, z.lagerY) < 15.0f)
++                // zum nächsten Lagerfeuer ziehen, dort sitzen bleiben.
++                // 0150 (SW-564): vorher saß ein Landstreicher nur eine Rast lang (30 s), dann schickte ihn die RPG-Logik zur
++                // Jagd, und ein neues Feuer suchte er erst 90 min nach dem Losgehen – von 84 saß einer am Feuer. Jetzt bleibt
++                // das Feuer Ziel, bis er ankommt (höchstens Lager.WegMinuten), er wird nach jeder Ablenkung neu hingeschickt
++                // und bleibt nach der Ankunft Lager.Minuten dort (AmFeuerBleibt hält die Rast); danach Lager.PauseMinuten frei.
++                bool const hatZiel = z.lagerMap != 0xFFFFFFFF && (z.lagerSeit || now < z.lagerWegBis);
++                bool const amFeuer = z.lagerMap == bot->GetMapId() && bot->GetDistance2d(z.lagerX, z.lagerY) < 15.0f;
++                NewRpgStatus const s = botAI->rpgInfo.GetStatus();
++                bool const ablenkbar = s == RPG_IDLE || s == RPG_WANDER_RANDOM || s == RPG_WANDER_NPC || s == RPG_REST ||
++                                       s == RPG_GO_GRIND || s == RPG_DO_QUEST || s == RPG_GO_CAMP;
++                if (z.lagerSeit && now >= z.lagerBis)
+                 {
+-                    if (botAI->rpgInfo.GetStatus() != RPG_REST)
++                    // Aufenthalt vorbei: weiterziehen dürfen, eine Weile kein neues Feuer
++                    z.lagerMap = 0xFFFFFFFF;
++                    z.lagerSeit = z.lagerBis = z.lagerWegBis = 0;
++                    z.lagerAb = now + U("Lager.PauseMinuten", 30) * MINUTE;
++                }
++                else if (hatZiel && (bot->GetGroup() || z.lagerMap != bot->GetMapId()))
++                {
++                    z.lagerMap = 0xFFFFFFFF;  // Gruppe oder andere Karte: Lager aufgeben
++                    z.lagerSeit = z.lagerBis = z.lagerWegBis = 0;
++                    z.lagerAb = now + 5 * MINUTE;
++                }
++                else if (amFeuer && hatZiel)
++                {
++                    if (!z.lagerSeit)
++                    {
++                        z.lagerSeit = now;
++                        z.lagerBis = now + U("Lager.Minuten", 90) * MINUTE;
++                        Stat("lager_angekommen", 1, 0);
++                    }
++                    if (s != RPG_REST)
+                     {
+                         botAI->rpgInfo.ChangeToRest();
+                         bot->SetStandState(UNIT_STAND_STATE_SIT);
+                     }
+                 }
++                else if (hatZiel)
++                {
++                    // abgelenkt (Jagd, Händler, Kampf vorbei): wieder hinschicken
++                    if (s != RPG_GO_CAMP && ablenkbar)
++                        botAI->rpgInfo.ChangeToGoCamp(WorldPosition(z.lagerMap, z.lagerX, z.lagerY, z.lagerZ));
++                }
++                else if (z.lagerMap != 0xFFFFFFFF)
++                {
++                    z.lagerMap = 0xFFFFFFFF;  // nicht rechtzeitig angekommen: neu wählen
++                    z.lagerAb = now + 5 * MINUTE;
++                    Stat("lager_verfehlt", 1, 0);
++                }
+                 else if (now >= z.lagerAb && !bot->GetGroup())
+                 {
+                     // glutlos lockt das Feuer mehr als Jagd oder Auftrag; nur nicht mitten aus einer Reise heraus
+                     z.lagerAb = now + 5 * MINUTE;
+-                    NewRpgStatus const s = botAI->rpgInfo.GetStatus();
+-                    if (s == RPG_IDLE || s == RPG_WANDER_RANDOM || s == RPG_WANDER_NPC || s == RPG_REST ||
+-                        s == RPG_GO_GRIND || s == RPG_DO_QUEST || s == RPG_GO_CAMP)
++                    if (ablenkbar)
+                         if (Feuer const* f = NaechstesFeuer(bot))
+                         {
+                             z.lagerMap = f->map;
+                             z.lagerX = f->x;
+                             z.lagerY = f->y;
+                             z.lagerZ = f->z;
+-                            z.lagerAb = now + U("Lager.Minuten", 90) * MINUTE;
++                            z.lagerSeit = z.lagerBis = 0;
++                            z.lagerWegBis = now + U("Lager.WegMinuten", 30) * MINUTE;
+                             botAI->rpgInfo.ChangeToGoCamp(WorldPosition(f->map, f->x, f->y, f->z));
+                         }
+                 }
+@@ -1494,6 +1535,45 @@ namespace SwLebensglut
+ 
+     bool Spart(Player* bot) { return Betrifft(bot) && LageVon(bot) >= LAGE_KNAPP; }
+ 
++    // 0150 (SW-564): am Lagerfeuer angekommen (Ende von RPG_GO_CAMP) – hinsetzen statt zu den Händlern (Map-Thread)
++    bool LagerAngekommen(Player* bot, NewRpgInfo& info)
++    {
++        if (!Betrifft(bot))
++            return false;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            Zustand* z = Finde(bot);
++            if (!z || z->lage < LAGE_LANDSTREICHER || z->lagerMap != bot->GetMapId() ||
++                bot->GetDistance2d(z->lagerX, z->lagerY) >= 15.0f)
++                return false;
++            if (!z->lagerSeit)
++            {
++                z->lagerSeit = Now();
++                z->lagerBis = z->lagerSeit + U("Lager.Minuten", 90) * MINUTE;
++            }
++        }
++        info.ChangeToRest();
++        bot->SetStandState(UNIT_STAND_STATE_SIT);
++        return true;
++    }
++
++    // 0150 (SW-564): Rast am Lagerfeuer nicht nach 30 s beenden, solange der Aufenthalt läuft (Map-Thread)
++    bool AmFeuerBleibt(Player* bot)
++    {
++        if (!Betrifft(bot) || bot->IsInCombat())
++            return false;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            Zustand const* z = Finde(bot);
++            if (!z || z->lage < LAGE_LANDSTREICHER || !z->lagerSeit || Now() >= z->lagerBis ||
++                z->lagerMap != bot->GetMapId() || bot->GetDistance2d(z->lagerX, z->lagerY) >= 15.0f)
++                return false;
++        }
++        if (bot->getStandState() == UNIT_STAND_STATE_STAND && !bot->isMoving())
++            bot->SetStandState(UNIT_STAND_STATE_SIT);
++        return true;
++    }
++
+     void Mahlzeit(Player* bot, bool trinken)
+     {
+         if (!Betrifft(bot))
+diff --git a/src/Ai/World/Rpg/SwLebensglut.h b/src/Ai/World/Rpg/SwLebensglut.h
+index cd70217..73f3b85 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.h
++++ b/src/Ai/World/Rpg/SwLebensglut.h
+@@ -43,6 +43,7 @@
+ #include <vector>
+ 
+ class Player;
++struct NewRpgInfo;
+ 
+ namespace SwLebensglut
+ {
+@@ -68,6 +69,9 @@ namespace SwLebensglut
+     void GlutAendern(Player* bot, float delta);
+     // knapp oder schlechter: billigstes Essen, kein Gasthauszimmer
+     bool Spart(Player* bot);
++    // SW 0150 (SW-564): Landstreicher am Lagerfeuer – bei der Ankunft hinsetzen, dort Lager.Minuten sitzen bleiben
++    bool LagerAngekommen(Player* bot, NewRpgInfo& info);
++    bool AmFeuerBleibt(Player* bot);
+     // echtes Essen/Trinken aus der Tasche (Map-Thread)
+     void Mahlzeit(Player* bot, bool trinken);
+     // Rast ohne Essen – ersetzt die Notration (Map-Thread)

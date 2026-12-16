@@ -1,0 +1,99 @@
+diff -ru a/packages/client/components/markdown/index.tsx b/packages/client/components/markdown/index.tsx
+--- a/packages/client/components/markdown/index.tsx
++++ b/packages/client/components/markdown/index.tsx
+@@ -31,6 +31,7 @@
+ } from "./plugins/mentions";
+ import { remarkLinkify } from "./plugins/remarkLinkify";
+ import { RenderSwDing, remarkSwDinge, swDingHandler } from "./plugins/silberwacht";
++import { remarkSwKurzzeichen } from "./plugins/swKurzzeichen";
+ import {
+   RenderSpoiler,
+   remarkSpoiler,
+@@ -229,6 +230,7 @@
+   remarkMentions,
+   remarkTimestamps,
+   remarkChannels,
++  remarkSwKurzzeichen, // SW-828: vor den Unicode-Emojis
+   remarkUnicodeEmoji,
+   remarkCustomEmoji,
+   remarkSpoiler,
+@@ -239,6 +241,7 @@
+   remarkMentions,
+   remarkTimestamps,
+   remarkChannels,
++  remarkSwKurzzeichen, // SW-828: vor den Unicode-Emojis
+   remarkUnicodeEmoji,
+   remarkCustomEmoji,
+   remarkSpoiler,
+diff -ru a/packages/client/src/interface/Sidebar.tsx b/packages/client/src/interface/Sidebar.tsx
+--- a/packages/client/src/interface/Sidebar.tsx
++++ b/packages/client/src/interface/Sidebar.tsx
+@@ -17,6 +17,7 @@
+ 
+ import { HomeSidebar, ServerList, ServerSidebar } from "./navigation";
+ import { SwBotFluestern } from "./SwBotFluestern";
++import { SwEmojiNamen } from "@revolt/markdown/plugins/swKurzzeichen";
+ 
+ const MainBar = styled("div", {
+   base: {
+@@ -209,6 +210,8 @@
+       </Show>
+       {/* SW-826: Flüstern mit Bots */}
+       <SwBotFluestern />
++      {/* SW-828: Namen der Halle-Emojis für „:mrgl:“ im Text */}
++      <SwEmojiNamen />
+     </MainBar>
+   );
+ };
+diff -ruN a/packages/client/components/markdown/plugins/swKurzzeichen.tsx b/packages/client/components/markdown/plugins/swKurzzeichen.tsx
+--- /dev/null
++++ b/packages/client/components/markdown/plugins/swKurzzeichen.tsx
+@@ -0,0 +1,48 @@
++/**
++ * Silberwacht (SW-828): Kurzzeichen wie „o/“, „:)“ oder „<3“ in der Anzeige als Emoji – der Nachrichtentext bleibt
++ * unverändert (das Spiel kann keine Emojis und zeigt weiter „o/“). Nur freistehende Zeichen, nie in Code, Adressen
++ * oder Wörtern. Läuft vor remarkUnicodeEmoji/remarkCustomEmoji, die das Eingesetzte dann wie getippte Emojis darstellen.
++ */
++import { createEffect } from "solid-js";
++
++import { Plugin } from "unified";
++import { visit } from "unist-util-visit";
++
++import { useClient } from "@revolt/client";
++
++/** Name → ID der eigenen Emojis (Halle), gefüllt von <SwEmojiNamen/>: „:mrgl:“ als Text (z. B. aus dem Spiel) wird Emoji */
++const NAMEN = new Map<string, string>();
++
++export function SwEmojiNamen() {
++  const client = useClient();
++  createEffect(() => {
++    NAMEN.clear();
++    for (const e of client()?.emojis.toList() ?? []) NAMEN.set(e.name, e.id);
++  });
++  return null;
++}
++
++const KURZ: Record<string, string> = {
++  "o/": "👋", "/o": "👋", "\\o": "👋", "\\o/": "🙌", ":)": "🙂", ":-)": "🙂", ":D": "😄", ":-D": "😄",
++  xD: "😆", XD: "😆", ";)": "😉", ";-)": "😉", ":(": "🙁", ":-(": "🙁", ":'(": "😢", ":P": "😛", ":p": "😛",
++  ":-P": "😛", ":O": "😮", ":o": "😮", ":/": "😕", "^^": "😊", "<3": "❤️", "</3": "💔", "B)": "😎", "-.-": "😑",
++  ":*": "😘",
++};
++
++const RE = new RegExp(
++  "(^|\\s)(" +
++    Object.keys(KURZ)
++      .sort((a, b) => b.length - a.length)
++      .map((k) => k.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"))
++      .join("|") +
++    ")(?=$|[\\s.,!?])",
++  "g",
++);
++
++export const remarkSwKurzzeichen: Plugin = () => (tree) => {
++  visit(tree, "text", (node: { type: "text"; value: string }) => {
++    node.value = node.value
++      .replace(RE, (_, vor: string, k: string) => vor + KURZ[k])
++      .replace(/:([a-z0-9_]{2,32}):/g, (t, n: string) => (NAMEN.has(n) ? `:${NAMEN.get(n)}:` : t));
++  });
++};

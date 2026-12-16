@@ -1,0 +1,165 @@
+Silberwacht SW-692: Bots bleiben am Wegpunkt nicht mehr 1–3 s stehen (Schalter bots-weiterlaufen)
+
+Auf 0165. Außerhalb des Kampfs denkt die KI nur alle 1–3 s nach (DynamicReactDelay, Erholungsgebiet 2–20 s). Endete ein
+Lauf dazwischen, stand der Bot bis zum nächsten Nachdenken. Halt-Diagnose 0165 (11.12., 7 min Staging): 4 740 Halts
+≥ 0,7 s ohne Kampf/Zaubern/Sitzen; bei 91 % kam die nächste Aktion genau beim Ablauf der KI-Wartezeit, im Median
+bestand der Halt zu 99 % aus Warten. Neu SwWeiterlaufen.*: endet ein Lauf auf einem gezielten Weg (Navi-Reise; RPG
+Grindplatz/Lager/Quest/Sammeln/Flug), weckt UpdateAI die KI nach ReactDelay (bzw. knapp nach Ablauf der Wartezeit des
+letzten MoveTo); bis 4 s danach schläft sie höchstens 300 ms (sonst erledigte sie erst Beute/Waffenstein/Tarnung und
+schlief wieder 1–3 s). Schlendern, Rast, Leerlauf, Kampf unverändert. SwSchalter „bots-weiterlaufen“.
+Erste Fassung (nur einmal wecken), beta 50 %, 11.12. 09:38–09:44: Halts ≥ 0,7 s auf gezielten Wegen 6,1 → 2,3 je Bot,
+Stillstand je Bot 24 → 14 s.
+
+diff --git a/src/Bot/SwWeiterlaufen.cpp b/src/Bot/SwWeiterlaufen.cpp
+new file mode 100644
+index 0000000..b76238c
+--- /dev/null
++++ b/src/Bot/SwWeiterlaufen.cpp
+@@ -0,0 +1,93 @@
++/*
++ * SW 0166 Weiterlaufen (SW-692) – siehe SwWeiterlaufen.h
++ */
++#include "SwWeiterlaufen.h"
++
++#include "AiObjectContext.h"
++#include "SwSchiff.h"
++#include "LastMovementValue.h"
++#include "MoveSpline.h"
++#include "NewRpgInfo.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "PlayerbotAIConfig.h"
++#include "SwSchalter.h"
++#include "Timer.h"
++#include <atomic>
++#include <mutex>
++#include <unordered_map>
++
++namespace
++{
++    struct Zustand
++    {
++        uint32 geweckt = 0;      // Spline-Id, nach der zuletzt geweckt wurde
++        uint32 endeMs = 0;       // getMSTime, als dieser Lauf endete
++        uint32 schalterMs = 0;
++        bool an = false;
++    };
++    std::mutex g_mx;
++    std::unordered_map<uint32, Zustand> g_bots;
++
++    bool GezielterWeg(Player* bot, PlayerbotAI* botAI)
++    {
++        if (SwSchiff::Unterwegs(bot))
++            return true;
++        switch (botAI->rpgInfo.GetStatus())
++        {
++            case RPG_GO_GRIND:
++            case RPG_GO_CAMP:
++            case RPG_DO_QUEST:
++            case RPG_TRAVEL_FLIGHT:
++            case RPG_DO_GATHER:
++                return true;
++            default:
++                return false;
++        }
++    }
++}
++
++namespace SwWeiterlaufen
++{
++    void Takt(Player* bot, PlayerbotAI* botAI, uint32& naechsteKi)
++    {
++        uint32 const react = sPlayerbotAIConfig.ReactDelay;
++        if (!bot || !botAI || naechsteKi <= react)
++            return;
++        if (!bot->movespline->Finalized())
++            return;
++        uint32 const id = bot->movespline->GetId();
++        uint32 const jetzt = getMSTime();
++        bool erst = false;   // gerade geendet: nach ReactDelay wecken, danach höchstens 300 ms Pause
++        {
++            std::lock_guard<std::mutex> l(g_mx);
++            Zustand& z = g_bots[bot->GetGUID().GetCounter()];
++            if (!z.schalterMs || getMSTimeDiff(z.schalterMs, jetzt) > 10000)
++            {
++                z.schalterMs = jetzt;
++                z.an = SwSchalter::Gilt("bots-weiterlaufen", bot);
++            }
++            if (!z.an)
++                return;
++            if (z.geweckt != id)
++            {
++                z.geweckt = id;
++                z.endeMs = jetzt;
++                erst = true;
++            }
++            // Nach der Ankunft erledigt die KI oft erst anderes (Beute, Waffenstein, Tarnung) und schlief danach wieder
++            // 1–3 s: die ersten 4 s nach dem Lauf höchstens 300 ms Pause, bis der nächste Lauf beginnt
++            else if (getMSTimeDiff(z.endeMs, jetzt) > 4000 || naechsteKi <= 300)
++                return;
++        }
++        if (!id || bot->IsInCombat() || !bot->IsAlive() || bot->IsInFlight() || bot->GetTransport() || bot->GetVehicle() ||
++            bot->IsNonMeleeSpellCast(false) || !GezielterWeg(bot, botAI))
++            return;
++        // MoveTo lehnt neue Läufe ab, solange die Wartezeit des letzten noch läuft (IsWaitingForLastMove): knapp danach wecken
++        LastMovement& lm = botAI->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
++        int32 const rest = int32(lm.msTime + uint32(lm.lastdelayTime)) - int32(jetzt);
++        uint32 const wecken = std::max<uint32>(erst ? react : std::max<uint32>(react, 300), rest > 0 ? uint32(rest) + 20 : 0);
++        if (wecken < naechsteKi)
++            naechsteKi = wecken;
++    }
++}
+diff --git a/src/Bot/SwWeiterlaufen.h b/src/Bot/SwWeiterlaufen.h
+new file mode 100644
+index 0000000..d02196b
+--- /dev/null
++++ b/src/Bot/SwWeiterlaufen.h
+@@ -0,0 +1,28 @@
++/*
++ * SW 0166 Weiterlaufen (SW-692): Bots bleiben am Wegpunkt nicht mehr 1–3 s stehen.
++ *
++ * Außerhalb des Kampfs denkt die KI nur alle 1–3 s nach (DynamicReactDelay: ReactDelay × 10–30, in Erholungsgebieten
++ * × 20–200). Endet ein Lauf dazwischen, stand der Bot bis zum nächsten Nachdenken still. Messung 11.12. (Halt-Diagnose
++ * 0165, 7 min, Staging): 4 740 Halts ≥ 0,7 s ohne Kampf/Zaubern/Sitzen, bei 91 % kam die nächste Aktion genau beim
++ * Ablauf der KI-Wartezeit, im Median bestand der Halt zu 99 % aus diesem Warten.
++ * Jetzt: endet der Lauf eines Bots auf einem gezielten Weg (Navi-Reise; RPG zum Grindplatz/Lager, Quest, Sammeln,
++ * Flug), weckt ihn der nächste UpdateAI-Aufruf nach 300 ms statt nach der Restwartezeit; bis 4 s nach dem Lauf
++ * schläft die KI höchstens 300 ms (sonst erledigte sie erst Beute/Waffenstein und schlief wieder 1–3 s).
++ * Beta 50 % (11.12., 09:38–09:44): Halts ≥ 0,7 s auf gezielten Wegen 6,1 → 2,3 je Bot, Stillstand je Bot 24 → 14 s.
++ * Schlendern, Rast, Leerlauf und Kampf bleiben, wie sie sind. Schalter „bots-weiterlaufen“ (SwSchalter aus/beta/an).
++ */
++#ifndef SW_WEITERLAUFEN_H
++#define SW_WEITERLAUFEN_H
++
++#include "Define.h"
++
++class Player;
++class PlayerbotAI;
++
++namespace SwWeiterlaufen
++{
++    // PlayerbotAI::UpdateAI, jeder Aufruf (Map-Thread): kürzt naechsteKi, wenn gerade ein Lauf zu Ende ging
++    void Takt(Player* bot, PlayerbotAI* botAI, uint32& naechsteKi);
++}
++
++#endif
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index 1b442d8..4e24d3d 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -40,6 +40,7 @@
+ #include "Player.h"
+ #include "PlayerbotAIConfig.h"
+ #include "SwHaltDiagnose.h"
++#include "SwWeiterlaufen.h"
+ #include "PlayerbotGuildMgr.h"
+ #include "PlayerbotMgr.h"
+ #include "PlayerbotTextMgr.h"
+@@ -272,6 +273,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
+         bot->GetSession()->IsLoggingOut() || bot->IsDuringRemoveFromWorld())
+         return;
+ 
++    SwWeiterlaufen::Takt(bot, this, nextAICheckDelay);   // SW 0166 (SW-692): am Wegpunkt nicht auf die KI warten
+     SwHaltDiagnose::Takt(bot, this, nextAICheckDelay);   // SW 0165 (SW-692): Halts zwischen zwei Läufen messen
+ 
+     // Bots send no movement opcodes, so m_lastFallZ stays frozen and Player::IsFalling() (a Z test

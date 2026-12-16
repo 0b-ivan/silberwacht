@@ -1,0 +1,239 @@
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 5066b92..372be94 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -280,6 +280,90 @@ void RandomPlayerbotMgr::LogPlayerLocation()
+     }
+ }
+ 
++// SW: Tagesablauf. Prozent von MaxRandomBots für die volle Stunde von t (Ortszeit, Sa/So = Wochenend-Kurve;
++// die Nacht auf Samstag/Sonntag zählt damit schon zum Wochenende).
++static float SwDailyPopulationPercentAt(time_t t)
++{
++    std::tm local{};
++    localtime_r(&t, &local);
++    bool weekend = local.tm_wday == 0 || local.tm_wday == 6;
++    std::vector<uint32> const& profile =
++        weekend ? sPlayerbotAIConfig.DailyPopulationWeekend : sPlayerbotAIConfig.DailyPopulationWeekday;
++    return profile.size() == 24 ? float(profile[local.tm_hour]) : 100.0f;
++}
++
++// Ziel-Anzahl jetzt: zwischen den vollen Stunden linear übergeblendet, ± Jitter, begrenzt auf Min..Max
++static uint32 SwDailyPopulationTarget()
++{
++    time_t now = time(nullptr);
++    std::tm local{};
++    localtime_r(&now, &local);
++    time_t hourStart = now - local.tm_min * MINUTE - local.tm_sec;
++    float frac = float(now - hourStart) / float(HOUR);
++    float from = SwDailyPopulationPercentAt(hourStart);
++    float to = SwDailyPopulationPercentAt(hourStart + HOUR);
++    float pct = from + (to - from) * frac;
++    int32 jitter = int32(sPlayerbotAIConfig.DailyPopulationJitter);
++    if (jitter)
++        pct *= float(100 + irand(-jitter, jitter)) / 100.0f;
++
++    uint32 target = uint32(float(sPlayerbotAIConfig.MaxRandomBots) * pct / 100.0f + 0.5f);
++    return std::clamp(target, std::min(sPlayerbotAIConfig.MinRandomBots, sPlayerbotAIConfig.MaxRandomBots),
++                      sPlayerbotAIConfig.MaxRandomBots);
++}
++
++// SW: Liegen deutlich mehr Bots als das Tagesziel im Spiel, machen ein paar pro Minute "Feierabend": nur Bots
++// ohne Gruppe (also nie Begleiter echter Spieler), nicht in Kampf, Flug, Dungeon oder Schlachtfeld. Danach
++// ruhen sie eine Weile (Event "logout"), damit später andere Gesichter kommen.
++void RandomPlayerbotMgr::ApplyDailyPopulation(uint32 target)
++{
++    static time_t lastRun = 0;
++    time_t now = time(nullptr);
++    if (now - lastRun < MINUTE)
++        return;
++
++    uint32 limit = target + target * sPlayerbotAIConfig.DailyPopulationTolerance / 100;
++    if (currentBots.size() <= limit || !sPlayerbotAIConfig.DailyPopulationLogoutPerMinute)
++        return;
++    lastRun = now;
++
++    std::vector<uint32> candidates;
++    candidates.reserve(currentBots.size());
++    for (uint32 bot : currentBots)
++    {
++        Player* player = GetPlayerBot(ObjectGuid::Create<HighGuid::Player>(bot));
++        if (player)
++        {
++            if (!player->IsInWorld() || player->IsBeingTeleported() || player->GetGroup() || player->IsInCombat() ||
++                player->HasUnitState(UNIT_STATE_IN_FLIGHT) || player->InBattleground() ||
++                player->InBattlegroundQueue() || player->InArena() || !player->GetMap() ||
++                player->GetMap()->Instanceable() || player->GetTradeData())
++                continue;
++        }
++        candidates.push_back(bot);
++    }
++    if (candidates.empty())
++        return;
++
++    std::mt19937 rng(std::random_device{}());
++    std::shuffle(candidates.begin(), candidates.end(), rng);
++    uint32 count = std::min<uint32>({sPlayerbotAIConfig.DailyPopulationLogoutPerMinute,
++                                     uint32(currentBots.size() - target), uint32(candidates.size())});
++    for (uint32 i = 0; i < count; ++i)
++    {
++        uint32 bot = candidates[i];
++        ObjectGuid guid = ObjectGuid::Create<HighGuid::Player>(bot);
++        SetEventValue(bot, "add", 0, 0);
++        SetEventValue(bot, "logout", 1,
++                      urand(sPlayerbotAIConfig.DailyPopulationRestMin, sPlayerbotAIConfig.DailyPopulationRestMax));
++        currentBots.erase(bot);
++        if (GetPlayerBot(guid))
++            LogoutPlayerBot(guid);
++    }
++    LOG_INFO("playerbots", "Tagesablauf: {} Bots machen Feierabend (eingeplant jetzt {}, Ziel {}).", count,
++             currentBots.size(), target);
++}
++
+ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
+ {
+     if (totalPmo)
+@@ -303,8 +387,24 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
+     }*/
+ 
+     uint32 maxAllowedBotCount = GetEventValue(0, "bot_count");
+-    if (!maxAllowedBotCount || (maxAllowedBotCount < sPlayerbotAIConfig.MinRandomBots ||
+-                                maxAllowedBotCount > sPlayerbotAIConfig.MaxRandomBots))
++    if (sPlayerbotAIConfig.DailyPopulationEnabled)
++    {
++        // SW: Ziel nach Tageszeit statt zufällig zwischen Min und Max. Nach dem Serverstart sofort neu
++        // berechnen (der gespeicherte Wert stammt noch vom letzten Lauf).
++        static bool dailyFirstTick = true;
++        if (!maxAllowedBotCount || dailyFirstTick || maxAllowedBotCount > sPlayerbotAIConfig.MaxRandomBots)
++        {
++            dailyFirstTick = false;
++            maxAllowedBotCount = SwDailyPopulationTarget();
++            SetEventValue(0, "bot_count", maxAllowedBotCount,
++                          urand(sPlayerbotAIConfig.DailyPopulationMinInterval,
++                                sPlayerbotAIConfig.DailyPopulationMaxInterval));
++            LOG_INFO("playerbots", "Tagesablauf: Ziel jetzt {} Zufallsbots (eingeplant {}, online {}).",
++                     maxAllowedBotCount, currentBots.size(), playerBots.size());
++        }
++    }
++    else if (!maxAllowedBotCount || (maxAllowedBotCount < sPlayerbotAIConfig.MinRandomBots ||
++                                     maxAllowedBotCount > sPlayerbotAIConfig.MaxRandomBots))
+     {
+         maxAllowedBotCount = urand(sPlayerbotAIConfig.MinRandomBots, sPlayerbotAIConfig.MaxRandomBots);
+         SetEventValue(0, "bot_count", maxAllowedBotCount,
+@@ -313,6 +413,8 @@ void RandomPlayerbotMgr::UpdateAIInternal(uint32 /*elapsed*/, bool /*minimal*/)
+     }
+ 
+     GetBots();
++    if (sPlayerbotAIConfig.DailyPopulationEnabled)
++        ApplyDailyPopulation(maxAllowedBotCount);
+     // Copied deliberately: ProcessBot() erases from currentBots while this is
+     // being iterated below, so the loops must run over a snapshot.
+     std::unordered_set<uint32> availableBots = currentBots;
+@@ -769,7 +871,11 @@ uint32 RandomPlayerbotMgr::AddRandomBots()
+                 return false;
+             }
+ 
+-            uint32 add_time = sPlayerbotAIConfig.EnablePeriodicOnlineOffline
++            // SW: mit Tagesablauf spielt ein Bot eine "Sitzung" von SessionMin..SessionMax und geht dann
++            uint32 add_time = sPlayerbotAIConfig.DailyPopulationEnabled
++                                ? urand(sPlayerbotAIConfig.DailyPopulationSessionMin,
++                                        sPlayerbotAIConfig.DailyPopulationSessionMax)
++                              : sPlayerbotAIConfig.EnablePeriodicOnlineOffline
+                                 ? urand(sPlayerbotAIConfig.MinRandomBotInWorldTime,
+                                         sPlayerbotAIConfig.MaxRandomBotInWorldTime)
+                                 : sPlayerbotAIConfig.PermanentlyInWorldTime;
+@@ -1455,6 +1561,11 @@ bool RandomPlayerbotMgr::ProcessBot(uint32 bot)
+ 
+             if (player)
+                 LogoutPlayerBot(botGUID);
++
++            // SW: Sitzung vorbei – eine Weile Pause, bevor derselbe Bot wiederkommt
++            if (sPlayerbotAIConfig.DailyPopulationEnabled)
++                SetEventValue(bot, "logout", 1,
++                              urand(sPlayerbotAIConfig.DailyPopulationRestMin, sPlayerbotAIConfig.DailyPopulationRestMax));
+         }
+ 
+         return false;
+diff --git a/src/Bot/RandomPlayerbotMgr.h b/src/Bot/RandomPlayerbotMgr.h
+index 5b150c5..d12572a 100644
+--- a/src/Bot/RandomPlayerbotMgr.h
++++ b/src/Bot/RandomPlayerbotMgr.h
+@@ -270,6 +270,7 @@ private:
+     time_t DelayLoginBotsTimer;
+     time_t printStatsTimer;
+     uint32 AddRandomBots();
++    void ApplyDailyPopulation(uint32 target); // SW: Bots über dem Tagesziel loggen nach und nach aus
+     bool ProcessBot(uint32 bot);
+     void ScheduleRandomize(uint32 bot, uint32 time);
+     void RandomTeleport(Player* bot);
+diff --git a/src/PlayerbotAIConfig.cpp b/src/PlayerbotAIConfig.cpp
+index 5257844..4b63b79 100644
+--- a/src/PlayerbotAIConfig.cpp
++++ b/src/PlayerbotAIConfig.cpp
+@@ -17,6 +17,7 @@
+ #include "RandomPlayerbotMgr.h"
+ #include "Talentspec.h"
+ #include "TravelMgr.h"
++#include <algorithm>
+ #include <cctype>
+ #include <iostream>
+ #include <sstream>
+@@ -723,6 +724,41 @@ bool PlayerbotAIConfig::Initialize()
+     EnablePeriodicOnlineOffline = sConfigMgr->GetOption<bool>("Playerbots.EnablePeriodicOnlineOffline", false);
+     EnableRandomBotTrading = sConfigMgr->GetOption<int32>("Playerbots.EnableRandomBotTrading", 1);
+     PeriodicOnlineOfflineRatio = sConfigMgr->GetOption<float>("Playerbots.PeriodicOnlineOfflineRatio", 2.0);
++
++    // SW: Tagesablauf – Ziel-Anzahl der Zufallsbots nach Uhrzeit (Ortszeit des Servers, TZ)
++    DailyPopulationEnabled = sConfigMgr->GetOption<bool>("Playerbots.DailyPopulation.Enable", false);
++    auto loadDailyProfile = [](char const* key, char const* def, std::vector<uint32>& profile)
++    {
++        profile.clear();
++        LoadList<std::vector<uint32>>(sConfigMgr->GetOption<std::string>(key, def), profile);
++        if (profile.size() != 24)
++        {
++            LOG_ERROR("server.loading", "{} braucht 24 Werte (eine Zahl pro Stunde), hat {} – Standard wird verwendet.",
++                      key, profile.size());
++            profile.clear();
++            LoadList<std::vector<uint32>>(def, profile);
++        }
++        for (uint32& pct : profile)
++            pct = std::min<uint32>(pct, 100);
++    };
++    loadDailyProfile("Playerbots.DailyPopulation.Weekday",
++                     "40,28,20,15,12,12,16,22,28,32,35,38,44,45,45,50,62,82,100,100,94,84,70,55",
++                     DailyPopulationWeekday);
++    loadDailyProfile("Playerbots.DailyPopulation.Weekend",
++                     "55,42,30,20,15,12,14,18,26,36,46,55,62,66,70,76,84,94,100,100,96,90,80,68",
++                     DailyPopulationWeekend);
++    DailyPopulationJitter = std::min<int32>(sConfigMgr->GetOption<int32>("Playerbots.DailyPopulation.Jitter", 5), 50);
++    DailyPopulationMinInterval = sConfigMgr->GetOption<int32>("Playerbots.DailyPopulation.MinInterval", 10 * MINUTE);
++    DailyPopulationMaxInterval = std::max<uint32>(
++        DailyPopulationMinInterval, sConfigMgr->GetOption<int32>("Playerbots.DailyPopulation.MaxInterval", 20 * MINUTE));
++    DailyPopulationTolerance = sConfigMgr->GetOption<int32>("Playerbots.DailyPopulation.Tolerance", 5);
++    DailyPopulationLogoutPerMinute = sConfigMgr->GetOption<int32>("Playerbots.DailyPopulation.LogoutPerMinute", 5);
++    DailyPopulationSessionMin = sConfigMgr->GetOption<int32>("Playerbots.DailyPopulation.SessionMin", 1 * HOUR);
++    DailyPopulationSessionMax = std::max<uint32>(
++        DailyPopulationSessionMin, sConfigMgr->GetOption<int32>("Playerbots.DailyPopulation.SessionMax", 4 * HOUR));
++    DailyPopulationRestMin = sConfigMgr->GetOption<int32>("Playerbots.DailyPopulation.RestMin", 30 * MINUTE);
++    DailyPopulationRestMax = std::max<uint32>(
++        DailyPopulationRestMin, sConfigMgr->GetOption<int32>("Playerbots.DailyPopulation.RestMax", 6 * HOUR));
+     GearScoreCheck = sConfigMgr->GetOption<bool>("Playerbots.GearScoreCheck", false);
+     RandomBotPreQuests = sConfigMgr->GetOption<bool>("Playerbots.PreQuests", false);
+ 
+diff --git a/src/PlayerbotAIConfig.h b/src/PlayerbotAIConfig.h
+index 8c53a7e..12bccea 100644
+--- a/src/PlayerbotAIConfig.h
++++ b/src/PlayerbotAIConfig.h
+@@ -316,6 +316,12 @@ public:
+     uint32 RandomBotStartingLevel;
+     bool EnablePeriodicOnlineOffline;
+     float PeriodicOnlineOfflineRatio;
++    // SW: Tagesablauf der Zufallsbot-Population (Playerbots.DailyPopulation.*)
++    bool DailyPopulationEnabled;
++    std::vector<uint32> DailyPopulationWeekday, DailyPopulationWeekend; // je 24 Werte: % von MaxRandomBots pro Stunde
++    uint32 DailyPopulationJitter, DailyPopulationMinInterval, DailyPopulationMaxInterval;
++    uint32 DailyPopulationTolerance, DailyPopulationLogoutPerMinute;
++    uint32 DailyPopulationSessionMin, DailyPopulationSessionMax, DailyPopulationRestMin, DailyPopulationRestMax;
+     bool GearScoreCheck;
+     bool RandomBotPreQuests;
+     bool BotSendMailEnabled;

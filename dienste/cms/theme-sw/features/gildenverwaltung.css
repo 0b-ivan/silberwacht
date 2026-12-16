@@ -1,0 +1,64 @@
+/* Gildenverwaltung (features/gildenverwaltung.php): wp-admin → Gilde / Verwaltung → Gilden und Gildenmodus im Auktionshaus */
+.sw-gv { --gv-gold: var(--wp--preset--color--accent-1); --gv-line: rgba(var(--sw-akzent-rgb), .25); --gv-soft: rgba(255, 255, 255, .04); max-width: 1200px; }
+.sw-gv .notice { margin: 12px 0; }
+.sw-gv-head { display: flex; gap: 16px; align-items: center; margin: 12px 0 8px; }
+.sw-gv-head h2 { margin: 0 0 4px; font-size: 1.5rem; }
+.sw-gv-head p { margin: 2px 0; }
+.sw-gv-emblem { flex: none; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6)); vertical-align: middle; }
+.sw-gv-tag { display: inline-block; padding: 0 6px; border: 1px solid var(--gv-line, rgba(var(--sw-akzent-rgb), .3)); border-radius: 9px; font-size: 11px; line-height: 17px; opacity: .85; }
+.sw-gv-tag.gv-gold { border-color: var(--wp--preset--color--accent-1); color: var(--wp--preset--color--accent-1); }
+.sw-gv-tag.gv-real { border-color: #6fb3ff; color: #9cc9ff; }
+.sw-gv-body { padding: 14px 0; }
+.sw-gv-cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 24px; }
+@media (max-width: 900px) { .sw-gv-cols { grid-template-columns: 1fr; } }
+.sw-gv-quote { font-style: italic; padding: 8px 12px; border-left: 3px solid var(--gv-gold); background: var(--gv-soft); }
+.sw-gv-rights { columns: 2; margin: 0; padding: 0; list-style: none; }
+.sw-gv-rights li { margin: 0 0 4px; break-inside: avoid; }
+.sw-gv-rights li.yes::before { content: "✓ "; color: #6c6; }
+.sw-gv-rights li.no { opacity: .5; }
+.sw-gv-rights li.no::before { content: "– "; }
+.sw-gv-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 8px 4px 0; }
+.sw-gv-inline textarea, .sw-gv-inline .large-text { flex: 1 1 100%; }
+.sw-gv-inline .gv-mini, .sw-gv .button.gv-mini { min-height: 26px; line-height: 24px; padding: 0 8px; font-size: 12px; }
+.sw-gv-table td { vertical-align: middle; }
+.sw-gv-table input[type="text"] { width: 12em; }
+.sw-gv-actions .sw-gv-inline { margin: 2px 4px 2px 0; }
+.sw-gv-box { border: 1px solid var(--gv-line); border-radius: 6px; padding: 10px 14px; margin: 0 0 14px; background: var(--gv-soft); }
+.sw-gv-box h3 { margin: 4px 0 8px; }
+.gv-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px 12px; flex: 1 1 100%; }
+.gv-check { margin-right: 10px; white-space: nowrap; }
+.sw-gv-bank { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 12px; margin: 0; padding: 0; list-style: none; }
+.sw-gv-bank li { display: flex; align-items: center; gap: 6px; min-height: 30px; }
+.sw-gv-bank img { border-radius: 4px; border: 1px solid rgba(0, 0, 0, .6); }
+.sw-gv-bank .gv-sell { margin-left: auto; font-size: 12px; }
+.sw-gv-danger .button { border-color: #c33; color: #f88; }
+.sw-gv-admin { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.sw-gv-chars .button { margin: 0 4px 4px 0; }
+
+/* ---------------------------------------------------------------- Auktionshaus-Seite: Gildenmodus */
+.gv-ah { border: 1px solid rgba(var(--sw-akzent-rgb), .35); border-radius: 8px; padding: 12px 14px; margin: 0 0 18px; background: rgba(var(--sw-akzent-rgb), .06); }
+.gv-ah-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.gv-ah-top strong { color: var(--wp--preset--color--accent-1); }
+.gv-ah-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
+.gv-ah-tabs button { background: transparent; border: 1px solid rgba(var(--sw-akzent-rgb), .45); color: inherit; border-radius: 16px; padding: 4px 12px; cursor: pointer; font: inherit; }
+.gv-ah-tabs button[aria-selected="true"] { background: var(--wp--preset--color--accent-1); color: var(--wp--preset--color--accent-5); border-color: var(--wp--preset--color--accent-1); }
+.gv-ah-panel { margin-top: 12px; }
+.gv-ah-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.gv-ah-list li { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid rgba(255, 255, 255, .08); border-radius: 6px; cursor: pointer; }
+.gv-ah-list li:hover, .gv-ah-list li.sel { border-color: var(--wp--preset--color--accent-1); }
+.gv-ah-list li.off { opacity: .45; cursor: default; }
+.gv-ah-list img { width: 32px; height: 32px; border-radius: 4px; flex: none; }
+.gv-ah-list small { display: block; opacity: .75; }
+.gv-ah-form { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; margin: 12px 0 0; padding: 12px; border-radius: 6px; background: rgba(0, 0, 0, .25); }
+.gv-ah-form label { display: flex; flex-direction: column; gap: 3px; font-size: .9em; }
+.gv-ah-form input, .gv-ah-form select { min-width: 7em; }
+.gv-ah-form .gv-ah-choice { flex-direction: row; gap: 14px; }
+.gv-ah-form .gv-ah-choice label { flex-direction: row; align-items: center; gap: 4px; font-size: 1em; }
+.gv-ah-form p { flex: 1 1 100%; margin: 0; }
+.gv-ah-msg { margin: 10px 0 0; }
+.gv-ah-msg.ok { color: #8fd18f; }
+.gv-ah-msg.err { color: #ff9d8a; }
+.gv-ah-orders { width: 100%; border-collapse: collapse; }
+.gv-ah-orders td, .gv-ah-orders th { padding: 6px 8px; border-bottom: 1px solid rgba(255, 255, 255, .08); text-align: left; vertical-align: top; }
+.gv-ah-buy { margin-top: 6px; }
+@media (max-width: 600px) { .gv-ah-list { grid-template-columns: 1fr; } }

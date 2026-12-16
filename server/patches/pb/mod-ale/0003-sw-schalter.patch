@@ -1,0 +1,76 @@
+Silberwacht SW-593: Lua-Funktionen SwSchalterGilt, SwSchalterStufe, SwIstBaumeister (docs/schalter.md)
+
+diff --git a/src/LuaEngine/LuaFunctions.cpp b/src/LuaEngine/LuaFunctions.cpp
+--- a/src/LuaEngine/LuaFunctions.cpp
++++ b/src/LuaEngine/LuaFunctions.cpp
+@@ -121,6 +121,9 @@
+     { "GetPlayerByGUID", &LuaGlobalFunctions::GetPlayerByGUID },
+     { "GetPlayerByName", &LuaGlobalFunctions::GetPlayerByName },
+     { "GetGameTime", &LuaGlobalFunctions::GetGameTime },
++    { "SwSchalterGilt", &LuaGlobalFunctions::SwSchalterGilt },
++    { "SwSchalterStufe", &LuaGlobalFunctions::SwSchalterStufe },
++    { "SwIstBaumeister", &LuaGlobalFunctions::SwIstBaumeister },
+     { "GetPlayersInWorld", &LuaGlobalFunctions::GetPlayersInWorld },
+     { "GetGuildByName", &LuaGlobalFunctions::GetGuildByName },
+     { "GetGuildByLeaderGUID", &LuaGlobalFunctions::GetGuildByLeaderGUID },
+diff --git a/src/LuaEngine/methods/GlobalMethods.h b/src/LuaEngine/methods/GlobalMethods.h
+--- a/src/LuaEngine/methods/GlobalMethods.h
++++ b/src/LuaEngine/methods/GlobalMethods.h
+@@ -12,6 +12,7 @@
+ 
+ #include "BanMgr.h"
+ #include "GameTime.h"
++#include "SwSchalter.h"
+ #include "SharedDefines.h"
+ #include "OutdoorPvPMgr.h"
+ #include "../../../../src/server/scripts/OutdoorPvP/OutdoorPvPNA.h"
+@@ -226,6 +227,49 @@
+         return 1;
+     }
+ 
++    /**
++     * Silberwacht SW-593: Gilt der Schalter für den Spieler oder Bot? (aus/beta/an, docs/schalter.md)
++     *
++     *     if SwSchalterGilt("verbindlichkeiten", player) then ... end
++     *
++     * @param string name : Schaltername (klein, Ziffern, Bindestrich)
++     * @param [Player] wer = nil : ohne Spieler nur bei „an“
++     * @return bool gilt
++     */
++    int SwSchalterGilt(lua_State* L)
++    {
++        std::string name = ALE::CHECKVAL<std::string>(L, 1);
++        Player* wer = ALE::CHECKOBJ<Player>(L, 2, false);
++        ALE::Push(L, SwSchalter::Gilt(name, wer));
++        return 1;
++    }
++
++    /**
++     * Silberwacht SW-593: Stufe eines Schalters als Text: "aus", "beta" oder "an" (Notbremse: "aus").
++     *
++     * @param string name
++     * @return string stufe
++     */
++    int SwSchalterStufe(lua_State* L)
++    {
++        std::string name = ALE::CHECKVAL<std::string>(L, 1);
++        ALE::Push(L, std::string(SwSchalter::Text(SwSchalter::StufeVon(name))));
++        return 1;
++    }
++
++    /**
++     * Silberwacht SW-593: Ist das Konto Baumeister (Beta-Kreis)?
++     *
++     * @param uint32 konto
++     * @return bool baumeister
++     */
++    int SwIstBaumeister(lua_State* L)
++    {
++        uint32 konto = ALE::CHECKVAL<uint32>(L, 1);
++        ALE::Push(L, SwSchalter::IstBaumeister(konto));
++        return 1;
++    }
++
+     /**
+      * Returns a table with all the current [Player]s in the world
+      *

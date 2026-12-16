@@ -1,0 +1,862 @@
+diff --git a/conf/playerbots_characters.conf.dist b/conf/playerbots_characters.conf.dist
+index ca14822..eaf7e24 100644
+--- a/conf/playerbots_characters.conf.dist
++++ b/conf/playerbots_characters.conf.dist
+@@ -98,6 +98,36 @@ PBC.MaxHistoryCtx = 32768
+ #     Default:     8192
+ PBC.MaxMemoriesCtx = 8192
+ 
++# PBC.PartyMaxHistoryCtx
++#     Description: Smaller condensation budget (in tokens) for characters grouped with a real
++#                  player, so companions turn their adventures into memories, relationships and
++#                  diary chapters sooner. 0 = use PBC.MaxHistoryCtx for everyone.
++#     Example:     PBC.PartyMaxHistoryCtx = 4096
++#     Default:     0
++PBC.PartyMaxHistoryCtx = 0
++
++# PBC.CondenseOnPartyLeave
++#     Description: When a bot leaves a group (or the group disbands) and its history holds at
++#                  least this many tokens, condense it right away - the end of a chapter.
++#                  0 = off.
++#     Example:     PBC.CondenseOnPartyLeave = 1024
++#     Default:     0
++PBC.CondenseOnPartyLeave = 0
++
++# PBC.Chronicle
++#     Description: After every condensation, write the next chapter of the character's diary
++#                  (prompts Chronicle.system / Chronicle.user, condensation connection). Chapters
++#                  are stored in mod_pbc_chronicle, shown in the web app and the newest ones are
++#                  added to the character card in prompts (see PBC.ChronicleChaptersInCard).
++#     Default:     0
++PBC.Chronicle = 0
++
++# PBC.ChronicleChaptersInCard
++#     Description: How many of the newest diary chapters are appended to the character card in
++#                  prompts. 0 = chapters are only stored and shown.
++#     Default:     2
++PBC.ChronicleChaptersInCard = 2
++
+ 
+ # --------------------------------------------
+ # CHARACTER SETTINGS
+diff --git a/data/sql/characters/updates/migration-20261104-chronicle.sql b/data/sql/characters/updates/migration-20261104-chronicle.sql
+new file mode 100644
+index 0000000..76d9088
+--- /dev/null
++++ b/data/sql/characters/updates/migration-20261104-chronicle.sql
+@@ -0,0 +1,11 @@
++-- Diary chapters per bot, written after every condensation (PBC.Chronicle).
++CREATE TABLE IF NOT EXISTS `mod_pbc_chronicle` (
++    `id`           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
++    `bot_guid`     BIGINT UNSIGNED NOT NULL COMMENT 'GUID of the playerbot that wrote the chapter',
++    `chapter`      INT UNSIGNED    NOT NULL COMMENT 'Chapter number, 1-based per bot',
++    `title`        VARCHAR(255)    NOT NULL DEFAULT '' COMMENT 'Chapter title',
++    `chapter_text` MEDIUMTEXT      NOT NULL COMMENT 'LLM-written diary entry',
++    `created_at`   DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
++    INDEX `idx_bot_guid` (`bot_guid`)
++) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
++  COMMENT='LLM-written diary chapters (chronicle) per bot';
+diff --git a/frontend/src/api.js b/frontend/src/api.js
+index a82bc5d..e4124d5 100644
+--- a/frontend/src/api.js
++++ b/frontend/src/api.js
+@@ -120,6 +120,14 @@ export async function fetchRelationships(token, guid) {
+   return res.json();
+ }
+ 
++export async function fetchChronicle(token, guid) {
++  const res = await fetch(`/api/char/${encodeURIComponent(guid)}/chronicle`, {
++    headers: { Authorization: `Bearer ${token}` },
++  });
++  throwForStatus(res, CHAR_STATUS);
++  return res.json();
++}
++
+ export async function fetchContext(token, guid) {
+   const res = await fetch(`/api/char/${encodeURIComponent(guid)}/context`, {
+     headers: { Authorization: `Bearer ${token}` },
+diff --git a/frontend/src/character-info.jsx b/frontend/src/character-info.jsx
+index 859719c..cb35f8c 100644
+--- a/frontend/src/character-info.jsx
++++ b/frontend/src/character-info.jsx
+@@ -1,5 +1,5 @@
+ import { useState, useEffect, useCallback, useRef } from 'preact/hooks';
+-import { fetchCard, fetchRelationships, fetchContext,
++import { fetchCard, fetchRelationships, fetchContext, fetchChronicle,
+          editRelationship, deleteRelationship, formatApiError } from './api.js';
+ import { formatMessageParts } from './chat-utils.js';
+ import { useToast } from './toast-provider.jsx';
+@@ -87,6 +87,7 @@ export default function CharacterInfo({ token, selectedGuid, nameColorMap, charN
+   const [openSection, setOpenSection] = useState('context');
+   const [cardData, setCardData] = useState(null);
+   const [relationshipsData, setRelationshipsData] = useState(null);
++  const [chronicleData, setChronicleData] = useState(null);
+   const [contextData, setContextData] = useState(null);
+   const [loading, setLoading] = useState({});
+   const [errors, setErrors] = useState({});
+@@ -126,6 +127,10 @@ export default function CharacterInfo({ token, selectedGuid, nameColorMap, charN
+         fetches.push(fetchContext(token, guid));
+         names.push('context');
+         break;
++      case 'chronicle':
++        fetches.push(fetchChronicle(token, guid));
++        names.push('chronicle');
++        break;
+     }
+ 
+     Promise.allSettled(fetches)
+@@ -148,6 +153,7 @@ export default function CharacterInfo({ token, selectedGuid, nameColorMap, charN
+               case 'card': setCardData(result.value); break;
+               case 'relationships': setRelationshipsData(result.value); break;
+               case 'context': setContextData(result.value); break;
++              case 'chronicle': setChronicleData(result.value); break;
+             }
+           } else {
+             setErrors(prev => ({ ...prev, [names[i]]: formatApiError(result.reason) }));
+@@ -164,6 +170,7 @@ export default function CharacterInfo({ token, selectedGuid, nameColorMap, charN
+   useEffect(() => {
+     setCardData(null);
+     setRelationshipsData(null);
++    setChronicleData(null);
+     setContextData(null);
+     setErrors({});
+     setLoading({});
+@@ -385,6 +392,37 @@ export default function CharacterInfo({ token, selectedGuid, nameColorMap, charN
+         </>
+       ),
+     },
++    {
++      key: 'chronicle',
++      title: 'Chronik',
++      content: (
++        <>
++          {loading.chronicle ? renderLoading('chronicle') : (
++            <>
++              {renderError('chronicle')}
++              {chronicleData && chronicleData.chapters && chronicleData.chapters.length > 0 ? (
++                [...chronicleData.chapters].reverse().map((ch, i, arr) => (
++                  <div key={ch.id || ch.chapter} class="mb-2">
++                    <div class="d-flex justify-content-between align-items-baseline">
++                      <span class="small fw-bold">
++                        Kapitel {ch.chapter}{ch.title ? `: ${ch.title}` : ''}
++                      </span>
++                      {ch.created_at && <span class="small text-body-secondary" style="font-size: 0.75em">{ch.created_at}</span>}
++                    </div>
++                    <div class="small text-body-secondary" style="white-space: pre-wrap; word-break: break-word;">
++                      <FormattedText text={ch.text} />
++                    </div>
++                    {i < arr.length - 1 && <hr class="my-2" />}
++                  </div>
++                ))
++              ) : (
++                !errors.chronicle && <span class="text-body-secondary">Noch kein Kapitel – entsteht, sobald der Verlauf verdichtet wird.</span>
++              )}
++            </>
++          )}
++        </>
++      ),
++    },
+     ...(isOnline ? [{
+       key: 'context',
+       title: 'Current Context',
+diff --git a/frontend/src/player-view.jsx b/frontend/src/player-view.jsx
+index 349821f..b46dc03 100644
+--- a/frontend/src/player-view.jsx
++++ b/frontend/src/player-view.jsx
+@@ -154,6 +154,12 @@ export default function PlayerView({ account, party, token, wsEvent, onSelectedG
+           setInfoReloadKey((k) => k + 1);
+         }
+         break;
++      case 'chronicle':
++        if (isForSelected) {
++          toast(`${selectedCharName || 'The character'} wrote a new diary chapter`, 'success');
++          setInfoReloadKey((k) => k + 1);
++        }
++        break;
+       case 'memory':
+         if (isForSelected) {
+           const memCharName = selectedCharName || 'character';
+diff --git a/prompts/deDE/Chronicle.system.default.txt b/prompts/deDE/Chronicle.system.default.txt
+new file mode 100644
+index 0000000..3036093
+--- /dev/null
++++ b/prompts/deDE/Chronicle.system.default.txt
+@@ -0,0 +1,7 @@
++Du bist ein Bewohner Azeroths und hast keinerlei Bewusstsein dafür, dass du dich in einem Spiel befindest. Du weißt nichts von Internet, Videospielen, Entwicklern, Patches oder irgendetwas außerhalb dieser Welt. Dir werden die Beschreibung deines Charakters (samt den letzten Kapiteln deines Tagebuchs, falls es schon welche gibt) und deine jüngsten Erlebnisse als Chatverlauf präsentiert. Deine Aufgabe ist es, das nächste Kapitel deines Tagebuchs zu schreiben.
++
++Form:
++- Erste Zeile: nur ein kurzer, stimmungsvoller Kapiteltitel (höchstens sechs Wörter), ohne das Wort „Kapitel“, ohne Anführungszeichen, ohne Markdown.
++- Danach eine Leerzeile und der Tagebucheintrag: Ich-Form, Vergangenheit, in deiner eigenen Stimme und Persönlichkeit, 120 bis 250 Wörter, ein bis drei Absätze.
++
++Inhalt: Was ist passiert, wen hast du getroffen, was hat dich bewegt, wie denkst du jetzt über deine Gefährten? Bleib bei dem, was im Verlauf steht — erfinde keine großen Ereignisse dazu; kleine Gedanken und Gefühle sind erwünscht. Knüpfe an frühere Kapitel an, wo es passt, aber wiederhole sie nicht. Erzähler-Zeilen (wie *Zeit vergeht*) sind Dinge, die in der Welt geschehen sind. Keine Kommentare, kein Meta-Talk, erwähne niemals Spiele, Spieler oder Spielmechaniken. Antworte NUR auf DEUTSCH.
+diff --git a/prompts/enUS/Chronicle.system.default.txt b/prompts/enUS/Chronicle.system.default.txt
+new file mode 100644
+index 0000000..c6f13a0
+--- /dev/null
++++ b/prompts/enUS/Chronicle.system.default.txt
+@@ -0,0 +1,7 @@
++You are an inhabitant of Azeroth with no awareness of being in a game. You will be presented with a description of your character (including the latest chapters of your diary, if any) and your recent experiences as chat history. Your task is to write the next chapter of your diary.
++
++Format:
++- First line: only a short, evocative chapter title (at most six words), without the word "Chapter", without quotes, without markdown.
++- Then an empty line, then the diary entry: first person, past tense, in your own voice and personality, 120 to 250 words, one to three paragraphs.
++
++Content: what happened, whom you met, what moved you, how you think about your companions now. Stay with what the history shows — do not invent major events; small thoughts and feelings are welcome. Continue earlier chapters where it fits, but do not repeat them. Narrator lines (like *some time passes*) are things that happened in the world. No commentary, no meta-talk, never mention games, players or mechanics.
+diff --git a/prompts/enUS/Chronicle.user.default.txt b/prompts/enUS/Chronicle.user.default.txt
+new file mode 100644
+index 0000000..74ab2f8
+--- /dev/null
++++ b/prompts/enUS/Chronicle.user.default.txt
+@@ -0,0 +1,8 @@
++[CHARACTER]
++{character_card}
++
++[RECENT EXPERIENCES]
++{chat_history}
++
++[TASK]
++Write chapter {chapter_number} of {char_name}'s diary.
+diff --git a/src/api/pbc_http_handlers.cpp b/src/api/pbc_http_handlers.cpp
+index 43dec9e..58f2922 100644
+--- a/src/api/pbc_http_handlers.cpp
++++ b/src/api/pbc_http_handlers.cpp
+@@ -972,6 +972,30 @@ void HandleDeleteCharMemory(const httplib::Request& req, httplib::Response& res,
+ // ---------------------------------------------------------------------------
+ // GET /api/char/:guid/relationships
+ // ---------------------------------------------------------------------------
++void HandleGetCharChronicle(const httplib::Request& req, httplib::Response& res,
++                            const PBC_AuthInfo& authInfo)
++{
++    uint64_t charGuid = ParseGuidParam(req, res);
++    if (charGuid == 0) return;
++
++    if (!VerifyCharOwnership(charGuid, authInfo.accountId, res))
++        return;
++
++    json chapters = json::array();
++    {
++        std::lock_guard<std::mutex> lock(g_PBC_ChronicleMutex);
++        auto it = g_PBC_ChronicleEntries.find(charGuid);
++        if (it != g_PBC_ChronicleEntries.end())
++            for (const auto& c : it->second)
++                chapters.push_back({{"id", c.dbId}, {"chapter", c.chapter}, {"title", c.title},
++                                    {"text", c.text}, {"created_at", c.createdAt}});
++    }
++
++    json response;
++    response["chapters"] = chapters;
++    res.set_content(response.dump(), "application/json");
++}
++
+ void HandleGetCharRelationships(const httplib::Request& req, httplib::Response& res,
+                                 const PBC_AuthInfo& authInfo)
+ {
+diff --git a/src/api/pbc_http_handlers.h b/src/api/pbc_http_handlers.h
+index 0cf66bd..09b469f 100644
+--- a/src/api/pbc_http_handlers.h
++++ b/src/api/pbc_http_handlers.h
+@@ -103,6 +103,10 @@ void HandleDeleteCharMemory(const pbc_httplib::Request& req, pbc_httplib::Respon
+ void HandleGetCharRelationships(const pbc_httplib::Request& req, pbc_httplib::Response& res,
+                                 const PBC_AuthInfo& authInfo);
+ 
++// GET /api/char/:guid/chronicle — diary chapters, oldest first
++void HandleGetCharChronicle(const pbc_httplib::Request& req, pbc_httplib::Response& res,
++                            const PBC_AuthInfo& authInfo);
++
+ // POST /api/char/:guid/relationships — edit relationship
+ void HandlePostCharRelationships(const pbc_httplib::Request& req, pbc_httplib::Response& res,
+                                  const PBC_AuthInfo& authInfo);
+diff --git a/src/api/pbc_http_server.cpp b/src/api/pbc_http_server.cpp
+index 0d93034..584af34 100644
+--- a/src/api/pbc_http_server.cpp
++++ b/src/api/pbc_http_server.cpp
+@@ -552,6 +552,14 @@ bool PBC_HttpServerStart(const std::string& bindAddr, int port, int timeoutSec)
+             HandleDeleteCharMemory(req, res, authInfo);
+         });
+ 
++        // GET /api/char/:guid/chronicle
++        svr->Get("/api/char/:guid/chronicle", [](const httplib::Request& req, httplib::Response& res) {
++            PBC_Log(PBC_LogLevel::PBC_DEBUG, "HTTP: {} {} from {}", req.method, req.path, req.remote_addr);
++            PBC_AuthInfo authInfo;
++            if (!AuthenticateRequest(req, res, authInfo)) return;
++            HandleGetCharChronicle(req, res, authInfo);
++        });
++
+         // GET /api/char/:guid/relationships
+         svr->Get("/api/char/:guid/relationships", [](const httplib::Request& req, httplib::Response& res) {
+             PBC_Log(PBC_LogLevel::PBC_DEBUG, "HTTP: {} {} from {}", req.method, req.path, req.remote_addr);
+diff --git a/src/character/pbc_character.cpp b/src/character/pbc_character.cpp
+index c53e696..c3ca965 100644
+--- a/src/character/pbc_character.cpp
++++ b/src/character/pbc_character.cpp
+@@ -746,6 +746,24 @@ PBC_CharacterSnapshot PBC_SnapshotCharacter(Player* bot)
+     snap.characterCard = PBC_GetCharacterCard(bot);
+     snap.context       = PBC_GetCharacterContext(bot);
+ 
++    // The newest diary chapters travel with the card so the character knows its own story
++    if (g_PBC_Chronicle && g_PBC_ChronicleChaptersInCard)
++    {
++        std::lock_guard<std::mutex> lk(g_PBC_ChronicleMutex);
++        auto it = g_PBC_ChronicleEntries.find(snap.charGuidRaw);
++        if (it != g_PBC_ChronicleEntries.end() && !it->second.empty())
++        {
++            const auto& chapters = it->second;
++            size_t first = chapters.size() > g_PBC_ChronicleChaptersInCard ? chapters.size() - g_PBC_ChronicleChaptersInCard : 0;
++            std::ostringstream oss;
++            oss << "\n\n" << PBC_Localize("Your diary so far (newest chapter last):");
++            for (size_t i = first; i < chapters.size(); ++i)
++                oss << "\n\n" << PBC_Localize("Chapter {0}: {1}", std::to_string(chapters[i].chapter), chapters[i].title)
++                    << "\n" << chapters[i].text;
++            snap.characterCard += oss.str();
++        }
++    }
++
+     // Capture raw template variables
+     snap.charGender   = PBC_GenderStr(bot->getGender());
+     snap.charRace     = PBC_RaceStr(bot->getRace());
+diff --git a/src/core/pbc_commands.cpp b/src/core/pbc_commands.cpp
+index 3921476..2696b3a 100644
+--- a/src/core/pbc_commands.cpp
++++ b/src/core/pbc_commands.cpp
+@@ -44,6 +44,7 @@ static bool HandleCharsReload(ChatHandler* handler, Optional<std::string_view>)
+     PBC_LoadPrompts();
+     PBC_LoadCharacterCards();
+     PBC_LoadMemoriesFromDB();
++    PBC_LoadChronicleFromDB();
+     PBC_LoadCharacterDataFromDB();
+ 
+     // Reload history (and relationships) from DB safely by posting a
+@@ -177,6 +178,11 @@ static bool HandleCharsReset(ChatHandler* handler, Optional<std::string_view> na
+         CharacterDatabase.Execute("DELETE FROM mod_pbc_history_owners");
+         DB_DeleteAllMemories();
+         DB_DeleteAllRelationships();
++        DB_DeleteAllChronicles();
++        {
++            std::lock_guard<std::mutex> lock(g_PBC_ChronicleMutex);
++            g_PBC_ChronicleEntries.clear();
++        }
+ 
+         {
+             std::lock_guard<std::mutex> lock(g_PBC_HistoryMutex);
+@@ -209,6 +215,11 @@ static bool HandleCharsReset(ChatHandler* handler, Optional<std::string_view> na
+     DB_RemoveAllHistoryOwnership(botGuid);
+     DB_DeleteMemoriesForCharacter(botGuid);
+     DB_DeleteRelationshipsForCharacter(botGuid);
++    DB_DeleteChronicleForCharacter(botGuid);
++    {
++        std::lock_guard<std::mutex> lock(g_PBC_ChronicleMutex);
++        g_PBC_ChronicleEntries.erase(botGuid);
++    }
+ 
+     {
+         std::lock_guard<std::mutex> lock(g_PBC_HistoryMutex);
+diff --git a/src/core/pbc_config.cpp b/src/core/pbc_config.cpp
+index 9d9b0ba..83618ae 100644
+--- a/src/core/pbc_config.cpp
++++ b/src/core/pbc_config.cpp
+@@ -37,6 +37,10 @@ std::mutex g_PBC_ConnectionsMutex;
+ 
+ uint32_t    g_PBC_MaxHistoryCtx              = 0;
+ uint32_t    g_PBC_MaxMemoriesCtx             = 8192;
++uint32_t    g_PBC_PartyMaxHistoryCtx         = 0;
++uint32_t    g_PBC_CondenseOnPartyLeave       = 0;
++bool        g_PBC_Chronicle                  = false;
++uint32_t    g_PBC_ChronicleChaptersInCard    = 2;
+ 
+ std::string g_PBC_SystemPrompt;
+ std::string g_PBC_UserPrompt;
+@@ -47,6 +51,8 @@ std::string g_PBC_CharacterContext;
+ 
+ std::string g_PBC_RelationshipUpdateSystemPrompt;
+ std::string g_PBC_RelationshipUpdateUserPrompt;
++std::string g_PBC_ChronicleSystemPrompt;
++std::string g_PBC_ChronicleUserPrompt;
+ 
+ std::string g_PBC_PromptsPath = "../../../modules/mod-pbc/prompts";
+ uint8_t g_PBC_LocaleOverride = 0xFF;
+@@ -119,6 +125,8 @@ std::unordered_map<std::string, std::string> g_PBC_CharacterCards;
+ 
+ std::unordered_map<uint64_t, std::unordered_map<std::string, PBC_RelationshipEntry>> g_PBC_Relationships;
+ std::mutex g_PBC_RelationshipsMutex;
++std::unordered_map<uint64_t, std::vector<PBC_ChronicleEntry>> g_PBC_ChronicleEntries;
++std::mutex g_PBC_ChronicleMutex;
+ 
+ std::unordered_map<uint64_t, int32_t> g_PBC_RollChanceModifiers;
+ std::mutex g_PBC_DataMutex;
+@@ -452,6 +460,10 @@ void PBC_LoadConfig(bool /*isStartup*/)
+ 
+     g_PBC_MaxHistoryCtx              = sConfigMgr->GetOption<uint32_t>("PBC.MaxHistoryCtx", 0);
+     g_PBC_MaxMemoriesCtx             = sConfigMgr->GetOption<uint32_t>("PBC.MaxMemoriesCtx", 8192);
++    g_PBC_PartyMaxHistoryCtx         = sConfigMgr->GetOption<uint32_t>("PBC.PartyMaxHistoryCtx", 0);
++    g_PBC_CondenseOnPartyLeave       = sConfigMgr->GetOption<uint32_t>("PBC.CondenseOnPartyLeave", 0);
++    g_PBC_Chronicle                  = sConfigMgr->GetOption<bool>("PBC.Chronicle", false);
++    g_PBC_ChronicleChaptersInCard    = sConfigMgr->GetOption<uint32_t>("PBC.ChronicleChaptersInCard", 2);
+ 
+     {
+         // PBC.Locale: overrides the DBC locale (e.g. enUS DBCs with German client/DB locales)
+@@ -678,6 +690,8 @@ bool PBC_LoadPrompts()
+         { "QuestTaken.user",                  g_PBC_QuestTakenUserPrompt           },
+         { "RelationshipUpdate.system",        g_PBC_RelationshipUpdateSystemPrompt },
+         { "RelationshipUpdate.user",          g_PBC_RelationshipUpdateUserPrompt   },
++        { "Chronicle.system",                 g_PBC_ChronicleSystemPrompt          },
++        { "Chronicle.user",                   g_PBC_ChronicleUserPrompt            },
+         { "CombatEnded.system",               g_PBC_CombatEndedSystemPrompt        },
+         { "CombatEnded.user",                 g_PBC_CombatEndedUserPrompt          },
+     };
+diff --git a/src/core/pbc_config.h b/src/core/pbc_config.h
+index 4388e47..b04176e 100644
+--- a/src/core/pbc_config.h
++++ b/src/core/pbc_config.h
+@@ -42,6 +42,10 @@ const PBC_APIConfig* PBC_GetConnection(const std::string& name);
+ // Context / condensation
+ extern uint32_t    g_PBC_MaxHistoryCtx;
+ extern uint32_t    g_PBC_MaxMemoriesCtx;
++extern uint32_t    g_PBC_PartyMaxHistoryCtx;      // condensation budget while grouped with a real player (0 = MaxHistoryCtx)
++extern uint32_t    g_PBC_CondenseOnPartyLeave;    // condense on leaving a group if history has at least this many tokens (0 = off)
++extern bool        g_PBC_Chronicle;               // write a diary chapter after every successful condensation
++extern uint32_t    g_PBC_ChronicleChaptersInCard; // newest chapters appended to the character card in prompts
+ 
+ // Prompt templates
+ extern std::string g_PBC_SystemPrompt;
+@@ -54,6 +58,8 @@ extern std::string g_PBC_CharacterContext;
+ // Relationship update prompts
+ extern std::string g_PBC_RelationshipUpdateSystemPrompt;
+ extern std::string g_PBC_RelationshipUpdateUserPrompt;
++extern std::string g_PBC_ChronicleSystemPrompt;
++extern std::string g_PBC_ChronicleUserPrompt;
+ 
+ // Paths
+ extern std::string g_PBC_PromptsPath;
+@@ -157,6 +163,7 @@ enum class PBC_EventType : uint8_t
+     Condensation,           // Extract memories from history, clear it
+     HistoryReload,          // Reload all histories from DB
+     RelationshipUpdate,     // Update one character's relationship with a target
++    ChronicleUpdate,        // Write the next diary chapter from pre-condensation history
+     CardAdditionsMigration, // Convert legacy card additions into memories
+     Regen,                  // Regenerate the last event's responses
+ };
+@@ -301,6 +308,9 @@ struct PBC_EventItem
+     std::string     relationshipSystemPrompt;
+     std::string     relationshipUserPromptTmpl;
+ 
++    // ChronicleUpdate fields (history = the history that was just condensed)
++    PBC_CharacterSnapshot chronicleChar;
++
+     // CardAdditionsMigration fields
+     std::string     migrationCondensationSystemPrompt;
+     std::string     migrationCondensationUserPromptTmpl;
+@@ -438,6 +448,20 @@ struct PBC_RelationshipEntry
+ extern std::unordered_map<uint64_t, std::unordered_map<std::string, PBC_RelationshipEntry>> g_PBC_Relationships;
+ extern std::mutex g_PBC_RelationshipsMutex;
+ 
++// One diary chapter (mod_pbc_chronicle)
++struct PBC_ChronicleEntry
++{
++    uint64_t    dbId    = 0;
++    uint32_t    chapter = 0;
++    std::string title;
++    std::string text;
++    std::string createdAt;      // YYYY-MM-DD hh:ii:ss
++};
++
++// In-memory chronicle: bot_guid -> chapters in order
++extern std::unordered_map<uint64_t, std::vector<PBC_ChronicleEntry>> g_PBC_ChronicleEntries;
++extern std::mutex g_PBC_ChronicleMutex;
++
+ // Character cards loaded from disk: name -> card text
+ extern std::unordered_map<std::string, std::string> g_PBC_CharacterCards;
+ 
+diff --git a/src/core/pbc_database.cpp b/src/core/pbc_database.cpp
+index abe86b1..0c10839 100644
+--- a/src/core/pbc_database.cpp
++++ b/src/core/pbc_database.cpp
+@@ -334,6 +334,59 @@ void PBC_LoadMemoriesFromDB()
+     PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Character memories loaded from DB ({} entries).", count);
+ }
+ 
++// ---------------------------------------------------------------------------
++// Chronicle (mod_pbc_chronicle)
++// ---------------------------------------------------------------------------
++uint64_t DB_InsertChronicleChapter(uint64_t botGuid, uint32_t chapter, const std::string& title, const std::string& text)
++{
++    std::string escTitle = title, escText = text;
++    CharacterDatabase.EscapeString(escTitle);
++    CharacterDatabase.EscapeString(escText);
++    CharacterDatabase.DirectExecute(
++        "INSERT INTO mod_pbc_chronicle (bot_guid, chapter, title, chapter_text) VALUES ({}, {}, '{}', '{}')",
++        botGuid, chapter, escTitle, escText);
++    QueryResult idResult = CharacterDatabase.Query("SELECT LAST_INSERT_ID()");
++    return idResult ? (*idResult)[0].Get<uint64_t>() : 0;
++}
++
++void DB_DeleteChronicleForCharacter(uint64_t botGuid)
++{
++    CharacterDatabase.Execute("DELETE FROM mod_pbc_chronicle WHERE bot_guid = {}", botGuid);
++}
++
++void DB_DeleteAllChronicles()
++{
++    CharacterDatabase.Execute("DELETE FROM mod_pbc_chronicle");
++}
++
++void PBC_LoadChronicleFromDB()
++{
++    QueryResult result = CharacterDatabase.Query(
++        "SELECT id, bot_guid, chapter, title, chapter_text, UNIX_TIMESTAMP(created_at) FROM mod_pbc_chronicle "
++        "ORDER BY bot_guid ASC, chapter ASC, id ASC"
++    );
++
++    std::lock_guard<std::mutex> lock(g_PBC_ChronicleMutex);
++    g_PBC_ChronicleEntries.clear();
++
++    if (!result) return;
++
++    size_t count = 0;
++    do {
++        PBC_ChronicleEntry entry;
++        entry.dbId      = (*result)[0].Get<uint64_t>();
++        uint64_t botGuid = (*result)[1].Get<uint64_t>();
++        entry.chapter   = (*result)[2].Get<uint32_t>();
++        entry.title     = (*result)[3].Get<std::string>();
++        entry.text      = (*result)[4].Get<std::string>();
++        entry.createdAt = PBC_FormatDateTime(static_cast<time_t>((*result)[5].Get<uint64_t>()));
++        g_PBC_ChronicleEntries[botGuid].push_back(std::move(entry));
++        ++count;
++    } while (result->NextRow());
++
++    PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Character chronicles loaded from DB ({} chapters).", count);
++}
++
+ void PBC_LoadCharacterDataFromDB()
+ {
+     QueryResult result = CharacterDatabase.Query(
+diff --git a/src/core/pbc_database.h b/src/core/pbc_database.h
+index 1a235cb..7387000 100644
+--- a/src/core/pbc_database.h
++++ b/src/core/pbc_database.h
+@@ -96,6 +96,12 @@ void PBC_LoadHistoryFromDB();
+ // Load all memories from DB into g_PBC_Memories.
+ void PBC_LoadMemoriesFromDB();
+ 
++// Chronicle (diary chapters)
++uint64_t DB_InsertChronicleChapter(uint64_t botGuid, uint32_t chapter, const std::string& title, const std::string& text);
++void DB_DeleteChronicleForCharacter(uint64_t botGuid);
++void DB_DeleteAllChronicles();
++void PBC_LoadChronicleFromDB();
++
+ // Load all character data (roll chance modifiers) from DB into g_PBC_RollChanceModifiers.
+ void PBC_LoadCharacterDataFromDB();
+ 
+diff --git a/src/core/pbc_world.cpp b/src/core/pbc_world.cpp
+index 5463930..62baff4 100644
+--- a/src/core/pbc_world.cpp
++++ b/src/core/pbc_world.cpp
+@@ -35,6 +35,7 @@ void PBC_WorldScript::OnStartup()
+     PBC_LoadWMOAreaNames();
+     PBC_LoadCharacterCards();
+     PBC_LoadMemoriesFromDB();
++    PBC_LoadChronicleFromDB();
+     PBC_LoadHistoryFromDB();
+     PBC_LoadRelationshipsFromDB();
+ 
+@@ -474,6 +475,10 @@ void PBC_WorldScript::OnUpdate(uint32_t diff)
+                     PBC_Log(PBC_LogLevel::PBC_DEBUG, "OnUpdate: spawning event thread for type=RelationshipUpdate character=\"{}\" target=\"{}\"",
+                              nextEvent.relationshipChar.charName, nextEvent.relationshipTargetName);
+                     break;
++                case PBC_EventType::ChronicleUpdate:
++                    PBC_Log(PBC_LogLevel::PBC_DEBUG, "OnUpdate: spawning event thread for type=ChronicleUpdate character=\"{}\"",
++                             nextEvent.chronicleChar.charName);
++                    break;
+                 case PBC_EventType::CardAdditionsMigration:
+                     PBC_Log(PBC_LogLevel::PBC_DEBUG, "OnUpdate: spawning event thread for type=CardAdditionsMigration");
+                     break;
+diff --git a/src/events/pbc_condense.cpp b/src/events/pbc_condense.cpp
+index a50d3ec..08d9cb2 100644
+--- a/src/events/pbc_condense.cpp
++++ b/src/events/pbc_condense.cpp
+@@ -148,3 +148,26 @@ void QueueRelationshipUpdatesAfterCondensation(
+                  snap.charName, memberName);
+     }
+ }
++
++// ---------------------------------------------------------------------------
++// PBC_QueueChronicleChapter
++//
++// After condensation succeeds, queue the next diary chapter for the character.
++// Uses the pre-condensation history, like the relationship updates.
++// ---------------------------------------------------------------------------
++void PBC_QueueChronicleChapter(
++    const PBC_CharacterSnapshot& snap,
++    const std::deque<std::string>& preCondensationHistory)
++{
++    if (!g_PBC_Chronicle || g_PBC_ChronicleSystemPrompt.empty() || g_PBC_ChronicleUserPrompt.empty() ||
++        preCondensationHistory.empty())
++        return;
++
++    PBC_EventItem ev;
++    ev.type          = PBC_EventType::ChronicleUpdate;
++    ev.chronicleChar = snap;
++    ev.chronicleChar.history = preCondensationHistory;
++    PBC_PushEvent(std::move(ev));
++
++    PBC_Log(PBC_LogLevel::PBC_DEBUG, "Condensation: queuing chronicle chapter for character={}", snap.charName);
++}
+diff --git a/src/events/pbc_condense.h b/src/events/pbc_condense.h
+index 78edc33..bd5888a 100644
+--- a/src/events/pbc_condense.h
++++ b/src/events/pbc_condense.h
+@@ -30,4 +30,9 @@ void QueueRelationshipUpdatesAfterCondensation(
+     const PBC_CharacterSnapshot& snap,
+     const std::deque<std::string>& preCondensationHistory);
+ 
++// Queue a ChronicleUpdate (next diary chapter) from the history that was just condensed.
++void PBC_QueueChronicleChapter(
++    const PBC_CharacterSnapshot& snap,
++    const std::deque<std::string>& preCondensationHistory);
++
+ #endif // MOD_PBC_CONDENSE_H
+diff --git a/src/events/pbc_event_processor.cpp b/src/events/pbc_event_processor.cpp
+index f929d67..968b4bf 100644
+--- a/src/events/pbc_event_processor.cpp
++++ b/src/events/pbc_event_processor.cpp
+@@ -184,6 +184,102 @@ void ProcessCondensation(PBC_EventItem& ev,
+ 
+     // Queue relationship updates for all party members
+     QueueRelationshipUpdatesAfterCondensation(ev.condensationChar, preCondensationHistory);
++    PBC_QueueChronicleChapter(ev.condensationChar, preCondensationHistory);
++
++    g_PBC_EventThreadDone.store(true);
++}
++
++// ---------------------------------------------------------------------------
++// ProcessChronicleUpdate
++//
++// Writes the next diary chapter. Expected LLM output: the chapter title on the
++// first line, then the entry. Earlier chapters reach the model through the
++// character card (PBC_SnapshotCharacter appends the newest ones).
++// ---------------------------------------------------------------------------
++void ProcessChronicleUpdate(PBC_EventItem& ev)
++{
++    PBC_CharacterSnapshot& snap = ev.chronicleChar;
++
++    uint32_t chapter = 1;
++    {
++        std::lock_guard<std::mutex> lk(g_PBC_ChronicleMutex);
++        auto it = g_PBC_ChronicleEntries.find(snap.charGuidRaw);
++        if (it != g_PBC_ChronicleEntries.end() && !it->second.empty())
++            chapter = it->second.back().chapter + 1;
++    }
++
++    PBC_PushNarratorSummary(snap.charObjGuid,
++        PBC_MakeEventLine(PBC_Localize("{0} writes a new chapter in their diary...", snap.charName)));
++
++    std::string userPrompt = g_PBC_ChronicleUserPrompt;
++    PBC_ExpandNewlineEscapes(userPrompt);
++    PBC_ReplaceToken(userPrompt, "character_card", snap.characterCard);
++    PBC_ReplaceToken(userPrompt, "char_name",      snap.charName);
++    PBC_ReplaceToken(userPrompt, "chapter_number", std::to_string(chapter));
++    { std::ostringstream histOss; for (const auto& line : snap.history) histOss << line << "\n"; PBC_ReplaceToken(userPrompt, "chat_history", histOss.str()); }
++
++    const PBC_APIConfig* cfg = PBC_GetConnection("condensation");
++    PBC_LLMResult res = PBC_CallLLMWithConfig(*cfg, g_PBC_ChronicleSystemPrompt, userPrompt, /*preserveNewlines=*/true);
++
++    if (!res.success || res.text.empty())
++    {
++        PBC_Log(PBC_LogLevel::PBC_WARNING, "ChronicleUpdate: LLM failed for character={}", snap.charName);
++        g_PBC_EventThreadDone.store(true);
++        return;
++    }
++
++    // First non-empty line = title (markdown / "Title:" decoration stripped), rest = entry
++    std::string title, body;
++    {
++        std::istringstream iss(res.text);
++        std::string line;
++        std::ostringstream rest;
++        bool haveTitle = false;
++        while (std::getline(iss, line))
++        {
++            if (!haveTitle)
++            {
++                std::string t = line;
++                t.erase(0, t.find_first_not_of(" \t#*\"'"));
++                t.erase(t.find_last_not_of(" \t*\"'\r") + 1);
++                for (const char* prefix : { "Titel:", "Title:", "Заголовок:" })
++                    if (t.rfind(prefix, 0) == 0)
++                        t.erase(0, t.find_first_not_of(" \t", std::string(prefix).size()));
++                if (t.empty())
++                    continue;
++                title = t;
++                haveTitle = true;
++                continue;
++            }
++            rest << line << "\n";
++        }
++        body = rest.str();
++        body.erase(0, body.find_first_not_of(" \t\r\n"));
++        body.erase(body.find_last_not_of(" \t\r\n") + 1);
++    }
++    if (body.empty())
++    {
++        body = title;
++        title.clear();
++    }
++    if (title.size() > 200)
++        title.resize(200);
++
++    uint64_t dbId = DB_InsertChronicleChapter(snap.charGuidRaw, chapter, title, body);
++    {
++        std::lock_guard<std::mutex> lk(g_PBC_ChronicleMutex);
++        PBC_ChronicleEntry entry;
++        entry.dbId      = dbId;
++        entry.chapter   = chapter;
++        entry.title     = title;
++        entry.text      = body;
++        entry.createdAt = PBC_FormatDateTime(std::time(nullptr));
++        g_PBC_ChronicleEntries[snap.charGuidRaw].push_back(std::move(entry));
++    }
++    PBC_WsNotify(snap.charGuidRaw, "chronicle");
++
++    PBC_Log(PBC_LogLevel::PBC_DEBUG, "ChronicleUpdate: character={} chapter={} title=\"{}\"",
++             snap.charName, chapter, PBC_SanitizeForFmt(title));
+ 
+     g_PBC_EventThreadDone.store(true);
+ }
+@@ -484,7 +580,9 @@ void ProcessNormal(PBC_EventItem& ev,
+ 
+         // Condense inline if over token budget
+         int histTokens = PBC_EstimateHistoryTokens(snap.charGuidRaw);
+-        if (histTokens > static_cast<int>(g_PBC_MaxHistoryCtx))
++        uint32_t histBudget = (snap.hasRealPlayerInGroup && g_PBC_PartyMaxHistoryCtx)
++            ? std::min(g_PBC_PartyMaxHistoryCtx, g_PBC_MaxHistoryCtx) : g_PBC_MaxHistoryCtx;
++        if (histTokens > static_cast<int>(histBudget))
+         {
+             PBC_PushNarratorSummary(snap.charObjGuid,
+                 PBC_MakeEventLine(PBC_Localize("Condensing {0}'s history...", snap.charName)));
+@@ -496,6 +594,7 @@ void ProcessNormal(PBC_EventItem& ev,
+             {
+                 PBC_LoadMemoriesFromDB();
+                 QueueRelationshipUpdatesAfterCondensation(snap, preCondensationHistory);
++                PBC_QueueChronicleChapter(snap, preCondensationHistory);
+             }
+         }
+ 
+@@ -994,6 +1093,15 @@ void PBC_ProcessEventItem(PBC_EventItem ev)
+         return;
+     }
+ 
++    // -----------------------------------------------------------------------
++    // ChronicleUpdate event
++    // -----------------------------------------------------------------------
++    if (ev.type == PBC_EventType::ChronicleUpdate)
++    {
++        ProcessChronicleUpdate(ev);
++        return;
++    }
++
+     // -----------------------------------------------------------------------
+     // CardAdditionsMigration
+     // -----------------------------------------------------------------------
+diff --git a/src/events/pbc_group_scripts.cpp b/src/events/pbc_group_scripts.cpp
+index 95bce2c..d7c06a1 100644
+--- a/src/events/pbc_group_scripts.cpp
++++ b/src/events/pbc_group_scripts.cpp
+@@ -2,6 +2,11 @@
+ #include "pbc_config.h"
+ #include "pbc_http.h"
+ #include "pbc_log.h"
++#include "pbc_character.h"
++#include "pbc_bot_helpers.h"
++#include "pbc_utils.h"
++
++#include "ObjectAccessor.h"
+ 
+ #include "CharacterCache.h"
+ #include "Group.h"
+@@ -52,14 +57,47 @@ void PBC_GroupEvents::OnAddMember(Group* group, ObjectGuid /*guid*/)
+     NotifyGroupAccounts(group);
+ }
+ 
+-void PBC_GroupEvents::OnRemoveMember(Group* group, ObjectGuid /*guid*/, RemoveMethod /*method*/, ObjectGuid /*kicker*/, const char* /*reason*/)
++// A bot leaving a group closes a chapter: condense what it experienced there
++// (memories, relationships and, with PBC.Chronicle, a diary chapter).
++// OnRemoveMember runs after the bot is already out of the group, so its snapshot
++// has no party members; take them from the group it left, or no relationship
++// updates would be queued.
++static void CondenseOnLeave(Player* member, Group* group)
++{
++    if (!g_PBC_CondenseOnPartyLeave || !PBC_PTR_VALID(member) || !PBC_IsBot(member))
++        return;
++    int tokens = PBC_EstimateHistoryTokens(member->GetGUID().GetCounter());
++    if (tokens < static_cast<int>(g_PBC_CondenseOnPartyLeave))
++        return;
++    PBC_Log(PBC_LogLevel::PBC_DEBUG, "Group: {} left with {} history tokens, condensing", member->GetName(), tokens);
++
++    PBC_EventItem ev;
++    ev.type                     = PBC_EventType::Condensation;
++    ev.condensationChar         = PBC_SnapshotCharacter(member);
++    ev.condensationSystemPrompt = g_PBC_CondensationSystemPrompt;
++    ev.condensationUserPrompt   = g_PBC_CondensationUserPrompt;
++    if (ev.condensationChar.partyMemberNames.empty() && group)
++        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
++        {
++            Player* other = ref->GetSource();
++            if (PBC_PTR_VALID(other) && other != member && other->IsInWorld())
++                ev.condensationChar.partyMemberNames.push_back(other->GetName());
++        }
++    PBC_PushEvent(std::move(ev));
++}
++
++void PBC_GroupEvents::OnRemoveMember(Group* group, ObjectGuid guid, RemoveMethod /*method*/, ObjectGuid /*kicker*/, const char* /*reason*/)
+ {
+     if (!g_PBC_Enable) return;
+     NotifyGroupAccounts(group);
++    CondenseOnLeave(ObjectAccessor::FindConnectedPlayer(guid), group);
+ }
+ 
+ void PBC_GroupEvents::OnDisband(Group* group)
+ {
+     if (!g_PBC_Enable) return;
+     NotifyGroupAccounts(group);
++    if (group)
++        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
++            CondenseOnLeave(ref->GetSource(), group);
+ }
+diff --git a/src/locales/pbc_locale_deDE.cpp b/src/locales/pbc_locale_deDE.cpp
+index 7770387..1dc276c 100644
+--- a/src/locales/pbc_locale_deDE.cpp
++++ b/src/locales/pbc_locale_deDE.cpp
+@@ -455,6 +455,16 @@ static const PBC_LocaleMap deDE = {
+     // {0} = character name, {1} = target name
+     { "Updating {0}'s relationship with {1}...",
+       "Aktualisiere die Beziehung von {0} zu {1}..." },
++    // {0} = character name
++    { "{0} writes a new chapter in their diary...",
++      "{0} schreibt ein neues Kapitel in das Tagebuch..." },
++
++    // ---- Chronicle block appended to the card (pbc_character.cpp) -------
++    { "Your diary so far (newest chapter last):",
++      "Dein bisheriges Tagebuch (neuestes Kapitel zuletzt):" },
++    // {0} = chapter number, {1} = title
++    { "Chapter {0}: {1}",
++      "Kapitel {0}: {1}" },
+ 
+     // ---- Duel event lines (pbc_player_scripts.cpp) ----------------------
+     // {0} = winner name, {1} = loser name
+diff --git a/src/locales/pbc_locale_ruRU.cpp b/src/locales/pbc_locale_ruRU.cpp
+index 5d7426e..6776be1 100644
+--- a/src/locales/pbc_locale_ruRU.cpp
++++ b/src/locales/pbc_locale_ruRU.cpp
+@@ -453,6 +453,12 @@ static const PBC_LocaleMap ruRU = {
+     { "Condensing {0}'s history...",
+       "Сжатие истории персонажа {0}..." },
+     // {0} = character name, {1} = target name
++    { "{0} writes a new chapter in their diary...",
++      "{0} пишет новую главу в дневнике..." },
++    { "Your diary so far (newest chapter last):",
++      "Твой дневник (последняя глава в конце):" },
++    { "Chapter {0}: {1}",
++      "Глава {0}: {1}" },
+     { "Updating {0}'s relationship with {1}...",
+       "Обновление отношений {0} с {1}..." },
+ 

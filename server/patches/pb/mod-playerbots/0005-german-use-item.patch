@@ -1,0 +1,37 @@
+diff --git a/src/Ai/Base/Actions/UseItemAction.cpp b/src/Ai/Base/Actions/UseItemAction.cpp
+index 7cd59e8..99584cf 100644
+--- a/src/Ai/Base/Actions/UseItemAction.cpp
++++ b/src/Ai/Base/Actions/UseItemAction.cpp
+@@ -233,9 +233,9 @@ bool UseItemAction::UseItem(Item* item, ObjectGuid goGuid, Item* itemTarget, Uni
+     {
+         uint32 count = item->GetCount();
+         if (count > 1)
+-            itemText += " (" + std::to_string(count) + " available)";
++            itemText += " (" + std::to_string(count) + " übrig)";
+         else
+-            itemText += " (the last one!)";
++            itemText += " (der letzte!)";
+     }
+ 
+     if (goTarget)
+@@ -371,9 +371,9 @@ bool UseItemAction::UseItem(Item* item, ObjectGuid goGuid, Item* itemTarget, Uni
+             targetSelected = true;
+ 
+             if (unitTarget == bot || !unitTarget->IsInWorld() || unitTarget->IsDuringRemoveFromWorld())
+-                targetText = "self";
++                targetText = "mich"; // SW: deutsch
+             else if (unitTarget->IsHostileTo(bot))
+-                targetText = "self";
++                targetText = "mich"; // SW: deutsch
+             else
+                 targetText = unitTarget->GetName();
+         }
+@@ -381,7 +381,7 @@ bool UseItemAction::UseItem(Item* item, ObjectGuid goGuid, Item* itemTarget, Uni
+         {
+             packet << bot->GetPackGUID();
+             targetSelected = true;
+-            targetText = "self";
++            targetText = "mich"; // SW: deutsch
+         }
+     }
+ 

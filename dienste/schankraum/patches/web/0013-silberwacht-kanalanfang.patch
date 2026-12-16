@@ -1,0 +1,14 @@
+diff --git a/packages/client/components/ui/components/features/messaging/elements/ConversationStart.tsx b/packages/client/components/ui/components/features/messaging/elements/ConversationStart.tsx
+index 9e66efc..b868a07 100644
+--- a/packages/client/components/ui/components/features/messaging/elements/ConversationStart.tsx
++++ b/packages/client/components/ui/components/features/messaging/elements/ConversationStart.tsx
+@@ -22,7 +22,8 @@ export function ConversationStart(props: Props) {
+   );
+ 
+   return (
+-    <Base>
++    // Silberwacht (SW-742): fester Anker für die Kanalanfangs-Szene (leer-taverne) aus dem CMS-Stylesheet
++    <Base class="sw-anfang">
+       <Show when={props.channel.type !== "SavedMessages"}>
+         <Text class="headline" size="large">
+           {props.channel.name ?? props.channel.recipient?.username}

@@ -1,0 +1,173 @@
+SW 0131 Leben an Bord auch in der Tiefenbahn und auf dem Tuskarr-Schiff (SW-443)
+
+Auf 0129. Tiefenbahn-Wagen (Modell 3831, Subwaycar.m2): 14 Plätze aus dem Kollisionsmodell (Blick aus den Seiten,
+Wand, Mitte). Nach dem Einsteigen geht der Bot zu einem freien Platz, schaut hinaus, redet mit Nachbarn; beim Halt
+steigt er direkt von seinem Platz aus (kein Rückweg nötig, der Wagen ist offen). Tuskarr-Schiff 7636: Startfläche auf
+das Hauptdeck gelegt (die 0052-Fläche lag 1 m über dem Boden), jetzt 27 Plätze mit Achterdeck. Bord-Funktionen nehmen
+dafür jeden Transporter (Transport*), nicht nur MotionTransport. Schalter wie 0129 (Playerbots.Sw.Schiff.Bord.Enable).
+
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index c76296b..26bbc32 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -2148,6 +2148,9 @@ namespace
+         return nullptr;
+     }
+ 
++    void BordBeginn(Reise& r, Transport* t);  // SW 0131: auch für die Tiefenbahn (weiter unten)
++    void BordTakt(Player* bot, Reise& r, Transport* t, Bord const& b, uint32 ankunft);
++
+     // fester Stehplatz je Bot an Deck (Transporter-Koordinaten); seit 0129 auf der geprüften Einstiegsfläche
+     void DeckLokal(Player* bot, Deck const& d, MotionTransport* t, float& x, float& y, float& z)
+     {
+@@ -2681,6 +2684,8 @@ namespace
+         auto zurueck = [&](char const* warum)
+         {
+             BahnLogZeile(bot, warum, leg);
++            r.bord = BORD_AUS;  // SW 0131
++            r.platz = -1;
+             if (Transport* t = bot->GetTransport())
+                 t->RemovePassenger(bot, true);
+             r.bahnWagen = 0;
+@@ -2751,6 +2756,7 @@ namespace
+                         bot->StopMovingOnCurrentPos();
+                     w->AddPassenger(bot, true);
+                     bot->SendMovementFlagUpdate();  // Position relativ zum Wagen: Spieler sehen den Bot mitfahren
++                    BordBeginn(r, w);               // SW 0131 (SW-443): Platz im Wagen
+                     Setze(r, P_FAHREN);
+                     if (BahnLog())
+                         LOG_INFO("playerbots", "[SW Bahn] {} fährt mit Wagen {} ({:.1f} {:.1f} {:.1f}, Boden {:.1f}) nach {}",
+@@ -2780,10 +2786,18 @@ namespace
+                     }
+                     w->AddPassenger(bot, true);
+                 }
+-                if (InBewegung(bot))
++                // SW 0131 (SW-443): im Wagen an einen Platz gehen, hinausschauen, mit Nachbarn reden
++                Bord const* b = r.bord != BORD_AUS && r.bordTransport == w->GetGUID().GetCounter() ? BordVon(w) : nullptr;
++                if (b)
++                    BordTakt(bot, r, w, *b, 0);
++                else if (InBewegung(bot))
+                     bot->StopMovingOnCurrentPos();
+                 if (seit > 5 * IN_MILLISECONDS && BahnHalt(w, nach) > 0)
+                 {
++                    r.bord = BORD_AUS;
++                    r.platz = -1;
++                    if (bot->getStandState() != UNIT_STAND_STATE_STAND)
++                        bot->SetStandState(UNIT_STAND_STATE_STAND);
+                     w->RemovePassenger(bot, true);
+                     G3D::Vector3 const a = BahnPlatz(bot, nach, 0);
+                     Laufen(bot, botAI, G3D::Vector3(a.x, std::clamp(bot->GetPositionY(), BAHNHOEFE[nach].y0, BAHNHOEFE[nach].y1), a.z));
+@@ -2942,7 +2956,7 @@ namespace
+ 
+     // freien Platz wählen: nicht reserviert (andere Reisende auf diesem Transporter), niemand steht dort (Besatzung,
+     // Händler, Spieler). Mit zweiter Ebene geht etwa jeder Dritte dorthin.
+-    int BordWaehle(Player* bot, Reise& r, MotionTransport* t, Bord const& b)
++    int BordWaehle(Player* bot, Reise& r, Transport* t, Bord const& b)
+     {
+         std::vector<bool> belegt(b.nPlaetze, false);
+         {
+@@ -2979,7 +2993,7 @@ namespace
+ 
+     char const* const BORD_ART[] = {"Reling", "Mitte", "Wand"};
+ 
+-    void BordZumPlatz(Player* bot, Reise& r, MotionTransport* t, Bord const& b, bool vomEinstieg)
++    void BordZumPlatz(Player* bot, Reise& r, Transport* t, Bord const& b, bool vomEinstieg)
+     {
+         int const i = BordWaehle(bot, r, t, b);
+         if (i < 0)
+@@ -3009,7 +3023,7 @@ namespace
+     }
+ 
+     // an Bord gesetzt (AnBord): ab jetzt eigener Platz
+-    void BordBeginn(Reise& r, MotionTransport* t)
++    void BordBeginn(Reise& r, Transport* t)
+     {
+         r.bord = BordVon(t) ? BORD_EINSTIEG : BORD_AUS;
+         r.platz = -1;
+@@ -3020,7 +3034,7 @@ namespace
+     }
+ 
+     // Nachbar für ein Gespräch: ein anderer Spieler auf diesem Transporter, der steht und nah ist
+-    Player* BordNachbar(Player* bot, MotionTransport* t)
++    Player* BordNachbar(Player* bot, Transport* t)
+     {
+         Player* best = nullptr;
+         float bestD = 3.5f * 3.5f;
+@@ -3041,7 +3055,7 @@ namespace
+     }
+ 
+     // Takt an Bord (P_FAHREN); true = Bot ist mit sich beschäftigt (kein Stillstand erzwingen)
+-    void BordTakt(Player* bot, Reise& r, MotionTransport* t, Bord const& b, uint32 ankunft)
++    void BordTakt(Player* bot, Reise& r, Transport* t, Bord const& b, uint32 ankunft)
+     {
+         uint32 const now = getMSTime();
+         switch (r.bord)
+diff --git a/src/Mgr/Travel/SwSchiffBord.h b/src/Mgr/Travel/SwSchiffBord.h
+index 6fabafc..dcd96ab 100644
+--- a/src/Mgr/Travel/SwSchiffBord.h
++++ b/src/Mgr/Travel/SwSchiffBord.h
+@@ -182,7 +182,56 @@ constexpr BordPlatz BORD_7446_PLAETZE[] = {
+     {15.00f, -7.50f, 9.68f, 3.93f, 2, 0},
+ };
+ 
+-// 7636 Transport_Tuskarr_Ship.wmo.vmo: keine freie Einstiegsfläche – ausgelassen
++// 7636 Transport_Tuskarr_Ship.wmo.vmo: Ebene 0 22 Plätze, Ebene 1 5 Plätze, Ebenen [(722, 15.9), (687, 13.7), (281, 15.8)]
++constexpr float BORD_7636_TREPPE[][3] = {{2.00f, 0.00f, 13.72f}, {-4.00f, 6.00f, 13.72f}, {-4.50f, 6.50f, 14.41f}, {-8.00f, 6.00f, 14.45f}, {-8.00f, -5.50f, 14.45f}, {-7.50f, -6.00f, 14.70f}, {-4.00f, -6.50f, 14.37f}};
++constexpr BordPlatz BORD_7636_PLAETZE[] = {
++    {-4.50f, -5.00f, 13.72f, 4.52f, 0, 0},
++    {-1.50f, -6.50f, 13.72f, 3.53f, 0, 0},
++    {-7.00f, 4.00f, 13.72f, 1.96f, 0, 0},
++    {4.00f, -1.50f, 13.72f, 5.89f, 0, 0},
++    {-7.00f, -2.50f, 13.55f, 3.14f, 0, 0},
++    {1.00f, -6.50f, 13.72f, 5.89f, 0, 0},
++    {-5.50f, 5.00f, 13.72f, 1.37f, 0, 0},
++    {-7.00f, 6.00f, 13.72f, 1.57f, 0, 0},
++    {5.50f, -0.50f, 13.72f, 6.28f, 0, 0},
++    {-7.00f, -0.50f, 13.55f, 3.14f, 0, 0},
++    {2.50f, -5.50f, 13.72f, 5.30f, 0, 0},
++    {-3.50f, 5.50f, 13.72f, 2.16f, 0, 0},
++    {4.00f, 1.50f, 13.72f, 0.39f, 0, 0},
++    {4.50f, -5.00f, 14.56f, 5.50f, 0, 0},
++    {1.00f, 7.00f, 13.72f, 2.75f, 2, 0},
++    {-2.50f, -5.00f, 13.72f, 1.37f, 2, 0},
++    {2.50f, 2.50f, 13.72f, 2.75f, 2, 0},
++    {-1.50f, 5.50f, 13.72f, 5.50f, 2, 0},
++    {-6.50f, 1.50f, 13.53f, 6.28f, 2, 0},
++    {3.00f, -3.50f, 13.72f, 3.14f, 2, 0},
++    {3.50f, 4.00f, 13.72f, 3.14f, 2, 0},
++    {1.50f, 5.00f, 13.72f, 4.32f, 2, 0},
++    {-11.00f, -5.50f, 14.78f, 1.57f, 2, 1},
++    {-14.00f, -6.50f, 16.35f, 0.00f, 1, 1},
++    {-9.50f, -6.50f, 15.12f, 0.00f, 1, 1},
++    {-7.50f, -7.00f, 14.70f, 0.00f, 1, 1},
++    {-5.50f, -7.00f, 14.51f, 0.00f, 1, 1},
++};
++
++// 3831 Subwaycar.m2.vmo: Ebene 0 14 Plätze, Ebene 1 0 Plätze, Ebenen [(201, -10.5), (82, -11.2), (82, -11.2)]
++constexpr float BORD_3831_TREPPE[][3] = {{0.00f, 0.00f, -10.47f}};
++constexpr BordPlatz BORD_3831_PLAETZE[] = {
++    {-2.00f, -4.50f, -10.47f, 4.71f, 0, 0},
++    {-1.50f, 3.50f, -10.47f, 1.57f, 0, 0},
++    {0.00f, -4.50f, -10.47f, 4.71f, 0, 0},
++    {0.50f, 3.50f, -10.47f, 1.57f, 0, 0},
++    {2.00f, -4.50f, -10.47f, 4.71f, 0, 0},
++    {2.00f, 4.50f, -10.47f, 1.57f, 0, 0},
++    {-2.50f, -2.50f, -10.57f, 1.18f, 2, 0},
++    {2.50f, 2.50f, -10.57f, 4.32f, 2, 0},
++    {2.50f, -2.50f, -10.57f, 1.96f, 2, 0},
++    {-1.50f, 1.00f, -10.47f, 0.00f, 1, 0},
++    {1.50f, -0.50f, -10.47f, 0.00f, 1, 0},
++    {0.50f, 1.50f, -10.47f, 0.00f, 1, 0},
++    {-0.50f, -2.50f, -10.47f, 0.00f, 1, 0},
++    {-2.50f, -0.50f, -10.57f, 0.00f, 1, 0},
++};
+ 
+ constexpr Bord BORDE[] = {
+     {3031, 2.00f, 5.00f, -9.50f, -6.50f, -17.92f, BORD_3031_TREPPE, 6, BORD_3031_PLAETZE, 42, true},
+@@ -190,4 +239,6 @@ constexpr Bord BORDE[] = {
+     {3015, 3.40f, 4.60f, -0.60f, 0.60f, 6.10f, BORD_3015_TREPPE, 6, BORD_3015_PLAETZE, 42, false},
+     {7087, -9.50f, -7.50f, -1.00f, 1.00f, 4.35f, BORD_7087_TREPPE, 4, BORD_7087_PLAETZE, 27, false},
+     {7446, -4.50f, -1.50f, -1.50f, 1.50f, 9.37f, BORD_7446_TREPPE, 1, BORD_7446_PLAETZE, 22, false},
++    {7636, 0.50f, 3.50f, -1.50f, 1.50f, 13.72f, BORD_7636_TREPPE, 7, BORD_7636_PLAETZE, 27, false},
++    {3831, -1.50f, 1.50f, -1.50f, 1.50f, -10.47f, BORD_3831_TREPPE, 1, BORD_3831_PLAETZE, 14, false},
+ };

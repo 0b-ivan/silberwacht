@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sun, 6 Dec 2026 13:00:00 +0100
+Subject: [PATCH] Seelenfaden: Absicht des Willens im Gemüt-Block (SW-469)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Silberwacht SW-469 (Seelenfaden Stufe 4, zu mod-playerbots 0141, auf 0018): der [GEMÜT]-Block nennt, was der Bot
+gerade tut und warum („geht zum Reitlehrer – Lebensziel: Erstes eigenes Reittier“), aus sw_bot_absicht – nur
+frische Einträge (30 min) und nicht bei „wie gewohnt“. Tabelle wird eigens träge geprüft (kommt erst mit 0141).
+---
+diff --git a/src/character/pbc_gemuet.cpp b/src/character/pbc_gemuet.cpp
+index 0c5d105..1b5f132 100644
+--- a/src/character/pbc_gemuet.cpp
++++ b/src/character/pbc_gemuet.cpp
+@@ -94,6 +94,35 @@ namespace
+         return s;
+     }
+ 
++    // SW-469: Absicht des Willens (sw_bot_absicht, kommt mit playerbots 0141) – eigene träge Prüfung
++    std::atomic<bool>    g_AbsichtDa{false};
++    std::atomic<int64_t> g_AbsichtPruefung{0};
++
++    // " Was du gerade tust: geht zum Reitlehrer – Lebensziel: …." (leer ohne frische Absicht oder bei „wie gewohnt“)
++    std::string AbsichtZeile(uint32_t guid)
++    {
++        const int64_t now = static_cast<int64_t>(std::time(nullptr));
++        if (!g_AbsichtDa)
++        {
++            if (now < g_AbsichtPruefung)
++                return std::string();
++            g_AbsichtPruefung = now + 600;
++            QueryResult t = CharacterDatabase.Query(
++                "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
++                "AND TABLE_NAME = 'sw_bot_absicht'");
++            g_AbsichtDa = t && t->Fetch()[0].Get<uint64_t>() == 1;
++            if (!g_AbsichtDa)
++                return std::string();
++        }
++        QueryResult r = CharacterDatabase.Query(fmt::format(
++            "SELECT text FROM sw_bot_absicht WHERE guid = {} AND absicht <> 'gewohnt' AND text <> '' "
++            "AND aktualisiert >= {}",
++            guid, now - 1800));
++        if (!r)
++            return std::string();
++        return fmt::format(" Was du gerade tust (Notiz über dich): {}.", r->Fetch()[0].Get<std::string>());
++    }
++
+     const char* Wert(uint32_t w)
+     {
+         static const char* const n[] = {"Ehre", "Freiheit", "deine Gilde und Gemeinschaft", "Wissen", "Reichtum",
+@@ -190,6 +219,7 @@ std::string PBC_Gemuet_Block(const PBC_CharacterSnapshot& snap)
+         block += fmt::format("; am wichtigsten ist dir {}.", Wert(f[11].Get<uint8_t>()));
+     }
+     block += ZielZeile(snap.charGuidRaw);
++    block += AbsichtZeile(snap.charGuidRaw);
+     block += " Lass das nur in Ton und Wortwahl spürbar werden, sprich es nicht aus.\n";
+     if (g_Log)
+         PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Gemüt: {} → {}", snap.charName, block);

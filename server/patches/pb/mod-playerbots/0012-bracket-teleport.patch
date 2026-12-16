@@ -1,0 +1,91 @@
+diff --git a/src/Bot/RandomBotLevelMgr.cpp b/src/Bot/RandomBotLevelMgr.cpp
+--- a/src/Bot/RandomBotLevelMgr.cpp
++++ b/src/Bot/RandomBotLevelMgr.cpp
+@@ -53,6 +53,32 @@
+     return index < configured.size() && configured[index].Pct == 0;
+ }
+ 
++// SW (Patch 0012): Nach dem Neu-Auswürfeln auf eine andere Stufe (Level Brackets, ResetBotLevel) stand der Bot
++// bis zu seinem nächsten Teleport-Ereignis (MinRandomBotTeleportInterval..Max, 1–5 h) weiter in der alten Zone –
++// ein von Stufe 3 auf 60 gesetzter Bot blieb im Wald von Elwynn. Darum wie RandomPlayerbotMgr::RandomizeFirst():
++// KI zurücksetzen, Gruppe verlassen, in ein zur neuen Stufe passendes Gebiet teleportieren.
++// Schalter: Playerbots.LevelBrackets.TeleportAfterReset (Standard 1).
++static void TeleportAfterLevelChange(Player* bot)
++{
++    if (!sPlayerbotAIConfig.LevelBracketsTeleportAfterReset)
++        return;
++
++    if (!bot || !bot->IsInWorld() || !bot->GetSession() || bot->GetSession()->IsLoggingOut() ||
++        bot->IsDuringRemoveFromWorld() || bot->InBattleground() || bot->InArena())
++        return;
++
++    PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
++    if (!botAI)
++        return;
++
++    botAI->Reset(true);
++
++    if (bot->GetGroup())
++        botAI->LeaveOrDisbandGroup();
++
++    sRandomPlayerbotMgr.RandomTeleportForLevel(bot);
++}
++
+ // Checks if the given bot is a member of any arena team.
+ static bool BotInArenaTeam(Player* bot)
+ {
+@@ -361,6 +387,9 @@
+         (team == TEAM_ALLIANCE) ? "Alliance" : "Horde", bot->GetName(),
+         botAI ? botAI->GetChatHelper()->FormatClass(bot->getClass()) : "Unknown", botOriginalLevel, newLevel,
+         factionRanges[targetRangeIndex].Lower, factionRanges[targetRangeIndex].Upper);
++
++    // SW: in ein zur neuen Stufe passendes Gebiet
++    TeleportAfterLevelChange(bot);
+ }
+ 
+ // Loads the list of social friend low GUIDs (character_social, flags = 1) into _socialFriendsList.
+@@ -845,6 +874,9 @@
+     LOG_DEBUG("playerbots", "[RandomBotLevelMgr] ResetBot: Bot '{}' - {} at level {} was reset to level {}.",
+         player->GetName(), botAI ? botAI->GetChatHelper()->FormatClass(player->getClass()) : "Unknown", currentLevel,
+         levelToResetTo);
++
++    // SW: in ein zur neuen Stufe passendes Gebiet
++    TeleportAfterLevelChange(player);
+ }
+ 
+ // Sends a bot straight to Playerbots.ResetBotLevel.SkipToLevel (or the Death Knight starting
+@@ -868,6 +900,9 @@
+     LOG_DEBUG("playerbots", "[RandomBotLevelMgr] SkipBotLevel: Bot '{}' - {} at level {} was skipped to level {}.",
+         player->GetName(), botAI ? botAI->GetChatHelper()->FormatClass(player->getClass()) : "Unknown", currentLevel,
+         levelToSkipTo);
++
++    // SW: in ein zur neuen Stufe passendes Gebiet
++    TeleportAfterLevelChange(player);
+ }
+ 
+ // Runs the periodic played-time-based reset check for bots sitting at or above MaxLevel. Only
+diff --git a/src/PlayerbotAIConfig.cpp b/src/PlayerbotAIConfig.cpp
+--- a/src/PlayerbotAIConfig.cpp
++++ b/src/PlayerbotAIConfig.cpp
+@@ -894,6 +894,9 @@
+     LevelBracketsIgnoreFriendListed = sConfigMgr->GetOption<bool>("Playerbots.LevelBrackets.IgnoreFriendListed", true);
+     LevelBracketsFlaggedProcessLimit =
+         sConfigMgr->GetOption<uint32>("Playerbots.LevelBrackets.FlaggedProcessLimit", 5);
++    // SW (Patch 0012)
++    LevelBracketsTeleportAfterReset =
++        sConfigMgr->GetOption<bool>("Playerbots.LevelBrackets.TeleportAfterReset", true);
+ 
+     ParseLevelMgrExcludeNames(sConfigMgr->GetOption<std::string>("Playerbots.LevelBrackets.ExcludeNames", ""),
+         LevelBracketsExcludeNames);
+diff --git a/src/PlayerbotAIConfig.h b/src/PlayerbotAIConfig.h
+--- a/src/PlayerbotAIConfig.h
++++ b/src/PlayerbotAIConfig.h
+@@ -519,6 +519,8 @@
+     bool LevelBracketsDynamicDistribution;
+     float LevelBracketsRealPlayerWeight;
+     bool LevelBracketsSyncFactions;
++    // SW (Patch 0012): nach dem Neu-Auswürfeln (Level Brackets, ResetBotLevel) sofort in ein passendes Gebiet
++    bool LevelBracketsTeleportAfterReset;
+ 
+     // Random bot level reset (reset random bots reaching max level). See RandomBotLevelMgr.
+     bool ResetBotLevelEnabled;

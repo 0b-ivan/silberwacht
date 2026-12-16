@@ -1,0 +1,96 @@
+SW 0121 Kriminalität: Gefangener auf dem Landweg, Iron Chain (SW-426)
+
+Auf 0120. Rückmeldung aus der Vorführung 5.12.: Der Trupp schwamm in Sturmwind durch die Kanäle, die Kette
+war zu dick. Neu: Der Gefangene geht in Etappen (Krimi.WegVoraus 100 m, länger als ein Rundentakt Weg, damit der Trupp nicht anhält) auf einem Weg ohne Wasser (PathGenerator
+mit NAV_WATER/MAGMA/SLIME ausgeschlossen, also über Brücken); ohne Landweg wie bisher direkt (Krimi.OhneWasser 0 =
+alt). Kette an beiden Wachen jetzt 58203 „Iron Chain“ (in der Vorschau ausgewählt).
+
+diff --git a/src/Ai/World/Rpg/SwKriminalitaet.cpp b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+index 6a24c40..a2fded9 100644
+--- a/src/Ai/World/Rpg/SwKriminalitaet.cpp
++++ b/src/Ai/World/Rpg/SwKriminalitaet.cpp
+@@ -19,6 +19,7 @@
+ #include "Log.h"
+ #include "ObjectMgr.h"
+ #include "ObjectAccessor.h"
++#include "PathGenerator.h"
+ #include "Player.h"
+ #include "PlayerbotAI.h"
+ #include "Playerbots.h"
+@@ -164,6 +165,8 @@ namespace
+         uint32 seit;
+         bool da;          // in der Zelle
+         ObjectGuid wache[2];
++        bool hatWeg = false;  // 0121: aktueller Wegpunkt auf dem Landweg
++        float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+     };
+     std::unordered_map<uint32, Haft> g_haft;
+     // SW 0113 (SW-423): falsche Beschuldigung – Sperre für .stellen und Zahl der Fehlgriffe heute (unter g_mx)
+@@ -321,11 +324,34 @@ namespace
+         a.arrestBis = now + std::max<uint32>(1, U("Krimi.ArrestMinuten", 10)) * MINUTE * faktor;
+         uint32 const guid = dieb->GetGUID().GetCounter();
+         if (U("Krimi.Abfuehren", 1))
+-            g_haft[guid] = Haft{NaechsteZelle(dieb), now, false, {}};
++            g_haft[guid] = Haft{NaechsteZelle(dieb), now, false, {}, false, 0.0f, 0.0f, 0.0f};
+         else
+             g_haft.erase(guid);
+     }
+ 
++    // SW 0121: Wegpunkt etwa `vor` m voraus auf einem Weg ohne Wasser (Brücken statt Kanal); false = kein Landweg
++    bool LandWegpunkt(Player* bot, Zelle const& z, float vor, float& x, float& y, float& zz)
++    {
++        PathGenerator path(bot);
++        path.SetExcludeFlags(NAV_WATER | NAV_MAGMA | NAV_SLIME);
++        if (!path.CalculatePath(z.x, z.y, z.z) || (path.GetPathType() & (PATHFIND_NOPATH | PATHFIND_SHORTCUT)))
++            return false;
++        Movement::PointsArray const& pts = path.GetPath();
++        if (pts.size() < 2)
++            return false;
++        float weg = 0.0f;
++        for (size_t i = 1; i < pts.size(); ++i)
++        {
++            weg += (pts[i] - pts[i - 1]).length();
++            x = pts[i].x;
++            y = pts[i].y;
++            zz = pts[i].z;
++            if (weg >= vor)
++                break;
++        }
++        return true;
++    }
++
+     void EskorteTempo(Player* dieb, Creature* w)
+     {
+         w->SetWalk(dieb->IsWalking());
+@@ -339,7 +365,7 @@ namespace
+         Zelle const& z = kZellen[h.zelle];
+         if (!sObjectMgr->GetCreatureTemplate(z.wache))
+             return;
+-        uint32 const kette[2] = {U("Krimi.KetteLinks", 57980), U("Krimi.KetteRechts", 57983)};
++        uint32 const kette[2] = {U("Krimi.KetteLinks", 58203), U("Krimi.KetteRechts", 58203)};
+         for (uint32 k = 0; k < 2; ++k)
+         {
+             float const a = dieb->GetOrientation() + (k ? -1.0f : 1.0f) * float(M_PI) / 2.0f;
+@@ -901,8 +927,20 @@ namespace
+                                         EskorteTempo(bot, w);
+                                 if (hier)
+                                     if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
+-                                        if (!bot->isMoving() || ai->rpgInfo.GetStatus() != RPG_GO_CAMP)
+-                                            ai->rpgInfo.ChangeToGoCamp(WorldPosition(z.map, z.x, z.y, z.z));
++                                    {
++                                        // 0121: auf dem Landweg in Etappen (WegVoraus m) statt quer durchs Wasser;
++                                        // neue Etappe, wenn die alte fast erreicht ist, damit der Trupp nicht anhält
++                                        float const vor = float(std::clamp<uint32>(U("Krimi.WegVoraus", 100), 15, 200));
++                                        bool neu = !h.hatWeg || bot->GetExactDist2d(h.wx, h.wy) < vor * 0.4f;
++                                        if (neu && U("Krimi.OhneWasser", 1))
++                                            h.hatWeg = LandWegpunkt(bot, z, vor, h.wx, h.wy, h.wz);
++                                        else if (neu)
++                                            h.hatWeg = false;
++                                        WorldPosition ziel = h.hatWeg ? WorldPosition(z.map, h.wx, h.wy, h.wz)
++                                                                      : WorldPosition(z.map, z.x, z.y, z.z);
++                                        if (neu || !bot->isMoving() || ai->rpgInfo.GetStatus() != RPG_GO_CAMP)
++                                            ai->rpgInfo.ChangeToGoCamp(ziel);
++                                    }
+                                 continue;
+                             }
+                         }

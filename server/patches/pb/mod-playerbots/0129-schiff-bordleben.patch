@@ -1,0 +1,680 @@
+SW 0129 Leben an Bord: Bots verteilen sich auf Schiffen und Zeppelinen und beschäftigen sich (SW-438)
+
+Auf 0052/0128. Bisher standen alle Mitfahrenden auf einer kleinen Stehfläche an Deck bis zur Ankunft still. Neu: Plätze
+je Modell aus den vmap-Kollisionsmodellen (tools/schiff_plaetze.py → SwSchiffBord.h): Reling (Blick nach außen), Wand
+(Rücken zur Wand), Mitte, beim Zeppelin 3031 auch das Unterdeck über die vermessene Treppe, bei den Schiffen das
+Achterdeck. Wer per AnBord an Deck gesetzt wurde, geht nach 2–7 s zu einem freien Platz (nicht reserviert, niemand steht
+dort), schaut hinaus und zeigt, setzt sich, schläft im Unterdeck, redet mit Nachbarn (Emotes) und wechselt alle 1,5–4 min
+mit 40 % den Platz. 35 s vor der Ankunft (Fahrplan) bzw. spätestens beim Anlegen geht er zur Einstiegsfläche zurück und
+steigt dort aus. Alle Wege laufen in Transporter-Koordinaten über den Hub der Ebene und die Treppe (geradeaus geprüft).
+Die Einstiegsfläche ist jetzt die geprüfte Fläche um den Hub (bisher reichte die Zeppelin-Fläche über die Treppenluke).
+Schalter Playerbots.Sw.Schiff.Bord.Enable (Vorgabe 1, 0 = alte Weise), Log „[SW Bord]“, Status zeigt den Platz.
+
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 45abcfc..c76296b 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -157,6 +157,25 @@ namespace
+     constexpr Deck ZEPPELIN_NEU = {-3.0f, 5.0f, -12.0f, -3.0f, -17.7f}; // Modell 7546
+     constexpr Deck SCHILDKROETE = {-12.0f, 4.0f, -1.5f, 1.5f, 17.0f};  // Modell 7636
+ 
++    // SW 0129 (SW-438): Leben an Bord – Plätze je Modell aus den vmaps (tools/schiff_plaetze.py)
++    struct BordPlatz
++    {
++        float x, y, z, o;  // Transporter-Koordinaten, Blickrichtung am Platz
++        uint8 art;         // 0 Reling (Blick nach außen), 1 Mitte, 2 Wand (Rücken zur Wand)
++        uint8 ebene;       // 0 Hauptdeck, 1 zweite Ebene (Unterdeck bzw. Achterdeck)
++    };
++    struct Bord
++    {
++        uint32 display;                 // GameObjectDisplayInfo des Transporters
++        float ex0, ex1, ey0, ey1, ez;   // Einstiegsfläche um den Hub des Hauptdecks
++        float const (*treppe)[3];       // Hub Hauptdeck → Hub zweite Ebene (erster Punkt = Hub Hauptdeck)
++        uint8 nTreppe;
++        BordPlatz const* plaetze;
++        uint8 nPlaetze;
++        bool unterdeck;                 // zweite Ebene ist ein Unterdeck (dort wird auch geschlafen)
++    };
++#include "SwSchiffBord.h"
++
+     struct Route
+     {
+         uint32 entry;       // gameobject_template (Typ 15, MotionTransport)
+@@ -553,7 +572,25 @@ namespace
+         uint32 bahnBis = 0;                  // verweilt am Bahnsteig bis (getMSTime, 0 = nicht)
+         uint32 bummelMs = 0;                 // nächster Platzwechsel beim Verweilen
+         uint32 bummelNr = 0;
++        // SW 0129 (SW-438): Leben an Bord
++        uint8 bord = 0;                      // BORD_AUS …
++        int8 platz = -1;                     // gewählter Platz (Index in Bord::plaetze)
++        uint8 ebene = 0;                     // Ebene, auf der der Bot steht bzw. ankommt
++        uint32 bordTransport = 0;            // Transporter (GUID-Zähler)
++        uint32 bordMs = 0;                   // nächste Beschäftigung
++        uint32 wechselMs = 0;                // nächster möglicher Platzwechsel
++        uint8 wechselNr = 0;
+     };
++    enum : uint8
++    {
++        BORD_AUS = 0,  // alte Weise: steht still auf seinem Deckplatz (oder nicht von uns an Bord gesetzt)
++        BORD_EINSTIEG, // steht an der Einstiegsfläche
++        BORD_HIN,      // geht zu seinem Platz
++        BORD_PLATZ,    // am Platz, beschäftigt sich
++        BORD_ZURUECK,  // geht zurück zur Einstiegsfläche (Ankunft naht)
++        BORD_BEREIT,   // an der Einstiegsfläche, bereit zum Aussteigen
++    };
++    char const* const BORD_NAME[] = {"aus", "Einstieg", "geht zum Platz", "am Platz", "geht zum Ausstieg", "bereit"};
+     std::mutex gMutex;
+     std::unordered_map<uint32, Reise> gReisen;
+ 
+@@ -2097,10 +2134,31 @@ namespace
+ 
+     uint32 Hash(Player* bot, uint32 salz) { return (bot->GetGUID().GetCounter() + salz) * 2654435761u; }
+ 
+-    // fester Stehplatz je Bot an Deck (Transporter-Koordinaten)
+-    void DeckLokal(Player* bot, Deck const& d, float& x, float& y, float& z)
++    bool BordAn() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Schiff.Bord.Enable", true); }
++
++    // SW 0129: Plätze an Bord für das Modell dieses Transporters (nullptr = alte Weise)
++    Bord const* BordVon(Transport const* t)
++    {
++        if (!t || !BordAn())
++            return nullptr;
++        uint32 const d = t->GetGOInfo()->displayId;
++        for (Bord const& b : BORDE)
++            if (b.display == d)
++                return &b;
++        return nullptr;
++    }
++
++    // fester Stehplatz je Bot an Deck (Transporter-Koordinaten); seit 0129 auf der geprüften Einstiegsfläche
++    void DeckLokal(Player* bot, Deck const& d, MotionTransport* t, float& x, float& y, float& z)
+     {
+         uint32 const h = Hash(bot, 17);
++        if (Bord const* b = BordVon(t))
++        {
++            x = b->ex0 + float(h % 1000) / 1000.0f * (b->ex1 - b->ex0);
++            y = b->ey0 + float((h >> 10) % 1000) / 1000.0f * (b->ey1 - b->ey0);
++            z = b->ez + 0.1f;
++            return;
++        }
+         x = d.x0 + float(h % 1000) / 1000.0f * (d.x1 - d.x0);
+         y = d.y0 + float((h >> 10) % 1000) / 1000.0f * (d.y1 - d.y0);
+         z = d.z + 0.1f;
+@@ -2109,7 +2167,7 @@ namespace
+     G3D::Vector3 DeckWelt(Player* bot, MotionTransport* t, Route const& ro)
+     {
+         float x, y, z, o = 0.0f;
+-        DeckLokal(bot, ro.deck, x, y, z);
++        DeckLokal(bot, ro.deck, t, x, y, z);
+         t->CalculatePassengerPosition(x, y, z, &o);
+         return G3D::Vector3(x, y, z);
+     }
+@@ -2120,7 +2178,7 @@ namespace
+         if (bot->movespline && !bot->movespline->Finalized())
+             bot->StopMovingOnCurrentPos();
+         float lx, ly, lz;
+-        DeckLokal(bot, ro.deck, lx, ly, lz);
++        DeckLokal(bot, ro.deck, t, lx, ly, lz);
+         G3D::Vector3 const w = DeckWelt(bot, t, ro);
+         bot->GetMap()->PlayerRelocation(bot, w.x, w.y, w.z, t->GetOrientation());
+         t->AddPassenger(bot, true);
+@@ -2797,6 +2855,289 @@ namespace
+                      drin ? "geht aus der Tiefenbahn hinaus nach" : "besucht den Bahnhof der Tiefenbahn in", BAHNHOEFE[b].name);
+         return true;
+     }
++    // ------------------------------------------------------------------------ SW 0129 (SW-438): Leben an Bord
++    // Wer von uns an Bord gesetzt wurde, steht nicht mehr still an der Einstiegsfläche: er geht zu einem freien Platz
++    // (Reling, Wand, Mitte; beim Zeppelin auch ins Unterdeck), schaut hinaus, setzt sich, schläft unten, redet mit
++    // Nachbarn und wechselt ab und zu den Platz. Vor der Ankunft geht er zur Einstiegsfläche zurück und steigt dort aus.
++    // Alle Wege laufen über den Hub der Ebene und die vermessene Treppe (geradeaus geprüft in tools/schiff_plaetze.py).
++
++    G3D::Vector3 BordHub(Bord const& b, uint8 ebene)
++    {
++        float const* p = b.treppe[ebene && b.nTreppe > 1 ? b.nTreppe - 1 : 0];
++        return G3D::Vector3(p[0], p[1], p[2]);
++    }
++
++    G3D::Vector3 BordLokal(Player* bot)
++    {
++        return G3D::Vector3(bot->GetTransOffsetX(), bot->GetTransOffsetY(), bot->GetTransOffsetZ());
++    }
++
++    // Weg in Transporter-Koordinaten von der Ebene „von“ (über ihren Hub und ggf. die Treppe) bis zum Ziel auf „nach“
++    std::vector<G3D::Vector3> BordWeg(Bord const& b, uint8 von, uint8 nach, G3D::Vector3 const& ziel)
++    {
++        std::vector<G3D::Vector3> w;
++        w.push_back(BordHub(b, von));
++        if (von != nach && b.nTreppe > 1)
++        {
++            if (von == 0)
++                for (uint8 i = 1; i < b.nTreppe; ++i)
++                    w.emplace_back(b.treppe[i][0], b.treppe[i][1], b.treppe[i][2]);
++            else
++                for (int i = b.nTreppe - 2; i >= 0; --i)
++                    w.emplace_back(b.treppe[i][0], b.treppe[i][1], b.treppe[i][2]);
++        }
++        w.push_back(ziel);
++        return w;
++    }
++
++    // auf dem Transporter laufen: Spline in Transporter-Koordinaten, ohne Wegsuche (Decks liegen nicht im Navmesh)
++    bool BordLaufen(Player* bot, std::vector<G3D::Vector3> const& punkte, bool eilig, float blick)
++    {
++        if (bot->getStandState() != UNIT_STAND_STATE_STAND)
++            bot->SetStandState(UNIT_STAND_STATE_STAND);
++        Movement::PointsArray pfad;
++        pfad.push_back(BordLokal(bot));  // wird beim Start durch die echte Position ersetzt
++        for (G3D::Vector3 const& p : punkte)
++            if ((p - pfad.back()).length() > 0.3f)
++                pfad.push_back(p);
++        if (pfad.size() < 2)
++            return false;
++        bot->GetMotionMaster()->Clear();
++        Movement::MoveSplineInit init(bot);
++        init.DisableTransportPathTransformations();
++        init.MovebyPath(pfad);
++        init.SetWalk(!eilig);
++        init.SetVelocity(std::max(1.0f, bot->GetSpeed(eilig ? MOVE_RUN : MOVE_WALK)));
++        if (!std::isnan(blick))
++            init.SetFacing(blick);
++        init.Launch();
++        return true;
++    }
++
++    // stehen bleiben und in Transporter-Richtung o schauen
++    void BordDrehen(Player* bot, float o)
++    {
++        if (InBewegung(bot) || bot->getStandState() != UNIT_STAND_STATE_STAND)
++            return;
++        G3D::Vector3 const p = BordLokal(bot);
++        Movement::MoveSplineInit init(bot);
++        init.DisableTransportPathTransformations();
++        init.MoveTo(p.x, p.y, p.z, false, true);
++        init.SetFacing(o);
++        init.Launch();
++    }
++
++    // ms bis der Transporter an Seite „seite“ der Route anlegt (0 = unbekannt)
++    uint32 AnkunftIn(MotionTransport* t, int route, int seite)
++    {
++        Fahrplan const& p = Plan(route);
++        if (!t || !p.ok)
++            return 0;
++        uint32 const periode = t->GetPeriod() ? t->GetPeriod() : p.periode;
++        if (!periode)
++            return 0;
++        uint32 const jetzt = t->GetPathProgress() % periode;
++        return (p.an[seite] + periode - jetzt) % periode;
++    }
++
++    // freien Platz wählen: nicht reserviert (andere Reisende auf diesem Transporter), niemand steht dort (Besatzung,
++    // Händler, Spieler). Mit zweiter Ebene geht etwa jeder Dritte dorthin.
++    int BordWaehle(Player* bot, Reise& r, MotionTransport* t, Bord const& b)
++    {
++        std::vector<bool> belegt(b.nPlaetze, false);
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            for (auto const& [guid, o] : gReisen)
++                if (&o != &r && o.phase == P_FAHREN && o.bordTransport == r.bordTransport && o.platz >= 0 &&
++                    o.platz < b.nPlaetze && (o.bord == BORD_HIN || o.bord == BORD_PLATZ))
++                    belegt[o.platz] = true;
++        }
++        for (WorldObject* w : t->GetPassengers())
++        {
++            if (!w || w == bot || !w->IsInWorld() || w->GetTypeId() == TYPEID_GAMEOBJECT)
++                continue;
++            for (uint8 i = 0; i < b.nPlaetze; ++i)
++            {
++                float const dx = w->GetTransOffsetX() - b.plaetze[i].x, dy = w->GetTransOffsetY() - b.plaetze[i].y,
++                            dz = w->GetTransOffsetZ() - b.plaetze[i].z;
++                if (dx * dx + dy * dy < 1.3f * 1.3f && std::fabs(dz) < 2.0f)
++                    belegt[i] = true;
++            }
++        }
++        uint8 const wunsch = (b.nTreppe > 1 && urand(1, 100) <= 35) ? 1 : 0;
++        uint32 const start = Hash(bot, 23 + r.wechselNr) % b.nPlaetze;
++        for (int durchgang = 0; durchgang < 2; ++durchgang)
++            for (uint8 k = 0; k < b.nPlaetze; ++k)
++            {
++                uint8 const i = (start + k) % b.nPlaetze;
++                if (belegt[i] || int(i) == r.platz || (durchgang == 0 && b.plaetze[i].ebene != wunsch))
++                    continue;
++                return i;
++            }
++        return -1;
++    }
++
++    char const* const BORD_ART[] = {"Reling", "Mitte", "Wand"};
++
++    void BordZumPlatz(Player* bot, Reise& r, MotionTransport* t, Bord const& b, bool vomEinstieg)
++    {
++        int const i = BordWaehle(bot, r, t, b);
++        if (i < 0)
++            return;
++        BordPlatz const& p = b.plaetze[i];
++        // Mitte: Blick zufällig; sonst wie vermessen (Reling nach außen, Wand mit dem Rücken zur Wand)
++        float const blick = p.art == 1 ? float(Hash(bot, 29 + r.wechselNr) % 628) / 100.0f : p.o;
++        if (!BordLaufen(bot, BordWeg(b, vomEinstieg ? 0 : r.ebene, p.ebene, G3D::Vector3(p.x, p.y, p.z)), false, blick))
++            return;
++        r.platz = int8(i);
++        r.bord = BORD_HIN;
++        r.bordMs = getMSTime();
++        if (LogAn())
++            LOG_INFO("playerbots", "[SW Bord] {} geht zu Platz {} ({}, Ebene {})", bot->GetName(), i, BORD_ART[p.art], p.ebene);
++    }
++
++    void BordZurueck(Player* bot, Reise& r, MotionTransport* t, Route const& ro, Bord const& b, bool eilig)
++    {
++        float lx, ly, lz;
++        DeckLokal(bot, ro.deck, t, lx, ly, lz);
++        BordLaufen(bot, BordWeg(b, r.ebene, 0, G3D::Vector3(lx, ly, lz)), eilig, NAN);
++        r.bord = BORD_ZURUECK;
++        r.platz = -1;
++        r.bordMs = getMSTime();
++        if (LogAn())
++            LOG_INFO("playerbots", "[SW Bord] {} geht zum Ausstieg ({})", bot->GetName(), eilig ? "eilig" : "gemütlich");
++    }
++
++    // an Bord gesetzt (AnBord): ab jetzt eigener Platz
++    void BordBeginn(Reise& r, MotionTransport* t)
++    {
++        r.bord = BordVon(t) ? BORD_EINSTIEG : BORD_AUS;
++        r.platz = -1;
++        r.ebene = 0;
++        r.bordTransport = t ? t->GetGUID().GetCounter() : 0;
++        r.bordMs = getMSTime() + urand(2000, 7000);
++        r.wechselMs = getMSTime() + urand(90000, 200000);
++    }
++
++    // Nachbar für ein Gespräch: ein anderer Spieler auf diesem Transporter, der steht und nah ist
++    Player* BordNachbar(Player* bot, MotionTransport* t)
++    {
++        Player* best = nullptr;
++        float bestD = 3.5f * 3.5f;
++        for (WorldObject* w : t->GetPassengers())
++        {
++            Player* p = w ? w->ToPlayer() : nullptr;
++            if (!p || p == bot || !p->IsInWorld() || !p->IsAlive() || p->getStandState() != UNIT_STAND_STATE_STAND)
++                continue;
++            float const dx = p->GetTransOffsetX() - bot->GetTransOffsetX(), dy = p->GetTransOffsetY() - bot->GetTransOffsetY();
++            float const d = dx * dx + dy * dy;
++            if (d < bestD && std::fabs(p->GetTransOffsetZ() - bot->GetTransOffsetZ()) < 1.5f)
++            {
++                bestD = d;
++                best = p;
++            }
++        }
++        return best;
++    }
++
++    // Takt an Bord (P_FAHREN); true = Bot ist mit sich beschäftigt (kein Stillstand erzwingen)
++    void BordTakt(Player* bot, Reise& r, MotionTransport* t, Bord const& b, uint32 ankunft)
++    {
++        uint32 const now = getMSTime();
++        switch (r.bord)
++        {
++            case BORD_EINSTIEG:
++                if (ankunft && ankunft < 45 * IN_MILLISECONDS)
++                    return;  // kurze Fahrt (oder gleich da): an der Einstiegsfläche bleiben
++                if (now >= r.bordMs && !InBewegung(bot))
++                {
++                    BordZumPlatz(bot, r, t, b, true);
++                    if (r.bord == BORD_EINSTIEG)
++                        r.bordMs = now + urand(5000, 15000);  // alles belegt: später noch einmal
++                }
++                return;
++            case BORD_HIN:
++                if (InBewegung(bot))
++                {
++                    if ((now - r.bordMs) > 60 * IN_MILLISECONDS)
++                        bot->StopMovingOnCurrentPos();
++                    return;
++                }
++                if (r.platz >= 0)
++                {
++                    BordPlatz const& p = b.plaetze[r.platz];
++                    // Weg abgebrochen (Kartenwechsel des Transporters, Teleport): Rest nachholen
++                    if ((BordLokal(bot) - G3D::Vector3(p.x, p.y, p.z)).length() > 1.5f &&
++                        (now - r.bordMs) < 60 * IN_MILLISECONDS &&
++                        BordLaufen(bot, BordWeg(b, r.ebene, p.ebene, G3D::Vector3(p.x, p.y, p.z)), false, p.o))
++                        return;
++                    r.ebene = p.ebene;
++                }
++                r.bord = BORD_PLATZ;
++                r.bordMs = now + urand(500, 2500);
++                return;
++            case BORD_PLATZ:
++            {
++                if (now < r.bordMs || InBewegung(bot) || r.platz < 0)
++                    return;
++                BordPlatz const& p = b.plaetze[r.platz];
++                r.bordMs = now + urand(8000, 22000);
++                if (now >= r.wechselMs)
++                {
++                    r.wechselMs = now + urand(90000, 240000);
++                    if (urand(1, 100) <= 40)
++                    {
++                        ++r.wechselNr;
++                        BordZumPlatz(bot, r, t, b, false);
++                        if (r.bord == BORD_HIN)
++                            return;
++                    }
++                }
++                uint8 const st = bot->getStandState();
++                uint32 const w = urand(1, 100);
++                if (st != UNIT_STAND_STATE_STAND)
++                {
++                    if (w <= 12)
++                        bot->SetStandState(UNIT_STAND_STATE_STAND);
++                    return;
++                }
++                if (Player* n = BordNachbar(bot, t); n && w <= 55)
++                {
++                    BordDrehen(bot, std::atan2(n->GetTransOffsetY() - bot->GetTransOffsetY(),
++                                               n->GetTransOffsetX() - bot->GetTransOffsetX()));
++                    static uint32 const reden[] = {EMOTE_ONESHOT_TALK, EMOTE_ONESHOT_TALK, EMOTE_ONESHOT_TALK,
++                                                   EMOTE_ONESHOT_LAUGH, EMOTE_ONESHOT_YES, EMOTE_ONESHOT_QUESTION,
++                                                   EMOTE_ONESHOT_EXCLAMATION, EMOTE_ONESHOT_NO};
++                    bot->HandleEmoteCommand(reden[urand(0, 7)]);
++                    return;
++                }
++                if (p.art == 0)  // Reling: hinausschauen, ab und zu auf etwas zeigen
++                {
++                    BordDrehen(bot, p.o);
++                    if (w <= 20)
++                        bot->HandleEmoteCommand(EMOTE_ONESHOT_POINT);
++                    return;
++                }
++                if (p.art == 2 && w <= 70)  // Wand: hinsetzen, im Unterdeck auch schlafen
++                {
++                    bot->SetStandState(b.unterdeck && p.ebene == 1 && urand(0, 2) == 0 ? UNIT_STAND_STATE_SLEEP
++                                                                                       : UNIT_STAND_STATE_SIT);
++                    return;
++                }
++                if (p.art == 1 && w <= 25)
++                    bot->SetStandState(UNIT_STAND_STATE_SIT);
++                return;
++            }
++            case BORD_ZURUECK:
++                if (InBewegung(bot) && (now - r.bordMs) < 40 * IN_MILLISECONDS)
++                    return;
++                r.bord = BORD_BEREIT;
++                r.ebene = 0;
++                return;
++            default:
++                return;
++        }
++    }
+ }  // namespace
+ 
+ namespace SwSchiff
+@@ -3088,6 +3429,8 @@ namespace SwSchiff
+         auto zurueckWarten = [&](char const* warum)
+         {
+             log(warum);
++            r.bord = BORD_AUS;  // SW 0129
++            r.platz = -1;
+             if (Transport* t = bot->GetTransport())
+                 t->RemovePassenger(bot, true);
+             if (++r.fehl >= 3)
+@@ -3183,6 +3526,7 @@ namespace SwSchiff
+                 if (d < 4.0f || (InBewegung(bot) && d < 8.0f))
+                 {
+                     AnBord(bot, t, ro);
++                    BordBeginn(r, t);  // SW 0129
+                     Setze(r, P_FAHREN);
+                     log("ist an Bord");
+                     return true;
+@@ -3212,6 +3556,7 @@ namespace SwSchiff
+                     if (nah && bot->GetExactDist2d(nah) < 40.0f && !bot->IsInWater())
+                     {
+                         AnBord(bot, nah, ro);
++                        BordBeginn(r, nah);  // SW 0129
+                         log("wieder an Bord gesetzt");
+                         return true;
+                     }
+@@ -3222,10 +3567,30 @@ namespace SwSchiff
+                     }
+                     return zurueckWarten("ist von Bord gefallen");
+                 }
+-                if (InBewegung(bot))
+-                    bot->StopMovingOnCurrentPos();
++                // SW 0129 (SW-438): an Bord verteilen und beschäftigen; vor der Ankunft zurück zur Einstiegsfläche
++                Bord const* b = r.bord != BORD_AUS && r.bordTransport == t->GetGUID().GetCounter() ? BordVon(t) : nullptr;
++                if (!b)
++                {
++                    r.bord = BORD_AUS;
++                    if (InBewegung(bot))
++                        bot->StopMovingOnCurrentPos();
++                }
++                else
++                {
++                    bool const liegt = t->GetMapId() == nach.map && HaltRest(t, leg.route, 1 - s) > 0;
++                    uint32 const ankunft = liegt ? 0 : AnkunftIn(t, leg.route, 1 - s);
++                    if ((r.bord == BORD_HIN || r.bord == BORD_PLATZ) && (liegt || (ankunft && ankunft < 35 * IN_MILLISECONDS)))
++                        BordZurueck(bot, r, t, ro, *b, liegt || ankunft < 20 * IN_MILLISECONDS);
++                    BordTakt(bot, r, t, *b, ankunft);
++                    if (liegt && r.bord != BORD_EINSTIEG && r.bord != BORD_BEREIT)
++                        return true;  // erst an der Einstiegsfläche aussteigen
++                    if (liegt && InBewegung(bot))
++                        bot->StopMovingOnCurrentPos();
++                }
+                 if (t->GetMapId() == nach.map && HaltRest(t, leg.route, 1 - s) > 0 && seit > 5 * IN_MILLISECONDS)
+                 {
++                    r.bord = BORD_AUS;  // SW 0129
++                    r.platz = -1;
+                     t->RemovePassenger(bot, true);
+                     Laufen(bot, botAI, KanteVon(bot, leg.route, 1 - s));
+                     Setze(r, P_AUSSTEIGEN);
+@@ -3322,7 +3687,11 @@ namespace SwSchiff
+                 for (auto const& [guid, r] : gReisen)
+                     zeilen.emplace_back(guid, std::string(PHASE_NAME[r.phase]) + " seit " +
+                                                   std::to_string(GetMSTimeDiffToNow(r.phaseMs) / 1000) + " s, " + r.grund + ": " +
+-                                                  Beschreibung(r));
++                                                  Beschreibung(r) +
++                                                  (r.phase == P_FAHREN && r.bord
++                                                       ? " [an Bord: " + std::string(BORD_NAME[r.bord]) + ", Platz " +
++                                                             std::to_string(r.platz) + ", Ebene " + std::to_string(r.ebene) + "]"
++                                                       : std::string()));
+             }
+             LOG_INFO("playerbots", "[SW Schiff] {} Reisen unterwegs", zeilen.size());
+             for (auto const& [guid, z] : zeilen)
+diff --git a/src/Mgr/Travel/SwSchiffBord.h b/src/Mgr/Travel/SwSchiffBord.h
+new file mode 100644
+index 0000000..6fabafc
+--- /dev/null
++++ b/src/Mgr/Travel/SwSchiffBord.h
+@@ -0,0 +1,193 @@
++// Erzeugt von tools/schiff_plaetze.py (SW-438) aus den vmaps – nicht von Hand ändern.
++// Transporter-Koordinaten; art 0 = Reling (Blick nach außen), 1 = Mitte, 2 = Wand (Rücken zur Wand).
++#pragma once
++
++// 3031 Transport_Zeppelin.wmo.vmo: Ebene 0 22 Plätze, Ebene 1 20 Plätze, Ebenen [(1263, -17.2), (619, -23.7), (140, -22.0)]
++constexpr float BORD_3031_TREPPE[][3] = {{3.50f, -8.00f, -17.92f}, {-0.50f, -8.00f, -18.30f}, {-5.00f, -6.00f, -21.98f}, {-5.00f, -4.50f, -21.95f}, {-2.50f, -4.50f, -23.78f}, {-2.00f, -4.50f, -23.77f}};
++constexpr BordPlatz BORD_3031_PLAETZE[] = {
++    {2.00f, -1.00f, -17.91f, 1.57f, 0, 0},
++    {4.00f, -2.00f, -17.92f, 1.57f, 0, 0},
++    {-0.50f, -14.50f, -17.91f, 4.71f, 0, 0},
++    {6.00f, -2.50f, -17.83f, 1.18f, 0, 0},
++    {1.50f, -14.50f, -17.91f, 4.71f, 0, 0},
++    {-8.50f, -1.00f, -17.20f, 1.77f, 0, 0},
++    {3.50f, -14.50f, -17.92f, 4.71f, 0, 0},
++    {-6.50f, -1.50f, -17.63f, 1.96f, 0, 0},
++    {-9.00f, -14.50f, -17.10f, 4.52f, 0, 0},
++    {-5.50f, -16.00f, -17.82f, 4.52f, 0, 0},
++    {-7.00f, -15.00f, -17.49f, 4.52f, 0, 0},
++    {5.50f, -14.00f, -17.86f, 5.16f, 0, 0},
++    {-3.50f, -1.50f, -17.88f, 1.37f, 0, 0},
++    {-5.00f, -0.50f, -17.77f, 1.85f, 0, 0},
++    {7.50f, -4.00f, -17.76f, 3.14f, 2, 0},
++    {7.50f, -11.50f, -17.78f, 3.14f, 2, 0},
++    {5.50f, -10.00f, -17.85f, 3.93f, 2, 0},
++    {-1.50f, -5.00f, -17.90f, 1.37f, 2, 0},
++    {5.50f, -8.00f, -17.85f, 3.14f, 2, 0},
++    {-2.00f, -11.00f, -17.88f, 4.52f, 2, 0},
++    {5.50f, -6.00f, -17.85f, 2.55f, 2, 0},
++    {0.00f, -10.50f, -17.95f, 5.89f, 2, 0},
++    {5.50f, -3.00f, -23.66f, 4.71f, 2, 1},
++    {9.50f, -12.50f, -23.59f, 1.57f, 2, 1},
++    {-1.50f, -6.50f, -23.77f, 5.89f, 2, 1},
++    {9.50f, -5.00f, -23.59f, 2.55f, 2, 1},
++    {7.50f, -3.00f, -23.62f, 4.71f, 2, 1},
++    {-1.50f, -12.50f, -23.77f, 1.03f, 2, 1},
++    {9.00f, -10.50f, -23.59f, 3.34f, 2, 1},
++    {9.50f, -3.00f, -23.59f, 4.71f, 2, 1},
++    {0.50f, -12.50f, -23.73f, 1.57f, 2, 1},
++    {-2.00f, -3.00f, -23.77f, 4.91f, 2, 1},
++    {-1.50f, -10.50f, -23.76f, 6.09f, 2, 1},
++    {2.50f, -12.50f, -23.70f, 1.57f, 2, 1},
++    {7.50f, -11.50f, -23.62f, 0.00f, 1, 1},
++    {1.00f, -8.00f, -23.72f, 0.00f, 1, 1},
++    {3.00f, -9.00f, -23.69f, 0.00f, 1, 1},
++    {5.00f, -10.00f, -23.66f, 0.00f, 1, 1},
++    {7.00f, -9.50f, -23.63f, 0.00f, 1, 1},
++    {2.50f, -7.00f, -23.70f, 0.00f, 1, 1},
++    {0.50f, -6.00f, -23.73f, 0.00f, 1, 1},
++    {4.50f, -8.00f, -23.67f, 0.00f, 1, 1},
++};
++
++// 7546 Transport_Horde_Zeppelin.wmo.vmo: Ebene 0 22 Plätze, Ebene 1 0 Plätze, Ebenen [(1494, -17.2), (454, -16.7), (71, -14.0)]
++constexpr float BORD_7546_TREPPE[][3] = {{1.00f, -7.50f, -17.92f}};
++constexpr BordPlatz BORD_7546_PLAETZE[] = {
++    {7.50f, -11.50f, -17.76f, 0.20f, 0, 0},
++    {7.50f, -4.00f, -17.77f, 6.09f, 0, 0},
++    {-1.00f, 0.50f, -17.90f, 1.77f, 0, 0},
++    {-10.00f, -2.00f, -16.94f, 1.77f, 0, 0},
++    {2.00f, -1.00f, -17.90f, 1.46f, 0, 0},
++    {0.50f, -15.00f, -17.91f, 5.11f, 0, 0},
++    {-18.00f, -5.00f, -15.81f, 2.16f, 0, 0},
++    {4.00f, -1.50f, -17.85f, 1.77f, 0, 0},
++    {-8.00f, -2.50f, -17.17f, 1.57f, 0, 0},
++    {2.50f, -15.00f, -17.86f, 4.71f, 0, 0},
++    {-20.50f, -10.00f, -15.36f, 4.32f, 0, 0},
++    {-17.50f, -11.50f, -15.88f, 4.32f, 0, 0},
++    {6.50f, -2.00f, -17.79f, 1.37f, 0, 0},
++    {7.00f, -9.50f, -17.79f, 0.00f, 0, 0},
++    {-15.00f, -11.50f, -16.26f, 1.37f, 2, 0},
++    {-21.50f, -8.00f, -15.47f, 6.28f, 2, 0},
++    {-14.50f, -4.00f, -16.34f, 4.91f, 2, 0},
++    {5.50f, -13.50f, -17.80f, 1.96f, 2, 0},
++    {-12.50f, -3.50f, -16.65f, 5.11f, 2, 0},
++    {-19.50f, -6.00f, -15.57f, 5.11f, 2, 0},
++    {0.00f, -1.00f, -17.93f, 3.93f, 2, 0},
++    {-16.50f, -6.00f, -16.04f, 0.00f, 1, 0},
++};
++
++// 3015 Transportship.wmo.vmo: Ebene 0 22 Plätze, Ebene 1 20 Plätze, Ebenen [(3637, 6.1), (2188, 11.9), (626, 17.7)]
++constexpr float BORD_3015_TREPPE[][3] = {{4.00f, 0.00f, 6.10f}, {25.00f, -4.50f, 6.10f}, {25.50f, -2.50f, 6.97f}, {25.50f, 3.50f, 10.98f}, {23.00f, 4.50f, 11.51f}, {21.00f, 4.00f, 11.96f}};
++constexpr BordPlatz BORD_3015_PLAETZE[] = {
++    {28.00f, -7.50f, 6.10f, 0.39f, 0, 0},
++    {27.00f, 8.00f, 6.10f, 1.96f, 0, 0},
++    {18.00f, -9.50f, 6.10f, 4.71f, 0, 0},
++    {22.50f, -4.50f, 6.10f, 1.57f, 0, 0},
++    {9.00f, 10.50f, 6.10f, 1.37f, 0, 0},
++    {29.00f, 8.00f, 6.10f, 1.69f, 0, 0},
++    {22.00f, 4.50f, 6.10f, 5.11f, 0, 0},
++    {20.50f, -9.50f, 6.10f, 5.11f, 0, 0},
++    {11.00f, 10.50f, 6.10f, 1.96f, 0, 0},
++    {28.00f, -5.50f, 6.10f, 6.28f, 0, 0},
++    {9.50f, -10.50f, 6.10f, 4.71f, 0, 0},
++    {13.50f, 10.00f, 6.10f, 1.37f, 0, 0},
++    {24.00f, 4.50f, 6.11f, 4.32f, 0, 0},
++    {21.50f, -8.00f, 6.10f, 5.89f, 0, 0},
++    {6.50f, 11.50f, 6.10f, 4.12f, 2, 0},
++    {30.50f, 6.00f, 6.10f, 3.14f, 2, 0},
++    {4.00f, -9.50f, 6.10f, 6.28f, 2, 0},
++    {4.00f, -2.00f, 6.10f, 0.20f, 2, 0},
++    {21.00f, -3.50f, 6.10f, 3.14f, 2, 0},
++    {3.50f, 6.00f, 6.10f, 5.30f, 2, 0},
++    {6.50f, -10.50f, 6.10f, 2.75f, 2, 0},
++    {24.50f, -5.00f, 6.10f, 4.71f, 2, 0},
++    {11.00f, 9.00f, 11.67f, 5.11f, 2, 1},
++    {4.00f, -9.50f, 11.41f, 0.98f, 2, 1},
++    {2.50f, 6.50f, 11.41f, 4.71f, 2, 1},
++    {14.00f, 8.00f, 11.85f, 4.71f, 2, 1},
++    {5.00f, -2.00f, 11.60f, 4.32f, 2, 1},
++    {6.50f, -9.50f, 11.48f, 2.75f, 2, 1},
++    {13.00f, 9.50f, 11.74f, 3.53f, 2, 1},
++    {3.00f, -7.50f, 11.43f, 0.98f, 2, 1},
++    {16.00f, 8.00f, 11.93f, 4.71f, 2, 1},
++    {7.00f, -2.00f, 11.68f, 4.91f, 2, 1},
++    {22.50f, 5.00f, 11.74f, 1.57f, 2, 1},
++    {4.00f, 7.50f, 11.47f, 5.89f, 2, 1},
++    {12.00f, 1.00f, 11.91f, 0.00f, 1, 1},
++    {5.50f, 4.50f, 11.58f, 0.00f, 1, 1},
++    {17.50f, 5.50f, 12.06f, 0.00f, 1, 1},
++    {7.50f, -4.00f, 11.66f, 0.00f, 1, 1},
++    {19.50f, 4.50f, 12.15f, 0.00f, 1, 1},
++    {14.00f, 0.00f, 12.01f, 0.00f, 1, 1},
++    {7.50f, 3.50f, 11.68f, 0.00f, 1, 1},
++    {9.50f, -5.00f, 11.73f, 0.00f, 1, 1},
++};
++
++// 7087 Transportship_Ne.wmo.vmo: Ebene 0 22 Plätze, Ebene 1 5 Plätze, Ebenen [(2225, 4.7), (395, 5.5), (282, 7.0)]
++constexpr float BORD_7087_TREPPE[][3] = {{-8.50f, 0.00f, 4.35f}, {-23.00f, -6.50f, 4.39f}, {-24.50f, -7.00f, 5.05f}, {-24.00f, -7.50f, 5.77f}};
++constexpr BordPlatz BORD_7087_PLAETZE[] = {
++    {-12.00f, -8.50f, 4.24f, 4.71f, 0, 0},
++    {-5.50f, 3.00f, 4.52f, 4.91f, 0, 0},
++    {-23.00f, -2.50f, 4.39f, 2.55f, 0, 0},
++    {-14.00f, 7.50f, 4.22f, 1.77f, 0, 0},
++    {-23.00f, 5.00f, 4.39f, 4.12f, 0, 0},
++    {-13.50f, -7.50f, 4.23f, 4.52f, 0, 0},
++    {-1.50f, 8.50f, 4.74f, 1.57f, 0, 0},
++    {-16.00f, 1.50f, 4.22f, 3.53f, 0, 0},
++    {-17.50f, 2.50f, 4.17f, 4.32f, 0, 0},
++    {-6.50f, -3.00f, 4.46f, 1.18f, 0, 0},
++    {-12.00f, 7.50f, 4.24f, 1.57f, 0, 0},
++    {-10.00f, -8.50f, 4.28f, 4.71f, 0, 0},
++    {0.50f, 8.50f, 4.86f, 1.77f, 0, 0},
++    {-7.50f, -1.50f, 4.41f, 0.59f, 0, 0},
++    {-18.50f, -2.50f, 4.17f, 4.71f, 2, 0},
++    {-22.50f, -6.00f, 4.36f, 6.28f, 2, 0},
++    {-16.50f, -1.50f, 4.21f, 5.50f, 2, 0},
++    {-19.50f, 2.00f, 4.22f, 2.16f, 2, 0},
++    {-12.00f, -1.00f, 4.25f, 0.00f, 1, 0},
++    {-5.50f, -4.50f, 4.52f, 0.00f, 1, 0},
++    {-17.50f, -5.50f, 4.19f, 0.00f, 1, 0},
++    {-7.50f, 4.00f, 4.41f, 0.00f, 1, 0},
++    {-26.50f, -8.00f, 5.90f, 0.00f, 1, 1},
++    {-28.50f, -7.00f, 6.00f, 0.00f, 1, 1},
++    {-35.00f, -6.00f, 6.57f, 0.00f, 1, 1},
++    {-32.50f, -7.00f, 6.30f, 0.00f, 1, 1},
++    {-30.50f, -7.50f, 6.10f, 0.00f, 1, 1},
++};
++
++// 7446 Transport_Icebreaker_Ship.wmo.vmo: Ebene 0 22 Plätze, Ebene 1 0 Plätze, Ebenen [(3015, 9.0), (1, 9.7), (1, 9.7)]
++constexpr float BORD_7446_TREPPE[][3] = {{-3.00f, 0.00f, 9.37f}};
++constexpr BordPlatz BORD_7446_PLAETZE[] = {
++    {2.00f, -8.50f, 9.35f, 5.11f, 0, 0},
++    {-16.50f, 9.00f, 9.70f, 2.55f, 0, 0},
++    {18.00f, -8.50f, 9.81f, 0.39f, 0, 0},
++    {-14.50f, 9.50f, 9.61f, 2.75f, 0, 0},
++    {-1.50f, 10.00f, 9.35f, 0.39f, 0, 0},
++    {2.00f, 8.50f, 9.35f, 1.18f, 0, 0},
++    {0.50f, 9.50f, 9.35f, 0.79f, 0, 0},
++    {18.00f, 8.00f, 9.81f, 5.89f, 0, 0},
++    {-12.50f, 9.50f, 9.54f, 2.75f, 0, 0},
++    {-10.50f, 9.50f, 9.48f, 2.75f, 0, 0},
++    {-17.50f, -9.00f, 9.74f, 2.95f, 0, 0},
++    {-1.50f, -10.00f, 9.35f, 5.89f, 0, 0},
++    {-17.50f, 6.50f, 9.81f, 2.95f, 0, 0},
++    {-15.50f, -9.50f, 9.65f, 4.71f, 0, 0},
++    {-11.00f, -9.00f, 9.51f, 1.37f, 2, 0},
++    {-4.50f, 10.00f, 9.35f, 4.71f, 2, 0},
++    {-9.00f, -10.00f, 9.44f, 1.57f, 2, 0},
++    {8.50f, 3.00f, 9.55f, 2.16f, 2, 0},
++    {15.00f, 7.00f, 9.69f, 2.55f, 2, 0},
++    {-8.00f, -3.00f, 9.44f, 5.50f, 2, 0},
++    {2.50f, 6.50f, 9.07f, 1.37f, 2, 0},
++    {15.00f, -7.50f, 9.68f, 3.93f, 2, 0},
++};
++
++// 7636 Transport_Tuskarr_Ship.wmo.vmo: keine freie Einstiegsfläche – ausgelassen
++
++constexpr Bord BORDE[] = {
++    {3031, 2.00f, 5.00f, -9.50f, -6.50f, -17.92f, BORD_3031_TREPPE, 6, BORD_3031_PLAETZE, 42, true},
++    {7546, -0.50f, 2.50f, -9.00f, -6.00f, -17.92f, BORD_7546_TREPPE, 1, BORD_7546_PLAETZE, 22, false},
++    {3015, 3.40f, 4.60f, -0.60f, 0.60f, 6.10f, BORD_3015_TREPPE, 6, BORD_3015_PLAETZE, 42, false},
++    {7087, -9.50f, -7.50f, -1.00f, 1.00f, 4.35f, BORD_7087_TREPPE, 4, BORD_7087_PLAETZE, 27, false},
++    {7446, -4.50f, -1.50f, -1.50f, 1.50f, 9.37f, BORD_7446_TREPPE, 1, BORD_7446_PLAETZE, 22, false},
++};

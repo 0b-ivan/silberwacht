@@ -1,0 +1,86 @@
+SW 0056: Reisen – Händler ausgenommen, kurze Teleports gestrichen, Flugbuchung sicher erkannt
+
+Staging 25.11. (440 aktive Bots, Messung mit 0055):
+- Händler der Handelsgilden („Wölfe“) holt SwBotAuction zurück an ihr Auktionshaus, sobald sie > 120 yd weg sind.
+  Eine Reise kollidierte damit (Tula wurde im Flug nach Camp Taurajo zurück nach Orgrimmar gesetzt und buchte dann
+  denselben Flug noch einmal). Sie starten keine Reisen mehr.
+- Zufalls-Teleports unter Playerbots.Sw.Reisen.MinDistanz (150 yd) entfallen – das kurze Stück läuft der Bot.
+- FLUG: nach dem Buchen erst „gebucht“, gelandet erst, wenn der Bot wirklich in der Luft war (Auslöser bleibt im Flug an);
+  hebt er binnen 15 s nicht ab, läuft er.
+
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 439b6e5..adc3e9e 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -19,6 +19,7 @@
+ #include "G3D/Vector3.h"
+ #include "GameTime.h"
+ #include "Group.h"
++#include "SwBotAuction.h"
+ #include "SwPortal.h"
+ #include "LastMovementValue.h"
+ #include "Log.h"
+@@ -858,6 +859,10 @@ namespace SwSchiff
+         if (!Aktiv() || !bot || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->InBattleground() ||
+             !ZufallsBotOhneSpieler(bot) || Unterwegs(bot))
+             return false;
++        // Händler der Handelsgilden („Wölfe“) gehören an ihr Auktionshaus – SwBotAuction holt sie sonst mitten auf der
++        // Reise per Teleport zurück (Staging 25.11.: Tula im Flug nach Camp Taurajo zurück nach Orgrimmar)
++        if (SwBotAuction::IsWolf(bot))
++            return false;
+         Reise r;
+         if (!Planen(bot, mapId, x, y, z, r.legs))
+         {
+@@ -917,7 +922,10 @@ namespace SwSchiff
+                 return false;
+             return Starte(bot, mapId, x, y, z, "Teleport");
+         }
+-        // SW 0055: auch auf derselben Landmasse hinreisen statt zu springen
++        // SW 0055: auch auf derselben Landmasse hinreisen statt zu springen; ein kurzes Stück läuft der Bot ohnehin
++        if (ReisenAn() && bot && bot->IsAlive() && bot->GetMapId() == mapId && !SwBotAuction::IsWolf(bot) &&
++            bot->GetExactDist2d(x, y) < sConfigMgr->GetOption<float>("Playerbots.Sw.Reisen.MinDistanz", 150.0f))
++            return true;
+         return Reisen(bot, mapId, x, y, z, "Teleport");
+     }
+ 
+@@ -1192,7 +1200,9 @@ bool SwSchiffReiseTrigger::IsActive()
+     Reise* r = Finde(bot->GetGUID().GetCounter());
+     if (!r)
+         return false;
+-    if (!bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported())
++    // im Flug bleibt der Auslöser für einen FLUG-Abschnitt an: die Aktion merkt sich so, dass der Bot abgehoben hat
++    bool const flugAbschnitt = r->idx < r->legs.size() && r->legs[r->idx].art == FLUG;
++    if (!bot->IsAlive() || bot->IsInCombat() || (bot->IsInFlight() && !flugAbschnitt) || bot->IsBeingTeleported())
+         return false;
+     if (r->idx < r->legs.size() && r->legs[r->idx].art == SCHIFF && r->phase >= P_KANTE)
+         return false;  // macht SwSchiff::Step
+@@ -1275,7 +1285,19 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+             Leg& fl = r.legs[r.idx];
+             if (bot->IsInFlight())
+             {
+-                Setze(r, P_FAHREN);
++                if (r.phase != P_FAHREN)
++                    Setze(r, P_FAHREN);
++                return true;
++            }
++            if (r.phase == P_EINSTEIGEN)  // gebucht, aber noch nicht in der Luft
++            {
++                if (GetMSTimeDiffToNow(r.phaseMs) < 15 * IN_MILLISECONDS)
++                    return true;
++                if (LogAn())
++                    LOG_INFO("playerbots", "[SW Schiff] {} – Flug startete nicht", bot->GetName());
++                fl.art = GEHEN;
++                fl.knoten.clear();
++                Setze(r, P_LAUF);
+                 return true;
+             }
+             if (r.phase == P_FAHREN)
+@@ -1317,7 +1339,7 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+                 return zuFuss("Flug ließ sich nicht buchen");
+             if (LogAn())
+                 LOG_INFO("playerbots", "[SW Schiff] {} fliegt: {}", bot->GetName(), Beschreibung(r));
+-            Setze(r, P_FAHREN);
++            Setze(r, P_EINSTEIGEN);
+             return true;
+         }
+         case PORTAL:

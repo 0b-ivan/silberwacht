@@ -1,0 +1,185 @@
+diff --git a/packages/client/components/markdown/index.tsx b/packages/client/components/markdown/index.tsx
+index bde7882..78d01b9 100644
+--- a/packages/client/components/markdown/index.tsx
++++ b/packages/client/components/markdown/index.tsx
+@@ -30,6 +30,7 @@ import {
+   remarkMentions,
+ } from "./plugins/mentions";
+ import { remarkLinkify } from "./plugins/remarkLinkify";
++import { RenderSwDing, remarkSwDinge, swDingHandler } from "./plugins/silberwacht";
+ import {
+   RenderSpoiler,
+   remarkSpoiler,
+@@ -81,6 +82,7 @@ const components = () => ({
+   mention: RenderMention,
+   timestamp: RenderTimestamp,
+   spoiler: RenderSpoiler,
++  swding: RenderSwDing,
+ 
+   a: RenderAnchor,
+   p: elements.paragraph,
+@@ -241,6 +243,7 @@ const HTML_UNIFIED_PLUGINS = [
+   remarkCustomEmoji,
+   remarkSpoiler,
+   remarkLinkify,
++  remarkSwDinge,
+   remarkHtmlToText,
+ ];
+ 
+@@ -256,6 +259,7 @@ const htmlPipeline = HTML_UNIFIED_PLUGINS.reduce(
+       mention: mentionHandler,
+       timestamp: timestampHandler,
+       spoiler: spoilerHandler,
++      swding: swDingHandler,
+     },
+   })
+   .use(remarkInsertBreaks)
+diff --git a/packages/client/components/markdown/plugins/silberwacht.tsx b/packages/client/components/markdown/plugins/silberwacht.tsx
+new file mode 100644
+index 0000000..2931585
+--- /dev/null
++++ b/packages/client/components/markdown/plugins/silberwacht.tsx
+@@ -0,0 +1,123 @@
++/**
++ * Silberwacht SW-762: Gegenstände im Chat verlinken. „[Name]“ wird über die Website aufgelöst
++ * (GET /wp-json/sw/v1/schankraum-verweise?g=Name|…) und zum Link: im Raum „Handel“ zur Börse,
++ * sonst zur Wissensdatenbank (ohne Seite dort: Börse), eingefärbt nach Qualität wie im Spiel.
++ * Unbekannte Namen (z. B. [Thrall], [Unterstadt]) führen über die Weiterleitung schankraum-verweis zur Website-Suche. Gleiches Verhalten wie das Chatfenster der Website (schankraum-fenster.php).
++ */
++import { Show, createSignal } from "solid-js";
++
++import { Handler } from "mdast-util-to-hast";
++import { Plugin } from "unified";
++import { visit } from "unist-util-visit";
++
++import { useClient } from "@revolt/client";
++import { useSmartParams } from "@revolt/routing";
++
++type Ding = { id: number; q: number; boerse: string; wdb: string };
++
++const QFARBE = ["#9d9d9d", "#ffffff", "#1eff00", "#0070dd", "#a335ee", "#ff8000", "#e6cc80", "#e6cc80"];
++const RE_DING = /\[([^[\]\n]{2,64})\]/g;
++
++// gemeinsamer Speicher: Name → Signal (undefined = noch offen, null = kein Gegenstand)
++const speicher = new Map<string, ReturnType<typeof createSignal<Ding | null | undefined>>>();
++let offen: string[] = [];
++let zeitgeber = 0;
++
++function holen() {
++  const teil = offen.splice(0, 60);
++  if (!teil.length) return;
++  fetch("/wp-json/sw/v1/schankraum-verweise?g=" + encodeURIComponent(teil.join("|")), { credentials: "include" })
++    .then((r) => (r.ok ? r.json() : null))
++    .then((d: { g?: Record<string, Ding> } | null) => {
++      for (const n of teil) speicher.get(n)?.[1](d?.g?.[n] ?? null);
++    })
++    .catch(() => {
++      for (const n of teil) speicher.get(n)?.[1](null);
++    })
++    .finally(() => {
++      if (offen.length) holen();
++    });
++}
++
++function ding(name: string) {
++  let s = speicher.get(name);
++  if (!s) {
++    s = createSignal<Ding | null | undefined>(undefined);
++    speicher.set(name, s);
++    offen.push(name);
++    clearTimeout(zeitgeber);
++    zeitgeber = window.setTimeout(holen, 150);
++  }
++  return s[0];
++}
++
++export function RenderSwDing(props: { name: string }) {
++  const client = useClient();
++  const params = useSmartParams();
++  const v = ding(props.name);
++  const handel = () => {
++    try {
++      return client().channels.get(params().channelId!)?.name === "Handel";
++    } catch {
++      return false;
++    }
++  };
++  const ziel = () => {
++    const d = v();
++    return d ? (handel() ? d.boerse : d.wdb || d.boerse) : "";
++  };
++  const suche = () =>
++    "/wp-json/sw/v1/schankraum-verweis?q=" + encodeURIComponent(props.name) + "&b=items";
++  return (
++    <Show
++      when={v()}
++      fallback={
++        <Show when={v() === null} fallback={<>[{props.name}]</>}>
++          <a href={suche()} target="_blank" rel="noopener" style={{ "text-decoration": "underline dotted", "text-underline-offset": "3px" }}>
++            [{props.name}]
++          </a>
++        </Show>
++      }
++    >
++      <a
++        href={ziel()}
++        target="_blank"
++        rel="noopener"
++        data-sw-ding=""
++        title={handel() || !v()!.wdb ? "In der Börse ansehen" : "In der Wissensdatenbank ansehen"}
++        style={{
++          color: QFARBE[v()!.q] ?? "#ffffff",
++          "text-decoration": "underline dotted",
++          "text-underline-offset": "3px",
++        }}
++      >
++        [{props.name}]
++      </a>
++    </Show>
++  );
++}
++
++export const remarkSwDinge: Plugin = () => (tree) => {
++  visit(
++    tree,
++    "text",
++    (node: { type: "text"; value: string }, idx, parent: { children: unknown[]; type?: string }) => {
++      if (parent?.type === "link") return;
++      RE_DING.lastIndex = 0;
++      if (!RE_DING.test(node.value)) return;
++      const teile = node.value.split(RE_DING);
++      const neu = teile
++        .map((value, i) => (i % 2 ? { type: "swding", name: value.trim() } : { type: "text", value }))
++        .filter((n) => n.type !== "text" || (n as { value: string }).value !== "");
++      parent.children.splice(idx!, 1, ...neu);
++      return idx! + neu.length;
++    },
++  );
++};
++
++export const swDingHandler: Handler = (_h, node) => ({
++  type: "element" as const,
++  tagName: "swding",
++  children: [],
++  properties: { name: node.name },
++});
+diff --git a/packages/client/components/markdown/sanitise.ts b/packages/client/components/markdown/sanitise.ts
+index 15fd62c..f834a78 100644
+--- a/packages/client/components/markdown/sanitise.ts
++++ b/packages/client/components/markdown/sanitise.ts
+@@ -64,12 +64,9 @@ function swVerweise(content: string) {
+     `${window.location.origin}/wp-json/sw/v1/schankraum-verweis?q=${kodiert(q)}${b ? `&b=${b}` : ""}`;
+   const ersetze = (teil: string) =>
+     teil
+-      .replace(/\[\[([^\[\]\n]{2,80})\]\]/g, (_, t) => `[${t}](${ziel(t, "")})`)
+-      // Referenzlinks [a][ref] gibt es im Chat praktisch nicht: [Schwert][Schild] sind zwei Gegenstände
+-      .replace(
+-        /(?<![\[!\\])\[([^\[\]\n]{2,60})\](?![(:])/g,
+-        (_, t) => `[${t}](${ziel(t, "items")})`,
+-      );
++      .replace(/\[\[([^\[\]\n]{2,80})\]\]/g, (_, t) => `[${t}](${ziel(t, "")})`);
++  // [Gegenstand] verlinkt seit SW-762 der Markdown-Baustein plugins/silberwacht.tsx (Qualitätsfarbe, Handel → Börse,
++  // sonst Wissensdatenbank; Unbekanntes wie [Thrall] weiter über die Weiterleitung schankraum-verweis)
+   let aus = "";
+   let pos = 0;
+   for (const m of content.matchAll(SW_GESCHUETZT)) {

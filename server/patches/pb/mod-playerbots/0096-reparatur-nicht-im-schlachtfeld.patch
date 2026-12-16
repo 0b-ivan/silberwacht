@@ -1,0 +1,22 @@
+mod-playerbots (nur pb), Silberwacht SW-298: Tod auf dem Schlachtfeld – keine Reparatur, nicht zählen
+
+Befund 02.12.: AutoReleaseSpiritAction::isUseful liefert auf Schlachtfeldern auch für Geister true; Execute ruft dann
+beim Warten am Geistheiler etwa jede Sekunde SwBotAuction::RepairOnRelease (0094). Ein BG-Tod zählte 15–30-mal,
+Stundenzeile „Tode mit Reparatur“ 25–46 Tsd./h bei ~4.300 Bots. Jetzt: auf Schlachtfeldern sofort zurück.
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 3e70385..7580fef 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -7736,6 +7736,11 @@ namespace SwBotAuction
+     {
+         if (!bot)
+             return false;
++        // SW 0096 (SW-298): Auf Schlachtfeldern läuft die Geistfreigabe beim Warten am Geistheiler etwa jede Sekunde
++        // (AutoReleaseSpiritAction::isUseful) – dort weder reparieren noch zählen; Schlachtfeld-Tode kosten ohnehin
++        // keine Haltbarkeit (wie IncrementDeathCount).
++        if (bot->InBattleground())
++            return true;
+         if (!sRandomPlayerbotMgr.IsRandomBot(bot))
+         {
+             bot->DurabilityRepairAll(false, 1.0f, false);

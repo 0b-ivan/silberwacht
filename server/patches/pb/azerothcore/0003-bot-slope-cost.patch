@@ -1,0 +1,104 @@
+diff --git a/src/common/Collision/Management/MMapMgr.cpp b/src/common/Collision/Management/MMapMgr.cpp
+index 9944995..8c6d2c0 100644
+--- a/src/common/Collision/Management/MMapMgr.cpp
++++ b/src/common/Collision/Management/MMapMgr.cpp
+@@ -20,9 +20,44 @@
+ #include "Errors.h"
+ #include "Log.h"
+ #include "MapDefines.h"
++#include <cmath>
+ 
+ namespace MMAP
+ {
++    // SW: geneigte Bodenpolygone einer frisch geladenen Kachel als eigene Fläche markieren (Newell-Normale
++    // der Polygonecken, Detour: y = oben). Flags bleiben unverändert, nur die Fläche (= Kostenindex) ändert sich.
++    static void SwTagSlopedPolys(dtNavMesh* navMesh, dtTileRef tileRef)
++    {
++        dtMeshTile* tile = const_cast<dtMeshTile*>(navMesh->getTileByRef(tileRef));
++        if (!tile || !tile->header)
++            return;
++        float const cosMed = std::cos(SW_SLOPE_MED_DEG * float(M_PI) / 180.0f);
++        float const cosHigh = std::cos(SW_SLOPE_HIGH_DEG * float(M_PI) / 180.0f);
++        for (int i = 0; i < tile->header->polyCount; ++i)
++        {
++            dtPoly& poly = tile->polys[i];
++            if (poly.getType() != DT_POLYTYPE_GROUND || poly.flags != NAV_GROUND || poly.getArea() != NAV_GROUND)
++                continue;
++            float nx = 0.0f, ny = 0.0f, nz = 0.0f;
++            for (int j = 0; j < poly.vertCount; ++j)
++            {
++                float const* a = &tile->verts[poly.verts[j] * 3];
++                float const* b = &tile->verts[poly.verts[(j + 1) % poly.vertCount] * 3];
++                nx += (a[1] - b[1]) * (a[2] + b[2]);
++                ny += (a[2] - b[2]) * (a[0] + b[0]);
++                nz += (a[0] - b[0]) * (a[1] + b[1]);
++            }
++            float const len = std::sqrt(nx * nx + ny * ny + nz * nz);
++            if (len < 1e-6f)
++                continue;
++            float const c = std::fabs(ny) / len;
++            if (c < cosHigh)
++                poly.setArea(NAV_AREA_SW_SLOPE_HIGH);
++            else if (c < cosMed)
++                poly.setArea(NAV_AREA_SW_SLOPE_MED);
++        }
++    }
++
+     // ######################## MMapMgr ########################
+     std::shared_ptr<dtNavMesh> MMapMgr::LoadNavMesh(uint32 mapId)
+     {
+@@ -111,6 +146,7 @@ namespace MMAP
+         // memory allocated for data is now managed by detour, and will be deallocated when the tile is removed
+         if (dtStatusSucceed(navMesh->addTile(data, fileHeader.size, DT_TILE_FREE_DATA, 0, &tileRef)))
+         {
++            SwTagSlopedPolys(navMesh, tileRef);
+             dtMeshHeader* header = (dtMeshHeader*)data;
+             LOG_DEBUG("maps", "MMAP:loadMap: Loaded mmtile {:03}[{:02},{:02}] into {:03}[{:02},{:02}]", mapId, x, y, mapId, header->x, header->y);
+             return true;
+diff --git a/src/common/Collision/Maps/MapDefines.h b/src/common/Collision/Maps/MapDefines.h
+index f23e35e..d5df99f 100644
+--- a/src/common/Collision/Maps/MapDefines.h
++++ b/src/common/Collision/Maps/MapDefines.h
+@@ -99,4 +99,14 @@ enum NavTerrain
+                   // we only have 8 bits
+ };
+ 
++// SW: Detour-Flächen-IDs (nur Wegkosten, die Flags bleiben NAV_GROUND) für geneigte Bodenpolygone.
++// MMapMgr::loadMap markiert sie beim Laden einer Kachel; PathGenerator verteuert sie nur für Bots.
++enum SwNavSlopeArea : unsigned char
++{
++    NAV_AREA_SW_SLOPE_MED  = 40,   // ab SW_SLOPE_MED_DEG
++    NAV_AREA_SW_SLOPE_HIGH = 41    // ab SW_SLOPE_HIGH_DEG (bis zur Steil-Grenze NAV_GROUND_STEEP, 50°)
++};
++#define SW_SLOPE_MED_DEG  30.0f
++#define SW_SLOPE_HIGH_DEG 40.0f
++
+ #endif /* _MAPDEFINES_H */
+diff --git a/src/server/game/Movement/MovementGenerators/PathGenerator.cpp b/src/server/game/Movement/MovementGenerators/PathGenerator.cpp
+index 76afe33..0a325e4 100644
+--- a/src/server/game/Movement/MovementGenerators/PathGenerator.cpp
++++ b/src/server/game/Movement/MovementGenerators/PathGenerator.cpp
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include "PathGenerator.h"
++#include "Config.h"
+ #include "Creature.h"
+ #include "DetourCommon.h"
+ #include "Geometry.h"
+@@ -790,7 +791,15 @@ void PathGenerator::CreateFilter()
+     // Bots bias their routes away from deep water (swim only when necessary). poly.area == poly.flags ==
+     // NavTerrain, so NAV_WATER doubles as the water area index. Real players and creatures assign no cost.
+     if (isHeadless)
++    {
+         _filter.setAreaCost(NAV_WATER, 20.0f);
++        // SW: Bots meiden geneigtes Gelände (Flächen markiert in MMapMgr::loadMap), Wege/Treppen/Umwege
++        // werden dadurch bevorzugt. Kosten einmalig aus der Konfiguration (Neustart nötig).
++        static float const slopeMed = std::max(1.0f, sConfigMgr->GetOption<float>("MoveMaps.BotSlopeCostMedium", 2.0f));
++        static float const slopeHigh = std::max(1.0f, sConfigMgr->GetOption<float>("MoveMaps.BotSlopeCostHigh", 4.0f));
++        _filter.setAreaCost(NAV_AREA_SW_SLOPE_MED, slopeMed);
++        _filter.setAreaCost(NAV_AREA_SW_SLOPE_HIGH, slopeHigh);
++    }
+ 
+     UpdateFilter();
+ }

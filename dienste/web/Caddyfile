@@ -1,0 +1,282 @@
+# Reverse Proxy für alle Web-Dienste – nur LAN/VPN, kein TLS.
+# Für Internet mit Domain: auto_https entfernen und ":80" durch "www.example.de" usw. ersetzen.
+{
+	admin off
+	auto_https off
+	# X-Forwarded-Proto/-For vom Hetzner-Caddy (die öffentliche Domain, über docker-proxy) übernehmen
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+# Sicherheits-Header für Website und Verwaltung: nicht in fremde Seiten einbettbar (alle eigenen iframes sind
+# gleiche Herkunft), kein MIME-Raten, Verweise nur mit Herkunft. HSTS nur, wenn der vorgelagerte Caddy HTTPS meldet.
+(sicherheit) {
+	header {
+		X-Frame-Options SAMEORIGIN
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-X-Powered-By
+	}
+	@https_vorn header X-Forwarded-Proto https
+	header @https_vorn Strict-Transport-Security "max-age=31536000"
+}
+
+# Admin-UI (Dashboard), Pfade nach dem Präfix /verwaltung: statisches Frontend + API/Socket.IO zum Backend
+(dashboard) {
+	# Weltkarte im Dashboard (Seite "Live Map"), Daten über /verwaltung/api/livemap mit Dashboard-Login
+	handle_path /livemap-app/* {
+		root * /srv/livemap/app
+		file_server
+	}
+	@backend path /api/* /socket.io/*
+	handle @backend {
+		reverse_proxy dashboard:3001
+	}
+	handle {
+		root * /srv/dashboard
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# Wowhead-Daten (ZAM) ohne Internet: alles liegt in daten/zam-lokal (werkzeuge/zam_lokal.py + werkzeuge/zam_lokal_mehr.py),
+# Caddy liefert es statisch – keine Anfrage an wow.zamimg.com, auch nicht für Besucher.
+#   /zam3d/viewer/…               Modellbetrachter
+#   /zam3d/wrath/…                Modelle, Texturen, Beschreibungen (meta), Vorschaubilder der Kreaturen (webthumbs)
+#   /zam/images/wow/icons/…       Symbole (large, medium); fehlende → inv_misc_questionmark derselben Größe
+#   /zam/modelviewer/(live|wrath)/…  alte Adressen (zwischengespeicherte Seiten) → /zam3d/wrath/…
+# Große Dateien liegen als .gz daneben. Fehlendes Vorschaubild → leeres Bild statt 404.
+(zam_lokal) {
+	handle_path /zam3d/* {
+		root * /srv/zam-lokal
+		# Modelle/Texturen ändern sich unter ihrer ID nie; Beschreibungen (meta) und Betrachter können sich ändern
+		@zam3d_fest not path_regexp ^/(viewer/|[^/]+/meta/)
+		header @zam3d_fest Cache-Control "public, max-age=2592000, immutable"
+		@zam3d_kurz path_regexp ^/(viewer/|[^/]+/meta/)
+		header @zam3d_kurz Cache-Control "public, max-age=3600"
+		route {
+			@zam3d_thumb_fehlt {
+				path /wrath/webthumbs/*
+				not file
+			}
+			rewrite @zam3d_thumb_fehlt /leer.gif
+			file_server {
+				precompressed gzip
+			}
+		}
+	}
+	handle_path /zam/* {
+		root * /srv/zam-lokal
+		header Cache-Control "public, max-age=604800"
+		route {
+			uri path_regexp ^/modelviewer/(?:live|wrath)/ /wrath/
+			@zam_icon_fehlt {
+				path_regexp zamicon ^/images/wow/icons/(large|medium|small)/
+				not file
+			}
+			rewrite @zam_icon_fehlt /images/wow/icons/{re.zamicon.1}/inv_misc_questionmark.jpg
+			@zam_thumb_fehlt {
+				path /wrath/webthumbs/*
+				not file
+			}
+			rewrite @zam_thumb_fehlt /leer.gif
+			file_server {
+				precompressed gzip
+			}
+		}
+	}
+}
+
+# WordPress-CMS: statische Dateien aus dem cms-Volume, PHP per FastCGI an sw-cms
+:80 {
+	import sicherheit
+	# Wartungsseite (dienste/web/wartung): steht WordPress (kalte Sicherung, Erweiterungswechsel, Rücksprung), zeigt Caddy statt
+	# „502“ eine eigene Seite. Was gerade geschieht, schreiben sw-nullpunkt.sh/sw-erweiterung.sh nach wartung/stand.json.
+	# Zeitalter für Farben/Bilder der Wartungsseite: phase.json schreibt der Verwalter nach daten/einstellungen (einrichtung.phase_dateien)
+	handle /_wartung/phase.json {
+		root * /einstellungen
+		rewrite * /phase.json
+		header Cache-Control "no-store"
+		file_server
+	}
+	handle_path /_wartung/* {
+		root * /srv/wartung
+		header Cache-Control "no-store"
+		file_server
+	}
+	# Wartungsmodus (werkzeuge/sw-wartung.sh an … --sperre, oder Verwaltung → Server Management): solange modus.json liegt,
+	# fragt Caddy WordPress (dienste/cms/sw-apps.php, /?sw_gate=wartung): Admins und GMs dürfen durch, alle anderen landen
+	# auf /_wartung/. Login, wp-admin, Verwaltung und Wartungsseite selbst bleiben offen, damit sich niemand aussperrt.
+	@wartung_modus {
+		file {
+			root /srv/wartung
+			try_files /modus.json
+		}
+		not path /_wartung/* /verwaltung /verwaltung/* /begleiter /begleiter/* /wp-login.php /wp-admin/* /wp-includes/* /wp-content/*
+		not path /karte-app/* /kacheln/* /zam/* /zam3d/* /stream/* /favicon.ico
+		not path /schankraum /schankraum/*
+		not remote_ip 127.0.0.1/32 ::1/128
+	}
+	forward_auth @wartung_modus 127.0.0.1:80 {
+		uri /?sw_gate=wartung
+	}
+	handle_errors 502 503 504 {
+		root * /srv/wartung
+		rewrite * /index.html
+		header Cache-Control "no-store"
+		header Retry-After "60"
+		file_server
+	}
+	# Alle übrigen Fehler (404, 500 …) nie zwischenspeichern: Sonst behielten sie den Cache-Control der Route, z. B. die
+	# 7 Tage der Kacheln – ein kurzer Lesefehler (500) beim Neustart ließ eine ganze Zoomstufe der Karte eine Woche lang
+	# schwarz (Meldung 29.11., Browser-Cache hatte HTTP 500 für World/2/*).
+	handle_errors {
+		header Cache-Control "no-store"
+		respond "{err.status_code} {err.status_text}" {err.status_code}
+	}
+	# Weltkarte (Playermap 2.0): App und Kacheln statisch, Live-Daten über WordPress (/wp-json/sw/v1/livemap)
+	handle_path /karte-app/* {
+		root * /srv/livemap/app
+		file_server
+	}
+	handle_path /kacheln/* {
+		root * /srv/livemap/tiles
+		header Cache-Control "public, max-age=604800"
+		route {
+			# Kacheln jenseits des Kartenrands (Leaflet fragt sie mit an) → leeres Bild statt 404/kaputtem Bild
+			@kachel_fehlt {
+				path_regexp \.webp$
+				not file
+			}
+			rewrite @kachel_fehlt /leer.gif
+			file_server
+		}
+	}
+	import zam_lokal
+
+	# KI-Begleiter (mod-pbc-Weboberfläche) und Admin-Dashboard hinter dem WordPress-Login: vor jeder Anfrage
+	# fragt Caddy WordPress (dienste/cms/sw-apps.php, /?sw_gate=…), ob sie durchdarf. Anmeldung der Begleiter
+	# über /begleiter-login/ (Token für das eigene Spielkonto), das Dashboard nur für Website-Administratoren.
+	redir /begleiter /begleiter/ 308
+	handle_path /begleiter/* {
+		forward_auth 127.0.0.1:80 {
+			uri /?sw_gate=begleiter
+		}
+		reverse_proxy world:8501
+	}
+	redir /verwaltung /verwaltung/ 308
+	handle_path /verwaltung/* {
+		# CMS absichtlich angehalten (cms-aus.json von werkzeuge/sw-wartung.sh): ohne WordPress kein Torwächter – dann schützt
+		# nur der eigene Login des Dashboards (GM-Stufe 3), sonst sperrten sich Admins aus der Verwaltung aus
+		@cms_laeuft {
+			not file {
+				root /srv/wartung
+				try_files /cms-aus.json
+			}
+		}
+		forward_auth @cms_laeuft 127.0.0.1:80 {
+			uri /?sw_gate=verwaltung
+		}
+		import dashboard
+	}
+
+	# Client-Streaming: Teilstücke für die Streaming-Engine der Wow.exe (WoW.mfil, Range-Anfragen).
+	# Unverändert ausliefern (keine Kompression), Bau: client/_dist/stream/mkpieces.py.
+	# Phase des Servers für Intro und Login-Bildschirm des Streaming-Clients (phase.txt) und für die Website (bracket.txt, echte Phase).
+	# Beide schreibt der Verwalter nach daten/einstellungen (Einrichtung und Zeitalterwechsel, einrichtung.phase_dateien), kein Neustart nötig.
+	handle /stream/updates/phase.txt {
+		header Cache-Control "no-cache"
+		root * /einstellungen
+		rewrite * /phase.txt
+		file_server
+	}
+	handle /stream/updates/bracket.txt {
+		header Cache-Control "no-cache"
+		root * /einstellungen
+		rewrite * /bracket.txt
+		file_server
+	}
+	# Client-Berichte (dienste/cms/features/clientberichte.php, client/accel/accel.c): Von außen erreichen die Clients nur
+	# /stream/ – der vorgelagerte Server sperrt die Website und lässt dort kein POST durch. Hier direkt auf die REST-Route.
+	handle /stream/clientbericht {
+		request_body {
+			max_size 16MB
+		}
+		root * /var/www/html
+		rewrite * /index.php?rest_route=/sw/v1/clientbericht
+		php_fastcgi cms:9000
+	}
+	handle_path /stream/* {
+		root * /srv/stream
+		file_server
+	}
+	# Schankraum (SW-698): Chat unter /schankraum/ – Wege in schankraum.caddy, eingehängt nur über compose.schankraum.yaml
+	import schankraum*.caddy
+
+	# Das Chat-Image (sw-schankraum-web) wurde vor der Umbenennung gebaut und sucht die Schrift noch unter dem alten Themenamen: auf das Thema „sw“ umleiten.
+	# Entfällt, sobald das Image neu gebaut ist.
+	uri replace /wp-content/themes/guc/ /wp-content/themes/sw/
+
+	root * /var/www/html
+	@komprimieren not path /stream/*
+	encode @komprimieren gzip
+	request_body {
+		max_size 64MB
+	}
+	@blocked {
+		path /xmlrpc.php /wp-config.php /.sw-plugins-done /wp-content/.sw-plugins-done
+		path /wp-content/uploads/*.php
+		# Anhänge des Arbeitsbretts nur über /wp-json/sw-ag/v1/datei/<id> (features/aufgaben.php)
+		path /wp-content/sw-aufgaben/*
+		# verraten nur die WordPress-Version
+		path /readme.html /license.txt /liesmich.html /wp-admin/install.php /wp-admin/setup-config.php
+	}
+	respond @blocked 404
+	php_fastcgi cms:9000
+	file_server
+}
+
+# Registrierung (WoWSimpleRegistration)
+:8092 {
+	reverse_proxy register:80
+}
+
+# Playermap
+:8090 {
+	reverse_proxy map:80
+}
+
+# Admin-UI im Heimnetz: seit dem Umzug unter /verwaltung/ (wie auf der Website), alte Adressen leiten dorthin
+:8091 {
+	import sicherheit
+	# Kacheln und 3D-Modelle für die eingebettete Weltkarte (die App lädt sie über absolute Pfade)
+	handle_path /kacheln/* {
+		root * /srv/livemap/tiles
+		header Cache-Control "public, max-age=604800"
+		route {
+			# Kacheln jenseits des Kartenrands (Leaflet fragt sie mit an) → leeres Bild statt 404/kaputtem Bild
+			@kachel_fehlt {
+				path_regexp \.webp$
+				not file
+			}
+			rewrite @kachel_fehlt /leer.gif
+			file_server
+		}
+	}
+	import zam_lokal
+	handle_errors {   # Fehler nie zwischenspeichern (s. :80)
+		header Cache-Control "no-store"
+		respond "{err.status_code} {err.status_text}" {err.status_code}
+	}
+	redir /verwaltung /verwaltung/ 308
+	handle_path /verwaltung/* {
+		import dashboard
+	}
+	handle {
+		redir * /verwaltung{uri} 302
+	}
+}
+
+# mod-pbc-Weboberfläche gibt es nur noch unter /begleiter/ (hinter dem WordPress-Login): direkt auf :8501 ließen sich
+# ihre Tokens (AES-CBC ohne MAC) auf fremde Konten umschreiben

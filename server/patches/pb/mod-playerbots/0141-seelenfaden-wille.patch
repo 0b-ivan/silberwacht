@@ -1,0 +1,2768 @@
+SW 0141 Seelenfaden Stufe 4: der Wille (SW-461/SW-469)
+
+Auf 0140. SwWille entscheidet bei RPG_IDLE (nach dem Tagwerk, ein laufender Stadtaufenthalt geht vor) per
+Punktevergleich statt Zufall: Not×3 + Wochenziel×2 + Lebensziel×1 + Wesen + Gemüt + Beziehung + Zufall über den
+nächsten Planschritt des Wochen-/Lebensziels (SwSfPlaner, gesperrte Schritte als Maske) und die gewohnten
+Tätigkeiten (Aufträge, Jagd, Sammeln, Leute, Rast, Flugreise, Freiluft-PvP, Lager, „wie gewohnt“ = alter Ablauf).
+Echte Spieler in der Gruppe gehen vor (Wille schweigt). Planschritte laufen als BehaviorTree.CPP-4.11.1-Bäume
+(data/seelenfaden/ziele.xml, tickExactlyOnce, Fabrik einmal je Laden, Probe-Erzeugung aller Schritte beim Start):
+28 Knoten in SwWilleKnoten.cpp als Hüllen um vorhandene Mittel – RPG-Status, Reisen per GoCamp/MoveFarTo,
+Lehrer (Trainer::TeachSpell, bezahlt), Reittierkauf (BuyItemFromVendorSlot, Zauber lernen wie beim Benutzen),
+Bot-Auktion, „craft random item“, Gildenurkunde (Preis CONFIG_CHARTER_COST_GUILD), Unterschriften und Werben nur
+bei Zufallsbots in der Nähe, Gründung/Aufnahme als Auftrag im Welt-Thread (PlayerbotGuildMgr::FreierGildenname),
+Duell/Angriff auf den Erzfeind (echte Spieler höchstens 1×/h). Ohne Mittel und ehrlich FAILURE: Gruppen-/Dungeonsuche,
+Materialkauf. Orte einmal im Welt-Thread: Lehrer, Reittierhändler, Gildenmeister aus Vorlagen+Spawns, Gebietspunkte
+aus graveyard_zone (nur im Kartenrechteck des Gebiets), Hauptstädte. Begründung je Bot (Absicht, Grundcode, Satz)
+→ sw_bot_absicht (Wille.SchreibSekunden); Hänger > Wille.HaengerMinuten → „SW Wille: Hänger …“ im Log, Schritt
+Wille.SperreMinuten gesperrt; Stundenbericht. Konsole: seelenfaden wille|laden, <Name> wille [groot|aus];
+Groot2 nur mit Wille.Groot2Port (Staging). NewRpgBaseAction: SwStatusStarten/-Moeglich, SwGeheZu, SwJagdOrt.
+BehaviorTree.CPP kommt über mod-playerbots.cmake aus azerothcore/deps/btcpp (Lock-Eintrag „extern btcpp“,
+repo-0141-btcpp.diff: sw, Lock, Dockerfile libzmq3-dev/libzmq5). Rückweg Seelenfaden.Wille.Enable = 0.
+
+diff --git a/mod-playerbots.cmake b/mod-playerbots.cmake
+index 47a6d25..22e863e 100644
+--- a/mod-playerbots.cmake
++++ b/mod-playerbots.cmake
+@@ -8,3 +8,29 @@
+ target_link_libraries(modules
+   PRIVATE
+     mysql)
++
++# SW 0141 Seelenfaden-Wille (SW-469): BehaviorTree.CPP 4.11.1 (MIT, github.com/BehaviorTree/BehaviorTree.CPP) als
++# statische Bibliothek – führt die Schritte des Willens als XML-Bäume aus (data/seelenfaden/ziele.xml).
++# Die Quellen liegen außerhalb des Modulordners unter deps/btcpp: der Modul-Sammler von AzerothCore übersetzt alles
++# unter modules/<modul>/, also auch Beispiele, Tests und 3rdparty. Geholt per Lock-Eintrag „extern btcpp …“.
++# Groot2 (ZeroMQ, Bau: libzmq3-dev, Laufzeit: libzmq5) an, SQLite-Logger, Werkzeuge und Beispiele aus (Tests: der Core
++# setzt BUILD_TESTING=0)
++# (Probebau SW-465: clang 18, C++20, 0 Warnungen).
++set(SW_BTCPP_DIR "${CMAKE_SOURCE_DIR}/deps/btcpp")
++if(NOT EXISTS "${SW_BTCPP_DIR}/CMakeLists.txt")
++  message(FATAL_ERROR "mod-playerbots: BehaviorTree.CPP fehlt unter ${SW_BTCPP_DIR} (Lock-Eintrag: extern btcpp)")
++endif()
++set(BTCPP_SHARED_LIBS OFF CACHE BOOL "" FORCE)
++set(BTCPP_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
++set(BTCPP_EXAMPLES OFF CACHE BOOL "" FORCE)
++set(BTCPP_GROOT_INTERFACE ON CACHE BOOL "" FORCE)
++set(BTCPP_SQLITE_LOGGING OFF CACHE BOOL "" FORCE)
++# AzerothCore verbietet Schreibzugriffe in den Quellbaum (CMAKE_DISABLE_SOURCE_CHANGES); BT.CPP legt beim Konfigurieren
++# deps/btcpp/.clangd an – nur für diesen Unterordner erlauben (Bau 6.12.: „file attempted to write … into a source directory“)
++set(SW_ALT_DSC "${CMAKE_DISABLE_SOURCE_CHANGES}")
++set(CMAKE_DISABLE_SOURCE_CHANGES OFF)
++add_subdirectory("${SW_BTCPP_DIR}" "${CMAKE_BINARY_DIR}/deps/btcpp")
++set(CMAKE_DISABLE_SOURCE_CHANGES "${SW_ALT_DSC}")
++target_link_libraries(modules
++  PRIVATE
++    behaviortree_cpp)
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index ea9c5f9..2028355 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -11,6 +11,7 @@
+ #include "SwQuestGedraenge.h"
+ #include "SwLebensglut.h"
+ #include "SwPlatz.h"
++#include "SwWille.h"
+ #include "PlayerbotI18n.h"
+ #include "AreaDefines.h"
+ #include "BroadcastHelper.h"
+@@ -581,8 +582,14 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+         case RPG_IDLE:
+             // SW 0102 (SW-394): glutlos kein Abenteuer – Tagwerk (ein laufender Stadtaufenthalt geht vor)
+             if (!info.cityStayUntil)
++            {
+                 if (uint8 const tagwerk = SwLebensglut::TagwerkWahl(bot))
+                     return TagwerkStart(bot, botAI, info, tagwerk);
++                // SW 0141 Seelenfaden-Wille (SW-469): Punktevergleich (Ziele, Wesen, Gemüt) statt Zufall – false =
++                // „wie gewohnt“ oder nichts möglich, dann der bisherige Ablauf
++                if (SwWille::Absicht(bot, botAI, this))
++                    return true;
++            }
+             if (CityLifeTryStart(bot, botAI, info))
+                 return true;
+             // SW 0030: Ruheständler questen und grinden nicht mehr – Gasthaus/Lager, Händler, Rast, Reisen
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index dcfffd5..286f890 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -1789,7 +1789,20 @@ bool NewRpgBaseAction::RandomChangeStatus(std::vector<NewRpgStatus> candidateSta
+             break;
+         }
+     }
++    return StatusStarten(chosenStatus);
++}
++
++// SW 0141 (SW-469): der Wille wählt den Status selbst (Punktevergleich) – gleiche Wege wie der Zufall
++bool NewRpgBaseAction::SwStatusStarten(NewRpgStatus status)
++{
++    if (status >= RPG_STATUS_END || sPlayerbotAIConfig.RpgStatusProbWeight[status] == 0 ||
++        !CheckRpgStatusAvailable(status))
++        return false;
++    return StatusStarten(status);
++}
+ 
++bool NewRpgBaseAction::StatusStarten(NewRpgStatus chosenStatus)
++{
+     switch (chosenStatus)
+     {
+         case RPG_WANDER_RANDOM:
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.h b/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
+index d854fb6..6422f68 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
+@@ -35,6 +35,12 @@ class NewRpgBaseAction : public MovementAction
+ public:
+     NewRpgBaseAction(PlayerbotAI* botAI, std::string name) : MovementAction(botAI, name) {}
+ 
++    // SW 0141 Seelenfaden-Wille (SW-469): Zugriff für die BT-Knoten des Willens (SwWilleKnoten.cpp)
++    bool SwStatusStarten(NewRpgStatus status);  // wie RandomChangeStatus, aber mit festem Status; false = geht nicht
++    bool SwStatusMoeglich(NewRpgStatus status) { return CheckRpgStatusAvailable(status); }
++    bool SwGeheZu(ObjectGuid guid) { return MoveWorldObjectTo(guid); }
++    static WorldPosition SwJagdOrt(Player* bot) { return SelectRandomGrindPos(bot); }
++
+ protected:
+     /* MOVEMENT RELATED */
+     bool MoveFarTo(WorldPosition dest);
+@@ -69,6 +75,7 @@ protected:
+     static WorldPosition SelectRandomCampPos(Player* bot);
+     bool SelectRandomFlightTaxiNode(uint32& flightMasterEntry, WorldPosition& flightMasterPos, std::vector<uint32>& path);
+     bool RandomChangeStatus(std::vector<NewRpgStatus> candidateStatus);
++    bool StatusStarten(NewRpgStatus status);  // SW 0141: Rumpf von RandomChangeStatus
+     bool CheckRpgStatusAvailable(NewRpgStatus status);
+ 
+ protected:
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.cpp b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+index afd0a79..61ae99a 100644
+--- a/src/Ai/World/Rpg/SwSeelenfaden.cpp
++++ b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include "SwSeelenfaden.h"
+ #include "SwSeelenfadenIntern.h"
++#include "SwWille.h"
+ #include "SwSeelenfadenRegeln.h"
+ 
+ #include "AuctionHouseMgr.h"
+@@ -952,6 +953,7 @@ namespace
+ 
+         void OnPlayerBeforeLogout(Player* player) override
+         {
++            SwWille::Abmelden(player->GetGUID().GetCounter());  // 0141: Baum und Zustand des Willens freigeben
+             if (!SwSeelenfaden::Betrifft(player))
+                 return;
+             uint32 const guid = player->GetGUID().GetCounter();
+@@ -1094,8 +1096,11 @@ namespace
+ 
+         void OnUpdate(uint32 /*diff*/) override
+         {
+-            if (SwSeelenfaden::An())
+-                Takt();
++            if (!SwSeelenfaden::An())
++                return;
++            Takt();
++            if (g_geladen)
++                SwWille::WeltTakt(Now());  // 0141: Start, Aufträge (Gilde), Schreiben, Stundenbericht – jedes Update
+         }
+     };
+ }
+@@ -1192,6 +1197,8 @@ namespace SwSeelenfaden
+             g_naechsterTakt = 0;
+             return true;
+         }
++        if (name == "wille" || name == "laden" || was == "wille")  // 0141
++            return g_geladen && SwWille::Konsole(name, was, wert);
+         if (name == "ziele" || name == "zieltakt" || was == "ziel")  // 0140
+         {
+             if (!g_geladen)
+@@ -1270,6 +1277,17 @@ namespace SwSeelenfaden
+             return true;
+         }
+ 
++        bool SeeleVon(uint32 guid, R::Wesen& w, R::Gemuet& g)
++        {
++            std::lock_guard<std::mutex> lock(g_sfMx);
++            auto it = g_z.find(guid);
++            if (it == g_z.end() || !it->second.wesenDa)
++                return false;
++            w = it->second.wesen;
++            g = it->second.g;
++            return true;
++        }
++
+         void ErlebnisMelden(Player* bot, uint32 guid, char const* art, std::string const& text)
+         {
+             if (ErlebnisAn())
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.h b/src/Ai/World/Rpg/SwSeelenfaden.h
+index 19e1b94..cc8e7ba 100644
+--- a/src/Ai/World/Rpg/SwSeelenfaden.h
++++ b/src/Ai/World/Rpg/SwSeelenfaden.h
+@@ -48,9 +48,11 @@ namespace SwSeelenfaden
+     float LauneVon(Player* bot);
+     // 0140: aktives Lebensziel (Katalog-ID, Angabe, Fortschritt %) – jeder Thread, nimmt nur g_zMx
+     bool LebenszielVon(Player* bot, std::string& katalog, std::string& param, uint8& prozent);
++    // 0141: Lebens- oder Wochenziel nach GUID (für den Willen) – jeder Thread, nimmt nur g_zMx
++    bool ZielVon(uint32 guid, bool woche, std::string& katalog, std::string& param, uint8& prozent);
+ 
+-    // Konsole: „.playerbots rndbot seelenfaden <Name> [laune <n>|anlass <art>|erlebnisse|ziel [<ID> [<Angabe>|woche]]]“
+-    // bzw. „seelenfaden status|takt|ziele|zieltakt“
++    // Konsole: „.playerbots rndbot seelenfaden <Name> [laune <n>|anlass <art>|erlebnisse|ziel [<ID> [<Angabe>|woche]]
++    // |wille [groot|aus]]“ bzw. „seelenfaden status|takt|ziele|zieltakt|wille|laden“
+     // (Ausgabe im Log)
+     bool Konsole(std::string const& args);
+ 
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenIntern.h b/src/Ai/World/Rpg/SwSeelenfadenIntern.h
+index b520fbd..b3c46a8 100644
+--- a/src/Ai/World/Rpg/SwSeelenfadenIntern.h
++++ b/src/Ai/World/Rpg/SwSeelenfadenIntern.h
+@@ -18,6 +18,8 @@ namespace SwSeelenfaden::Intern
+     // SwSeelenfaden.cpp
+     uint32 Einstellung(char const* key, uint32 def);  // „Seelenfaden.<key>“
+     bool WesenVon(uint32 guid, Regeln::Wesen& w);     // nimmt g_sfMx
++    // 0141: Wesen und Gemüt zusammen (Wille, Map-Thread) – nimmt g_sfMx
++    bool SeeleVon(uint32 guid, Regeln::Wesen& w, Regeln::Gemuet& g);
+     // Erlebnis ohne Gegenüber (bot darf fehlen: dann ohne Ort) – nimmt g_eMx
+     void ErlebnisMelden(Player* bot, uint32 guid, char const* art, std::string const& text);
+     std::string KartenSchema();                        // Schema der Spieler-Karten, leer = keine
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenZiel.cpp b/src/Ai/World/Rpg/SwSeelenfadenZiel.cpp
+index a5f1e9c..01efe28 100644
+--- a/src/Ai/World/Rpg/SwSeelenfadenZiel.cpp
++++ b/src/Ai/World/Rpg/SwSeelenfadenZiel.cpp
+@@ -875,11 +875,15 @@ namespace SwSeelenfaden
+ {
+     bool LebenszielVon(Player* bot, std::string& katalog, std::string& param, uint8& prozent)
+     {
+-        if (!bot)
+-            return false;
++        return bot && ZielVon(bot->GetGUID().GetCounter(), false, katalog, param, prozent);
++    }
++
++    bool ZielVon(uint32 guid, bool woche, std::string& katalog, std::string& param, uint8& prozent)
++    {
+         std::lock_guard<std::mutex> lock(g_zMx);
+-        auto it = g_leben.find(bot->GetGUID().GetCounter());
+-        if (it == g_leben.end())
++        auto const& m = woche ? g_woche : g_leben;
++        auto it = m.find(guid);
++        if (it == m.end())
+             return false;
+         katalog = it->second.katalog;
+         param = it->second.param;
+diff --git a/src/Ai/World/Rpg/SwSfPlaner.h b/src/Ai/World/Rpg/SwSfPlaner.h
+index ac0871d..13ef98b 100644
+--- a/src/Ai/World/Rpg/SwSfPlaner.h
++++ b/src/Ai/World/Rpg/SwSfPlaner.h
+@@ -26,8 +26,10 @@ namespace SwSeelenfaden
+     public:
+         SwSfPlaner(Aktion const* aktionen, size_t anzahl) : _a(aktionen), _n(anzahl) {}
+ 
+-        // true = Plan gefunden (schritte evtl. leer, wenn das Ziel schon gilt)
+-        bool Plane(uint64_t start, uint64_t ziel, std::vector<uint16_t>& schritte, uint32_t maxKnoten = 4096) const
++        // true = Plan gefunden (schritte evtl. leer, wenn das Ziel schon gilt); gesperrt = Bit i: Aktion i nicht nehmen
++        // (0141, Wille: gescheiterte Schritte, Aktionen ohne Baum oder ohne Mittel)
++        bool Plane(uint64_t start, uint64_t ziel, std::vector<uint16_t>& schritte, uint32_t maxKnoten = 4096,
++                   uint64_t gesperrt = 0) const
+         {
+             schritte.clear();
+             if ((start & ziel) == ziel)
+@@ -69,6 +71,8 @@ namespace SwSeelenfaden
+                 for (size_t i = 0; i < _n; ++i)
+                 {
+                     Aktion const& a = _a[i];
++                    if (i < 64 && (gesperrt >> i) & 1)
++                        continue;
+                     if ((k.zustand & a.vor) != a.vor || (k.zustand & a.vorNicht))
+                         continue;
+                     uint64_t const neu = (k.zustand | a.plus) & ~a.minus;
+diff --git a/src/Ai/World/Rpg/SwWille.cpp b/src/Ai/World/Rpg/SwWille.cpp
+new file mode 100644
+index 0000000..8799633
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwWille.cpp
+@@ -0,0 +1,956 @@
++/*
++ * SW 0141 Seelenfaden Stufe 4 (SW-469): der Wille – Punktevergleich, Planung (SwSfPlaner), Ausführung der Schritte
++ * als BehaviorTree.CPP-Bäume, Begründung, Hänger-Meldung, Aufträge an den Welt-Thread. Beschreibung in SwWille.h.
++ */
++
++#include "SwWille.h"
++
++#include "SwLebensglut.h"
++#include "SwSeelenfaden.h"
++#include "SwSeelenfadenIntern.h"
++#include "SwSeelenfadenRegeln.h"
++#include "SwSfPlaner.h"
++#include "SwSfZiele.h"
++#include "SwWilleIntern.h"
++#include "NewRpgBaseAction.h"
++#include "NewRpgInfo.h"
++#include "PlayerbotGuildMgr.h"
++
++#include "Config.h"
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "Group.h"
++#include "Guild.h"
++#include "GuildMgr.h"
++#include "Log.h"
++#include "ObjectAccessor.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "PlayerbotAIConfig.h"
++#include "Playerbots.h"
++#include "Random.h"
++
++#include "behaviortree_cpp/bt_factory.h"
++#include "behaviortree_cpp/loggers/groot2_publisher.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cstring>
++#include <initializer_list>
++#include <mutex>
++#include <sstream>
++
++namespace Z = SwSeelenfaden::Ziele;
++namespace R = SwSeelenfaden::Regeln;
++using namespace SwWille::Intern;
++
++namespace SwWille::Intern
++{
++    thread_local Kontext* t_k = nullptr;
++
++    uint32 Einstellung(char const* key, uint32 def)
++    {
++        return SwSeelenfaden::Intern::Einstellung((std::string("Wille.") + key).c_str(), def);
++    }
++
++    Zustand::~Zustand()
++    {
++        groot.reset();  // zuerst: der Publisher hängt am Baum
++        baum.reset();
++    }
++}
++
++namespace
++{
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++
++    // ---------------------------------------------------------------- Zustände (g_wMx, Blatt)
++    std::mutex g_wMx;
++    std::unordered_map<uint32, std::shared_ptr<Zustand>> g_z;
++
++    struct AuftragE
++    {
++        uint8 art;  // 1 gründen, 2 aufnehmen
++        uint32 bot;
++        std::vector<uint32> wer;
++    };
++    std::vector<AuftragE> g_auftraege;
++
++    // Statistik seit dem letzten Stundenbericht (g_wMx)
++    std::unordered_map<std::string, uint32> g_wahl;
++    uint32 g_gut = 0, g_fehl = 0, g_haenger = 0, g_entscheidungen = 0, g_ticks = 0;
++    uint64 g_tickUs = 0;
++
++    // ---------------------------------------------------------------- Bäume (g_fMx, Blatt)
++    std::mutex g_fMx;
++    std::unique_ptr<BT::BehaviorTreeFactory> g_fabrik;
++    std::vector<std::unique_ptr<BT::BehaviorTreeFactory>> g_alteFabriken;  // laufende Bäume alter Fassungen
++    std::atomic<uint64> g_ohneBaum{0};  // Bit i: AKTIONEN[i] hat keinen Baum oder (noch) keine Spielmittel
++    std::atomic<bool> g_bereit{false};
++    std::atomic<uint32> g_grootGuid{0};
++    std::string g_ladeBericht;
++
++    // Welt-Thread
++    bool g_gestartet = false;
++    uint32 g_naechsterSchreib = 0, g_naechsterBericht = 0;
++
++    std::shared_ptr<Zustand> Holen(uint32 guid, bool anlegen)
++    {
++        std::lock_guard<std::mutex> lock(g_wMx);
++        auto it = g_z.find(guid);
++        if (it != g_z.end())
++            return it->second;
++        if (!anlegen)
++            return nullptr;
++        auto z = std::make_shared<Zustand>();
++        z->guid = guid;
++        g_z[guid] = z;
++        return z;
++    }
++
++    std::string BaumPfad()
++    {
++        return sConfigMgr->GetOption<std::string>(
++            "Playerbots.BotAuction.Seelenfaden.Wille.Baeume",
++            "/sw/src/azerothcore/modules/mod-playerbots/data/seelenfaden/ziele.xml", false);
++    }
++
++    // Welt-Thread: XML laden, jeden Schritt einmal zur Probe erzeugen (Port-Fehler fallen hier auf, nicht im Spiel)
++    bool BaeumeLaden()
++    {
++        std::string const pfad = BaumPfad();
++        auto f = std::make_unique<BT::BehaviorTreeFactory>();
++        std::ostringstream b;
++        uint64 ohne = 0;
++        uint32 da = 0;
++        try
++        {
++            KnotenRegistrieren(*f);
++            f->registerBehaviorTreeFromFile(pfad);
++        }
++        catch (std::exception const& e)
++        {
++            g_ladeBericht = std::string("Bäume nicht geladen (") + pfad + "): " + e.what();
++            LOG_ERROR("playerbots", "SW Wille: {}", g_ladeBericht);
++            return false;
++        }
++        std::vector<std::string> const ids = f->registeredBehaviorTrees();
++        for (size_t i = 0; i < Z::AKTIONEN_ANZAHL; ++i)
++        {
++            char const* name = Z::AKTIONEN[i].name;
++            if (AktionOhneMittel(name))
++            {
++                ohne |= uint64(1) << i;
++                b << " " << name << "(ohne Mittel)";
++                continue;
++            }
++            if (std::find(ids.begin(), ids.end(), name) == ids.end())
++            {
++                ohne |= uint64(1) << i;
++                b << " " << name << "(kein Baum)";
++                continue;
++            }
++            try
++            {
++                auto bb = BT::Blackboard::create();
++                bb->set("ziel", std::string());
++                bb->set("angabe", std::string());
++                bb->set("ort", std::string());
++                BT::Tree probe = f->createTree(name, bb);
++                ++da;
++            }
++            catch (std::exception const& e)
++            {
++                ohne |= uint64(1) << i;
++                b << " " << name << "(Fehler: " << e.what() << ")";
++            }
++        }
++        {
++            std::lock_guard<std::mutex> lock(g_fMx);
++            if (g_fabrik)
++                g_alteFabriken.push_back(std::move(g_fabrik));
++            g_fabrik = std::move(f);
++        }
++        g_ohneBaum = ohne;
++        g_ladeBericht = std::to_string(da) + " von " + std::to_string(Z::AKTIONEN_ANZAHL) + " Schritten bereit (" +
++                        pfad +
++                        ")" + (ohne ? ", gesperrt:" + b.str() : std::string());
++        LOG_INFO("playerbots", "SW Wille: {}", g_ladeBericht);
++        return da > 0;
++    }
++
++    std::unique_ptr<BT::Tree> BaumErzeugen(char const* name, Zustand const& z)
++    {
++        std::lock_guard<std::mutex> lock(g_fMx);
++        if (!g_fabrik)
++            return nullptr;
++        try
++        {
++            auto bb = BT::Blackboard::create();
++            bb->set("ziel", z.ziel);
++            bb->set("angabe", z.angabe);
++            bb->set("ort", std::string());
++            return std::make_unique<BT::Tree>(g_fabrik->createTree(name, bb));
++        }
++        catch (std::exception const& e)
++        {
++            LOG_ERROR("playerbots", "SW Wille: Baum {} nicht erzeugt: {}", name, e.what());
++            return nullptr;
++        }
++    }
++
++    // ---------------------------------------------------------------- Ablauf eines Schritts
++    struct KontextSetzen
++    {
++        Kontext* vorher;
++        explicit KontextSetzen(Kontext* k) : vorher(t_k) { t_k = k; }
++        ~KontextSetzen() { t_k = vorher; }
++    };
++
++    BT::NodeStatus Tick(Zustand& z)
++    {
++        auto const t0 = std::chrono::steady_clock::now();
++        BT::NodeStatus s = BT::NodeStatus::FAILURE;
++        try
++        {
++            s = z.baum->tickExactlyOnce();  // nie tickOnce(): wartet ~1 ms je Baum (Probebau SW-465)
++        }
++        catch (std::exception const& e)
++        {
++            LOG_ERROR("playerbots", "SW Wille: Schritt {} von {} wirft: {}", Z::AKTIONEN[z.schritt].name, z.guid,
++                      e.what());
++        }
++        uint64 const us = uint64(
++            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
++        std::lock_guard<std::mutex> lock(g_wMx);
++        ++g_ticks;
++        g_tickUs += us;
++        return s;
++    }
++
++    void Sperren(Zustand& z, uint16 schritt, uint32 jetzt)
++    {
++        if (schritt < Z::AKTIONEN_ANZAHL)
++            z.gesperrtBis[schritt] = jetzt + Einstellung("SperreMinuten", 360) * 60;
++    }
++
++    void SchrittEnde(Zustand& z, bool gut, uint32 jetzt)
++    {
++        if (z.schritt < Z::AKTIONEN_ANZAHL && Einstellung("Log", 0))
++            LOG_INFO("playerbots", "SW Wille: {} Schritt {} {}", z.guid, Z::AKTIONEN[z.schritt].name,
++                     gut ? "geschafft" : "gescheitert");
++        if (!gut)
++            Sperren(z, z.schritt, jetzt);
++        z.groot.reset();
++        z.baum.reset();
++        z.schritt = 0xFFFF;
++        (gut ? z.erfolge : z.fehlschlaege)++;
++        std::lock_guard<std::mutex> lock(g_wMx);
++        (gut ? g_gut : g_fehl)++;
++    }
++
++    void GrootPruefen(Zustand& z)
++    {
++        uint32 const wer = g_grootGuid;
++        if (z.groot && wer != z.guid)
++            z.groot.reset();
++        if (!z.groot && z.baum && wer == z.guid)
++            if (uint32 const port = Einstellung("Groot2Port", 0))
++                try
++                {
++                    z.groot = std::make_unique<BT::Groot2Publisher>(*z.baum, port);
++                }
++                catch (std::exception const& e)
++                {
++                    LOG_ERROR("playerbots", "SW Wille: Groot2 auf Port {} geht nicht: {}", port, e.what());
++                    g_grootGuid = 0;
++                }
++    }
++
++    void Merken(Zustand& z, std::string const& absicht, std::string const& grund, std::string const& text,
++                int16 punkte, std::string const& wahl, uint32 jetzt)
++    {
++        std::lock_guard<std::mutex> lock(g_wMx);
++        if (z.absicht != absicht || z.grund != grund)
++            z.seit = jetzt;
++        z.absicht = absicht;
++        z.grund = grund;
++        z.text = text;
++        z.punkte = punkte;
++        z.wahl = wahl;
++        z.geaendert = true;
++        ++g_wahl[absicht];
++        ++g_entscheidungen;
++    }
++
++    // ---------------------------------------------------------------- Punktevergleich
++    enum Art : uint8
++    {
++        K_AUFTRAEGE, K_JAGD, K_SAMMELN, K_LEUTE, K_RAST, K_FLUG, K_PVP, K_LAGER, K_GEWOHNT, K_PLAN
++    };
++    struct TaetigkeitInfo
++    {
++        char const* name;
++        NewRpgStatus status;
++        char const* satz;
++    };
++    TaetigkeitInfo const TAETIGKEIT[] = {
++        {"auftraege", RPG_DO_QUEST, "erledigt Aufträge"},  {"jagd", RPG_GO_GRIND, "zieht auf die Jagd"},
++        {"sammeln", RPG_DO_GATHER, "sammelt Kräuter und Erz"}, {"leute", RPG_WANDER_NPC, "geht unter Leute"},
++        {"rast", RPG_REST, "ruht sich aus"},            {"flugreise", RPG_TRAVEL_FLIGHT, "will etwas Neues sehen"},
++        {"pvp", RPG_OUTDOOR_PVP, "sucht den Kampf"},    {"lager", RPG_GO_CAMP, "geht ins Lager"},
++        {"gewohnt", RPG_IDLE, "lebt wie gewohnt"},
++    };
++
++    // Satz je Planschritt (Website, Chat, Tagebuch)
++    char const* SchrittSatz(char const* name)
++    {
++        static struct
++        {
++            char const* name;
++            char const* satz;
++        } const tab[] = {
++            {"questen", "sammelt Erfahrung"},           {"gruppe_suchen", "sucht Gefährten"},
++            {"dungeon_gruppe", "zieht in einen Dungeon"}, {"beruf_lernen", "lernt einen Beruf"},
++            {"material_sammeln", "sammelt Material"},    {"material_kaufen", "kauft Material"},
++            {"herstellen", "arbeitet an seinem Handwerk"}, {"berufslehrer", "geht zum Lehrmeister"},
++            {"farmen", "erarbeitet Ware für den Markt"}, {"ah_verkaufen", "verkauft im Auktionshaus"},
++            {"sparen", "spart"},                         {"reitlehrer", "geht zum Reitlehrer"},
++            {"reittier_kaufen", "kauft ein Reittier"},   {"reise_kontinent", "bricht zu einem anderen Kontinent auf"},
++            {"erkunden", "erkundet ein neues Gebiet"},   {"urkunde_kaufen", "kauft eine Gildenurkunde"},
++            {"unterschriften", "sammelt Unterschriften"}, {"gilde_gruenden", "gründet eine Gilde"},
++            {"mitglieder_werben", "wirbt Mitglieder"},   {"gegner_suchen", "sucht seinen Erzfeind"},
++            {"duell_fordern", "fordert seinen Erzfeind zum Duell"}, {"gegner_stellen", "stellt seinen Erzfeind"},
++        };
++        for (auto const& t : tab)
++            if (!strcmp(t.name, name))
++                return t.satz;
++        return name;
++    }
++
++    // passt eine Tätigkeit zu einem Ziel ohne eigenen Plan? (0–10, nach Katalog-ID)
++    int PasstZu(std::string const& id, uint8 art)
++    {
++        if (id.size() < 2)
++            return 0;
++        auto ist = [&](std::initializer_list<char const*> l)
++        {
++            for (char const* s : l)
++                if (id == s)
++                    return true;
++            return false;
++        };
++        switch (id[0])
++        {
++            case 'A':
++                if (id == "A6")
++                    return art == K_PVP ? 8 : art == K_JAGD ? 6 : 0;
++                return art == K_AUFTRAEGE ? 8 : art == K_JAGD ? 6 : 0;
++            case 'B':
++                if (id == "B3")
++                    return art == K_RAST || art == K_SAMMELN ? 4 : 0;
++                return art == K_SAMMELN ? 8 : art == K_LEUTE ? 3 : 0;
++            case 'C':
++                if (ist({"C6", "C7"}))
++                    return art == K_LEUTE ? 7 : art == K_JAGD ? 4 : 0;
++                return art == K_JAGD ? 7 : art == K_AUFTRAEGE ? 5 : 0;
++            case 'D':
++                if (ist({"D1", "D2"}))
++                    return art == K_AUFTRAEGE ? 8 : 0;
++                if (ist({"D3", "D4", "D5"}))
++                    return art == K_PVP ? 8 : 0;
++                return art == K_AUFTRAEGE || art == K_JAGD ? 6 : 0;
++            case 'E':
++                if (ist({"E1", "E2", "E3"}))
++                    return art == K_FLUG ? 8 : art == K_AUFTRAEGE ? 3 : 0;
++                if (id == "E4")
++                    return art == K_AUFTRAEGE ? 9 : 0;
++                return art == K_AUFTRAEGE ? 6 : art == K_FLUG ? 5 : 0;
++            case 'F':
++                return art == K_LEUTE ? 8 : art == K_LAGER ? 4 : 0;
++            case 'G':
++                if (id == "G1")
++                    return art == K_LEUTE ? 7 : 0;
++                return art == K_PVP ? 7 : art == K_JAGD ? 3 : 0;
++            default:
++                return 0;
++        }
++    }
++
++    int Klemme(float v) { return std::clamp(int(v + 0.5f), 0, 10); }
++
++    int WesenPunkte(R::Wesen const& w, uint8 art)
++    {
++        switch (art)
++        {
++            case K_AUFTRAEGE: return Klemme(5 + w.fleiss + w.neugier / 2.0f);
++            case K_JAGD: return Klemme(5 + w.mut + w.gier / 2.0f);
++            case K_SAMMELN: return Klemme(5 + w.fleiss + w.gier / 2.0f);
++            case K_LEUTE: return Klemme(5 + w.gesellig * 1.5f);
++            case K_RAST: return Klemme(4 - w.fleiss);
++            case K_FLUG: return Klemme(4 + w.neugier * 1.5f);
++            case K_PVP: return Klemme(3 + w.mut * 1.5f);
++            case K_LAGER: return Klemme(4 + w.gesellig / 2.0f);
++            case K_PLAN: return Klemme(5 + w.fleiss + w.mut / 2.0f);
++            default: return 5;
++        }
++    }
++
++    int GemuetPunkte(R::Gemuet const& g, uint8 art)
++    {
++        bool const langweilig = g.spass < 40.0f, einsam = g.gesellig < 40.0f;
++        int p = 3;
++        switch (art)
++        {
++            case K_FLUG: p += langweilig ? 4 : 0; break;
++            case K_PVP: p += langweilig ? 2 : 0; break;
++            case K_LEUTE: p += einsam ? 4 : 0; break;
++            case K_LAGER: p += einsam ? 2 : 0; break;
++            case K_RAST: p += (einsam ? 1 : 0) + (g.zuversicht < -3 ? 3 : 0) + (g.laune < -5 ? 2 : 0); break;
++            case K_PLAN: p += (langweilig ? 1 : 0) + (g.zuversicht > 3 ? 3 : g.zuversicht < -3 ? -2 : 0); break;
++            case K_GEWOHNT: p -= langweilig ? 2 : 0; break;
++            default: break;
++        }
++        return std::clamp(p, 0, 10);
++    }
++
++    struct Kandidat
++    {
++        uint8 art = K_GEWOHNT;
++        int punkte = 0;
++        std::string grund, warum;  // Code und Satzteil
++        // nur Plan
++        bool woche = false;
++        std::string ziel, angabe, zielName;
++        std::vector<uint16> plan;
++    };
++
++    std::string ZielName(std::string const& id)
++    {
++        Z::Ziel const* k = Z::Finde(id);
++        return k ? k->name : id;
++    }
++
++    bool EchterInGruppe(Player* bot)
++    {
++        Group* g = bot->GetGroup();
++        if (!g)
++            return false;
++        for (GroupReference* r = g->GetFirstMember(); r; r = r->next())
++            if (Player* m = r->GetSource(); m && m != bot && !GET_PLAYERBOT_AI(m))
++                return true;
++        return false;
++    }
++
++    uint64 Gesperrt(Zustand& z, uint32 jetzt)
++    {
++        uint64 m = g_ohneBaum;
++        for (auto it = z.gesperrtBis.begin(); it != z.gesperrtBis.end();)
++        {
++            if (it->second <= jetzt)
++                it = z.gesperrtBis.erase(it);
++            else
++            {
++                if (it->first < 64)
++                    m |= uint64(1) << it->first;
++                ++it;
++            }
++        }
++        return m;
++    }
++
++    // Plan-Kandidat für ein Ziel (Lebens- oder Wochenziel), falls es einen Plan mit mindestens einem Schritt gibt
++    bool PlanKandidat(Kontext& k, bool woche, Kandidat& c)
++    {
++        std::string id, angabe;
++        uint8 prozent = 0;
++        if (!SwSeelenfaden::ZielVon(k.z->guid, woche, id, angabe, prozent) || prozent >= 100)
++            return false;
++        uint64 maske = 0;
++        if (!Z::PlanZiel(id, maske))
++            return false;
++        static SwSeelenfaden::SwSfPlaner<Z::Aktion> const planer(Z::AKTIONEN, Z::AKTIONEN_ANZAHL);
++        uint64 const start = Fakten(k.bot, *k.z, id, angabe, prozent);
++        std::vector<uint16_t> schritte;
++        if (!planer.Plane(start, maske, schritte, 4096, Gesperrt(*k.z, k.jetzt)) || schritte.empty())
++            return false;
++        c.art = K_PLAN;
++        c.woche = woche;
++        c.ziel = id;
++        c.angabe = angabe;
++        c.zielName = ZielName(id);
++        c.plan.assign(schritte.begin(), schritte.end());
++        return true;
++    }
++
++    bool SchrittStarten(Kontext& k, Kandidat const& c)
++    {
++        Zustand& z = *k.z;
++        uint16 const s = c.plan.front();
++        z.ziel = c.ziel;
++        z.angabe = c.angabe;
++        z.woche = c.woche;
++        z.plan = c.plan;
++        z.baum = BaumErzeugen(Z::AKTIONEN[s].name, z);
++        if (!z.baum)
++        {
++            Sperren(z, s, k.jetzt);
++            return false;
++        }
++        z.schritt = s;
++        z.schrittSeit = k.jetzt;
++        GrootPruefen(z);
++        BT::NodeStatus const st = Tick(z);
++        if (st == BT::NodeStatus::FAILURE)
++        {
++            SchrittEnde(z, false, k.jetzt);
++            return false;
++        }
++        if (st == BT::NodeStatus::SUCCESS)
++        {
++            SchrittEnde(z, true, k.jetzt);
++            z.naechsteEntscheidung = k.jetzt + 5;  // gleich weiter planen, aber nicht im selben Takt
++        }
++        return true;
++    }
++
++    bool Entscheiden(Kontext& k)
++    {
++        Player* bot = k.bot;
++        Zustand& z = *k.z;
++        R::Wesen w;
++        R::Gemuet g;
++        if (!SwSeelenfaden::Intern::SeeleVon(z.guid, w, g))
++            return false;  // Wesen noch nicht geladen
++
++        std::string leben, wocheId, angabe;
++        uint8 prozent = 0;
++        SwSeelenfaden::ZielVon(z.guid, false, leben, angabe, prozent);
++        SwSeelenfaden::ZielVon(z.guid, true, wocheId, angabe, prozent);
++
++        uint32 const zufall = Einstellung("Zufall", 4);
++        bool const arm = SwLebensglut::Spart(bot);
++        bool const gruppe = bot->GetGroup() != nullptr;
++        bool const gilde = bot->GetGuildId() != 0;
++
++        std::vector<Kandidat> kand;
++        // Planschritte: Wochenziel zählt ×2, Lebensziel ×1 (dasselbe Ziel in beiden zählt beides)
++        for (bool woche : {true, false})
++        {
++            Kandidat c;
++            if (!PlanKandidat(k, woche, c))
++                continue;
++            int const wo = c.ziel == wocheId ? 10 : 0, le = c.ziel == leben ? 10 : 0;
++            c.punkte = 2 * wo + le + WesenPunkte(w, K_PLAN) + GemuetPunkte(g, K_PLAN) + int(urand(0, zufall));
++            c.grund = std::string(woche ? "woche:" : "leben:") + c.ziel + ":" + Z::AKTIONEN[c.plan.front()].name;
++            c.warum = std::string(woche ? "Wochenziel: " : "Lebensziel: ") + c.zielName;
++            kand.push_back(std::move(c));
++        }
++        // gewohnte Tätigkeiten
++        for (uint8 art = K_AUFTRAEGE; art <= K_GEWOHNT; ++art)
++        {
++            Kandidat c;
++            c.art = art;
++            int not_ = 0;
++            if (arm && (art == K_JAGD || art == K_AUFTRAEGE || art == K_SAMMELN))
++                not_ = art == K_JAGD ? 6 : 4;
++            int const wo = PasstZu(wocheId, art), le = PasstZu(leben, art);
++            int bez = 0;
++            if (gruppe && (art == K_AUFTRAEGE || art == K_JAGD))
++                bez = art == K_AUFTRAEGE ? 3 : 2;
++            if (gilde && art == K_LEUTE)
++                bez = 1;
++            int const we = WesenPunkte(w, art), ge = GemuetPunkte(g, art);
++            c.punkte = 3 * not_ + 2 * wo + le + we + ge + bez + int(urand(0, zufall));
++            // Begründung: der größte Anteil
++            int const anteil[] = {3 * not_, 2 * wo, le, we - 5, ge - 3, bez};
++            int const top = int(std::max_element(std::begin(anteil), std::end(anteil)) - std::begin(anteil));
++            switch (art == K_GEWOHNT ? -1 : top)
++            {
++                case 0: c.grund = "not:gold"; c.warum = "knapp bei Kasse"; break;
++                case 1: c.grund = "woche:" + wocheId; c.warum = "Wochenziel: " + ZielName(wocheId); break;
++                case 2: c.grund = "leben:" + leben; c.warum = "Lebensziel: " + ZielName(leben); break;
++                case 3: c.grund = "wesen"; c.warum = "liegt ihm"; break;
++                case 4:
++                    c.grund = "gemuet";
++                    c.warum = g.spass < 40.0f ? "gelangweilt" : g.gesellig < 40.0f ? "lange allein" : "Stimmung";
++                    break;
++                case 5: c.grund = "gefaehrten"; c.warum = gruppe ? "mit Gefährten" : "Gilde"; break;
++                default: c.grund = "gewohnt"; break;
++            }
++            if (we - 5 <= 0 && ge - 3 <= 0 && !not_ && !wo && !le && !bez && art != K_GEWOHNT)
++            {
++                c.grund = "zufall";
++                c.warum.clear();
++            }
++            kand.push_back(std::move(c));
++        }
++        std::stable_sort(kand.begin(), kand.end(),
++                         [](Kandidat const& a, Kandidat const& b) { return a.punkte > b.punkte; });
++
++        std::ostringstream wahl;
++        for (size_t i = 0; i < kand.size() && i < 5; ++i)
++            wahl << (i ? " " : "")
++                 << (kand[i].art == K_PLAN ? Z::AKTIONEN[kand[i].plan.front()].name : TAETIGKEIT[kand[i].art].name)
++                 << "=" << kand[i].punkte;
++
++        for (Kandidat const& c : kand)
++        {
++            if (c.art == K_PLAN)
++            {
++                if (!SchrittStarten(k, c))
++                    continue;
++                char const* name = Z::AKTIONEN[c.plan.front()].name;
++                Merken(z, name, c.grund, std::string(SchrittSatz(name)) + " – " + c.warum, int16(c.punkte), wahl.str(),
++                       k.jetzt);
++                return true;
++            }
++            if (c.art == K_GEWOHNT)
++            {
++                Merken(z, "gewohnt", c.grund, TAETIGKEIT[K_GEWOHNT].satz, int16(c.punkte), wahl.str(), k.jetzt);
++                return false;  // alter Ablauf (Stadtleben, Zufall)
++            }
++            if (!k.aktion->SwStatusStarten(TAETIGKEIT[c.art].status))
++                continue;
++            std::string text = TAETIGKEIT[c.art].satz;
++            if (!c.warum.empty())
++                text += " – " + c.warum;
++            Merken(z, TAETIGKEIT[c.art].name, c.grund, text, int16(c.punkte), wahl.str(), k.jetzt);
++            return true;
++        }
++        return false;
++    }
++
++    // ---------------------------------------------------------------- Welt-Thread
++    void Gruenden(AuftragE const& a)
++    {
++        std::shared_ptr<Zustand> z = Holen(a.bot, false);
++        auto fertig = [&](bool gut, char const* warum)
++        {
++            if (z)
++                z->gruendung = gut ? AUFTRAG_GUT : AUFTRAG_FEHLER;
++            if (!gut)
++                LOG_INFO("playerbots", "SW Wille: Gründung von {} gescheitert: {}", a.bot, warum);
++        };
++        Player* leiter = ObjectAccessor::FindPlayerByLowGUID(a.bot);
++        if (!leiter || !leiter->IsInWorld())
++            return fertig(false, "nicht im Spiel");
++        if (leiter->GetGuildId())
++            return fertig(false, "schon in einer Gilde");
++        std::string const name = PlayerbotGuildMgr::instance().FreierGildenname();
++        if (name.empty())
++            return fertig(false, "kein freier Gildenname");
++        if (!PlayerbotGuildMgr::instance().CreateGuild(leiter, name))
++            return fertig(false, "Core lehnt ab");
++        Guild* g = sGuildMgr->GetGuildById(leiter->GetGuildId());
++        if (!g)
++            return fertig(false, "Gilde fehlt nach dem Anlegen");
++        uint32 n = 0;
++        for (uint32 w : a.wer)
++            if (Player* p = ObjectAccessor::FindPlayerByLowGUID(w); p && p->IsInWorld() && !p->GetGuildId())
++                if (g->AddMember(p->GetGUID()))
++                    ++n;
++        LOG_INFO("playerbots", "SW Wille: {} gründet die Gilde <{}> mit {} Unterzeichnern", leiter->GetName(), name,
++                 n);
++        SwSeelenfaden::Intern::ErlebnisMelden(leiter, a.bot, "gilde_gegruendet",
++                                               "hat die Gilde <" + name + "> gegründet");
++        fertig(true, "");
++    }
++
++    void Aufnehmen(AuftragE const& a)
++    {
++        Player* leiter = ObjectAccessor::FindPlayerByLowGUID(a.bot);
++        Player* neu = a.wer.empty() ? nullptr : ObjectAccessor::FindPlayerByLowGUID(a.wer.front());
++        if (!leiter || !neu || !neu->IsInWorld() || neu->GetGuildId())
++            return;
++        Guild* g = sGuildMgr->GetGuildById(leiter->GetGuildId());
++        if (!g || g->GetLeaderGUID() != leiter->GetGUID())
++            return;
++        if (g->AddMember(neu->GetGUID()) && Einstellung("Log", 0))
++            LOG_INFO("playerbots", "SW Wille: {} nimmt {} in <{}> auf", leiter->GetName(), neu->GetName(),
++                     g->GetName());
++    }
++
++    void TabelleAnlegen()
++    {
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_bot_absicht (guid INT UNSIGNED NOT NULL, absicht VARCHAR(32) NOT NULL, "
++            "grund VARCHAR(64) NOT NULL DEFAULT '', text VARCHAR(200) NOT NULL DEFAULT '', "
++            "ziel VARCHAR(4) NOT NULL DEFAULT '', schritt VARCHAR(32) NOT NULL DEFAULT '', "
++            "punkte SMALLINT NOT NULL DEFAULT 0, seit INT UNSIGNED NOT NULL DEFAULT 0, "
++            "aktualisiert INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (guid)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 "
++            "COMMENT='SW 0141 Seelenfaden-Wille: aktuelle Absicht je Bot mit Begründung (SW-469)'");
++    }
++
++    // Grundcode „leben:C1:reitlehrer“ → Teil 1 (Ziel) bzw. Teil 2 (Schritt)
++    std::string GrundTeil(std::string const& g, int teil)
++    {
++        if (g.rfind("leben:", 0) && g.rfind("woche:", 0))
++            return "";
++        size_t const a = g.find(':', 6);
++        if (teil == 1)
++            return g.substr(6, a == std::string::npos ? std::string::npos : a - 6);
++        return a == std::string::npos ? "" : g.substr(a + 1);
++    }
++
++    void Schreiben(uint32 now)
++    {
++        struct Zeile
++        {
++            uint32 guid, seit;
++            int16 punkte;
++            std::string absicht, grund, text;
++        };
++        std::vector<Zeile> zeilen;
++        {
++            std::lock_guard<std::mutex> lock(g_wMx);
++            for (auto& [guid, z] : g_z)
++                if (z->geaendert)
++                {
++                    z->geaendert = false;
++                    zeilen.push_back({guid, z->seit, z->punkte, z->absicht, z->grund, z->text});
++                }
++        }
++        if (zeilen.empty())
++            return;
++        auto esc = [](std::string s, size_t max)
++        {
++            if (s.size() > max)
++                s.resize(max);
++            CharacterDatabase.EscapeString(s);
++            return s;
++        };
++        for (size_t i = 0; i < zeilen.size(); i += 200)
++        {
++            std::ostringstream q;
++            q << "REPLACE INTO sw_bot_absicht (guid, absicht, grund, text, ziel, schritt, punkte, seit, aktualisiert) "
++                 "VALUES ";
++            for (size_t j = i; j < zeilen.size() && j < i + 200; ++j)
++            {
++                Zeile const& r = zeilen[j];
++                q << (j > i ? "," : "") << "(" << r.guid << ",'" << esc(r.absicht, 32) << "','" << esc(r.grund, 64)
++                  << "','" << esc(r.text, 200) << "','" << esc(GrundTeil(r.grund, 1), 4) << "','"
++                  << esc(GrundTeil(r.grund, 2), 32) << "',"
++                  << r.punkte << "," << r.seit << "," << now << ")";
++            }
++            CharacterDatabase.Execute(q.str());
++        }
++    }
++
++    void Bericht()
++    {
++        std::lock_guard<std::mutex> lock(g_wMx);
++        std::ostringstream w;
++        std::vector<std::pair<std::string, uint32>> v(g_wahl.begin(), g_wahl.end());
++        std::sort(v.begin(), v.end(), [](auto const& a, auto const& b) { return a.second > b.second; });
++        for (size_t i = 0; i < v.size() && i < 12; ++i)
++            w << (i ? ", " : "") << v[i].first << " " << v[i].second;
++        LOG_INFO("playerbots",
++                 "SW Wille: Stunde – {} Bots, {} Entscheidungen ({}), Schritte {} geschafft / {} gescheitert / {} "
++                 "Hänger, {} Ticks Ø {} µs",
++                 g_z.size(), g_entscheidungen, w.str(), g_gut, g_fehl, g_haenger, g_ticks,
++                 g_ticks ? g_tickUs / g_ticks : 0);
++        g_wahl.clear();
++        g_entscheidungen = g_gut = g_fehl = g_haenger = g_ticks = 0;
++        g_tickUs = 0;
++    }
++}
++
++namespace SwWille::Intern
++{
++    void AuftragGruenden(uint32 bot, std::vector<uint32> const& unterzeichner)
++    {
++        std::lock_guard<std::mutex> lock(g_wMx);
++        g_auftraege.push_back({1, bot, unterzeichner});
++    }
++
++    void AuftragAufnehmen(uint32 bot, uint32 neu)
++    {
++        std::lock_guard<std::mutex> lock(g_wMx);
++        g_auftraege.push_back({2, bot, {neu}});
++    }
++}
++
++namespace SwWille
++{
++    bool Absicht(Player* bot, PlayerbotAI* botAI, NewRpgBaseAction* aktion)
++    {
++        if (!g_bereit || !bot || !aktion || !Einstellung("Enable", 1) || !SwSeelenfaden::Betrifft(bot))
++            return false;
++        if (EchterInGruppe(bot))
++            return false;  // echte Spieler in der Gruppe gehen vor
++        uint32 const jetzt = Now();
++        std::shared_ptr<Zustand> zp = Holen(bot->GetGUID().GetCounter(), true);
++        Zustand& z = *zp;
++        Kontext k{bot, botAI, aktion, &z, jetzt};
++        KontextSetzen ks(&k);
++
++        if (z.baum)
++        {
++            GrootPruefen(z);
++            uint32 const haenger = Einstellung("HaengerMinuten", 90) * 60;
++            if (jetzt - z.schrittSeit > haenger)
++            {
++                // Weltwacht-Meldung (SW-436 liest dieses Muster, bis es die Weltwacht gibt: nur Log + Sperre)
++                LOG_WARN("playerbots",
++                         "SW Wille: Hänger {} ({}): Schritt {} seit {} min (Ziel {} {}) – abgebrochen, {} min "
++                         "gesperrt",
++                         bot->GetName(), z.guid, Z::AKTIONEN[z.schritt].name, (jetzt - z.schrittSeit) / 60, z.ziel,
++                         z.angabe, Einstellung("SperreMinuten", 360));
++                ++z.haenger;
++                {
++                    std::lock_guard<std::mutex> lock(g_wMx);
++                    ++g_haenger;
++                }
++                SchrittEnde(z, false, jetzt);
++            }
++            else
++            {
++                BT::NodeStatus const s = Tick(z);
++                if (s == BT::NodeStatus::RUNNING)
++                    return true;
++                SchrittEnde(z, s == BT::NodeStatus::SUCCESS, jetzt);
++                z.naechsteEntscheidung = 0;  // gleich neu entscheiden (Lage hat sich geändert)
++            }
++        }
++        if (jetzt < z.naechsteEntscheidung)
++            return false;
++        z.naechsteEntscheidung = jetzt + std::max<uint32>(10, Einstellung("TaktSekunden", 60));
++        return Entscheiden(k);
++    }
++
++    void Abmelden(uint32 guid)
++    {
++        std::shared_ptr<Zustand> weg;  // außerhalb der Sperre freigeben (Baum, Groot2-Fäden)
++        {
++            std::lock_guard<std::mutex> lock(g_wMx);
++            auto it = g_z.find(guid);
++            if (it == g_z.end())
++                return;
++            weg = std::move(it->second);
++            g_z.erase(it);
++        }
++        if (g_grootGuid == guid)
++            g_grootGuid = 0;
++    }
++
++    std::string AbsichtVon(uint32 guid)
++    {
++        std::lock_guard<std::mutex> lock(g_wMx);
++        auto it = g_z.find(guid);
++        return it == g_z.end() ? std::string() : it->second->text;
++    }
++
++    void WeltTakt(uint32 now)
++    {
++        if (!g_gestartet)
++        {
++            g_gestartet = true;
++            if (!Einstellung("Enable", 1))
++                return;
++            TabelleAnlegen();
++            OrteLaden();
++            g_bereit = BaeumeLaden();
++            g_naechsterBericht = now + 3600;
++        }
++        if (!g_bereit)
++            return;
++        std::vector<AuftragE> auftraege;
++        {
++            std::lock_guard<std::mutex> lock(g_wMx);
++            auftraege.swap(g_auftraege);
++        }
++        for (AuftragE const& a : auftraege)
++            a.art == 1 ? Gruenden(a) : Aufnehmen(a);
++        if (now >= g_naechsterSchreib)
++        {
++            g_naechsterSchreib = now + std::max<uint32>(10, Einstellung("SchreibSekunden", 60));
++            Schreiben(now);
++        }
++        if (now >= g_naechsterBericht)
++        {
++            g_naechsterBericht = now + 3600;
++            Bericht();
++        }
++    }
++
++    // Konsole läuft im Welt-Thread zwischen den Map-Updates – deshalb darf sie die Plan-Felder lesen
++    bool Konsole(std::string const& name, std::string const& was, std::string const& wert)
++    {
++        if (name == "laden")
++        {
++            if (!g_gestartet)
++                return false;
++            g_bereit = BaeumeLaden();
++            return true;
++        }
++        if (name == "wille")
++        {
++            std::lock_guard<std::mutex> lock(g_wMx);
++            std::ostringstream w;
++            std::vector<std::pair<std::string, uint32>> v(g_wahl.begin(), g_wahl.end());
++            std::sort(v.begin(), v.end(), [](auto const& a, auto const& b) { return a.second > b.second; });
++            for (auto const& [n, c] : v)
++                w << " " << n << "=" << c;
++            uint32 laufen = 0;
++            for (auto const& [g, z] : g_z)
++                laufen += z->schritt < Z::AKTIONEN_ANZAHL ? 1 : 0;
++            LOG_INFO("playerbots", "SW Wille: {} – {} Bots, {} mit laufendem Schritt, Groot2 bei {}",
++                     g_bereit ? "bereit" : "aus", g_z.size(), laufen, uint32(g_grootGuid));
++            LOG_INFO("playerbots", "SW Wille: Bäume: {}", g_ladeBericht);
++            LOG_INFO("playerbots", "SW Wille: seit Stundenbeginn {} Entscheidungen:{}; Schritte {}/{}/{} Hänger",
++                     g_entscheidungen, w.str(), g_gut, g_fehl, g_haenger);
++            return true;
++        }
++        if (was != "wille")
++            return false;
++        Player* p = ObjectAccessor::FindPlayerByName(name, false);
++        if (!p)
++            return false;
++        uint32 const guid = p->GetGUID().GetCounter();
++        if (wert == "groot")
++        {
++            if (!Einstellung("Groot2Port", 0))
++            {
++                LOG_INFO("playerbots",
++                         "SW Wille: Groot2 ist aus (Playerbots.BotAuction.Seelenfaden.Wille.Groot2Port = 0)");
++                return true;
++            }
++            g_grootGuid = guid;
++            LOG_INFO("playerbots", "SW Wille: Groot2 folgt {} ab dem nächsten Schritt (Port {})", p->GetName(),
++                     Einstellung("Groot2Port", 0));
++            return true;
++        }
++        if (wert == "aus")
++        {
++            g_grootGuid = 0;
++            return true;
++        }
++        std::shared_ptr<Zustand> z = Holen(guid, false);
++        if (!z)
++        {
++            LOG_INFO("playerbots", "SW Wille: {} – noch keine Entscheidung", p->GetName());
++            return true;
++        }
++        std::lock_guard<std::mutex> lock(g_wMx);
++        std::ostringstream plan, sperre;
++        for (uint16 s : z->plan)
++            plan << " " << Z::AKTIONEN[s].name;
++        uint32 const jetzt = Now();
++        for (auto const& [s, bis] : z->gesperrtBis)
++            if (bis > jetzt)
++                sperre << " " << Z::AKTIONEN[s].name << "(" << (bis - jetzt) / 60 << " min)";
++        LOG_INFO("playerbots", "SW Wille: {} – {} [{}] seit {} s, {} Punkte: {}", p->GetName(), z->absicht, z->grund,
++                 jetzt - z->seit, z->punkte, z->text);
++        LOG_INFO("playerbots",
++                 "SW Wille: {} – Wahl: {} | Ziel {} {} ({}) Plan:{} | Schritt {} seit {} s | gesperrt:{}",
++                 p->GetName(), z->wahl, z->ziel, z->angabe, z->woche ? "Woche" : "Leben", plan.str(),
++                 z->schritt < Z::AKTIONEN_ANZAHL ? Z::AKTIONEN[z->schritt].name : "-",
++                 z->schritt < Z::AKTIONEN_ANZAHL ? jetzt - z->schrittSeit : 0, sperre.str());
++        LOG_INFO("playerbots", "SW Wille: {} – Schritte {} geschafft, {} gescheitert, {} Hänger; Urkunde {}, {} "
++                 "Unterschriften, spart {}",
++                 p->GetName(), z->erfolge, z->fehlschlaege, z->haenger, z->urkunde ? "ja" : "nein",
++                 z->unterschriften.size(), z->spart ? "ja" : "nein");
++        return true;
++    }
++}
+diff --git a/src/Ai/World/Rpg/SwWille.h b/src/Ai/World/Rpg/SwWille.h
+new file mode 100644
+index 0000000..22356de
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwWille.h
+@@ -0,0 +1,53 @@
++/*
++ * SW 0141 Seelenfaden Stufe 4 (SW-469): der Wille – entscheidet bei RPG_IDLE, was ein Zufallsbot als Nächstes tut.
++ *
++ * Schichten (Konzept 4.4): Besinnung (KI, selten) setzt Ziele → Wille (hier, C++, ohne KI) wählt die nächste Absicht →
++ * Reflex (Playerbots wie bisher: Kampf, Laufen, Quests, Lebensglut, Tagwerk, Handel).
++ *
++ * Punktevergleich von bis zu zehn Kandidaten (je 0–10):
++ *   Punkte = Not × 3 + passt zum Wochenziel × 2 + passt zum Lebensziel × 1 + Wesen × 1 + Gemüt × 1 + Beziehung × 1
++ *            + Zufall (Wille.Zufall)
++ * Kandidaten: der nächste Planschritt des Wochen- bzw. Lebensziels (SwSfPlaner plant aus den Katalog-Aktionen, jeder
++ * Schritt ist ein BehaviorTree.CPP-Baum aus data/seelenfaden/ziele.xml), die gewohnten RPG-Tätigkeiten (Aufträge, Jagd,
++ * Sammeln, Leute, Rast, Flugreise, Freiluft-PvP, Lager) und „wie gewohnt“ (der bisherige Ablauf mit Stadtleben und
++ * Zufall). Gewinnt „wie gewohnt“ oder geht nichts, entscheidet der alte Ablauf.
++ *
++ * Vorrang: Not (glutlos → Tagwerk, vor dem Willen in NewRpgAction) · Bots echter Spieler und Gruppen mit echten
++ * Spielern (der Wille schweigt) · später die Quarantäne der Weltwacht (SW-436, noch nicht gebaut).
++ * Begründung: je Bot Absicht, Grundcode („leben:C1:reitlehrer“) und Satz („geht zum Reitlehrer – Lebensziel: Erstes
++ * eigenes Reittier“) im Speicher, alle Wille.SchreibSekunden nach sw_bot_absicht (Website, Chat, Tagebuch).
++ * Hänger: läuft ein Schritt länger als Wille.HaengerMinuten, bricht der Wille ihn ab, sperrt ihn Wille.SperreMinuten
++ * und meldet „SW Wille: Hänger …“ im Log (Weltwacht-Meldung; die Weltwacht selbst ist SW-436).
++ *
++ * Schalter (Playerbots.BotAuction.Seelenfaden.Wille.* bzw. sw_bot_einstellung „Seelenfaden.Wille.*“): Enable 1,
++ * TaktSekunden 60, Zufall 4, HaengerMinuten 90, SperreMinuten 360, SchreibSekunden 60, Log 0, Groot2Port 0 (Staging
++ * 1667; nie auf Live öffnen), Baeume (Pfad der XML-Datei, nur aus der Konfiguration).
++ */
++
++#ifndef SW_WILLE_H
++#define SW_WILLE_H
++
++#include "Define.h"
++
++#include <string>
++
++class Player;
++class PlayerbotAI;
++class NewRpgBaseAction;
++
++namespace SwWille
++{
++    // Map-Thread des Bots, bei RPG_IDLE nach dem Tagwerk: true = der Wille hat entschieden (Status gesetzt oder Schritt
++    // läuft), false = alter Ablauf
++    bool Absicht(Player* bot, PlayerbotAI* botAI, NewRpgBaseAction* aktion);
++    // Ausloggen: Baum und Zustand freigeben (jeder Thread)
++    void Abmelden(uint32 guid);
++    // Welt-Thread (aus dem Seelenfaden-Takt): Start, Aufträge, Schreiben, Stundenbericht
++    void WeltTakt(uint32 now);
++    // aktuelle Absicht als Satz (leer = keine) – jeder Thread
++    std::string AbsichtVon(uint32 guid);
++    // Konsole (Welt-Thread): „seelenfaden wille“, „seelenfaden laden“, „seelenfaden <Name> wille [groot|aus]“
++    bool Konsole(std::string const& name, std::string const& was, std::string const& wert);
++}
++
++#endif
+diff --git a/src/Ai/World/Rpg/SwWilleIntern.h b/src/Ai/World/Rpg/SwWilleIntern.h
+new file mode 100644
+index 0000000..93ea001
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwWilleIntern.h
+@@ -0,0 +1,112 @@
++/*
++ * SW 0141 Seelenfaden Stufe 4 (SW-469): Schnittstelle zwischen SwWille.cpp (Punktevergleich, Plan, Takt, Konsole) und
++ * SwWilleKnoten.cpp (BehaviorTree.CPP-Knoten, Ortssuche). Nur für diese beiden Dateien.
++ *
++ * Fäden: Die Knoten laufen im Map-Thread des Bots (aus NewRpgStatusUpdateAction bei RPG_IDLE). Alles, was den Core
++ * außerhalb des Bots ändert (Gilde gründen, Mitglied aufnehmen), geht als Auftrag in den Welt-Thread (WeltTakt).
++ * Sperren: g_wMx (SwWille.cpp) ist ein Blatt; g_fMx (Fabrik) ebenso. Die Ortslisten werden einmal im Welt-Thread
++ * gefüllt (OrteLaden) und danach nur gelesen.
++ */
++
++#ifndef SW_WILLE_INTERN_H
++#define SW_WILLE_INTERN_H
++
++#include "Define.h"
++#include "ObjectGuid.h"
++
++#include <atomic>
++#include <memory>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++class Player;
++class PlayerbotAI;
++class NewRpgBaseAction;
++
++namespace BT
++{
++    class BehaviorTreeFactory;
++    class Tree;
++    class Groot2Publisher;
++}
++
++namespace SwWille::Intern
++{
++    // Ort als Text im Blackboard („map x y z“), damit Groot2 und die Konsole ihn lesbar zeigen
++    struct Ort
++    {
++        uint32 map = 0;
++        float x = 0.0f, y = 0.0f, z = 0.0f;
++        uint32 eintrag = 0;  // Kreatur (Lehrer, Händler) oder Gebiet
++        std::string Text() const;
++        static bool Lesen(std::string const& s, Ort& o);
++    };
++
++    // Auftrag an den Welt-Thread
++    enum Auftrag : uint8
++    {
++        AUFTRAG_KEINER = 0,
++        AUFTRAG_LAEUFT,
++        AUFTRAG_GUT,
++        AUFTRAG_FEHLER
++    };
++
++    // je Bot (nur der Map-Thread des Bots schreibt die Plan-/Baum-Felder; Anzeige-Felder unter g_wMx)
++    struct Zustand
++    {
++        uint32 guid = 0;
++        // Entscheidung
++        uint32 naechsteEntscheidung = 0;
++        std::string ziel, angabe;  // Katalog-ID und Angabe des verfolgten Ziels
++        bool woche = false;
++        std::vector<uint16> plan;  // Aktions-Indizes (SwSfZiele.h AKTIONEN)
++        std::unordered_map<uint16, uint32> gesperrtBis;
++        // laufender Schritt
++        std::unique_ptr<BT::Tree> baum;
++        std::unique_ptr<BT::Groot2Publisher> groot;
++        uint16 schritt = 0xFFFF;
++        uint32 schrittSeit = 0;
++        // Gedächtnis über Schritte hinweg
++        bool urkunde = false;                // Gildenurkunde bezahlt (F1)
++        std::vector<uint32> unterschriften;  // GUIDs (F1)
++        bool spart = false;
++        std::atomic<uint8> gruendung{AUFTRAG_KEINER};
++        uint32 erfolge = 0, fehlschlaege = 0, haenger = 0;
++        // Anzeige (g_wMx): Absicht, Grund, Text für Website/Chat
++        std::string absicht, grund, text, wahl;  // wahl: die besten Kandidaten der letzten Entscheidung
++        uint32 seit = 0;
++        int16 punkte = 0;
++        bool geaendert = false;
++        ~Zustand();
++    };
++
++    // Kontext des laufenden Takts (nur Map-Thread des Bots, gesetzt von SwWille.cpp vor jedem Tick)
++    struct Kontext
++    {
++        Player* bot = nullptr;
++        PlayerbotAI* ai = nullptr;
++        NewRpgBaseAction* aktion = nullptr;
++        Zustand* z = nullptr;
++        uint32 jetzt = 0;
++    };
++    extern thread_local Kontext* t_k;
++
++    // SwWilleKnoten.cpp
++    void KnotenRegistrieren(BT::BehaviorTreeFactory& f);
++    void OrteLaden();  // Welt-Thread, einmal: Lehrer, Händler, Urkundenmeister, Gebiete
++    bool AktionOhneMittel(char const* name);  // Schritt, für den es (noch) keine Spielmittel gibt
++    bool Erkundet(Player* bot, uint32 exploreFlag);
++    uint32 StadtZone(Player* bot);  // 0 = nicht in einer Hauptstadt
++    // Fakten für den Planer (SwSfZiele.h Fakt) – Map-Thread des Bots
++    uint64 Fakten(Player* bot, Zustand const& z, std::string const& ziel, std::string const& angabe, uint8 prozent);
++    // echte Spieler: höchstens einmal je Stunde ansprechen/herausfordern (entschieden 6.12.) – true = jetzt erlaubt
++    bool EchterSpielerFrei(uint32 spielerGuid, uint32 jetzt);
++
++    // SwWille.cpp – Aufträge an den Welt-Thread
++    void AuftragGruenden(uint32 bot, std::vector<uint32> const& unterzeichner);
++    void AuftragAufnehmen(uint32 bot, uint32 neu);
++    uint32 Einstellung(char const* key, uint32 def);  // „Seelenfaden.Wille.<key>“
++}
++
++#endif
+diff --git a/src/Ai/World/Rpg/SwWilleKnoten.cpp b/src/Ai/World/Rpg/SwWilleKnoten.cpp
+new file mode 100644
+index 0000000..3789432
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwWilleKnoten.cpp
+@@ -0,0 +1,1311 @@
++/*
++ * SW 0141 Seelenfaden Stufe 4 (SW-469): BehaviorTree.CPP-Knoten des Willens (Vokabular in data/seelenfaden/ziele.xml)
++ * und die Fakten für den Planer.
++ *
++ * Jeder Knoten ist eine dünne Hülle um vorhandene Spielmittel: RPG-Status (Aufträge, Jagd, Sammeln, Lager, Leute),
++ * Reisen mit MoveFarTo/Navi (Schiffe, Zeppeline, Flugmeister), Lehrer des Cores (Trainer::TeachSpell mit Bezahlung),
++ * Händlerkauf (Player::BuyItemFromVendorSlot), Bot-Auktionen (SwBotAuction), Handwerk („craft random item“) und
++ * Gildengründung über den Welt-Thread. Keine Abkürzungen: nichts wird teleportiert, nichts gutgeschrieben, gekauft und
++ * gelernt wird mit eigenem Gold. Was es (noch) nicht gibt, scheitert ehrlich (FAILURE) – der Wille sperrt den Schritt
++ * und plant um: Gruppen- und Dungeonsuche sowie Materialkauf im Auktionshaus (AktionOhneMittel).
++ *
++ * Abläufe mit RUNNING laufen über mehrere Willen-Takte: der Knoten setzt einen RPG-Status, die Reflexe führen ihn aus,
++ * beim nächsten RPG_IDLE tickt der Baum weiter.
++ */
++
++#include "SwBotAuction.h"
++#include "SwLebensglut.h"
++#include "SwSeelenfaden.h"
++#include "SwSeelenfadenIntern.h"
++#include "SwSeelenfadenRegeln.h"
++#include "SwSfZiele.h"
++#include "SwWilleIntern.h"
++#include "NewRpgBaseAction.h"
++#include "NewRpgInfo.h"
++
++#include "Bag.h"
++#include "CharacterCache.h"
++#include "Creature.h"
++#include "DBCStores.h"
++#include "DatabaseEnv.h"
++#include "Group.h"
++#include "Guild.h"
++#include "GuildMgr.h"
++#include "Item.h"
++#include "Log.h"
++#include "ObjectAccessor.h"
++#include "ObjectMgr.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "Playerbots.h"
++#include "RandomPlayerbotMgr.h"
++#include "SpellInfo.h"
++#include "SpellMgr.h"
++#include "Trainer.h"
++#include "World.h"
++
++#include "behaviortree_cpp/bt_factory.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <mutex>
++#include <sstream>
++
++namespace Z = SwSeelenfaden::Ziele;
++namespace R = SwSeelenfaden::Regeln;
++using namespace SwWille::Intern;
++using BT::NodeStatus;
++
++namespace SwWille::Intern
++{
++    std::string Ort::Text() const
++    {
++        char b[96];
++        std::snprintf(b, sizeof(b), "%u %.1f %.1f %.1f %u", map, x, y, z, eintrag);
++        return b;
++    }
++
++    bool Ort::Lesen(std::string const& s, Ort& o)
++    {
++        o = Ort();
++        return std::sscanf(s.c_str(), "%u %f %f %f %u", &o.map, &o.x, &o.y, &o.z, &o.eintrag) >= 4;
++    }
++}
++
++namespace
++{
++    constexpr uint32 SKILL_REITEN = 762;
++    constexpr uint32 ZAUBER_DUELL = 7266;
++
++    uint8 Zeitalter() { return uint8(std::min<uint32>(2, sWorld->getIntConfig(CONFIG_EXPANSION))); }
++    uint32 Zahl(std::string const& s)
++    {
++        if (s.empty() || s.size() > 10 || s.find_first_not_of("0123456789") != std::string::npos)
++            return 0;
++        return uint32(std::stoul(s));
++    }
++
++    Kontext& K() { return *t_k; }
++
++    // ---------------------------------------------------------------- Ortslisten (Welt-Thread füllt einmal)
++    struct NpcOrt
++    {
++        Ort o;
++        uint32 faction = 0;          // Fraktionsvorlage der Kreatur
++        std::vector<uint32> skills;  // Lehrer: gelehrte Fertigkeiten
++    };
++    std::vector<NpcOrt> g_lehrer, g_reittierHaendler, g_urkunde;
++
++    struct Gebiet
++    {
++        uint32 zone = 0, flag = 0;
++        int32 stufe = 0;
++        uint16 fraktion = 0;  // Friedhof: 0 beide, 469 Allianz, 67 Horde
++        Ort o;
++    };
++    std::unordered_map<uint32, std::vector<Gebiet>> g_gebiete;  // Kontinent → Gebiete mit Friedhof
++
++    struct Stadt
++    {
++        char const* name;
++        uint8 ab;     // Zeitalter
++        uint8 seite;  // 0 Allianz, 1 Horde, 2 beide
++        Ort o;
++    };
++    // Mitte der Hauptstädte (nahe Auktionshaus), Werte wie game_tele
++    Stadt const STAEDTE[] = {
++        {"Sturmwind", 0, 0, {0, -8833.4f, 628.6f, 94.0f, 1519}},
++        {"Eisenschmiede", 0, 0, {0, -4981.3f, -881.5f, 501.7f, 1537}},
++        {"Darnassus", 0, 0, {1, 9949.6f, 2284.2f, 1341.4f, 1657}},
++        {"Die Exodar", 1, 0, {530, -3965.7f, -11653.6f, -138.8f, 3557}},
++        {"Orgrimmar", 0, 1, {1, 1629.4f, -4373.4f, 31.3f, 1637}},
++        {"Unterstadt", 0, 1, {0, 1584.1f, 242.0f, -52.2f, 1497}},
++        {"Donnerfels", 0, 1, {1, -1277.4f, 124.8f, 131.3f, 1638}},
++        {"Silbermond", 1, 1, {530, 9487.7f, -7279.2f, 14.3f, 3487}},
++        {"Shattrath", 1, 2, {530, -1838.2f, 5301.8f, -12.4f, 3703}},
++    };
++
++    // Ankunftsgebiet je Kontinent und Seite (Friedhof dort = Ziel von „reise_kontinent“)
++    uint32 AnkunftsZone(uint32 kontinent, bool allianz)
++    {
++        switch (kontinent)
++        {
++            case 0: return allianz ? 12 : 85;     // Wald von Elwynn / Tirisfal
++            case 1: return allianz ? 148 : 14;    // Dunkelküste / Durotar
++            case 530: return 3483;                // Höllenfeuerhalbinsel
++            case 571: return 3537;                // Boreanische Tundra
++            default: return 0;
++        }
++    }
++
++    uint32 SkillVonSpell(uint32 spellId)
++    {
++        auto b = sSpellMgr->GetSkillLineAbilityMapBounds(spellId);
++        if (b.first != b.second)
++            return b.first->second->SkillLine;
++        if (SpellInfo const* si = sSpellMgr->GetSpellInfo(spellId))
++            for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
++                if (si->Effects[i].Effect == SPELL_EFFECT_LEARN_SPELL && si->Effects[i].TriggerSpell)
++                {
++                    auto b2 = sSpellMgr->GetSkillLineAbilityMapBounds(si->Effects[i].TriggerSpell);
++                    if (b2.first != b2.second)
++                        return b2.first->second->SkillLine;
++                }
++        return 0;
++    }
++
++    bool StufeSpell(uint32 spellId)  // hebt die Höchststufe eines Berufs (Lehrling → Geselle …)
++    {
++        if (SpellInfo const* si = sSpellMgr->GetSpellInfo(spellId))
++            for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
++            {
++                if (si->Effects[i].Effect == SPELL_EFFECT_SKILL_STEP)
++                    return true;
++                if (si->Effects[i].Effect == SPELL_EFFECT_LEARN_SPELL && si->Effects[i].TriggerSpell)
++                    if (SpellInfo const* t = sSpellMgr->GetSpellInfo(si->Effects[i].TriggerSpell))
++                        for (uint8 j = 0; j < MAX_SPELL_EFFECTS; ++j)
++                            if (t->Effects[j].Effect == SPELL_EFFECT_SKILL_STEP)
++                                return true;
++            }
++        return false;
++    }
++
++    bool IstReittier(ItemTemplate const* p)
++    {
++        return p && p->Class == ITEM_CLASS_MISC && p->SubClass == ITEM_SUBCLASS_JUNK_MOUNT;
++    }
++
++    bool Freundlich(Player* bot, uint32 faction)
++    {
++        FactionTemplateEntry const* f = sFactionTemplateStore.LookupEntry(faction);
++        FactionTemplateEntry const* b = bot->GetFactionTemplateEntry();
++        return f && b && !f->IsHostileTo(*b);
++    }
++
++    float Abstand2(Player* bot, Ort const& o)
++    {
++        if (bot->GetMapId() != o.map)
++            return 1e12f;
++        float const dx = bot->GetPositionX() - o.x, dy = bot->GetPositionY() - o.y;
++        return dx * dx + dy * dy;
++    }
++
++    uint64 Reserve(Player* bot) { return 2 * SwLebensglut::TagesbedarfVon(bot) + 10 * SILVER; }
++    uint64 Frei(Player* bot)
++    {
++        uint64 const g = bot->GetMoney(), r = Reserve(bot);
++        return g > r ? g - r : 0;
++    }
++
++    // Gegenstände im Gepäck zählen (Handelswaren, verkaufbare grüne+ Ausrüstung)
++    void Gepaeck(Player* bot, uint32& handelswaren, uint32& ware)
++    {
++        handelswaren = ware = 0;
++        auto zaehle = [&](Item* it)
++        {
++            if (!it)
++                return;
++            ItemTemplate const* p = it->GetTemplate();
++            if (!p)
++                return;
++            if (p->Class == ITEM_CLASS_TRADE_GOODS)
++                handelswaren += it->GetCount();
++            else if ((p->Class == ITEM_CLASS_ARMOR || p->Class == ITEM_CLASS_WEAPON) &&
++                     p->Quality >= ITEM_QUALITY_UNCOMMON && !it->IsSoulBound())
++                ++ware;
++        };
++        for (uint8 s = INVENTORY_SLOT_ITEM_START; s < INVENTORY_SLOT_ITEM_END; ++s)
++            zaehle(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, s));
++        for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
++            if (Bag* bag = bot->GetBagByPos(b))
++                for (uint32 j = 0; j < bag->GetBagSize(); ++j)
++                    zaehle(bag->GetItemByPos(uint8(j)));
++    }
++
++    uint32 const HAUPTBERUFE[] = {164, 165, 171, 182, 186, 197, 202, 333, 393, 755, 773};
++    uint32 BerufsDeckel() { return Zeitalter() == 0 ? 300 : Zeitalter() == 1 ? 375 : 450; }
++
++    // bester Hauptberuf (0 = keiner)
++    uint32 Hauptberuf(Player* bot)
++    {
++        uint32 best = 0, wert = 0;
++        for (uint32 s : HAUPTBERUFE)
++            if (bot->HasSkill(s) && bot->GetPureSkillValue(s) >= wert)
++            {
++                best = s;
++                wert = bot->GetPureSkillValue(s);
++            }
++        return best;
++    }
++
++    // Beruf, der einen Lehrer braucht (Wert am Deckel der Stufe, Zeitalter-Deckel noch nicht erreicht)
++    uint32 BerufAmDeckel(Player* bot)
++    {
++        for (uint32 s : HAUPTBERUFE)
++            if (bot->HasSkill(s))
++            {
++                uint32 const v = bot->GetPureSkillValue(s), m = bot->GetPureMaxSkillValue(s);
++                if (m && v >= m && m < BerufsDeckel())
++                    return s;
++            }
++        return 0;
++    }
++
++    Player* Gegner(std::string const& wer)
++    {
++        uint32 const g = Zahl(wer);
++        if (!g)
++            return nullptr;
++        Player* p = ObjectAccessor::FindPlayerByLowGUID(g);
++        return p && p->IsInWorld() ? p : nullptr;
++    }
++
++    bool Kontinent(uint32 map) { return map == 0 || map == 1 || map == 530 || map == 571; }
++
++    std::mutex g_echtMx;  // Blatt
++    std::unordered_map<uint32, uint32> g_echtZuletzt;
++
++    // ---------------------------------------------------------------- Basisklassen
++    // Zugriff auf das Blackboard des Baums (Ports gelten nur für die im XML genannten Namen)
++    template <class Basis>
++    class Knoten : public Basis
++    {
++    public:
++        Knoten(std::string const& n, BT::NodeConfig const& c) : Basis(n, c) {}
++
++    protected:
++        std::string Lies(char const* key)
++        {
++            std::string v;
++            if (auto bb = this->config().blackboard)
++                (void)bb->get(key, v);  // fehlt der Eintrag, bleibt v leer
++            return v;
++        }
++        void Schreib(char const* key, std::string const& v)
++        {
++            if (auto bb = this->config().blackboard)
++                bb->set(key, v);
++        }
++        std::string Port(char const* name)
++        {
++            auto r = this->template getInput<std::string>(name);
++            return r ? r.value() : std::string();
++        }
++        int PortZahl(char const* name, int def)
++        {
++            auto r = this->template getInput<int>(name);
++            return r ? r.value() : def;
++        }
++        NodeStatus OrtSetzen(Ort const& o)
++        {
++            this->setOutput("ort", o.Text());
++            return NodeStatus::SUCCESS;
++        }
++    };
++    using Aktion = Knoten<BT::SyncActionNode>;
++    using Bedingung = Knoten<BT::ConditionNode>;
++    using Ablauf = Knoten<BT::StatefulActionNode>;
++
++    BT::PortsList OrtAus() { return {BT::OutputPort<std::string>("ort")}; }
++
++    // ---------------------------------------------------------------- Bedingungen
++    class IstImQuestgebiet : public Bedingung
++    {
++    public:
++        using Bedingung::Bedingung;
++        static BT::PortsList providedPorts() { return {}; }
++        NodeStatus tick() override
++        {
++            return K().aktion->SwStatusMoeglich(RPG_DO_QUEST) ? NodeStatus::SUCCESS : NodeStatus::FAILURE;
++        }
++    };
++
++    class IstInStadt : public Bedingung
++    {
++    public:
++        using Bedingung::Bedingung;
++        static BT::PortsList providedPorts() { return {}; }
++        NodeStatus tick() override { return StadtZone(K().bot) ? NodeStatus::SUCCESS : NodeStatus::FAILURE; }
++    };
++
++    class InGruppe : public Bedingung
++    {
++    public:
++        using Bedingung::Bedingung;
++        static BT::PortsList providedPorts() { return {}; }
++        NodeStatus tick() override { return K().bot->GetGroup() ? NodeStatus::SUCCESS : NodeStatus::FAILURE; }
++    };
++
++    class GegnerNah : public Bedingung
++    {
++    public:
++        using Bedingung::Bedingung;
++        static BT::PortsList providedPorts() { return {BT::InputPort<std::string>("wer")}; }
++        NodeStatus tick() override
++        {
++            Player* g = Gegner(Port("wer"));
++            Player* bot = K().bot;
++            return g && g->IsAlive() && g->GetMapId() == bot->GetMapId() && bot->IsWithinDistInMap(g, 30.0f)
++                       ? NodeStatus::SUCCESS
++                       : NodeStatus::FAILURE;
++        }
++    };
++
++    // ---------------------------------------------------------------- Orte wählen
++    class JagdOrtWaehlen : public Aktion  // Quest-, Farm- und Sammelgebiet: Stufengerechtes Jagdgebiet
++    {
++    public:
++        JagdOrtWaehlen(std::string const& n, BT::NodeConfig const& c, bool sammeln) : Aktion(n, c), _sammeln(sammeln)
++        {
++        }
++        static BT::PortsList providedPorts() { return OrtAus(); }
++        NodeStatus tick() override
++        {
++            Player* bot = K().bot;
++            if (_sammeln && K().aktion->SwStatusMoeglich(RPG_DO_GATHER))
++                return OrtSetzen({bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), 0});
++            WorldPosition const p = NewRpgBaseAction::SwJagdOrt(bot);
++            if (p == WorldPosition())
++                return NodeStatus::FAILURE;
++            return OrtSetzen({p.GetMapId(), p.GetPositionX(), p.GetPositionY(), p.GetPositionZ(), 0});
++        }
++
++    private:
++        bool _sammeln;
++    };
++
++    class GebietWaehlen : public Aktion
++    {
++    public:
++        using Aktion::Aktion;
++        static BT::PortsList providedPorts()
++        {
++            return {BT::InputPort<std::string>("auswahl"), BT::InputPort<std::string>("kontinent"),
++                    BT::OutputPort<std::string>("ort")};
++        }
++        NodeStatus tick() override
++        {
++            Player* bot = K().bot;
++            auto it = g_gebiete.find(Zahl(Port("kontinent")));
++            if (it == g_gebiete.end())
++                return NodeStatus::FAILURE;
++            uint16 const meine = bot->GetTeamId() == TEAM_ALLIANCE ? 469 : 67;
++            Gebiet const* best = nullptr;
++            float bestWert = 0.0f;
++            for (Gebiet const& g : it->second)
++            {
++                if (Erkundet(bot, g.flag) || g.stufe > int32(bot->GetLevel()) + 3 ||
++                    (g.fraktion && g.fraktion != meine))
++                    continue;
++                // nah und stufengerecht zuerst
++                float const w = std::sqrt(std::min(Abstand2(bot, g.o), 1e8f)) +
++                                200.0f * std::abs(int32(bot->GetLevel()) - g.stufe);
++                if (!best || w < bestWert)
++                {
++                    best = &g;
++                    bestWert = w;
++                }
++            }
++            if (!best)
++                return NodeStatus::FAILURE;
++            Ort o = best->o;
++            o.eintrag = best->zone;
++            return OrtSetzen(o);
++        }
++    };
++
++    // Lehrer bzw. Händler: der nächste freundliche, der dem Bot jetzt etwas bieten kann
++    class LehrerSuchen : public Aktion
++    {
++    public:
++        using Aktion::Aktion;
++        static BT::PortsList providedPorts()
++        {
++            return {BT::InputPort<std::string>("art"), BT::OutputPort<std::string>("ort")};
++        }
++        NodeStatus tick() override
++        {
++            Player* bot = K().bot;
++            uint32 skill = SKILL_REITEN;
++            if (Port("art") == "beruf")
++            {
++                skill = Zahl(Lies("beruf"));
++                if (!skill)
++                    skill = BerufAmDeckel(bot);
++                if (!skill)
++                    skill = Hauptberuf(bot);
++            }
++            if (!skill)
++                return NodeStatus::FAILURE;
++            Schreib("lehrfach", std::to_string(skill));
++            std::vector<std::pair<float, NpcOrt const*>> kand;
++            for (NpcOrt const& l : g_lehrer)
++                if (std::find(l.skills.begin(), l.skills.end(), skill) != l.skills.end() && Freundlich(bot, l.faction))
++                    kand.push_back({Abstand2(bot, l.o), &l});
++            std::sort(kand.begin(), kand.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
++            for (size_t i = 0; i < kand.size() && i < 25; ++i)
++            {
++                Trainer::Trainer* t = sObjectMgr->GetTrainer(kand[i].second->o.eintrag);
++                if (!t || !t->IsTrainerValidForPlayer(bot))
++                    continue;
++                for (Trainer::Spell const& s : t->GetSpells())
++                    if (SkillVonSpell(s.SpellId) == skill && t->CanTeachSpell(bot, &s) &&
++                        uint64(s.MoneyCost) <= Frei(bot))
++                        return OrtSetzen(kand[i].second->o);
++            }
++            return NodeStatus::FAILURE;
++        }
++    };
++
++    class HaendlerSuchen : public Aktion
++    {
++    public:
++        using Aktion::Aktion;
++        static BT::PortsList providedPorts()
++        {
++            return {BT::InputPort<std::string>("art"), BT::OutputPort<std::string>("ort")};
++        }
++        NodeStatus tick() override
++        {
++            Player* bot = K().bot;
++            bool const reittier = Port("art") == "reittier";
++            std::vector<NpcOrt> const& liste = reittier ? g_reittierHaendler : g_urkunde;
++            std::vector<std::pair<float, NpcOrt const*>> kand;
++            for (NpcOrt const& h : liste)
++                if (Freundlich(bot, h.faction))
++                    kand.push_back({Abstand2(bot, h.o), &h});
++            std::sort(kand.begin(), kand.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
++            for (size_t i = 0; i < kand.size() && i < 15; ++i)
++            {
++                if (!reittier)
++                    return OrtSetzen(kand[i].second->o);
++                if (VendorItemData const* v = sObjectMgr->GetNpcVendorItemList(kand[i].second->o.eintrag))
++                    for (uint32 j = 0; j < v->GetItemCount(); ++j)
++                        if (VendorItem const* vi = v->GetItem(j))
++                        {
++                            ItemTemplate const* p = sObjectMgr->GetItemTemplate(vi->item);
++                            if (IstReittier(p) && bot->CanUseItem(p) == EQUIP_ERR_OK &&
++                                uint64(p->BuyPrice) <= Frei(bot))
++                                return OrtSetzen(kand[i].second->o);
++                        }
++            }
++            return NodeStatus::FAILURE;
++        }
++    };
++
++    class GegnerOrten : public Aktion
++    {
++    public:
++        using Aktion::Aktion;
++        static BT::PortsList providedPorts()
++        {
++            return {BT::InputPort<std::string>("wer"), BT::OutputPort<std::string>("ort")};
++        }
++        NodeStatus tick() override
++        {
++            Player* g = Gegner(Port("wer"));
++            if (!g || !g->IsAlive() || !Kontinent(g->GetMapId()) || g->IsInFlight())
++                return NodeStatus::FAILURE;  // offline, in einer Instanz oder unterwegs – später wieder
++            return OrtSetzen({g->GetMapId(), g->GetPositionX(), g->GetPositionY(), g->GetPositionZ(), 0});
++        }
++    };
++
++    class OhneMittel : public Aktion  // Gruppen-/Dungeonsuche, Materialkauf: gibt es für Bots noch nicht
++    {
++    public:
++        using Aktion::Aktion;
++        static BT::PortsList providedPorts()
++        {
++            return {BT::InputPort<std::string>("auswahl"), BT::InputPort<std::string>("zweck"),
++                    BT::InputPort<std::string>("minuten"), BT::InputPort<std::string>("was"),
++                    BT::InputPort<std::string>("hoechstens"), BT::BidirectionalPort<std::string>("ort")};
++        }
++        NodeStatus tick() override { return NodeStatus::FAILURE; }
++    };
++
++    // ---------------------------------------------------------------- Reisen und Tätigkeiten
++    class ReiseZu : public Ablauf
++    {
++    public:
++        using Ablauf::Ablauf;
++        static BT::PortsList providedPorts() { return {BT::InputPort<std::string>("ort")}; }
++
++        NodeStatus onStart() override
++        {
++            Player* bot = K().bot;
++            std::string const ort = Port("ort");
++            _nurKarte = false;
++            if (ort == "stadt" || ort == "auktionshaus")
++            {
++                if (!NaechsteStadt(bot, _ziel))
++                    return NodeStatus::FAILURE;
++            }
++            else if (ort.rfind("kontinent:", 0) == 0)
++            {
++                uint32 const k = Zahl(Lies("angabe"));
++                if (!Kontinent(k))
++                    return NodeStatus::FAILURE;
++                if (bot->GetMapId() == k)
++                    return NodeStatus::SUCCESS;
++                if (!AnkunftsOrt(bot, k, _ziel))
++                    return NodeStatus::FAILURE;
++                _nurKarte = true;
++            }
++            else if (!Ort::Lesen(ort, _ziel))
++                return NodeStatus::FAILURE;
++            _bis = K().jetzt + 75 * MINUTE;  // vor der Hänger-Grenze (90 min) selbst aufgeben
++            return onRunning();
++        }
++
++        NodeStatus onRunning() override
++        {
++            Player* bot = K().bot;
++            if (_nurKarte ? bot->GetMapId() == _ziel.map : Abstand2(bot, _ziel) <= 40.0f * 40.0f)
++                return NodeStatus::SUCCESS;
++            if (K().jetzt > _bis)
++                return NodeStatus::FAILURE;
++            // Lager-Status: NewRpgGoCampAction läuft mit MoveFarTo hin (Schiff, Zeppelin, Navi, Flugmeister)
++            K().ai->rpgInfo.ChangeToGoCamp(WorldPosition(_ziel.map, _ziel.x, _ziel.y, _ziel.z, 0.0f));
++            return NodeStatus::RUNNING;
++        }
++
++        void onHalted() override {}
++
++    private:
++        static bool NaechsteStadt(Player* bot, Ort& o)
++        {
++            uint8 const seite = bot->GetTeamId() == TEAM_ALLIANCE ? 0 : 1;
++            float best = 0.0f;
++            bool da = false;
++            for (Stadt const& s : STAEDTE)
++            {
++                if (s.ab > Zeitalter() || (s.seite != 2 && s.seite != seite))
++                    continue;
++                float const d = Abstand2(bot, s.o) + (bot->GetMapId() == s.o.map ? 0.0f : 1e12f);
++                if (!da || d < best)
++                {
++                    o = s.o;
++                    best = d;
++                    da = true;
++                }
++            }
++            return da;
++        }
++
++        static bool AnkunftsOrt(Player* bot, uint32 k, Ort& o)
++        {
++            uint32 const zone = AnkunftsZone(k, bot->GetTeamId() == TEAM_ALLIANCE);
++            uint16 const meine = bot->GetTeamId() == TEAM_ALLIANCE ? 469 : 67;
++            auto it = g_gebiete.find(k);
++            if (it == g_gebiete.end())
++                return false;
++            for (Gebiet const& g : it->second)
++                if (g.zone == zone && (!g.fraktion || g.fraktion == meine))
++                {
++                    o = g.o;
++                    return true;
++                }
++            return false;
++        }
++
++        Ort _ziel;
++        uint32 _bis = 0;
++        bool _nurKarte = false;
++    };
++
++    class Taetigkeit : public Ablauf
++    {
++    public:
++        using Ablauf::Ablauf;
++        static BT::PortsList providedPorts()
++        {
++            return {BT::InputPort<std::string>("status"), BT::InputPort<int>("minuten")};
++        }
++        NodeStatus onStart() override
++        {
++            _bis = K().jetzt + uint32(std::max(1, PortZahl("minuten", 30))) * MINUTE;
++            return Starten();
++        }
++        NodeStatus onRunning() override { return K().jetzt >= _bis ? NodeStatus::SUCCESS : Starten(); }
++        void onHalted() override {}
++
++    private:
++        NodeStatus Starten()
++        {
++            std::string const s = Port("status");
++            std::vector<NewRpgStatus> folge;
++            if (s == "quest")
++                folge = {RPG_DO_QUEST, RPG_GO_GRIND, RPG_WANDER_RANDOM};
++            else if (s == "farmen")
++                folge = {RPG_GO_GRIND, RPG_WANDER_RANDOM, RPG_DO_QUEST};
++            else if (s == "sammeln")
++                folge = {RPG_DO_GATHER};
++            else if (s == "wandern")
++                folge = {RPG_WANDER_RANDOM, RPG_GO_CAMP, RPG_WANDER_NPC};
++            for (NewRpgStatus st : folge)  // „dungeon“: keine Mittel → leer → FAILURE
++                if (K().aktion->SwStatusStarten(st))
++                    return NodeStatus::RUNNING;
++            return NodeStatus::FAILURE;
++        }
++        uint32 _bis = 0;
++    };
++
++    class Sparmodus : public Aktion
++    {
++    public:
++        using Aktion::Aktion;
++        static BT::PortsList providedPorts() { return {BT::InputPort<std::string>("an")}; }
++        NodeStatus tick() override
++        {
++            K().z->spart = Port("an") == "true";
++            return NodeStatus::SUCCESS;
++        }
++    };
++
++    // ---------------------------------------------------------------- Beruf
++    class BerufWaehlen : public Aktion
++    {
++    public:
++        using Aktion::Aktion;
++        static BT::PortsList providedPorts() { return {BT::InputPort<std::string>("nach")}; }
++        NodeStatus tick() override
++        {
++            Player* bot = K().bot;
++            uint32 skill = Hauptberuf(bot);
++            if (!skill)
++            {
++                if (!bot->GetFreePrimaryProfessionPoints())
++                    return NodeStatus::FAILURE;
++                // Sammelberuf zuerst: nur Kräuterkunde und Bergbau haben einen Sammel-Status (RPG_DO_GATHER)
++                R::Wesen w;
++                SwSeelenfaden::Intern::WesenVon(K().z->guid, w);
++                uint32 const h = R::Hash(K().z->guid, 135);
++                skill = (w.gier > w.neugier || (w.gier == w.neugier && (h & 1))) ? 186u : 182u;
++            }
++            Schreib("beruf", std::to_string(skill));
++            return NodeStatus::SUCCESS;
++        }
++    };
++
++    // beim NPC aus {ort} (Eintrag): hingehen, dann handeln – gemeinsamer Rahmen für Lehrer, Händler, Urkunde
++    class BeimNpc : public Ablauf
++    {
++    public:
++        using Ablauf::Ablauf;
++        NodeStatus onStart() override
++        {
++            _bis = K().jetzt + 10 * MINUTE;
++            return onRunning();
++        }
++        NodeStatus onRunning() override
++        {
++            Player* bot = K().bot;
++            Ort o;
++            if (!Ort::Lesen(Lies("ort"), o) || !o.eintrag)
++                return NodeStatus::FAILURE;
++            if (K().jetzt > _bis)
++                return NodeStatus::FAILURE;
++            Creature* c = bot->FindNearestCreature(o.eintrag, 60.0f);
++            if (!c)
++            {
++                if (Abstand2(bot, o) <= 40.0f * 40.0f)
++                    return NodeStatus::FAILURE;  // da, aber nicht anzutreffen
++                K().ai->rpgInfo.ChangeToGoCamp(WorldPosition(o.map, o.x, o.y, o.z, 0.0f));
++                return NodeStatus::RUNNING;
++            }
++            if (!bot->IsWithinDistInMap(c, INTERACTION_DISTANCE - 1.0f))
++            {
++                K().aktion->SwGeheZu(c->GetGUID());
++                return NodeStatus::RUNNING;
++            }
++            return Handeln(c);
++        }
++        void onHalted() override {}
++
++    protected:
++        virtual NodeStatus Handeln(Creature* c) = 0;
++        uint32 _bis = 0;
++    };
++
++    class BeimLehrerLernen : public BeimNpc
++    {
++    public:
++        using BeimNpc::BeimNpc;
++        static BT::PortsList providedPorts() { return {}; }
++
++    protected:
++        NodeStatus Handeln(Creature* c) override
++        {
++            Player* bot = K().bot;
++            Trainer::Trainer* t = sObjectMgr->GetTrainer(c->GetEntry());
++            uint32 const skill = Zahl(Lies("lehrfach"));
++            if (!t || !skill || !t->IsTrainerValidForPlayer(bot))
++                return NodeStatus::FAILURE;
++            // zuerst die Stufe (Lehrling, Geselle …) bzw. die Reitfertigkeit, dann Rezepte bis zu einem Viertel des
++            // freien Golds – bezahlt wird beim Lehrer (TeachSpell zieht den Preis ab)
++            uint64 const deckel = Frei(bot) / 4;
++            uint64 ausgegeben = 0;
++            uint32 gelernt = 0;
++            for (int runde = 0; runde < 2; ++runde)
++                for (Trainer::Spell const& s : t->GetSpells())
++                {
++                    bool const stufe = StufeSpell(s.SpellId) || skill == SKILL_REITEN;
++                    if (SkillVonSpell(s.SpellId) != skill || (runde == 0) != stufe)
++                        continue;
++                    if (!t->CanTeachSpell(bot, &s))
++                        continue;
++                    uint64 const preis = uint64(s.MoneyCost * bot->GetReputationPriceDiscount(c));
++                    if (preis > Frei(bot) || (runde == 1 && ausgegeben + preis > deckel))
++                        continue;
++                    uint32 const vorher = bot->GetMoney();
++                    t->TeachSpell(c, bot, s.SpellId);
++                    if (bot->GetMoney() < vorher || !preis)
++                    {
++                        ++gelernt;
++                        ausgegeben += vorher - bot->GetMoney();
++                    }
++                }
++            if (gelernt)
++                SwSeelenfaden::Intern::ErlebnisMelden(
++                    bot, K().z->guid, "gelernt",
++                    skill == SKILL_REITEN ? std::string("hat beim Lehrer reiten gelernt")
++                                          : "hat beim Lehrer " + std::to_string(gelernt) + " Neues gelernt");
++            return gelernt ? NodeStatus::SUCCESS : NodeStatus::FAILURE;
++        }
++    };
++
++    class BeimHaendlerKaufen : public BeimNpc
++    {
++    public:
++        using BeimNpc::BeimNpc;
++        static BT::PortsList providedPorts() { return {BT::InputPort<std::string>("was")}; }
++
++    protected:
++        NodeStatus Handeln(Creature* c) override
++        {
++            Player* bot = K().bot;
++            if (Port("was") == "gildenurkunde")
++            {
++                if (bot->GetGuildId() || !c->HasNpcFlag(UNIT_NPC_FLAG_PETITIONER))
++                    return NodeStatus::FAILURE;
++                uint64 const preis = sWorld->getIntConfig(CONFIG_CHARTER_COST_GUILD);
++                if (preis > Frei(bot))
++                    return NodeStatus::FAILURE;
++                // Die Urkunde als Gegenstand samt Unterschriften-Protokoll des Clients braucht der Bot nicht: er
++                // bezahlt sie beim Gildenmeister, die Unterschriften sammelt er selbst (UnterschriftenSammeln).
++                bot->ModifyMoney(-int32(preis));
++                K().z->urkunde = true;
++                K().z->unterschriften.clear();
++                return NodeStatus::SUCCESS;
++            }
++            // Reittier: das günstigste brauchbare, das er sich leisten kann – echter Kauf beim Händler
++            VendorItemData const* v = sObjectMgr->GetNpcVendorItemList(c->GetEntry());
++            if (!v)
++                return NodeStatus::FAILURE;
++            int32 bestSlot = -1;
++            uint32 bestPreis = 0;
++            for (uint32 j = 0; j < v->GetItemCount(); ++j)
++                if (VendorItem const* vi = v->GetItem(j))
++                {
++                    ItemTemplate const* p = sObjectMgr->GetItemTemplate(vi->item);
++                    if (!IstReittier(p) || vi->ExtendedCost || bot->CanUseItem(p) != EQUIP_ERR_OK)
++                        continue;
++                    uint32 const preis = uint32(p->BuyPrice * bot->GetReputationPriceDiscount(c));
++                    if (preis > Frei(bot) || (bestSlot >= 0 && preis >= bestPreis))
++                        continue;
++                    bestSlot = int32(j);
++                    bestPreis = preis;
++                }
++            if (bestSlot < 0)
++                return NodeStatus::FAILURE;
++            uint32 const eintrag = v->GetItem(uint32(bestSlot))->item;
++            if (!bot->BuyItemFromVendorSlot(c->GetGUID(), uint32(bestSlot), eintrag, 1, NULL_BAG, NULL_SLOT))
++                return NodeStatus::FAILURE;
++            // benutzen = Reittier-Zauber lernen (wie der Rechtsklick des Spielers), danach ist der Gegenstand weg
++            ItemTemplate const* p = sObjectMgr->GetItemTemplate(eintrag);
++            for (auto const& sp : p->Spells)
++                if (sp.SpellTrigger == ITEM_SPELLTRIGGER_LEARN_SPELL_ID && sp.SpellId > 0)
++                {
++                    bot->learnSpell(uint32(sp.SpellId));
++                    bot->DestroyItemCount(eintrag, 1, true);
++                    break;
++                }
++            SwSeelenfaden::Intern::ErlebnisMelden(bot, K().z->guid, "reittier",
++                                                   std::string("hat sich ein Reittier gekauft: ") + p->Name1);
++            return NodeStatus::SUCCESS;
++        }
++    };
++
++    class Herstellen : public Ablauf
++    {
++    public:
++        using Ablauf::Ablauf;
++        static BT::PortsList providedPorts() { return {BT::InputPort<std::string>("bis")}; }
++        NodeStatus onStart() override
++        {
++            _gemacht = 0;
++            _bis = K().jetzt + 20 * MINUTE;
++            return onRunning();
++        }
++        NodeStatus onRunning() override
++        {
++            // vorhandene Aktion: stellt mit Material aus dem Gepäck etwas Herstellbares her (echter Zauber, Material
++            // wird verbraucht, Fertigkeit steigt) – bis nichts mehr geht
++            if (K().jetzt < _bis && K().ai->DoSpecificAction("craft random item", Event(), true))
++            {
++                ++_gemacht;
++                return NodeStatus::RUNNING;
++            }
++            return _gemacht ? NodeStatus::SUCCESS : NodeStatus::FAILURE;
++        }
++        void onHalted() override {}
++
++    private:
++        uint32 _gemacht = 0, _bis = 0;
++    };
++
++    // ---------------------------------------------------------------- Handel
++    class AuktionVerkaufen : public Ablauf
++    {
++    public:
++        using Ablauf::Ablauf;
++        static BT::PortsList providedPorts() { return {BT::InputPort<std::string>("was")}; }
++        NodeStatus onStart() override
++        {
++            _bis = K().jetzt + 10 * MINUTE;
++            return onRunning();
++        }
++        NodeStatus onRunning() override
++        {
++            Player* bot = K().bot;
++            PlayerbotAI* ai = K().ai;
++            if (K().jetzt > _bis || !SwBotAuction::Enabled() || !SwBotAuction::IsEligible(bot, ai))
++                return NodeStatus::FAILURE;
++            Creature* best = nullptr;
++            for (ObjectGuid g : ai->GetAiObjectContext()->GetValue<GuidVector>("nearest npcs")->Get())
++                if (Creature* c = ObjectAccessor::GetCreature(*bot, g); c && c->HasNpcFlag(UNIT_NPC_FLAG_AUCTIONEER))
++                    if (!best || bot->GetDistance(c) < bot->GetDistance(best))
++                        best = c;
++            if (!best)
++            {
++                // im Viertel umsehen – die NPC-Runde führt auch an Auktionatoren vorbei
++                K().aktion->SwStatusStarten(RPG_WANDER_NPC);
++                return NodeStatus::RUNNING;
++            }
++            if (!bot->IsWithinDistInMap(best, INTERACTION_DISTANCE - 1.0f))
++            {
++                K().aktion->SwGeheZu(best->GetGUID());
++                return NodeStatus::RUNNING;
++            }
++            SwBotAuction::OnAuctioneerReached(bot, ai, best);  // Besuch für den Welt-Thread (Einstellen, Kaufen)
++            return NodeStatus::SUCCESS;
++        }
++        void onHalted() override {}
++
++    private:
++        uint32 _bis = 0;
++    };
++
++    // ---------------------------------------------------------------- Gilde
++    // zufällige Bots ohne Gilde in der Nähe, gleiche Seite, noch nicht gefragt
++    template <class F>
++    void UmGebung(F&& f)
++    {
++        Player* bot = K().bot;
++        for (ObjectGuid g : K().ai->GetAiObjectContext()->GetValue<GuidVector>("nearest friendly players")->Get())
++        {
++            Player* p = ObjectAccessor::FindPlayer(g);
++            if (!p || p == bot || !p->IsInWorld() || p->GetGuildId() || p->GetTeamId() != bot->GetTeamId() ||
++                !sRandomPlayerbotMgr.IsRandomBot(p))
++                continue;  // echte Spieler werden nicht angeworben (Ansprechen nur mit Anlass)
++            f(p);
++        }
++    }
++
++    // Bereitschaft eines anderen Bots (fest je Paar, gesellige sagen öfter ja)
++    bool SagtJa(Player* p, uint32 salz)
++    {
++        R::Wesen w;
++        int const gesellig = SwSeelenfaden::Intern::WesenVon(p->GetGUID().GetCounter(), w) ? w.gesellig : 0;
++        return int(R::Hash(p->GetGUID().GetCounter(), salz) % 100) < 45 + 10 * gesellig;
++    }
++
++    class UnterschriftenSammeln : public Ablauf
++    {
++    public:
++        using Ablauf::Ablauf;
++        static BT::PortsList providedPorts() { return {BT::InputPort<int>("minuten")}; }
++        NodeStatus onStart() override
++        {
++            _bis = K().jetzt + uint32(std::max(1, PortZahl("minuten", 30))) * MINUTE;
++            return onRunning();
++        }
++        NodeStatus onRunning() override
++        {
++            Zustand& z = *K().z;
++            if (!z.urkunde)
++                return NodeStatus::FAILURE;
++            uint32 const noetig = std::max<uint32>(1, sWorld->getIntConfig(CONFIG_MIN_PETITION_SIGNS));
++            UmGebung(
++                [&](Player* p)
++                {
++                    uint32 const g = p->GetGUID().GetCounter();
++                    if (z.unterschriften.size() < noetig &&
++                        std::find(z.unterschriften.begin(), z.unterschriften.end(), g) == z.unterschriften.end() &&
++                        SagtJa(p, z.guid))
++                        z.unterschriften.push_back(g);
++                });
++            if (z.unterschriften.size() >= noetig || K().jetzt >= _bis)
++                return NodeStatus::SUCCESS;  // Stand bleibt; reicht er nicht, plant der Wille den Schritt neu
++            K().aktion->SwStatusStarten(RPG_WANDER_NPC);
++            return NodeStatus::RUNNING;
++        }
++        void onHalted() override {}
++
++    private:
++        uint32 _bis = 0;
++    };
++
++    class UrkundeAbgeben : public BeimNpc
++    {
++    public:
++        using BeimNpc::BeimNpc;
++        static BT::PortsList providedPorts() { return {}; }
++
++    protected:
++        NodeStatus Handeln(Creature* /*c*/) override
++        {
++            Zustand& z = *K().z;
++            switch (z.gruendung.load())
++            {
++                case AUFTRAG_KEINER:
++                    if (!z.urkunde || K().bot->GetGuildId())
++                        return NodeStatus::FAILURE;
++                    z.gruendung = AUFTRAG_LAEUFT;
++                    AuftragGruenden(z.guid, z.unterschriften);
++                    return NodeStatus::RUNNING;
++                case AUFTRAG_LAEUFT:
++                    return NodeStatus::RUNNING;
++                case AUFTRAG_GUT:
++                    z.gruendung = AUFTRAG_KEINER;
++                    z.urkunde = false;
++                    z.unterschriften.clear();
++                    return NodeStatus::SUCCESS;
++                default:
++                    z.gruendung = AUFTRAG_KEINER;
++                    return NodeStatus::FAILURE;
++            }
++        }
++    };
++
++    class MitgliederWerben : public Ablauf
++    {
++    public:
++        using Ablauf::Ablauf;
++        static BT::PortsList providedPorts() { return {BT::InputPort<int>("minuten")}; }
++        NodeStatus onStart() override
++        {
++            _bis = K().jetzt + uint32(std::max(1, PortZahl("minuten", 30))) * MINUTE;
++            _gefragt.clear();
++            return onRunning();
++        }
++        NodeStatus onRunning() override
++        {
++            Player* bot = K().bot;
++            Guild* g = sGuildMgr->GetGuildById(bot->GetGuildId());
++            if (!g || g->GetLeaderGUID() != bot->GetGUID())
++                return NodeStatus::FAILURE;
++            if (K().jetzt >= _bis)
++                return NodeStatus::SUCCESS;
++            uint32 n = 0;
++            UmGebung(
++                [&](Player* p)
++                {
++                    uint32 const pg = p->GetGUID().GetCounter();
++                    if (n >= 3 || !_gefragt.insert(pg).second)
++                        return;
++                    ++n;
++                    if (SagtJa(p, K().z->guid ^ 0x5157))
++                        AuftragAufnehmen(K().z->guid, pg);
++                });
++            K().aktion->SwStatusStarten(RPG_WANDER_NPC);
++            return NodeStatus::RUNNING;
++        }
++        void onHalted() override {}
++
++    private:
++        uint32 _bis = 0;
++        std::unordered_set<uint32> _gefragt;
++    };
++
++    // ---------------------------------------------------------------- Erzfeind
++    bool DarfStellen(Player* g)
++    {
++        // echte Spieler: Groll voll, aber höchstens einmal je Stunde (entschieden 6.12.)
++        return GET_PLAYERBOT_AI(g) || EchterSpielerFrei(g->GetGUID().GetCounter(), K().jetzt);
++    }
++
++    class DuellFordern : public Aktion
++    {
++    public:
++        using Aktion::Aktion;
++        static BT::PortsList providedPorts() { return {BT::InputPort<std::string>("wer")}; }
++        NodeStatus tick() override
++        {
++            Player* bot = K().bot;
++            Player* g = Gegner(Port("wer"));
++            if (!g || bot->duel || g->duel || bot->IsInCombat() || !bot->IsWithinDistInMap(g, 30.0f) || !DarfStellen(g))
++                return NodeStatus::FAILURE;
++            bot->SetSelection(g->GetGUID());
++            bot->CastSpell(g, ZAUBER_DUELL, false);  // Herausforderung wie per Klick; das Ende zählt OnPlayerDuelEnd
++            return NodeStatus::SUCCESS;
++        }
++    };
++
++    class Angreifen : public Aktion
++    {
++    public:
++        using Aktion::Aktion;
++        static BT::PortsList providedPorts() { return {BT::InputPort<std::string>("wer")}; }
++        NodeStatus tick() override
++        {
++            Player* bot = K().bot;
++            Player* g = Gegner(Port("wer"));
++            if (!g || !g->IsAlive() || !bot->IsValidAttackTarget(g) || !bot->IsWithinDistInMap(g, 30.0f) ||
++                !DarfStellen(g))
++                return NodeStatus::FAILURE;
++            // Ziel setzen, den Kampf führen die Reflexe (Playerbots-Kampfstrategien)
++            K().ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Set(g);
++            bot->SetSelection(g->GetGUID());
++            bot->Attack(g, true);
++            K().ai->ChangeEngine(BOT_STATE_COMBAT);
++            return NodeStatus::SUCCESS;
++        }
++    };
++}
++
++namespace SwWille::Intern
++{
++    bool AktionOhneMittel(char const* name)
++    {
++        return !strcmp(name, "gruppe_suchen") || !strcmp(name, "dungeon_gruppe") || !strcmp(name, "material_kaufen");
++    }
++
++    bool Erkundet(Player* bot, uint32 flag)
++    {
++        uint32 const off = flag / 32;
++        if (off >= PLAYER_EXPLORED_ZONES_SIZE)
++            return false;
++        return bot->GetUInt32Value(PLAYER_EXPLORED_ZONES_1 + off) & (uint32(1) << (flag % 32));
++    }
++
++    uint32 StadtZone(Player* bot)
++    {
++        AreaTableEntry const* a = sAreaTableStore.LookupEntry(bot->GetZoneId());
++        return a && (a->flags & AREA_FLAG_CAPITAL) ? a->ID : 0;
++    }
++
++    bool EchterSpielerFrei(uint32 spieler, uint32 jetzt)
++    {
++        std::lock_guard<std::mutex> lock(g_echtMx);
++        uint32& zuletzt = g_echtZuletzt[spieler];
++        if (zuletzt && jetzt < zuletzt + HOUR)
++            return false;
++        zuletzt = jetzt;
++        return true;
++    }
++
++    uint64 Fakten(Player* bot, Zustand const& z, std::string const& ziel, std::string const& angabe, uint8 prozent)
++    {
++        using namespace Z;
++        uint64 f = 0;
++        auto setze = [&](Fakt x, bool b)
++        {
++            if (b)
++                f |= B(x);
++        };
++        bool const erreicht = prozent >= 100;
++        uint8 const e = Zeitalter();
++
++        setze(F_STUFE_ZIEL, ziel == "A1" && erreicht);
++        setze(F_GRUPPE, bot->GetGroup() != nullptr);
++        // F_DUNGEON_OFFEN: Dungeongruppen für Bots gibt es noch nicht (AktionOhneMittel)
++        setze(F_DUNGEON_ERLEDIGT, ziel == "A3" && erreicht);
++
++        setze(F_BERUF, Hauptberuf(bot) != 0);
++        setze(F_LEHRER_NOETIG, BerufAmDeckel(bot) != 0);
++        uint32 handelswaren = 0, ware = 0;
++        Gepaeck(bot, handelswaren, ware);
++        setze(F_MATERIAL, handelswaren >= 5);
++        setze(F_BERUF_ZIEL, ziel == "B1" && erreicht);
++
++        bool const reiten = bot->HasSkill(SKILL_REITEN) && bot->GetPureSkillValue(SKILL_REITEN) >= 75;
++        uint64 bedarf = 0;
++        if (ziel == "C1")
++            bedarf = uint64(REITKOSTEN[0][e]) * GOLD / (reiten ? 2 : 1);
++        else if (ziel == "F1")
++            bedarf = sWorld->getIntConfig(CONFIG_CHARTER_COST_GUILD) + GOLD;
++        setze(F_GOLD_GENUG, ziel == "C5" ? erreicht : bedarf && bot->GetMoney() >= bedarf + Reserve(bot));
++        setze(F_WARE, handelswaren >= 10 || ware >= 3);
++        setze(F_REITEN, reiten);
++        setze(F_REITTIER, ziel == "C1" && erreicht);
++
++        if (ziel == "E1")
++            setze(F_ZONE_OFFEN, bot->GetMapId() == Zahl(angabe));
++        setze(F_KONTINENT, ziel == "E1" && erreicht);
++
++        setze(F_URKUNDE, z.urkunde);
++        setze(F_UNTERSCHRIFTEN,
++              z.urkunde &&
++                  z.unterschriften.size() >= std::max<uint32>(1, sWorld->getIntConfig(CONFIG_MIN_PETITION_SIGNS)));
++        Guild* g = bot->GetGuildId() ? sGuildMgr->GetGuildById(bot->GetGuildId()) : nullptr;
++        setze(F_GILDE_EIGEN, g && g->GetLeaderGUID() == bot->GetGUID());
++        setze(F_GILDE_VOLL, ziel == "F1" && erreicht);
++
++        if (ziel == "G2")
++        {
++            uint32 const wer = Zahl(angabe);
++            Player* p = Gegner(angabe);
++            setze(F_GEGNER_NAH,
++                  p && p->IsAlive() && p->GetMapId() == bot->GetMapId() && bot->IsWithinDistInMap(p, 30.0f));
++            uint8 rasse = p ? p->getRace() : 0;
++            if (!p && wer)
++                if (CharacterCacheEntry const* c =
++                        sCharacterCache->GetCharacterCacheByGuid(ObjectGuid::Create<HighGuid::Player>(wer)))
++                    rasse = c->Race;
++            setze(F_GLEICHE_FRAKTION, rasse && Player::TeamIdForRace(rasse) == bot->GetTeamId());
++            setze(F_PVP_ERLAUBT, p && bot->IsValidAttackTarget(p));
++        }
++        setze(F_GEGNER_BESIEGT, ziel == "G2" && erreicht);
++        return f;
++    }
++
++    void KnotenRegistrieren(BT::BehaviorTreeFactory& f)
++    {
++        f.registerNodeType<IstImQuestgebiet>("IstImQuestgebiet");
++        f.registerNodeType<IstInStadt>("IstInStadt");
++        f.registerNodeType<InGruppe>("InGruppe");
++        f.registerNodeType<GegnerNah>("GegnerNah");
++        f.registerNodeType<JagdOrtWaehlen>("QuestgebietWaehlen", false);
++        f.registerNodeType<JagdOrtWaehlen>("FarmgebietWaehlen", false);
++        f.registerNodeType<JagdOrtWaehlen>("SammelgebietWaehlen", true);
++        f.registerNodeType<OhneMittel>("DungeonWaehlen");
++        f.registerNodeType<OhneMittel>("DungeonBetreten");
++        f.registerNodeType<OhneMittel>("GruppeSuchen");
++        f.registerNodeType<OhneMittel>("AuktionKaufen");
++        f.registerNodeType<GebietWaehlen>("GebietWaehlen");
++        f.registerNodeType<LehrerSuchen>("LehrerSuchen");
++        f.registerNodeType<HaendlerSuchen>("HaendlerSuchen");
++        f.registerNodeType<GegnerOrten>("GegnerOrten");
++        f.registerNodeType<ReiseZu>("ReiseZu");
++        f.registerNodeType<Taetigkeit>("Taetigkeit");
++        f.registerNodeType<BerufWaehlen>("BerufWaehlen");
++        f.registerNodeType<BeimLehrerLernen>("BeimLehrerLernen");
++        f.registerNodeType<BeimHaendlerKaufen>("BeimHaendlerKaufen");
++        f.registerNodeType<AuktionVerkaufen>("AuktionVerkaufen");
++        f.registerNodeType<Herstellen>("Herstellen");
++        f.registerNodeType<Sparmodus>("Sparmodus");
++        f.registerNodeType<UnterschriftenSammeln>("UnterschriftenSammeln");
++        f.registerNodeType<UrkundeAbgeben>("UrkundeAbgeben");
++        f.registerNodeType<MitgliederWerben>("MitgliederWerben");
++        f.registerNodeType<DuellFordern>("DuellFordern");
++        f.registerNodeType<Angreifen>("Angreifen");
++    }
++
++    void OrteLaden()
++    {
++        // Lehrer (Berufe, Reiten), Reittierhändler, Gildenmeister – aus Vorlagen und Spawns
++        std::unordered_map<uint32, NpcOrt> vorlage;  // Eintrag → Art-Merkmale
++        std::unordered_map<uint32, uint8> art;       // 1 Lehrer, 2 Reittierhändler, 4 Gildenmeister (Bits)
++        for (auto const& [entry, ct] : *sObjectMgr->GetCreatureTemplates())
++        {
++            uint8 a = 0;
++            NpcOrt n;
++            n.faction = ct.faction;
++            if (Trainer::Trainer* t = sObjectMgr->GetTrainer(entry))
++                if (t->GetTrainerType() == Trainer::Type::Tradeskill || t->GetTrainerType() == Trainer::Type::Mount)
++                {
++                    for (Trainer::Spell const& s : t->GetSpells())
++                        if (uint32 const sk = SkillVonSpell(s.SpellId))
++                        {
++                            bool const haupt = std::find(std::begin(HAUPTBERUFE), std::end(HAUPTBERUFE), sk) !=
++                                               std::end(HAUPTBERUFE);
++                            if (std::find(n.skills.begin(), n.skills.end(), sk) == n.skills.end() &&
++                                (sk == SKILL_REITEN || haupt))
++                                n.skills.push_back(sk);
++                        }
++                    if (!n.skills.empty())
++                        a |= 1;
++                }
++            if (VendorItemData const* v = sObjectMgr->GetNpcVendorItemList(entry))
++                for (uint32 j = 0; j < v->GetItemCount(); ++j)
++                    if (VendorItem const* vi = v->GetItem(j))
++                        if (IstReittier(sObjectMgr->GetItemTemplate(vi->item)) && !vi->ExtendedCost)
++                        {
++                            a |= 2;
++                            break;
++                        }
++            if ((ct.npcflag & UNIT_NPC_FLAG_PETITIONER) == UNIT_NPC_FLAG_PETITIONER)
++                a |= 4;
++            if (a)
++            {
++                vorlage[entry] = std::move(n);
++                art[entry] = a;
++            }
++        }
++        for (auto const& [spawn, d] : sObjectMgr->GetAllCreatureData())
++        {
++            auto it = art.find(d.id);
++            if (it == art.end() || !Kontinent(d.mapid))
++                continue;
++            NpcOrt n = vorlage[d.id];
++            n.o = {d.mapid, d.posX, d.posY, d.posZ, d.id};
++            if (it->second & 1)
++                g_lehrer.push_back(n);
++            if (it->second & 2)
++                g_reittierHaendler.push_back(n);
++            if (it->second & 4)
++                g_urkunde.push_back(n);
++        }
++
++        // Gebiete je Kontinent mit einem Friedhof als Zielpunkt (Boden sicher, Seite bekannt; Probe 6.12.:
++        // 704 Zuordnungen in 166 Gebieten)
++        std::unordered_map<uint32, std::vector<std::pair<uint16, Ort>>> friedhof;  // Zone → (Seite, Ort)
++        if (QueryResult r = WorldDatabase.Query(
++                "SELECT z.GhostZone, z.Faction, g.Map, g.x, g.y, g.z FROM graveyard_zone z "
++                "JOIN game_graveyard g ON g.ID = z.ID"))
++            do
++            {
++                Field* f = r->Fetch();
++                friedhof[f[0].Get<uint32>()].push_back(
++                    {f[1].Get<uint16>(),
++                     {uint32(f[2].Get<int32>()), f[3].Get<float>(), f[4].Get<float>(), f[5].Get<float>(), 0}});
++            } while (r->NextRow());
++        uint32 gebiete = 0;
++        for (uint32 i = 0; i < sAreaTableStore.GetNumRows(); ++i)
++        {
++            AreaTableEntry const* a = sAreaTableStore.LookupEntry(i);
++            if (!a || a->zone != 0 || a->area_level <= 0 || a->exploreFlag == 0 || !Kontinent(a->mapid))
++                continue;
++            auto it = friedhof.find(a->ID);
++            if (it == friedhof.end())
++                continue;
++            for (auto const& [seite, o] : it->second)
++            {
++                if (o.map != a->mapid)
++                    continue;
++                // graveyard_zone nennt auch Friedhöfe der Nachbargebiete (Tirisfal → bei Süderstade): nur Punkte
++                // im Kartenrechteck des Gebiets (WorldMapArea), sonst erkundet der Bot das Gebiet nie
++                float zx = o.x, zy = o.y;
++                Map2ZoneCoordinates(zx, zy, a->ID);
++                if ((zx == o.x && zy == o.y) || zx < 2.0f || zx > 98.0f || zy < 2.0f || zy > 98.0f)
++                    continue;
++                g_gebiete[a->mapid].push_back({a->ID, a->exploreFlag, a->area_level, seite, o});
++                ++gebiete;
++            }
++        }
++        LOG_INFO("playerbots", "SW Wille: Orte – {} Lehrer, {} Reittierhändler, {} Gildenmeister, {} Gebietspunkte",
++                 g_lehrer.size(), g_reittierHaendler.size(), g_urkunde.size(), gebiete);
++    }
++}
+diff --git a/src/Mgr/Guild/PlayerbotGuildMgr.cpp b/src/Mgr/Guild/PlayerbotGuildMgr.cpp
+index adbac94..d008314 100644
+--- a/src/Mgr/Guild/PlayerbotGuildMgr.cpp
++++ b/src/Mgr/Guild/PlayerbotGuildMgr.cpp
+@@ -51,6 +51,21 @@ bool PlayerbotGuildMgr::CreateGuild(Player* player, std::string guildName)
+     return true;
+ }
+ 
++// SW 0141 Seelenfaden-Wille (SW-469): Lebensziel F1 – ein Bot gründet mit Urkunde und Unterschriften selbst eine
++// Gilde. Der Name kommt aus derselben Liste wie bei den Zufallsgilden und wird danach als vergeben markiert.
++std::string PlayerbotGuildMgr::FreierGildenname()
++{
++    for (auto& key : _shuffled_guild_keys)
++    {
++        auto it = _guildNames.find(key);
++        if (it == _guildNames.end() || !it->second || sGuildMgr->GetGuildByName(key))
++            continue;
++        it->second = false;
++        return key;
++    }
++    return "";
++}
++
+ bool PlayerbotGuildMgr::SetGuildEmblem(uint32 guildId)
+ {
+     Guild* guild = sGuildMgr->GetGuildById(guildId);
+diff --git a/src/Mgr/Guild/PlayerbotGuildMgr.h b/src/Mgr/Guild/PlayerbotGuildMgr.h
+index ee11a8c..09365ed 100644
+--- a/src/Mgr/Guild/PlayerbotGuildMgr.h
++++ b/src/Mgr/Guild/PlayerbotGuildMgr.h
+@@ -27,6 +27,7 @@ public:
+     void ValidateGuildCache();
+     void ResetGuildCache();
+     bool CreateGuild(Player* player, std::string guildName);
++    std::string FreierGildenname();  // SW 0141 (SW-469): Name für eine von einem Bot gegründete Gilde
+     void OnGuildUpdate  (Guild* guild);
+     bool SetGuildEmblem(uint32 guildId);
+     void DeleteRandomBotGuilds();

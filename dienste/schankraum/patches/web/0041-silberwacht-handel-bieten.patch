@@ -1,0 +1,405 @@
+diff -ruN a/packages/client/components/app/interface/channels/text/Message.tsx b/packages/client/components/app/interface/channels/text/Message.tsx
+--- a/packages/client/components/app/interface/channels/text/Message.tsx
++++ b/packages/client/components/app/interface/channels/text/Message.tsx
+@@ -49,6 +49,7 @@
+ 
+ import { createIsTimedOut } from "@revolt/common/lib/createIsTimedOut";
+ import { EditMessage } from "./EditMessage";
++import { SwHandel } from "./SwHandel";
+ 
+ /**
+  * Regex for matching URLs
+@@ -398,6 +399,7 @@
+         <For each={props.message.embeds}>
+           {(embed) => <Embed embed={embed} />}
+         </For>
++        <SwHandel message={props.message} />
+         <Reactions
+           reactions={
+             props.message.reactions as never as Map<string, Set<string>>
+diff -ruN a/packages/client/components/app/interface/channels/text/SwHandel.tsx b/packages/client/components/app/interface/channels/text/SwHandel.tsx
+new file mode 100644
+--- /dev/null
++++ b/packages/client/components/app/interface/channels/text/SwHandel.tsx
+@@ -0,0 +1,381 @@
++/**
++ * Silberwacht (SW-824): Bieten auf Handelsrufe im Kanal „Handel“ und öffentlicher Gebotsverlauf.
++ * Daten: Website sw/v1/handel-angebote (gesammelt je 300 ms für alle sichtbaren Nachrichten), handel-chars, handel-gebot.
++ * Die Welt arbeitet Gebote ab (mod-sw-schankraum, SwSchankraum.Handel); Spieler bekommen die Ware per Post mit Nachnahme.
++ */
++import { For, Show, createSignal, onCleanup } from "solid-js";
++
++import { Message as MessageInterface } from "stoat.js";
++import { cva } from "styled-system/css";
++
++type Gebot = {
++  name: string;
++  bot: boolean;
++  anzahl: number;
++  preis: number;
++  preis_text: string;
++  status: "offen" | "angenommen" | "abgelehnt" | "fehler";
++  antwort: string;
++  gegen: number;
++  gegen_text: string;
++  zeit: number;
++  eigen: boolean;
++};
++
++type Angebot = {
++  id: number;
++  ware: string;
++  anzahl: number;
++  rest: number;
++  stueck: number;
++  schaetzung: number;
++  verkaeufer: string;
++  fraktion: string;
++  status: string;
++  bis: number;
++  gebote: Gebot[];
++};
++
++type Figur = {
++  guid: number;
++  name: string;
++  stufe: number;
++  gold: number;
++  gold_text: string;
++  online: boolean;
++  klasse: string;
++};
++
++const API = () => `${location.origin}/wp-json/sw/v1`;
++
++// ---------------------------------------------------------------- Sammelabruf
++const daten = new Map<string, ReturnType<typeof createSignal<Angebot | null | undefined>>>();
++let warte: string[] = [];
++let uhr: ReturnType<typeof setTimeout> | undefined;
++let gesperrt = false; // 403: Funktion für dieses Konto nicht sichtbar
++
++function eintrag(id: string) {
++  let s = daten.get(id);
++  if (!s) {
++    s = createSignal<Angebot | null | undefined>(undefined);
++    daten.set(id, s);
++  }
++  return s;
++}
++
++function laden(ids: string[]) {
++  if (gesperrt) return;
++  warte.push(...ids);
++  if (uhr) return;
++  uhr = setTimeout(async () => {
++    const jetzt = [...new Set(warte)].slice(0, 100);
++    warte = warte.filter((x) => !jetzt.includes(x));
++    uhr = undefined;
++    try {
++      const r = await fetch(`${API()}/handel-angebote?msgs=${jetzt.join(",")}`, { credentials: "same-origin" });
++      if (r.status === 401 || r.status === 403) {
++        gesperrt = true;
++        return;
++      }
++      const j = await r.json();
++      for (const id of jetzt) eintrag(id)[1]((j?.angebote ?? {})[id] ?? null);
++    } catch {
++      /* später erneut */
++    }
++    if (warte.length) laden([]);
++  }, 300);
++}
++
++function geld(k: number) {
++  const t: string[] = [];
++  if (k >= 10000) t.push(`${Math.floor(k / 10000)}g`);
++  if (k % 10000 >= 100) t.push(`${Math.floor((k % 10000) / 100)}s`);
++  if (k % 100 || !t.length) t.push(`${k % 100}k`);
++  return t.join(" ");
++}
++
++const STATUS: Record<string, string> = {
++  offen: "wartet",
++  angenommen: "verkauft",
++  abgelehnt: "abgelehnt",
++  fehler: "ging nicht",
++};
++
++/**
++ * Leiste unter einer Handelszeile: „Bieten“ + „Verlauf (n)“, aufklappbar
++ */
++export function SwHandel(props: { message: MessageInterface }) {
++  const istHandel = () =>
++    !!props.message.masquerade?.name && props.message.channel?.name === "Handel";
++  if (!istHandel()) return null;
++
++  const [angebot, setAngebot] = eintrag(props.message.id);
++  if (angebot() === undefined) laden([props.message.id]);
++
++  const [offen, setOffen] = createSignal<"" | "bieten" | "verlauf">("");
++  const [figuren, setFiguren] = createSignal<Figur[] | null>(null);
++  const [wahl, setWahl] = createSignal(0);
++  const [anzahl, setAnzahl] = createSignal(1);
++  const [g, setG] = createSignal(0);
++  const [s, setS] = createSignal(0);
++  const [k, setK] = createSignal(0);
++  const [meldung, setMeldung] = createSignal("");
++  const [laeuft, setLaeuft] = createSignal(false);
++  let nachlade: ReturnType<typeof setInterval> | undefined;
++  onCleanup(() => nachlade && clearInterval(nachlade));
++
++  const preis = () => g() * 10000 + s() * 100 + k();
++  const figur = () => figuren()?.find((f) => f.guid === wahl());
++
++  function preisSetzen(kupfer: number) {
++    setG(Math.floor(kupfer / 10000));
++    setS(Math.floor((kupfer % 10000) / 100));
++    setK(kupfer % 100);
++  }
++
++  async function neuLaden() {
++    const r = await fetch(`${API()}/handel-angebote?msgs=${props.message.id}`, { credentials: "same-origin" });
++    const j = await r.json().catch(() => null);
++    const a = j?.angebote?.[props.message.id] ?? null;
++    setAngebot(a);
++    return a as Angebot | null;
++  }
++
++  async function bietenOeffnen() {
++    const a = angebot();
++    if (!a) return;
++    setOffen(offen() === "bieten" ? "" : "bieten");
++    setMeldung("");
++    if (figuren() === null) {
++      const r = await fetch(`${API()}/handel-chars?angebot=${a.id}`, { credentials: "same-origin" });
++      const j = await r.json().catch(() => null);
++      const liste: Figur[] = j?.chars ?? [];
++      setFiguren(liste);
++      const reich = liste.find((f) => f.gold > 0) ?? liste[0];
++      if (reich) setWahl(reich.guid);
++    }
++    setAnzahl(a.rest);
++    preisSetzen((a.stueck || a.schaetzung) * a.rest);
++  }
++
++  async function bieten() {
++    const a = angebot();
++    const f = figur();
++    if (!a || !f) return;
++    if (preis() > f.gold) {
++      setMeldung(`${f.name} hat nur ${f.gold_text} – dafür reicht das Gold nicht.`);
++      return;
++    }
++    setLaeuft(true);
++    setMeldung("");
++    try {
++      const fd = new FormData();
++      fd.set("angebot", String(a.id));
++      fd.set("guid", String(f.guid));
++      fd.set("anzahl", String(anzahl()));
++      fd.set("preis", String(preis()));
++      const r = await fetch(`${API()}/handel-gebot`, { method: "POST", body: fd, credentials: "same-origin" });
++      const j = await r.json().catch(() => null);
++      if (!r.ok || !j?.ok) throw new Error(j?.message ?? `Gebot fehlgeschlagen (${r.status})`);
++      setMeldung(`Gebot über ${geld(preis())} abgegeben – ${a.verkaeufer} antwortet gleich.`);
++      setOffen("verlauf");
++      await neuLaden();
++      let n = 0;
++      if (nachlade) clearInterval(nachlade);
++      nachlade = setInterval(async () => {
++        const neu = await neuLaden();
++        const meins = neu?.gebote.filter((x) => x.eigen).pop();
++        if (++n > 30 || (meins && meins.status !== "offen")) {
++          clearInterval(nachlade);
++          nachlade = undefined;
++          if (meins && meins.status !== "offen") setMeldung(meins.antwort || STATUS[meins.status]);
++        }
++      }, 3000);
++    } catch (e) {
++      setMeldung((e as Error).message);
++    } finally {
++      setLaeuft(false);
++    }
++  }
++
++  return (
++    <Show when={angebot()}>
++      {(a) => (
++        <div class={leiste()}>
++          <div class={knoepfe()}>
++            <Show
++              when={a().status === "offen"}
++              fallback={
++                <span class={hinweis()}>
++                  {a().status === "verkauft" ? "Verkauft" : "Angebot abgelaufen"}
++                </span>
++              }
++            >
++              <button type="button" class={knopf({ haupt: true })} onClick={bietenOeffnen}>
++                Bieten
++              </button>
++              <span class={hinweis()}>
++                {a().rest}× · {a().stueck ? `${geld(a().stueck)} je Stück` : `Marktwert ~${geld(a().schaetzung)} je Stück`}
++              </span>
++            </Show>
++            <Show when={a().gebote.length}>
++              <button
++                type="button"
++                class={knopf({ haupt: false })}
++                onClick={() => setOffen(offen() === "verlauf" ? "" : "verlauf")}
++              >
++                Verlauf ({a().gebote.length})
++              </button>
++            </Show>
++          </div>
++
++          <Show when={offen() === "bieten" && a().status === "offen"}>
++            <div class={kasten()}>
++              <Show
++                when={figuren()?.length}
++                fallback={
++                  <span>
++                    {figuren() === null
++                      ? "Lade deine Charaktere …"
++                      : `Du hast keinen Charakter der ${a().fraktion} – nur die Fraktion des Verkäufers kann bieten.`}
++                  </span>
++                }
++              >
++                <label>
++                  Charakter
++                  <select value={wahl()} onChange={(e) => setWahl(+e.currentTarget.value)}>
++                    <For each={figuren()!}>
++                      {(f) => (
++                        <option value={f.guid}>
++                          {f.name} · Stufe {f.stufe} {f.klasse} · {f.gold_text}
++                        </option>
++                      )}
++                    </For>
++                  </select>
++                </label>
++                <div class={zeile()}>
++                  <label>
++                    Menge
++                    <input
++                      type="number"
++                      min="1"
++                      max={a().rest}
++                      value={anzahl()}
++                      onInput={(e) => {
++                        const n = Math.max(1, Math.min(a().rest, +e.currentTarget.value || 1));
++                        setAnzahl(n);
++                        preisSetzen((a().stueck || a().schaetzung) * n);
++                      }}
++                    />
++                  </label>
++                  <label>
++                    Gold
++                    <input type="number" min="0" value={g()} onInput={(e) => setG(Math.max(0, +e.currentTarget.value || 0))} />
++                  </label>
++                  <label>
++                    Silber
++                    <input type="number" min="0" max="99" value={s()} onInput={(e) => setS(Math.max(0, Math.min(99, +e.currentTarget.value || 0)))} />
++                  </label>
++                  <label>
++                    Kupfer
++                    <input type="number" min="0" max="99" value={k()} onInput={(e) => setK(Math.max(0, Math.min(99, +e.currentTarget.value || 0)))} />
++                  </label>
++                </div>
++                <div class={zeile()}>
++                  <button
++                    type="button"
++                    class={knopf({ haupt: true })}
++                    disabled={laeuft() || !figur() || preis() < 1 || preis() > (figur()?.gold ?? 0)}
++                    onClick={bieten}
++                  >
++                    {geld(preis())} bieten
++                  </button>
++                  <span class={hinweis()}>
++                    {figur() && preis() > figur()!.gold
++                      ? `${figur()!.name} hat nur ${figur()!.gold_text}`
++                      : "Nimmt der Verkäufer an, kommt die Ware per Post mit Nachnahme."}
++                  </span>
++                </div>
++              </Show>
++            </div>
++          </Show>
++
++          <Show when={meldung()}>
++            <div class={hinweis()}>{meldung()}</div>
++          </Show>
++
++          <Show when={offen() === "verlauf" && a().gebote.length}>
++            <ul class={verlauf()}>
++              <For each={a().gebote}>
++                {(x) => (
++                  <li data-status={x.status}>
++                    <b>{x.name}</b>
++                    {x.bot ? "" : " (Spieler)"} bietet {x.preis_text} für {x.anzahl}× ·{" "}
++                    <span>{STATUS[x.status] ?? x.status}</span>
++                    <Show when={x.antwort}>
++                      <i> – „{x.antwort}“</i>
++                    </Show>
++                  </li>
++                )}
++              </For>
++            </ul>
++          </Show>
++        </div>
++      )}
++    </Show>
++  );
++}
++
++const leiste = cva({
++  base: { display: "flex", flexDirection: "column", gap: "6px", marginTop: "4px", fontSize: "0.92em" },
++});
++const knoepfe = cva({ base: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" } });
++const knopf = cva({
++  base: {
++    border: "1px solid var(--md-sys-color-primary)",
++    borderRadius: "6px",
++    padding: "2px 10px",
++    cursor: "pointer",
++    fontSize: "0.95em",
++    "&:disabled": { opacity: 0.5, cursor: "default" },
++  },
++  variants: {
++    haupt: {
++      true: { background: "var(--md-sys-color-primary)", color: "var(--md-sys-color-on-primary)" },
++      false: { background: "transparent", color: "var(--md-sys-color-primary)" },
++    },
++  },
++});
++const hinweis = cva({ base: { opacity: 0.75, fontSize: "0.92em" } });
++const kasten = cva({
++  base: {
++    display: "flex",
++    flexDirection: "column",
++    gap: "8px",
++    padding: "10px 12px",
++    borderRadius: "8px",
++    border: "1px solid color-mix(in srgb, var(--md-sys-color-primary) 40%, transparent)",
++    maxWidth: "560px",
++    "& label": { display: "flex", flexDirection: "column", gap: "2px", fontSize: "0.85em", opacity: 0.9 },
++    "& select, & input": {
++      background: "var(--md-sys-color-surface-container)",
++      color: "inherit",
++      border: "1px solid color-mix(in srgb, currentColor 30%, transparent)",
++      borderRadius: "5px",
++      padding: "3px 6px",
++      fontSize: "1em",
++    },
++    "& input": { width: "72px" },
++  },
++});
++const zeile = cva({ base: { display: "flex", gap: "10px", alignItems: "flex-end", flexWrap: "wrap" } });
++const verlauf = cva({
++  base: {
++    margin: 0,
++    paddingLeft: "16px",
++    fontSize: "0.9em",
++    "& li[data-status=angenommen] span": { color: "#7fd17f" },
++    "& li[data-status=abgelehnt] span, & li[data-status=fehler] span": { color: "#e08a7a" },
++    "& li[data-status=offen] span": { opacity: 0.7 },
++  },
++});

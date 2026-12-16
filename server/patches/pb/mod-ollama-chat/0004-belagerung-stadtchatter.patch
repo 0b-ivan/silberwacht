@@ -1,0 +1,140 @@
+SW (15.11.2026): Stadt-Chatter reagiert auf Belagerungen (mod-city-siege).
+
+Steht ein Bot in einer Hauptstadt, die gerade belagert wird, ersetzt eine Belagerungs-Lage jedes andere
+Thema (Handel, Allgemein und Sagen): Aufmarsch vor den Toren während der Ansprache, Hilferufe/Gerüchte/
+Kriegspreise während der Schlacht, Angreifer-Bots prahlen und rücken vor. Die Drossel pro Stadt-Channel
+sinkt während der Belagerung von 45 auf 15 s. Belagerungsdaten über CitySiegeAPI::GetActiveSieges()
+(__has_include wie mod-nemesis-system; ohne mod-city-siege bleibt alles wie bisher). Nur Welt-Thread.
+diff --git a/src/mod-ollama-chat_random.cpp b/src/mod-ollama-chat_random.cpp
+index cb34678..1c74bdd 100644
+--- a/src/mod-ollama-chat_random.cpp
++++ b/src/mod-ollama-chat_random.cpp
+@@ -30,6 +30,12 @@
+ 
+ #include <fmt/core.h>
+ 
++// SW (Patch 0004): Belagerungen aus mod-city-siege (wie mod-nemesis-system über __has_include)
++#if __has_include("mod-city-siege/src/CitySiegeAPI.h")
++#include "mod-city-siege/src/CitySiegeAPI.h"
++#define SW_HAS_CITY_SIEGE 1
++#endif
++
+ #include <ctime>
+ #include <mutex>
+ #include <unordered_map>
+@@ -137,6 +143,68 @@ namespace
+     // SW Stadt-Chatter (Patch 0003)
+     // ------------------------------------------------------------------
+ 
++    // ------------------------------------------------------------------
++    // SW Belagerungs-Chatter (Patch 0004): Wird die Stadt, in der der Bot steht, gerade belagert,
++    // schlägt das jedes andere Thema – Handel, Allgemein und Sagen drehen sich um die Belagerung.
++    // ------------------------------------------------------------------
++    struct SiegeChat
++    {
++        bool active = false;
++        std::string context;    // ersetzt environment_info
++        std::string variation;  // ersetzt die Stadt-Variation
++    };
++
++    SiegeChat SiegeChatFor(Player* bot, bool trade)
++    {
++        SiegeChat out;
++#ifdef SW_HAS_CITY_SIEGE
++        static uint32 const kZone[] = { 1519, 1537, 1657, 3557, 1637, 1497, 1638, 3487 };
++        static char const* const kName[] = { "Sturmwind", "Eisenschmiede", "Darnassus", "Die Exodar",
++                                             "Orgrimmar", "Unterstadt", "Donnerfels", "Silbermond" };
++        for (CitySiegeAPI::ActiveSiegeSnapshot const& s : CitySiegeAPI::GetActiveSieges())
++        {
++            if (!s.isActive || s.cityId >= 8 || bot->GetZoneId() != kZone[s.cityId])
++                continue;
++            bool const allianceCity = s.cityId <= 3;
++            bool const ownCity = (bot->GetTeamId() == TEAM_ALLIANCE) == allianceCity;
++            std::string const stadt = kName[s.cityId];
++            std::string const feind = allianceCity ? "Horde" : "Allianz";
++            std::string const lage = s.cinematicPhase
++                ? "Das Heer der " + feind + " sammelt sich gerade vor den Toren, die Anführer halten Reden, gleich beginnt der Sturm."
++                : "Die Schlacht tobt: Belagerungstruppen und Abenteurer der " + feind + " kämpfen sich durch die Stadt Richtung Thronsaal.";
++            out.active = true;
++            out.context = "WICHTIG: Genau jetzt wird " + stadt + " von der " + feind + " belagert! " + lage +
++                (ownCity ? " Das ist deine Heimatstadt." : " Du gehörst zu den Angreifern.") +
++                " Schreib wie ein echter Spieler im Chat mitten in dieser Lage: kurz, aufgeregt, gern mit Ausrufezeichen. "
++                "Kein anderes Thema als die Belagerung.";
++            std::vector<std::string> v;
++            if (!ownCity)
++                v = { "Ruf deinen Leuten zu, wo ihr gerade vorrückt und dass ihr zum Thronsaal müsst.",
++                      "Prahl damit, wie schwach die Verteidigung von " + stadt + " ist.",
++                      "Frag, ob jemand noch Heilung oder Mana hat, weil der Angriff hart ist." };
++            else if (s.cinematicPhase)
++                v = { "Melde aufgeregt, dass vor den Toren ein Heer der " + feind + " aufmarschiert.",
++                      "Ruf alle auf, sich zur Verteidigung von " + stadt + " zu sammeln.",
++                      "Frag nervös, ob die Wachen die Tore halten können.",
++                      "Erzähl ein Gerücht, wer den Angriff der " + feind + " anführt." };
++            else
++                v = { "Ruf um Hilfe: wo die Angreifer gerade durchbrechen (Tor, Brücke, Handelsviertel, Thronsaal).",
++                      "Schimpf über die " + feind + ", die ausgerechnet jetzt angreift.",
++                      "Erzähl, was du gerade gesehen hast: gefallene Wachen, Feuer, Abenteurer im Kampf.",
++                      "Mach dir Sorgen um den Stadtanführer im Thronsaal.",
++                      "Such Leute für die Verteidigung von " + stadt + ": wer kommt mit zum Tor?",
++                      "Frag, wer noch Heiltränke oder Verbände hat, weil die Kämpfe nicht aufhören." };
++            if (trade && ownCity)
++                v.push_back("Biete im Handelschannel kriegswichtige Waren an (Heiltränke, Verbände, Pfeile, Rüstungsreparatur) – zu Kriegspreisen.");
++            out.variation = v[urand(0, v.size() - 1)];
++            break;
++        }
++#else
++        (void)bot; (void)trade;
++#endif
++        return out;
++    }
++
+     // Hauptstadt der eigenen Fraktion (team: 2 = Allianz, 4 = Horde, 0 = neutral)
+     bool InOwnCapital(Player* bot)
+     {
+@@ -160,10 +228,10 @@ namespace
+         return std::to_string(uint32(bot->GetTeamId())) + ":" + channelName;
+     }
+ 
+-    bool CityChannelThrottled(Player* bot, std::string const& channelName, time_t now)
++    bool CityChannelThrottled(Player* bot, std::string const& channelName, time_t now, uint32 minSeconds = 0)
+     {
+         auto it = g_cityChannelLast.find(CityChannelKey(bot, channelName));
+-        return it != g_cityChannelLast.end() && now < it->second + time_t(g_CityChatterMinSecondsPerChannel);
++        return it != g_cityChannelLast.end() && now < it->second + time_t(minSeconds ? minSeconds : g_CityChatterMinSecondsPerChannel);
+     }
+ 
+     std::string FormatMoneyDe(uint64 copper)
+@@ -574,7 +642,9 @@ void OllamaBotRandomChatter::HandleRandomChatter()
+         // Pick what to talk about. Weighted toward the people and the world
+         // around the bot rather than its own inventory.
+         TopicPick topic = Topics_Pick(bot, world);
+-        if (!topic.valid && !cityAudience)
++        // SW (Patch 0004): in einer belagerten Stadt ist die Belagerung immer ein Thema
++        const bool siegeHere = SiegeChatFor(bot, false).active;
++        if (!topic.valid && !cityAudience && !siegeHere)
+         {
+             reschedule();
+             continue;
+@@ -611,7 +681,7 @@ void OllamaBotRandomChatter::HandleRandomChatter()
+         // stadtbezogene Variation (WTS/WTB, Gruppensuche, Berufe, Klatsch).
+         const bool cityChannel = cityBot && source == SRC_GENERAL_LOCAL &&
+             (channelId == ChatChannelId::TRADE || channelId == ChatChannelId::GENERAL);
+-        if (cityChannel && CityChannelThrottled(bot, channelName, now))
++        if (cityChannel && CityChannelThrottled(bot, channelName, now, siegeHere ? 15u : 0u))
+         {
+             reschedule();
+             continue;
+@@ -631,6 +701,13 @@ void OllamaBotRandomChatter::HandleRandomChatter()
+                 environment = SafeFormat(g_CityChatterContextTemplate,
+                     fmt::arg("city", facts.city), fmt::arg("channel", facts.channel));
+         }
++        // SW (Patch 0004): Belagerung ersetzt Handel/Klatsch/Thema (auch bei Sagen)
++        if (siegeHere)
++        {
++            SiegeChat siege = SiegeChatFor(bot, cityChannel && channelId == ChatChannelId::TRADE);
++            environment = siege.context;
++            cityVariation = siege.variation;
++        }
+         if (cityVariation.empty() && !topic.valid)
+         {
+             reschedule();

@@ -1,0 +1,601 @@
+SW (15.11.2026): Belagerungs-Bots bleiben bei der Belagerung.
+
+Upstream setzte nur ein Playerbots-Reiseziel und nahm "rpg"/"new rpg" weg. "grind" blieb an
+("attack anything" 4.0, "move random" 1.5 > "move to travel target" 1.0), dazu luden sich die Bots mit
+RandomBotGroupNearby gegenseitig ein (Gruppenwechsel = ResetStrategies = grind wieder an). Ergebnis im
+Test 15.11.: 46 Angreifer verteilten sich in Elwynn, 48 Verteidiger standen in Stormwind herum.
+
+Jetzt: alle 2 s grind/new rpg/rpg/travel/group/follow/move random/bg abschalten, reine Bot-Gruppen
+verlassen (Gruppen mit echten Spielern bleiben unangetastet), Schlachtfeld-Warteschlangen verlassen
+(2. Test: ~25 Bots je Seite gingen sonst per AutoJoinBG ins BG), +pvp, und per MovePoint von Wegpunkt zu
+Wegpunkt laufen (im Kampf nicht). Waehrend der Ansprache nur festhalten. Nach der Belagerung
+ResetStrategies() + MotionMaster leeren.
+
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index 986e4b9..3c97398 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -59,6 +59,10 @@
+ #include "PlayerbotAI.h"
+ #include "AiObjectContext.h"
+ #include "TravelMgr.h"
++#include "Group.h"
++#include "MoveSpline.h"
++#include "BattlegroundMgr.h"
++#include "BattlegroundQueue.h"
+ #endif
+ 
+ using namespace Acore::ChatCommands;
+@@ -312,7 +316,8 @@ struct SiegeEvent
+     // Playerbot participants
+     std::vector<ObjectGuid> defenderBots; // Playerbots defending the city
+     std::vector<ObjectGuid> attackerBots; // Playerbots attacking the city
+-    
++    uint32 lastBotSteer = 0; // SW (Patch 0003): letzte Steuerrunde der Belagerungs-Bots (Sekunden)
++
+     // Structure to store bot original positions for returning them after siege
+     struct BotReturnPosition
+     {
+@@ -1609,6 +1614,102 @@ bool ValidateGroundPosition(float x, float y, float& z, Map* map)
+     return true;
+ }
+ 
++#ifdef MOD_PLAYERBOTS
++// SW (Patch 0003): Belagerungs-Bots bleiben bei der Belagerung.
++// Upstream nahm nur "rpg"/"new rpg" weg und setzte ein Reiseziel. "grind" blieb an: "attack anything" (4.0) und
++// "move random" (1.5) schlagen "move to travel target" (1.0) -> die Bots grindeten im Umland statt anzugreifen.
++// Mit RandomBotGroupNearby luden sie sich ausserdem gegenseitig ein; jeder Gruppenwechsel ruft
++// ResetStrategies() und holt "grind" zurueck. Darum: diese Strategien in jeder Steuerrunde wieder abschalten,
++// Bot-Gruppen verlassen und die Bots per MovePoint direkt von Wegpunkt zu Wegpunkt schicken.
++// Nach der Belagerung stellt ResetStrategies() den Normalzustand her.
++static char const* const kSwSiegeBlockedStrategies[] =
++    { "new rpg", "rpg", "grind", "travel", "group", "follow", "move random", "bg" };
++
++// Test 15.11.: ~25 Bots je Seite gingen mitten in der Belagerung ins Schlachtfeld (AutoJoinBG ueber "bg").
++static void SwSiegeLeaveBattlegroundQueues(Player* bot)
++{
++    if (!bot->InBattlegroundQueue())
++        return;
++
++    for (uint32 i = 0; i < PLAYER_MAX_BATTLEGROUND_QUEUES; ++i)
++    {
++        BattlegroundQueueTypeId queueType = bot->GetBattlegroundQueueTypeId(i);
++        if (queueType == BATTLEGROUND_QUEUE_NONE)
++            continue;
++
++        sBattlegroundMgr->GetBattlegroundQueue(queueType).RemovePlayer(bot->GetGUID(), true);
++        bot->RemoveBattlegroundQueueId(queueType);
++    }
++}
++
++static void SwSiegeStripStrategies(PlayerbotAI* botAI)
++{
++    for (char const* name : kSwSiegeBlockedStrategies)
++        if (botAI->HasStrategy(name, BOT_STATE_NON_COMBAT))
++            botAI->ChangeStrategy(std::string("-") + name, BOT_STATE_NON_COMBAT);
++
++    if (!botAI->HasStrategy("pvp", BOT_STATE_NON_COMBAT))
++        botAI->ChangeStrategy("+pvp", BOT_STATE_NON_COMBAT);
++}
++
++// true = Bot ist frei (keine oder verlassene reine Bot-Gruppe), false = Gruppe mit echtem Spieler
++static bool SwSiegeLeaveBotGroup(Player* bot)
++{
++    Group* group = bot->GetGroup();
++    if (!group)
++        return true;
++
++    if (group->isBGGroup() || group->isBFGroup())
++        return false;
++
++    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
++    {
++        Player* member = ref->GetSource();
++        if (member && member != bot && !PlayerbotsMgr::instance().GetPlayerbotAI(member))
++            return false;
++    }
++
++    group->RemoveMember(bot->GetGUID());
++    return true;
++}
++
++// Pro Steuerrunde: Strategien abschalten, Bot-Gruppe verlassen. false = Bot diesmal nicht steuern.
++static bool SwSiegeHoldBot(Player* bot)
++{
++    if (!bot || !bot->IsInWorld() || !bot->IsAlive() || bot->IsBeingTeleported())
++        return false;
++
++    PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
++    if (!botAI)
++        return false;
++
++    if (bot->InBattleground() || bot->InArena())
++        return false;
++
++    if (!SwSiegeLeaveBotGroup(bot))
++        return false;
++
++    SwSiegeLeaveBattlegroundQueues(bot);
++    SwSiegeStripStrategies(botAI);
++    bot->RemovePlayerFlag(PLAYER_FLAGS_AFK);
++    if (!bot->IsPvP())
++        bot->SetPvP(true);
++    return true;
++}
++
++static void SwSiegeMoveBot(Player* bot, Waypoint const& wp)
++{
++    if (bot->IsInCombat() || bot->HasUnitState(UNIT_STATE_CASTING))
++        return;
++
++    MotionMaster* mm = bot->GetMotionMaster();
++    if (mm->GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE && !bot->movespline->Finalized())
++        return; // laeuft schon
++
++    mm->MovePoint(0, wp.x, wp.y, wp.z);
++}
++#endif
++
+ /**
+  * @brief Recruits defending playerbots to teleport to the city being sieged
+  * @param city The city structure containing position and faction info
+@@ -1752,6 +1853,11 @@ std::vector<ObjectGuid> RecruitDefendingPlayerbots(CityData const& city, SiegeEv
+         }
+         
+         event.botReturnPositions.push_back(returnPos);
++
++        // SW (Patch 0003): schon waehrend der Ansprache nicht weggrinden/-wandern
++        if (botAI)
++            SwSiegeStripStrategies(botAI);
++        bot->GetMotionMaster()->Clear();
+         
+         // Randomize position within ~10 yards of the leader
+         float angle = frand(0.0f, 2.0f * M_PI);
+@@ -1923,6 +2029,11 @@ std::vector<ObjectGuid> RecruitAttackingPlayerbots(CityData const& city, SiegeEv
+         }
+         
+         event.botReturnPositions.push_back(returnPos);
++
++        // SW (Patch 0003): schon waehrend der Ansprache nicht weggrinden/-wandern
++        if (botAI)
++            SwSiegeStripStrategies(botAI);
++        bot->GetMotionMaster()->Clear();
+         
+         // Randomize position within ~10 yards of the spawn point
+         float angle = frand(0.0f, 2.0f * M_PI);
+@@ -1978,129 +2089,31 @@ void ActivatePlayerbotsForSiege(SiegeEvent& event)
+     if (!city)
+         return;
+     
+-    // Activate defender bots - move them toward spawn to intercept attackers
++    // SW (Patch 0003): kein Reiseziel mehr (wurde von "grind" ueberstimmt) - Wegpunkt setzen, erster Schritt per
++    // MovePoint; UpdateBotWaypointMovement steuert danach alle 2 s weiter.
+     if (!city->waypoints.empty())
+     {
+         // Defenders start at leader and move backward along waypoints toward spawn
+-        size_t defenderWaypoint = city->waypoints.size() - 1; // Start at last waypoint (near leader)
+-        
++        uint32 defenderWaypoint = city->waypoints.size() - 1; // Start at last waypoint (near leader)
++
+         for (const auto& botGuid : event.defenderBots)
+         {
+             Player* bot = ObjectAccessor::FindPlayer(botGuid);
+-            if (!bot || !bot->IsInWorld())
+-                continue;
+-                
+-            PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
+-            if (!botAI)
+-                continue;
+-            
+-            // Enable PvP mode for siege combat
+-            bot->SetPvP(true);
+-            
+-            // Remove away status to ensure bot is active
+-            bot->RemovePlayerFlag(PLAYER_FLAGS_AFK);
+-            
+-            // Enable PvP strategy so bots attack enemy players while traveling
+-            if (!botAI->HasStrategy("pvp", BOT_STATE_NON_COMBAT))
+-            {
+-                botAI->ChangeStrategy("+pvp", BOT_STATE_NON_COMBAT);
+-            }
+-            
+-            // Initialize waypoint tracking for defenders
+             event.creatureWaypointProgress[botGuid] = defenderWaypoint;
+-            
+-            // Move bot toward a waypoint closer to spawn (backward movement) using playerbots travel system
++            if (!SwSiegeHoldBot(bot))
++                continue;
+             if (defenderWaypoint > 0)
+-            {
+-                const Waypoint& targetWP = city->waypoints[defenderWaypoint - 1];
+-                
+-                // Set travel destination using playerbots travel manager
+-                TravelTarget* travelTarget = botAI->GetAiObjectContext()->GetValue<TravelTarget*>("travel target")->Get();
+-                if (travelTarget)
+-                {
+-                    // Create destination position
+-                    WorldPosition* destPos = new WorldPosition(city->mapId, targetWP.x, targetWP.y, targetWP.z, 0.0f);
+-                    
+-                    // Create a simple travel destination with 5 yard radius
+-                    TravelDestination* siegeDest = new TravelDestination(0.0f, 5.0f);
+-                    siegeDest->addPoint(destPos);
+-                    
+-                    // Set target with both destination and position
+-                    travelTarget->setTarget(siegeDest, destPos);
+-                    travelTarget->setForced(true);
+-                }
+-                
+-                // Enable travel strategy for proper pathfinding
+-                if (!botAI->HasStrategy("travel", BOT_STATE_NON_COMBAT))
+-                {
+-                    botAI->ChangeStrategy("+travel", BOT_STATE_NON_COMBAT);
+-                }
+-                
+-                // if (g_DebugMode)
+-                // {
+-                //     LOG_INFO("server.loading", "[City Siege] Defender bot {} flagged for PvP and traveling to waypoint {} [{:.2f}, {:.2f}, {:.2f}]",
+-                //              bot->GetName(), defenderWaypoint - 1, targetWP.x, targetWP.y, targetWP.z);
+-                // }
+-            }
++                SwSiegeMoveBot(bot, city->waypoints[defenderWaypoint - 1]);
+         }
+-    }
+-    
+-    // Activate attacker bots - move them toward leader along waypoints
+-    if (!city->waypoints.empty())
+-    {
++
+         // Attackers start at spawn and move forward along waypoints toward leader
+         for (const auto& botGuid : event.attackerBots)
+         {
+             Player* bot = ObjectAccessor::FindPlayer(botGuid);
+-            if (!bot || !bot->IsInWorld())
+-                continue;
+-                
+-            PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
+-            if (!botAI)
+-                continue;
+-            
+-            // Enable PvP mode for siege combat
+-            bot->SetPvP(true);
+-            
+-            // Remove away status to ensure bot is active
+-            bot->RemovePlayerFlag(PLAYER_FLAGS_AFK);
+-            
+-            // Enable PvP strategy so bots attack enemy players while traveling
+-            if (!botAI->HasStrategy("pvp", BOT_STATE_NON_COMBAT))
+-            {
+-                botAI->ChangeStrategy("+pvp", BOT_STATE_NON_COMBAT);
+-            }
+-            
+-            // Initialize waypoint tracking for attackers (start at first waypoint)
+             event.creatureWaypointProgress[botGuid] = 0;
+-            
+-            // Move bot toward first waypoint using playerbots travel system
+-            const Waypoint& targetWP = city->waypoints[0];
+-            
+-            // Set travel destination using playerbots travel manager
+-            TravelTarget* travelTarget = botAI->GetAiObjectContext()->GetValue<TravelTarget*>("travel target")->Get();
+-            if (travelTarget)
+-            {
+-                WorldPosition* destPos = new WorldPosition(city->mapId, targetWP.x, targetWP.y, targetWP.z, 0.0f);
+-                
+-                TravelDestination* siegeDest = new TravelDestination(0.0f, 5.0f);
+-                siegeDest->addPoint(destPos);
+-                
+-                travelTarget->setTarget(siegeDest, destPos);
+-                travelTarget->setForced(true);
+-            }
+-            
+-            // Enable travel strategy for proper pathfinding
+-            if (!botAI->HasStrategy("travel", BOT_STATE_NON_COMBAT))
+-            {
+-                botAI->ChangeStrategy("+travel", BOT_STATE_NON_COMBAT);
+-            }
+-            
+-            // if (g_DebugMode)
+-            // {
+-            //     LOG_INFO("server.loading", "[City Siege] Attacker bot {} flagged for PvP and traveling to waypoint 0 [{:.2f}, {:.2f}, {:.2f}]",
+-            //              bot->GetName(), targetWP.x, targetWP.y, targetWP.z);
+-            // }
++            if (!SwSiegeHoldBot(bot))
++                continue;
++            SwSiegeMoveBot(bot, city->waypoints[0]);
+         }
+     }
+     
+@@ -2142,7 +2155,13 @@ void DeactivatePlayerbotsFromSiege(SiegeEvent& event)
+                 LOG_INFO("server.loading", "[City Siege] Resurrected bot {} before returning it from siege", bot->GetName());
+             }
+         }
+-        
++
++        // SW (Patch 0003): Siege-Steuerung beenden, Standard-Strategien (grind/new rpg/group ...) zurueck.
++        // Vor den Ueberspringen-Faellen, damit kein Bot ohne seine Strategien zurueckbleibt.
++        bot->GetMotionMaster()->Clear();
++        if (PlayerbotAI* resetAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot))
++            resetAI->ResetStrategies();
++
+         // Don't teleport if bot is in a dungeon, raid, arena, or battleground
+         if (bot->GetMap()->IsDungeon() || bot->GetMap()->IsRaid() || 
+             bot->GetMap()->IsBattleground() || bot->GetMap()->IsBattleArena())
+@@ -2172,21 +2191,8 @@ void DeactivatePlayerbotsFromSiege(SiegeEvent& event)
+         // Restore original PvP flag status
+         bot->SetPvP(returnPos.wasPvPFlagged);
+         
+-        // Restore RPG strategy if bot had one
+-        if (!returnPos.rpgStrategy.empty())
+-        {
+-            PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
+-            if (botAI)
+-            {
+-                botAI->ChangeStrategy("+" + returnPos.rpgStrategy, BOT_STATE_NON_COMBAT);
+-                if (g_DebugMode)
+-                {
+-                    LOG_INFO("server.loading", "[City Siege] Restored '{}' strategy to bot {}", 
+-                             returnPos.rpgStrategy, bot->GetName());
+-                }
+-            }
+-        }
+-        
++        // SW (Patch 0003): RPG-Strategie kommt schon ueber ResetStrategies() oben zurueck
++
+         // Teleport back to original position
+         bot->TeleportTo(returnPos.mapId, returnPos.x, returnPos.y, returnPos.z, returnPos.o);
+         
+@@ -2864,56 +2870,9 @@ void ProcessBotRespawns(SiegeEvent& event)
+             float respawnY = desiredY + distance * std::sin(angle);
+             bot->TeleportTo(city.mapId, respawnX, respawnY, desiredZ, 0.0f);
+ 
+-            // Reinitialize waypoint/travel progress depending on defender/attacker
+-            PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
+-            if (it->isDefender)
+-            {
+-                if (!city.waypoints.empty())
+-                {
+-                    size_t defenderWaypoint = city.waypoints.size() - 1;
+-                    event.creatureWaypointProgress[it->botGuid] = defenderWaypoint;
+-
+-                    if (defenderWaypoint > 0 && botAI)
+-                    {
+-                        const Waypoint& targetWP = city.waypoints[defenderWaypoint - 1];
+-                        TravelTarget* travelTarget = botAI->GetAiObjectContext()->GetValue<TravelTarget*>("travel target")->Get();
+-                        if (travelTarget)
+-                        {
+-                            WorldPosition* destPos = new WorldPosition(city.mapId, targetWP.x, targetWP.y, targetWP.z, 0.0f);
+-                            TravelDestination* siegeDest = new TravelDestination(0.0f, 5.0f);
+-                            siegeDest->addPoint(destPos);
+-                            travelTarget->setTarget(siegeDest, destPos);
+-                            travelTarget->setForced(true);
+-                        }
+-
+-                        if (!botAI->HasStrategy("travel", BOT_STATE_NON_COMBAT))
+-                            botAI->ChangeStrategy("+travel", BOT_STATE_NON_COMBAT);
+-                    }
+-                }
+-            }
+-            else
+-            {
+-                if (!city.waypoints.empty())
+-                {
+-                    event.creatureWaypointProgress[it->botGuid] = 0;
+-                    if (botAI)
+-                    {
+-                        const Waypoint& targetWP = city.waypoints[0];
+-                        TravelTarget* travelTarget = botAI->GetAiObjectContext()->GetValue<TravelTarget*>("travel target")->Get();
+-                        if (travelTarget)
+-                        {
+-                            WorldPosition* destPos = new WorldPosition(city.mapId, targetWP.x, targetWP.y, targetWP.z, 0.0f);
+-                            TravelDestination* siegeDest = new TravelDestination(0.0f, 5.0f);
+-                            siegeDest->addPoint(destPos);
+-                            travelTarget->setTarget(siegeDest, destPos);
+-                            travelTarget->setForced(true);
+-                        }
+-
+-                        if (!botAI->HasStrategy("travel", BOT_STATE_NON_COMBAT))
+-                            botAI->ChangeStrategy("+travel", BOT_STATE_NON_COMBAT);
+-                    }
+-                }
+-            }
++            // SW (Patch 0003): Wegpunkt neu setzen; laufen laesst UpdateBotWaypointMovement (kein Reiseziel mehr)
++            if (!city.waypoints.empty())
++                event.creatureWaypointProgress[it->botGuid] = it->isDefender ? uint32(city.waypoints.size() - 1) : 0u;
+ 
+             // SW: Player::SetInCombatState gibt es im aktuellen Core (CombatManager) nicht mehr;
+             // Kampf ohne Gegner ist nicht vorgesehen – der Bot greift über seine Strategien selbst an.
+@@ -2937,136 +2896,78 @@ void UpdateBotWaypointMovement(SiegeEvent& event)
+ {
+     if (!g_PlayerbotsEnabled)
+         return;
+-        
++
++    // SW (Patch 0003): alle 2 s statt jedes Welt-Ticks; Bots direkt per MovePoint steuern
++    uint32 now = time(nullptr);
++    if (now - event.lastBotSteer < 2)
++        return;
++    event.lastBotSteer = now;
++
+     const CityData& city = g_Cities[event.cityId];
+-    
+     if (city.waypoints.empty())
+         return;
+-    
+-    // Update defender bot movement (move backward along waypoints toward spawn)
++
++    uint32 const count = city.waypoints.size();
++
++    // Verteidiger: vom Anfuehrer rueckwaerts Richtung Startpunkt der Angreifer
+     for (const auto& botGuid : event.defenderBots)
+     {
+         Player* bot = ObjectAccessor::FindPlayer(botGuid);
+-        if (!bot || !bot->IsInWorld() || !bot->IsAlive())
++        if (!SwSiegeHoldBot(bot))
+             continue;
+-        
+-        // Check if bot has reached their waypoint
++
+         auto wpIter = event.creatureWaypointProgress.find(botGuid);
+         if (wpIter == event.creatureWaypointProgress.end())
+             continue;
+-        
+-        uint32 currentWP = wpIter->second;
+-        
+-        // Always ensure bot has an active travel target if not at final destination
+-        PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
+-        if (botAI)
+-        {
+-            TravelTarget* travelTarget = botAI->GetAiObjectContext()->GetValue<TravelTarget*>("travel target")->Get();
+-            if (travelTarget)
+-            {
+-                // For defenders: if not at spawn (waypoint 0) and not currently traveling, set next waypoint
+-                if (currentWP > 0 && !travelTarget->isTraveling())
+-                {
+-                    const Waypoint& nextWP = city.waypoints[currentWP - 1];
+-                    WorldPosition* destPos = new WorldPosition(city.mapId, nextWP.x, nextWP.y, nextWP.z, 0.0f);
+-                    TravelDestination* siegeDest = new TravelDestination(0.0f, 5.0f);
+-                    siegeDest->addPoint(destPos);
+-                    travelTarget->setTarget(siegeDest, destPos);
+-                    travelTarget->setForced(true);
+-                    
+-                }
+-                
+-                // Check if bot reached current target waypoint by distance
+-                if (currentWP > 0)
+-                {
+-                    const Waypoint& targetWP = city.waypoints[currentWP - 1];
+-                    // Use full 3D distance to account for small Z differences between config and actual ground
+-                    float dist = bot->GetDistance(targetWP.x, targetWP.y, targetWP.z);
+-
+-                    // If bot is within 10 yards of target waypoint, advance immediately
+-                    if (dist <= 10.0f)
+-                    {
+-                        currentWP--;
+-                        event.creatureWaypointProgress[botGuid] = currentWP;
+ 
++        uint32 wp = std::min(wpIter->second, count - 1);
++        while (wp > 0 && bot->GetDistance(city.waypoints[wp - 1].x, city.waypoints[wp - 1].y, city.waypoints[wp - 1].z) <= 10.0f)
++            --wp;
++        wpIter->second = wp;
+ 
+-                        // Immediately set next waypoint if not at spawn
+-                        if (currentWP > 0)
+-                        {
+-                            const Waypoint& nextWP = city.waypoints[currentWP - 1];
+-                            WorldPosition* destPos = new WorldPosition(city.mapId, nextWP.x, nextWP.y, nextWP.z, 0.0f);
+-                            TravelDestination* siegeDest = new TravelDestination(0.0f, 5.0f);
+-                            siegeDest->addPoint(destPos);
+-                            travelTarget->setTarget(siegeDest, destPos);
+-                            travelTarget->setForced(true);
+-                        }
+-                    }
+-                }
+-            }
+-        }
++        if (wp > 0)
++            SwSiegeMoveBot(bot, city.waypoints[wp - 1]);
+     }
+-    
+-    // Update attacker bot movement (move forward along waypoints toward leader)
++
++    // Angreifer: vom Startpunkt vorwaerts bis zum Anfuehrer
+     for (const auto& botGuid : event.attackerBots)
+     {
+         Player* bot = ObjectAccessor::FindPlayer(botGuid);
+-        if (!bot || !bot->IsInWorld() || !bot->IsAlive())
++        if (!SwSiegeHoldBot(bot))
+             continue;
+-        
+-        // Check if bot has reached their waypoint
++
+         auto wpIter = event.creatureWaypointProgress.find(botGuid);
+         if (wpIter == event.creatureWaypointProgress.end())
+             continue;
+-        
+-        uint32 currentWP = wpIter->second;
+-        
+-        // Always ensure bot has an active travel target if not at final destination
+-        PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
+-        if (botAI)
+-        {
+-            TravelTarget* travelTarget = botAI->GetAiObjectContext()->GetValue<TravelTarget*>("travel target")->Get();
+-            if (travelTarget)
+-            {
+-                // For attackers: if not at final waypoint and not currently traveling, set current waypoint
+-                if (currentWP < city.waypoints.size() && !travelTarget->isTraveling())
+-                {
+-                    const Waypoint& currentWPData = city.waypoints[currentWP];
+-                    WorldPosition* destPos = new WorldPosition(city.mapId, currentWPData.x, currentWPData.y, currentWPData.z, 0.0f);
+-                    TravelDestination* siegeDest = new TravelDestination(0.0f, 5.0f);
+-                    siegeDest->addPoint(destPos);
+-                    travelTarget->setTarget(siegeDest, destPos);
+-                    travelTarget->setForced(true);
+-                }
+-                
+-                // Check if bot reached current target waypoint by distance
+-                if (currentWP < city.waypoints.size())
+-                {
+-                    const Waypoint& targetWP = city.waypoints[currentWP];
+-                    // Use full 3D distance to account for small Z differences between config and actual ground
+-                    float dist = bot->GetDistance(targetWP.x, targetWP.y, targetWP.z);
+ 
+-                    // If bot is within 10 yards of target waypoint, advance immediately
+-                    if (dist <= 10.0f)
+-                    {
+-                        currentWP++;
+-                        event.creatureWaypointProgress[botGuid] = currentWP;
++        uint32 wp = wpIter->second;
++        while (wp < count && bot->GetDistance(city.waypoints[wp].x, city.waypoints[wp].y, city.waypoints[wp].z) <= 10.0f)
++            ++wp;
++        wpIter->second = wp;
+ 
+-                        // Immediately set next waypoint if not at leader yet
+-                        if (currentWP < city.waypoints.size())
+-                        {
+-                            const Waypoint& nextWP = city.waypoints[currentWP];
+-                            WorldPosition* destPos = new WorldPosition(city.mapId, nextWP.x, nextWP.y, nextWP.z, 0.0f);
+-                            TravelDestination* siegeDest = new TravelDestination(0.0f, 5.0f);
+-                            siegeDest->addPoint(destPos);
+-                            travelTarget->setTarget(siegeDest, destPos);
+-                            travelTarget->setForced(true);
+-                        }
+-                    }
+-                }
+-            }
+-        }
++        if (wp < count)
++            SwSiegeMoveBot(bot, city.waypoints[wp]);
++        else
++            SwSiegeMoveBot(bot, Waypoint{ city.leaderX, city.leaderY, city.leaderZ });
+     }
+ }
++
++// SW (Patch 0003): waehrend der Ansprache nur festhalten (keine Gruppen, kein Grinden), noch nicht laufen
++void HoldBotsDuringCinematic(SiegeEvent& event)
++{
++    if (!g_PlayerbotsEnabled)
++        return;
++
++    uint32 now = time(nullptr);
++    if (now - event.lastBotSteer < 2)
++        return;
++    event.lastBotSteer = now;
++
++    for (const auto& botGuid : event.defenderBots)
++        SwSiegeHoldBot(ObjectAccessor::FindPlayer(botGuid));
++    for (const auto& botGuid : event.attackerBots)
++        SwSiegeHoldBot(ObjectAccessor::FindPlayer(botGuid));
++}
+ #endif
+ 
+ /**
+@@ -4142,6 +4043,10 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+             ProcessBotRespawns(event);
+             UpdateBotWaypointMovement(event);
+         }
++        else
++        {
++            HoldBotsDuringCinematic(event);
++        }
+ #endif
+ 
+         // Status announcements every 5 minutes (300 seconds) during active combat

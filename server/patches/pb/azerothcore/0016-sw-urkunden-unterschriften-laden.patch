@@ -1,0 +1,17 @@
+Silberwacht SW-740: Urkunden ohne Unterschrift bleiben nach einem Neustart unterschreibbar (LoadSignatures leerte auch die leeren Einträge)
+
+--- a/src/server/game/Petitions/PetitionMgr.cpp
++++ b/src/server/game/Petitions/PetitionMgr.cpp
+@@ -78,6 +78,12 @@
+ {
+     uint32 oldMSTime = getMSTime();
+     SignatureStore.clear();
++
++    // Silberwacht SW-740: jede geladene Urkunde braucht einen (leeren) Eintrag. LoadPetitions legt ihn an, das
++    // clear() oben nahm ihn wieder weg – Urkunden ohne Unterschrift konnte nach einem Neustart niemand unterschreiben
++    // (HandlePetitionSignOpcode bricht ohne Eintrag still ab).
++    for (auto const& [itemGuid, petition] : PetitionStore)
++        SignatureStore[itemGuid].petitionGuid = itemGuid;
+ 
+     QueryResult result = CharacterDatabase.Query("SELECT petition_id, playerguid, player_account FROM petition_sign");
+     if (!result)

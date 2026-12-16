@@ -1,0 +1,24 @@
+SW (Nachttest 20.11.2026): Meldungen von mod-grownup deutsch („Your adventure begins small!“ beim ersten Login).
+
+diff --git a/src/GrownUp.cpp b/src/GrownUp.cpp
+index 8f60ba1..25f5885 100644
+--- a/src/GrownUp.cpp
++++ b/src/GrownUp.cpp
+@@ -28,7 +28,7 @@ public:
+         if (sConfigMgr->GetOption<bool>("GrownUp.Announce", true))
+         {
+             ChatHandler(player->GetSession())
+-                .SendSysMessage("This server is running the |cff4CFF00Grown Up|r module.");
++                .SendSysMessage("Auf diesem Server läuft das Modul |cff4CFF00Grown Up|r.");
+         }
+ 
+         if (sConfigMgr->GetOption<bool>("GrownUp.LoginCheck", true))
+@@ -40,7 +40,7 @@ public:
+         ApplyScale(player, true);
+ 
+         ChatHandler(player->GetSession())
+-            .PSendSysMessage("Your adventure begins small!");
++            .PSendSysMessage("Dein Abenteuer beginnt klein – mit jeder Stufe wächst du ein Stück.");
+     }
+ 
+     void OnPlayerLevelChanged(Player* player, uint8 /*oldLevel*/) override

@@ -1,0 +1,204 @@
+/* Silberwacht – App-Hinweis und Belagerungs-Benachrichtigung (features/app.php) */
+.sw-app-install {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 9990;
+  width: min(520px, calc(100vw - 24px)); box-sizing: border-box;
+  display: flex; align-items: center; gap: .8rem; flex-wrap: wrap;
+  padding: .75rem .9rem; border-radius: 10px;
+  background: var(--wp--preset--color--accent-5, var(--wp--preset--color--accent-5)); color: var(--wp--preset--color--contrast, #F1E6CF);
+  border: 1px solid var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); box-shadow: 0 10px 30px rgba(0, 0, 0, .55);
+  font-size: .92rem; line-height: 1.35;
+}
+.sw-app-install img { flex: 0 0 auto; border-radius: 8px; }
+.sw-app-install-text { flex: 1 1 12rem; display: flex; flex-direction: column; min-width: 0; }
+.sw-app-install-text strong { font-family: var(--wp--preset--font-family--vollkorn, Georgia, serif); color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); font-size: 1.05rem; }
+.sw-app-install-text span { opacity: .85; }
+.sw-app-install-btns { display: flex; gap: .5rem; margin-left: auto; }
+.sw-app-install .wp-element-button { padding: .45rem .9rem; font-size: .9rem; }
+.sw-app-later {
+  background: none; border: 1px solid rgba(205, 191, 164, .35); color: inherit; border-radius: 6px;
+  padding: .4rem .8rem; font: inherit; font-size: .88rem; cursor: pointer;
+}
+.sw-app-later:hover { border-color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); }
+
+.sw-app-notify {
+  display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin: 0 0 1.5rem;
+  padding: .9rem 1.1rem; border-radius: 8px;
+  background: var(--wp--preset--color--accent-5, var(--wp--preset--color--accent-5));
+  border: 1px solid rgba(205, 191, 164, .25); border-left: 3px solid var(--wp--preset--color--accent-2, #8F1D14);
+}
+.sw-app-notify-text { flex: 1 1 16rem; display: flex; flex-direction: column; gap: .2rem; }
+.sw-app-notify-text strong { font-family: var(--wp--preset--font-family--vollkorn, Georgia, serif); font-size: 1.1rem; color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); }
+.sw-app-notify-text span { font-size: .92rem; opacity: .85; }
+/* Links als Knopf: inline-block, sonst zerfällt die Fläche beim Umbruch und width:100% greift nicht (Stadtwache, SW-783) */
+.sw-app-notify .wp-element-button { display: inline-block; box-sizing: border-box; max-width: 100%; text-align: center; line-height: 1.3; white-space: normal; }
+.sw-app-notify .wp-element-button.is-on { background: transparent; color: var(--wp--preset--color--contrast, #F1E6CF); border: 1px solid rgba(205, 191, 164, .45); }
+@media (max-width: 480px) {
+  .sw-app-install { bottom: 10px; }
+  .sw-app-install-btns { width: 100%; justify-content: flex-end; }
+  .sw-app-notify .wp-element-button { width: 100%; }
+}
+/* Am Desktop klein unten rechts, damit der Hinweis keine Knöpfe (z. B. „In den Warenkorb“) verdeckt */
+@media (min-width: 900px) {
+  .sw-app-install { left: auto; right: 16px; transform: none; width: 360px; font-size: .85rem; }
+}
+@media print { .sw-app-install, .sw-wache-ruf { display: none; } }
+
+/* Wachdienst (features/wachdienst.php) */
+.sw-wache-box { display: block; }
+.sw-wache-box.is-on { border-left-color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); }
+.sw-wache-kopf { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.sw-wache-btns { margin-left: auto; }
+.sw-wache-box [data-lage] { margin-top: .8rem; display: flex; flex-direction: column; gap: .5rem; }
+.sw-wache-offen {
+  display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; padding: .6rem .8rem; border-radius: 6px;
+  background: rgba(var(--sw-blut-rgb), .28); border: 1px solid rgba(226, 92, 74, .55); animation: sw-wache-puls 1.6s ease-in-out infinite;
+}
+.sw-wache-offen > span { flex: 1 1 14rem; }
+.sw-wache-offen strong { color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); }
+@keyframes sw-wache-puls { 50% { box-shadow: 0 0 0 4px rgba(226, 92, 74, .18); } }
+@media (prefers-reduced-motion: reduce) { .sw-wache-offen { animation: none; } }
+.sw-wache-stand { margin: 0; padding-left: 1.1rem; font-size: .92rem; }
+.sw-wache-stand li { margin: .15rem 0; }
+.sw-wache-miss { color: #E87B6C; }
+.sw-wache-ok { margin: 0; color: #9FD37F; font-weight: 600; }
+.sw-wache-letzter { margin: 0; font-size: .88rem; opacity: .8; }
+.sw-wache-sold { margin: .8rem 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: .4rem .6rem; font-size: .85rem; }
+.sw-wache-sold li { padding: .2rem .55rem; border-radius: 99px; border: 1px solid rgba(205, 191, 164, .25); background: rgba(0, 0, 0, .15); }
+.sw-wache-sold b { color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); }
+.sw-wache-fuss { margin: .7rem 0 0; font-size: .8rem; opacity: .7; }
+.sw-wache-nur {
+  background: none; border: 0; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; opacity: .9;
+}
+.sw-wache-ruf {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 9990; width: min(560px, calc(100% - 32px));
+  display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; padding: .7rem .9rem; border-radius: 8px; box-sizing: border-box;
+  background: #2A0F0C; color: #F1E6CF; border: 1px solid #E25C4A; box-shadow: 0 8px 28px rgba(0, 0, 0, .55);
+}
+.sw-wache-ruf-text { flex: 1 1 14rem; display: flex; flex-direction: column; font-size: .9rem; }
+.sw-wache-ruf-text strong { font-family: var(--wp--preset--font-family--vollkorn, Georgia, serif); color: var(--wp--preset--color--accent-1); font-size: 1.05rem; }
+@media (max-width: 480px) {
+  .sw-wache-btns { width: 100%; margin-left: 0; }
+  .sw-wache-offen .wp-element-button, .sw-wache-ruf .wp-element-button { width: 100%; }
+}
+
+/* Wachkommando: Auswahl, Stadtkarte, Trupp, Wachbericht (wachdienst.js) */
+.sw-wk-form { display: flex; flex-wrap: wrap; gap: .6rem 1rem; margin: 0 0 .4rem; }
+.sw-wk-form label { display: flex; flex-direction: column; gap: .2rem; font-size: .85rem; flex: 1 1 14rem; }
+.sw-wk-form select, .sw-wk-trupp select {
+  font: inherit; font-size: .9rem; padding: .35rem .5rem; border-radius: 6px; max-width: 100%;
+  background: var(--wp--preset--color--base); color: var(--wp--preset--color--contrast, #F1E6CF); border: 1px solid rgba(205, 191, 164, .35);
+}
+.sw-wk-trupp-vorschau { margin: .2rem 0; font-size: .88rem; }
+.sw-wk-hinweis { margin: .2rem 0; font-size: .85rem; }
+.sw-wk-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 13rem; gap: .8rem; align-items: start; }
+.sw-wkarte { position: relative; width: 100%; aspect-ratio: 1002 / 668; border-radius: 6px; overflow: hidden; border: 1px solid rgba(205, 191, 164, .3); background: #0d0b09; }
+.sw-wkarte img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; opacity: .92; }
+.sw-wk-post, .sw-wk-kaserne, .sw-wk-mann { position: absolute; transform: translate(-50%, -50%); }
+.sw-wk-post {
+  width: 26px; height: 26px; border-radius: 50%; padding: 0; cursor: pointer; font: 700 12px/1 var(--wp--preset--font-family--fira-sans, sans-serif);
+  background: rgba(var(--sw-grund-rgb), .85); color: var(--wp--preset--color--accent-1); border: 2px solid var(--wp--preset--color--accent-1); display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .7);
+}
+.sw-wk-post.is-besetzt { background: var(--wp--preset--color--accent-1); color: var(--wp--preset--color--base); }
+.sw-wk-post.is-ziel { animation: sw-wache-puls 1.4s ease-in-out infinite; border-color: #fff; }
+.sw-wk-post b {
+  position: absolute; right: -8px; top: -8px; min-width: 16px; height: 16px; border-radius: 8px; font-size: 10px; line-height: 16px;
+  background: #8F1D14; color: #fff; padding: 0 3px; box-sizing: border-box;
+}
+.sw-wk-kaserne { font-size: 20px; color: var(--wp--preset--color--accent-1); text-shadow: 0 0 4px #000, 0 0 2px #000; pointer-events: none; }
+.sw-wk-mann {
+  width: 9px; height: 9px; border-radius: 50%; background: #9FD37F; border: 1.5px solid var(--wp--preset--color--base); pointer-events: auto;
+  transition: left 9s linear, top 9s linear; box-shadow: 0 0 0 2px rgba(159, 211, 127, .35);
+}
+.sw-wk-mann.is-marsch, .sw-wk-mann.is-abzug { background: #7FB8E8; box-shadow: 0 0 0 2px rgba(127, 184, 232, .35); }
+.sw-wk-mann.is-kampf { background: #E8604C; box-shadow: 0 0 0 3px rgba(232, 96, 76, .5); }
+.sw-wk-mann.is-markiert { width: 13px; height: 13px; border-color: #fff; }
+@media (prefers-reduced-motion: reduce) { .sw-wk-mann { transition: none; } }
+.sw-wk-legende { margin: 0; padding-left: 1.4rem; font-size: .82rem; columns: 1; }
+.sw-wk-legende li { margin: .1rem 0; }
+.sw-wk-trupp { width: 100%; border-collapse: collapse; font-size: .88rem; margin: .4rem 0; }
+.sw-wk-trupp th { text-align: left; font-weight: 600; opacity: .7; font-size: .78rem; padding: .2rem .4rem; border-bottom: 1px solid rgba(205, 191, 164, .2); }
+.sw-wk-trupp td { padding: .25rem .4rem; border-bottom: 1px solid rgba(205, 191, 164, .1); vertical-align: middle; }
+.sw-wk-trupp tr.is-markiert td { background: rgba(var(--sw-akzent-rgb), .12); }
+.sw-wk-trupp tr.is-tot { opacity: .55; }
+.sw-wk-trupp tr.is-tot .sw-wk-name { text-decoration: line-through; }
+.sw-wk-name { background: none; border: 0; padding: 0; font: inherit; color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); cursor: pointer; text-align: left; }
+.sw-wk-name:disabled { cursor: default; color: inherit; }
+.sw-wk-z { display: inline-block; font-size: .75rem; padding: .1rem .45rem; border-radius: 99px; background: rgba(205, 191, 164, .15); white-space: nowrap; }
+.sw-wk-z.is-posten { background: rgba(159, 211, 127, .2); color: #BFE6A5; }
+.sw-wk-z.is-marsch, .sw-wk-z.is-abzug { background: rgba(127, 184, 232, .2); color: #A9D2F2; }
+.sw-wk-z.is-kampf { background: rgba(232, 96, 76, .3); color: #FFB3A7; }
+.sw-wk-z.is-gefallen { background: rgba(0, 0, 0, .35); color: #aaa; }
+.sw-wk-bericht { font-size: .85rem; }
+.sw-wk-bericht summary { cursor: pointer; font-weight: 600; color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); }
+.sw-wk-bericht ul { list-style: none; margin: .3rem 0 0; padding: 0; max-height: 14rem; overflow: auto; }
+.sw-wk-bericht li { padding: .15rem 0; border-bottom: 1px dashed rgba(205, 191, 164, .12); }
+.sw-wk-bericht time { opacity: .6; font-variant-numeric: tabular-nums; margin-right: .3rem; }
+.sw-wk-bericht li.is-tot { color: #E87B6C; }
+.sw-wk-bericht li.is-sieg { color: #BFE6A5; }
+.sw-wache-ok.is-fehler { color: #E87B6C; }
+@media (max-width: 720px) {
+  .sw-wk-wrap { grid-template-columns: 1fr; }
+  .sw-wk-legende { columns: 2; }
+  .sw-wk-trupp select { max-width: 9.5rem; }
+}
+/* Der Kasten bricht aus der schmalen Textspalte aus – die Stadtkarte braucht Platz (WP-Layout setzt Ränder mit !important) */
+.sw-wache-box {
+  box-sizing: border-box; max-width: none !important; width: min(1040px, calc(100vw - 32px));
+  margin-left: calc((100% - min(1040px, 100vw - 32px)) / 2) !important; margin-right: 0 !important;
+}
+.sw-wk-wrap { display: block; }
+.sw-wk-legende { columns: 3 12rem; column-gap: 1.6rem; margin-top: .5rem; }
+.sw-wk-legende li { break-inside: avoid; }
+
+.sw-wache-box [data-lage] > *, .sw-wk-wrap { min-width: 0; max-width: 100%; }
+.sw-wkarte { max-width: 100%; }
+
+/* Kriegsherr */
+.sw-wache-box.is-heer { border-left-color: #8F1D14; }
+.sw-wk-rollen { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .6rem; margin: .2rem 0 .6rem; }
+.sw-wk-rollen button {
+  display: flex; flex-direction: column; gap: .2rem; text-align: left; padding: .6rem .8rem; border-radius: 8px; cursor: pointer; font: inherit;
+  background: rgba(0, 0, 0, .2); color: inherit; border: 1px solid rgba(205, 191, 164, .3);
+}
+.sw-wk-rollen button span { font-size: .82rem; opacity: .8; }
+.sw-wk-rollen button[aria-checked="true"] { border-color: var(--wp--preset--color--accent-1); background: rgba(var(--sw-akzent-rgb), .12); box-shadow: inset 0 0 0 1px var(--wp--preset--color--accent-1); }
+.sw-wk-rollen button strong { color: var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1)); }
+.sw-wk-regeln { margin: .3rem 0; padding-left: 1.1rem; font-size: .85rem; }
+.sw-wk-ziel { padding: .5rem .7rem; border-radius: 6px; background: rgba(var(--sw-blut-rgb), .25); border: 1px solid rgba(226, 92, 74, .45); font-size: .9rem; }
+.sw-wk-befehl { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .9rem; }
+.sw-wk-befehl select { font: inherit; font-size: .9rem; padding: .3rem .4rem; border-radius: 6px; background: var(--wp--preset--color--base); color: inherit; border: 1px solid rgba(205, 191, 164, .35); }
+.sw-wk-einzeln { font: inherit; font-size: .8rem; padding: .2rem .55rem; border-radius: 5px; cursor: pointer; background: transparent; color: var(--wp--preset--color--accent-1); border: 1px solid rgba(var(--sw-akzent-rgb), .6); }
+.sw-wk-einzeln:hover { background: rgba(var(--sw-akzent-rgb), .15); }
+.sw-wk-name.is-heer { color: inherit; cursor: default; }
+.sw-wk-post.is-ansicht { cursor: default; width: 20px; height: 20px; font-size: 10px; opacity: .85; }
+.sw-wk-kaserne.is-lager { color: #ff8a73; font-size: 22px; }
+.sw-wk-z.is-angriff, .sw-wk-z.is-befohlen { background: rgba(var(--sw-akzent-rgb), .25); color: #FFD98A; }
+.sw-wk-z.is-lager { background: rgba(205, 191, 164, .12); }
+.sw-wkarte .sw-wk-mann.is-angriff { background: var(--wp--preset--color--accent-1); box-shadow: 0 0 0 2px rgba(var(--sw-akzent-rgb), .4); }
+
+.sw-wk-namenswahl { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; font-size: .85rem; }
+.sw-wk-namenswahl select { font: inherit; font-size: .85rem; padding: .2rem .4rem; border-radius: 6px; background: var(--wp--preset--color--base); color: inherit; border: 1px solid rgba(205, 191, 164, .35); }
+
+/* Kompakter und im Stil der Seite (seit 2026-11-20): wie die Kopfleiste dunkel und leicht durchscheinend, dezenter Rand mit
+   farbiger Kante links statt grellem Rahmen; am Desktop 300 px schmal, Knöpfe klein. */
+.sw-app-install {
+  gap: .65rem; padding: .6rem .7rem .6rem .75rem; border-radius: 8px; font-size: .85rem;
+  background: rgba(var(--sw-grund-rgb), .92); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  border: 1px solid var(--wp--preset--color--accent-6, #3a332a); border-left: 3px solid var(--wp--preset--color--accent-1, var(--wp--preset--color--accent-1));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+  animation: sw-app-rein .35s ease-out both;
+}
+body[class*="sw-era-"] .sw-app-install { background: color-mix(in srgb, var(--wp--preset--color--base) 92%, transparent); }
+.sw-app-install img { width: 32px; height: 32px; border-radius: 6px; }
+.sw-app-install-text { flex: 1 1 10rem; }
+.sw-app-install-text strong { font-size: .95rem; }
+.sw-app-install-text span { font-size: .8rem; line-height: 1.35; }
+.sw-app-install-btns { width: 100%; justify-content: flex-end; gap: .4rem; }
+.sw-app-install .wp-element-button { padding: .3rem .75rem; font-size: .8rem; border-radius: 5px; }
+.sw-app-later { border: 0; padding: .3rem .5rem; font-size: .8rem; opacity: .75; }
+.sw-app-later:hover { opacity: 1; text-decoration: underline; }
+@keyframes sw-app-rein { from { opacity: 0; transform: translateY(8px); } }
+@media (min-width: 900px) { .sw-app-install { width: 300px; right: 20px; bottom: 20px; } }
+@media (max-width: 899px) { .sw-app-install { width: min(420px, calc(100vw - 24px)); } @keyframes sw-app-rein { from { opacity: 0; } } }
+@media (prefers-reduced-motion: reduce) { .sw-app-install { animation: none; } }

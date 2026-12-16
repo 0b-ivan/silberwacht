@@ -1,0 +1,57 @@
+/* Funktion „postfach“: Post & Auktionen der eigenen Charaktere (features/postfach.php) */
+.sw-pf { --pf-linie: color-mix(in srgb, var(--wp--preset--color--contrast) 12%, transparent); }
+.sw-pf-reiterleiste { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; }
+.sw-pf-reiter { display: flex; align-items: baseline; gap: .45rem; padding: .45rem .8rem; border: 1px solid var(--wp--preset--color--accent-6); border-radius: 8px;
+	text-decoration: none; color: var(--wp--preset--color--contrast); background: var(--wp--preset--color--accent-5); }
+.sw-pf-reiter:hover { border-color: color-mix(in srgb, var(--wp--preset--color--accent-1) 60%, transparent); }
+.sw-pf-reiter.is-an { border-color: var(--wp--preset--color--accent-1); box-shadow: inset 0 -2px 0 var(--wp--preset--color--accent-1); }
+.sw-pf-reiter small { opacity: .65; font-size: .78rem; }
+.sw-pf-reiter i { font-style: normal; font-size: .72rem; font-weight: 700; min-width: 1.35em; padding: 0 .35em; border-radius: 999px; text-align: center; line-height: 1.5; }
+.sw-pf-reiter i.is-neu { background: var(--wp--preset--color--accent-1); color: #1a1408; }
+.sw-pf-reiter i.is-gebot { background: #2f6b34; color: #fff; }
+.sw-pf-hinweis { margin: 0 0 1.4rem; font-size: .9rem; opacity: .8; }
+.sw-pf-teil { margin: 0 0 2.2rem; scroll-margin-top: 8rem; }
+.sw-pf-teil > h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .9rem; margin: 0 0 .7rem; padding-bottom: .4rem; border-bottom: 1px solid var(--wp--preset--color--accent-6); }
+.sw-pf-teil > h2 small, .sw-pf-h3 small { font-family: var(--wp--preset--font-family--fira-sans, sans-serif); font-size: .85rem; font-weight: 400; color: var(--wp--preset--color--contrast); opacity: .65; }
+.sw-pf-h3 { margin: 1.5rem 0 .5rem; font-size: 1.1rem; }
+.sw-pf-leer { margin: .4rem 0; opacity: .7; }
+
+/* Briefe */
+.sw-pf-liste { border: 1px solid var(--wp--preset--color--accent-6); border-radius: 8px; overflow: hidden; }
+.sw-pf-liste.is-weg { opacity: .8; }
+.sw-pf-mail + .sw-pf-mail { border-top: 1px solid var(--pf-linie); }
+.sw-pf-mail > summary { display: grid; grid-template-columns: 10px minmax(7rem, 11rem) minmax(0, 1fr) auto auto; align-items: baseline; gap: .7rem; padding: .6rem .9rem; cursor: pointer; list-style: none; }
+.sw-pf-mail > summary::-webkit-details-marker { display: none; }
+.sw-pf-mail > summary:hover, .sw-pf-mail[open] > summary { background: var(--wp--preset--color--accent-5); }
+.sw-pf-punkt { width: 8px; height: 8px; border-radius: 50%; align-self: center; }
+.sw-pf-mail.is-neu .sw-pf-punkt { background: var(--wp--preset--color--accent-1); box-shadow: 0 0 6px color-mix(in srgb, var(--wp--preset--color--accent-1) 70%, transparent); }
+.sw-pf-mail.is-neu .sw-pf-betreff { font-weight: 600; color: #fff; }
+.sw-pf-von { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem; opacity: .9; }
+.sw-pf-von a { text-decoration: none; }
+.sw-pf-betreff { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-pf-mail[open] .sw-pf-betreff { white-space: normal; }
+.sw-pf-marken { display: flex; gap: .4rem; align-items: baseline; font-size: .82rem; white-space: nowrap; }
+.sw-pf-m { padding: 0 .4rem; border-radius: 4px; background: color-mix(in srgb, var(--wp--preset--color--contrast) 9%, transparent); }
+.sw-pf-m.is-cod, .sw-pf-bei.is-cod span { color: #e8776c; }
+.sw-pf-mail time { font-size: .8rem; opacity: .6; white-space: nowrap; }
+.sw-pf-innen { padding: .2rem .9rem .8rem calc(.9rem + 10px + .7rem); font-size: .95rem; }
+.sw-pf-innen p { margin: .5rem 0; }
+.sw-pf-brief { max-width: 62ch; line-height: 1.55; font-family: var(--wp--preset--font-family--vollkorn, serif); font-size: 1.05rem; }
+.sw-pf-bei span:first-child { display: inline-block; min-width: 5.5rem; font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; opacity: .65; }
+.sw-pf-fuss { font-size: .8rem; opacity: .6; }
+.sw-pf-dl { display: grid; grid-template-columns: max-content max-content; gap: .15rem 1.2rem; margin: .5rem 0; font-size: .92rem; }
+.sw-pf-dl > div { display: contents; }
+.sw-pf-dl dt { opacity: .7; } .sw-pf-dl dd { margin: 0; text-align: right; }
+.sw-pf-ware { text-decoration: none; }
+a.sw-pf-ware:hover { text-decoration: underline; }
+.sw-pf-tag { display: inline-block; padding: 0 .4rem; border-radius: 4px; font-size: .72rem; letter-spacing: .04em; background: color-mix(in srgb, var(--wp--preset--color--contrast) 12%, transparent); vertical-align: .08em; }
+.sw-pf-tag.is-gut { background: #2f6b34; color: #fff; }
+.sw-pf-tab tr.is-gebot td { background: color-mix(in srgb, #2f6b34 14%, transparent); }
+.sw-pf-tab td { white-space: nowrap; } .sw-pf-tab td:first-child { white-space: normal; }
+
+@media (max-width: 700px) {
+	.sw-pf-mail > summary { grid-template-columns: 10px minmax(0, 1fr) auto; row-gap: .1rem; }
+	.sw-pf-von { grid-column: 2; } .sw-pf-mail time { grid-column: 3; grid-row: 1; }
+	.sw-pf-betreff { grid-column: 2 / -1; white-space: normal; } .sw-pf-marken { grid-column: 2 / -1; }
+	.sw-pf-innen { padding-left: .9rem; }
+}

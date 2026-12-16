@@ -1,0 +1,13 @@
+diff --git a/packages/client/components/rtc/state.tsx b/packages/client/components/rtc/state.tsx
+index aedb6d4..d92e880 100644
+--- a/packages/client/components/rtc/state.tsx
++++ b/packages/client/components/rtc/state.tsx
+@@ -313,7 +313,7 @@ class Voice {
+     // Gather latency
+     const selected = await Promise.any(
+       this.config.features.livekit.nodes.map(async (node) => {
+-        return fetch(node.public_url.replace("wss", "https")).then(() => {
++        return fetch(node.public_url.replace(/^ws(s?):/, "http$1:")) /* Silberwacht (SW-698): auch ws:// (Staging ohne TLS) */.then(() => {
+           return node.name;
+         });
+       }),

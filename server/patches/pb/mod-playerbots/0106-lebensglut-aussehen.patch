@@ -1,0 +1,229 @@
+SW 0106 Lebensglut: Landstreicher in Lumpen, Gesindel nackt (SW-407)
+
+Auf 0105 (Stadtgespräch). Nur SwLebensglut.{h,cpp}:
+- Landstreicher (Lage 5) zeigen statt ihrer Kleidung einen von drei grauen Lumpen-Sätzen (Ausgefranst/Struppig/
+  Geflickt: Brust, Taille, Beine, Füße, Handgelenke, Hände; Kopf, Schultern, Hemd, Umhang, Wappenrock leer).
+  Gesindel (Lage 6, ab SW-399) zeigt gar keine Kleidung. Waffen bleiben sichtbar.
+- Nur das Bild (PLAYER_VISIBLE_ITEM_*): echte Ausrüstung, Werte und Taschen bleiben, nichts wird geschenkt.
+  Der Takt setzt das Bild, der Haken OnPlayerAfterSetVisibleItemSlot hält es nach jedem Ausrüstungswechsel,
+  beim Ausstieg aus der Lage kommt die echte Kleidung zurück. Eigener Mutex g_ausMx (Haken aus den Map-Threads).
+- Schalter Lebensglut.Landstreicher.Lumpen, Lebensglut.Gesindel.Nackt (beide 1). Testhilfe
+  „rndbot lebensglut <Name> aussehen <0|1|2>“ (bis zum nächsten Takt).
+- sw_lg_verlauf zählt die Lagen jetzt nur für Bots im Spiel (wie Glut und Zahl), nicht mehr für alle bekannten.
+
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index 8246f0c..cd66e95 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -371,6 +371,95 @@ namespace
+         }
+     }
+ 
++    // ---------------------------------------------------------------- 0106 Aussehen (SW-407)
++    // Landstreicher in Lumpen, Gesindel nackt – nur das Bild der Ausrüstung (PLAYER_VISIBLE_ITEM_*), die echte
++    // Ausrüstung samt Werten bleibt, nichts wird geschenkt. Der Haken OnPlayerAfterSetVisibleItemSlot setzt das Bild
++    // nach jedem Ausrüstungswechsel gleich wieder; der Takt setzt es nach dem Einloggen.
++    enum AussehenArt : uint8
++    {
++        AUSSEHEN_NORMAL = 0,
++        AUSSEHEN_LUMPEN = 1,
++        AUSSEHEN_NACKT = 2
++    };
++    std::mutex g_ausMx;                           // nie g_mx darunter nehmen (der Haken kommt aus den Map-Threads)
++    std::unordered_map<uint32, uint8> g_aussehen;  // Low-GUID → AussehenArt (unter g_ausMx)
++
++    uint8 const KLEIDUNG[] = {EQUIPMENT_SLOT_HEAD,  EQUIPMENT_SLOT_SHOULDERS, EQUIPMENT_SLOT_BODY,
++                              EQUIPMENT_SLOT_CHEST, EQUIPMENT_SLOT_WAIST,     EQUIPMENT_SLOT_LEGS,
++                              EQUIPMENT_SLOT_FEET,  EQUIPMENT_SLOT_WRISTS,    EQUIPMENT_SLOT_HANDS,
++                              EQUIPMENT_SLOT_BACK,  EQUIPMENT_SLOT_TABARD};
++    // drei Lumpen-Sätze aus grauen Gegenständen – Brust, Taille, Beine, Füße, Handgelenke, Hände:
++    // Stoff „Ausgefranst“, Leder „Struppig“, Leder „Geflickt“
++    uint32 const LUMPEN[3][6] = {{1380, 3363, 1378, 1374, 3365, 1377},
++                                 {1364, 1369, 1366, 1367, 1370, 1368},
++                                 {1794, 1787, 1792, 1788, 1789, 1791}};
++
++    bool IstKleidung(uint8 slot)
++    {
++        return std::find(std::begin(KLEIDUNG), std::end(KLEIDUNG), slot) != std::end(KLEIDUNG);
++    }
++
++    uint32 LumpenFuer(Player* bot, uint8 slot)
++    {
++        uint32 const* satz = LUMPEN[bot->GetGUID().GetCounter() % 3];
++        switch (slot)
++        {
++            case EQUIPMENT_SLOT_CHEST:
++                return satz[0];
++            case EQUIPMENT_SLOT_WAIST:
++                return satz[1];
++            case EQUIPMENT_SLOT_LEGS:
++                return satz[2];
++            case EQUIPMENT_SLOT_FEET:
++                return satz[3];
++            case EQUIPMENT_SLOT_WRISTS:
++                return satz[4];
++            case EQUIPMENT_SLOT_HANDS:
++                return satz[5];
++            default:
++                return 0;  // Kopf, Schultern, Hemd, Umhang, Wappenrock: nichts
++        }
++    }
++
++    void BildSetzen(Player* bot, uint8 slot, uint8 art)
++    {
++        uint32 const entry = art == AUSSEHEN_LUMPEN ? LumpenFuer(bot, slot) : 0;
++        bot->SetUInt32Value(PLAYER_VISIBLE_ITEM_1_ENTRYID + (slot * 2), entry);
++        bot->SetUInt32Value(PLAYER_VISIBLE_ITEM_1_ENCHANTMENT + (slot * 2), 0);
++    }
++
++    uint8 AussehenSoll(uint8 lage)
++    {
++        if (lage == SwLebensglut::LAGE_GESINDEL && B("Gesindel.Nackt", true))
++            return AUSSEHEN_NACKT;
++        if (lage == SwLebensglut::LAGE_LANDSTREICHER && B("Landstreicher.Lumpen", true))
++            return AUSSEHEN_LUMPEN;
++        return AUSSEHEN_NORMAL;
++    }
++
++    // Welt-Thread (auch unter g_mx: der Haken nimmt nur g_ausMx)
++    void Aussehen(Player* bot, uint8 soll)
++    {
++        uint32 const low = bot->GetGUID().GetCounter();
++        uint8 ist = AUSSEHEN_NORMAL;
++        {
++            std::lock_guard<std::mutex> lock(g_ausMx);
++            auto it = g_aussehen.find(low);
++            if (it != g_aussehen.end())
++                ist = it->second;
++            if (soll == AUSSEHEN_NORMAL)
++                g_aussehen.erase(low);
++            else
++                g_aussehen[low] = soll;
++        }
++        if (soll != AUSSEHEN_NORMAL)
++            for (uint8 slot : KLEIDUNG)
++                BildSetzen(bot, slot, soll);  // setzt nur, was sich ändert – nach Login/Neuladen sicher
++        else if (ist != AUSSEHEN_NORMAL)
++            for (uint8 slot : KLEIDUNG)
++                bot->SetVisibleItemSlot(slot, bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
++    }
++
+     struct Feuer
+     {
+         uint32 map;
+@@ -864,6 +953,7 @@ namespace
+             Stat("aufstieg", 1, 0);
+         }
+         z.lage = neu;
++        Aussehen(bot, AussehenSoll(z.lage));  // 0106 (SW-407)
+         TagwerkZustand(z, now);
+ 
+         // Verhalten (nur aktive Bots, nicht im Kampf, nicht in Instanzen, ohne echten Meister)
+@@ -1070,6 +1160,7 @@ namespace
+         Laden();
+         std::vector<std::string> zeilen, gold;
+         uint32 online = 0, bettler = 0;
++        uint32 l[7] = {0, 0, 0, 0, 0, 0, 0};  // 0106: Lagen der Bots im Spiel (vorher alle bekannten)
+         double glutSumme = 0;
+         for (auto const& [guid, bot] : sRandomPlayerbotMgr.GetAllBots())
+         {
+@@ -1081,21 +1172,16 @@ namespace
+             ++online;
+             glutSumme += z.glut;
+             bettler += z.tagwerk == "bettelt" ? 1 : 0;
++            if (z.lage < 7)
++                ++l[z.lage];
+         }
+         Schreiben(zeilen, gold);
+ 
+-        // Stundenwerte für die Website: Glut der Bots im Spiel, Lagen aller bekannten Bots
++        // Stundenwerte für die Website: Glut und Lagen der Bots im Spiel
+         uint32 const stunde = now / HOUR * HOUR;
+         if (stunde != g_verlaufStunde && online)
+         {
+             g_verlaufStunde = stunde;
+-            uint32 l[7] = {0, 0, 0, 0, 0, 0, 0};
+-            {
+-                std::lock_guard<std::mutex> lock(g_mx);
+-                for (auto const& [g, z] : g_z)
+-                    if (z.lage < 7 && z.glut >= 0)
+-                        ++l[z.lage];
+-            }
+             std::ostringstream q;
+             q << "REPLACE INTO sw_lg_verlauf (stunde, bots, glut, l0, l1, l2, l3, l4, l5, l6, bettler) VALUES (" << stunde
+               << "," << online << "," << glutSumme / online;
+@@ -1129,8 +1215,25 @@ namespace
+         LebensglutPlayerScript()
+             : PlayerScript("SwLebensglutPlayerScript",
+                            {PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_BEFORE_LOGOUT, PLAYERHOOK_ON_CREATURE_KILL,
+-                            PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST, PLAYERHOOK_ON_PLAYER_JUST_DIED})
++                            PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST, PLAYERHOOK_ON_PLAYER_JUST_DIED,
++                            PLAYERHOOK_ON_AFTER_SET_VISIBLE_ITEM_SLOT})
++        {
++        }
++
++        // 0106 (SW-407): Lumpen/nackt nach jedem Ausrüstungswechsel gleich wieder (Map-Thread, nur g_ausMx)
++        void OnPlayerAfterSetVisibleItemSlot(Player* player, uint8 slot, Item* /*item*/) override
+         {
++            if (!player || !IstKleidung(slot))
++                return;
++            uint8 art = AUSSEHEN_NORMAL;
++            {
++                std::lock_guard<std::mutex> lock(g_ausMx);
++                auto it = g_aussehen.find(player->GetGUID().GetCounter());
++                if (it == g_aussehen.end())
++                    return;
++                art = it->second;
++            }
++            BildSetzen(player, slot, art);
+         }
+ 
+         void OnPlayerLogin(Player* player) override
+@@ -1156,6 +1259,10 @@ namespace
+ 
+         void OnPlayerBeforeLogout(Player* player) override
+         {
++            {
++                std::lock_guard<std::mutex> lock(g_ausMx);  // 0106: Bild gilt nur bis zum Ausloggen
++                g_aussehen.erase(player->GetGUID().GetCounter());
++            }
+             if (!SwLebensglut::Betrifft(player))
+                 return;
+             std::lock_guard<std::mutex> lock(g_mx);
+@@ -1530,6 +1637,12 @@ namespace SwLebensglut
+             return true;
+         if (was == "takt")
+             g_naechsterTakt = 0;
++        if (was == "aussehen")  // 0106 Testhilfe: 0 normal, 1 Lumpen, 2 nackt – bis zum nächsten Takt
++        {
++            Aussehen(bot, uint8(std::min<uint32>(wert, 2)));
++            LOG_INFO("playerbots", "SW Lebensglut: {} Aussehen {}", bot->GetName(), wert);
++            return true;
++        }
+         std::lock_guard<std::mutex> lock(g_mx);
+         Zustand& z = g_z[bot->GetGUID().GetCounter()];
+         if (was == "glut")
+diff --git a/src/Ai/World/Rpg/SwLebensglut.h b/src/Ai/World/Rpg/SwLebensglut.h
+index fe11d18..71b3292 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.h
++++ b/src/Ai/World/Rpg/SwLebensglut.h
+@@ -16,7 +16,8 @@
+  *   verschuldet: kein Kredit mehr (Grenze je Stufe aus 0034), Inkasso pfändet Taschengegenstände, Schuldarbeit tilgt
+  *   Landstreicher: pleite und glutlos über Lebensglut.Landstreicher.Stunden, schläft draußen, Wappenrock/Umhang ab,
+  *            zieht zu Lagerfeuern (auch aus Jagd/Quest heraus), bettelt. Heraus: Arbeit, Almosen, Spenden echter
+- *            Spieler, seltener Glücksfund.
++ *            Spieler, seltener Glücksfund. Sichtbar in Lumpen (0106, SW-407: nur das Bild der Ausrüstung, drei graue
++ *            Sätze); Gesindel geht nackt. Schalter Landstreicher.Lumpen, Gesindel.Nackt.
+  *
+  * Tagwerk (0102, SW-394): Glut unter Tagwerk.GlutUnter → kein Questen/Jagen, bis sie wieder Tagwerk.GlutBis erreicht.
+  * Im RPG-Leerlauf wählt der Bot Handwerk, Sammeln, Handel, Geselligkeit oder Ruhe (Spielertyp, Beruf, Ort, Tageszeit);
+@@ -97,7 +98,8 @@ namespace SwLebensglut
+     // Welt-Thread, Feierabend über den Tagesablauf: glutlose Bots (Low-GUIDs) nach vorn, die müdesten zuerst
+     void MuedeZuerst(std::vector<uint32>& guids);
+ 
+-    // Konsole: „.playerbots rndbot lebensglut <Name> [glut <n>|pleite|tagwerk|takt]“ bzw. „lebensglut status|stadt“
++    // Konsole: „.playerbots rndbot lebensglut <Name> [glut <n>|pleite|tagwerk|takt|aussehen <0-2>]“ bzw.
++    // „lebensglut status|stadt“
+     // (Test, Ausgabe im Log)
+     bool Konsole(std::string const& args);
+ 

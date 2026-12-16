@@ -1,0 +1,665 @@
+SW 0102 Lebensglut 2: Tagwerk (SW-394) – glutlose Bots handwerken, sammeln, handeln, sitzen beisammen oder ruhen
+
+Auf 0100 (Lebensglut) und 0101 (Bot-Wächter). Staging 04.12.: ~200 von 3.450 Bots mit Glut unter 20 questeten einfach
+weiter. Jetzt:
+- Glut unter Lebensglut.Tagwerk.GlutUnter (25) → Tagwerk bis GlutBis (40), Landstreicher ausgenommen (Lagerfeuer).
+- RPG-Leerlauf (NewRpgStatusUpdateAction, RPG_IDLE): statt Jagd/Quest SwLebensglut::TagwerkWahl – Handwerk
+  (Herstellungsberuf → Stadtaufenthalt mit CraftChance 60), Sammeln (Kräuter/Erz → DO_GATHER), Handel (Stadtaufenthalt,
+  Händler/Auktionshaus), Geselligkeit (Stadtaufenthalt mit RestChance 60, sonst Rastplatz bei anderen), Ruhe
+  (Rastplatz, RastSekunden 180). Gewichte nach Spielertyp (0046), Beruf, Hauptstadt/draußen, Tageszeit, Lage.
+  Stadtaufenthalt im Tagwerk ohne Zufallswurf, Kontingent × StadtFaktor (3); zu klein/Startgebiet → Händler in der Nähe.
+- Welt-Takt im Tagwerk: alle MahlzeitMinuten (20) eine Mahlzeit – Essen aus der Tasche oder in Stadt/beim Gastwirt
+  bezahlt (Stufe × 8 Kupfer, knapp halb, pleite nichts), Glut wie bisher 100/60/35/20/10 %. Gesellige plaudern,
+  lachen, jubeln, wenn jemand bei ihnen sitzt.
+- Feierabend über den Tagesablauf (ApplyDailyPopulation): glutlose Bots zuerst, die müdesten vorn (Tagwerk.Feierabend).
+- Spuren: Tagwerk-Text „handwerkt/sammelt/handelt/sitzt beisammen/trifft Leute/ruht sich aus“ in sw_lg_zustand,
+  Tagessummen tagwerk_* in sw_lg_tag; Konsole „rndbot lebensglut <Name> tagwerk“, „lebensglut status“ zählt Tätigkeiten.
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index dbfc7d0..6cb66c6 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -9,6 +9,7 @@
+ #include "SwPortal.h"
+ #include "SwSchiff.h"
+ #include "SwQuestGedraenge.h"
++#include "SwLebensglut.h"
+ #include "SwPlatz.h"
+ #include "PlayerbotI18n.h"
+ #include "AreaDefines.h"
+@@ -354,7 +355,15 @@ namespace
+         // nur Rezepte mit Reagenzien in der Tasche); kann er nichts, arbeitet er eine Weile sichtbar
+         // (Emote-Status) – beides als REST, damit er dabei stehen bleibt.
+         // SW 0066: Herstellen/Arbeiten an Ort und Stelle nur, wenn dort niemand zu dicht steht
+-        if (SwPlatz::HierFrei(bot) && roll_chance_i(sConfigMgr->GetOption<int32>("Playerbots.CityLife.CraftChance", 20)))
++        // SW 0102 (SW-394): im Tagwerk stellt der Handwerker öfter her, der Gesellige rastet öfter bei anderen
++        uint8 const tagwerk = SwLebensglut::TagwerkArt(bot);
++        int32 const craftChance = tagwerk == SwLebensglut::TAGWERK_HANDWERK
++                                      ? int32(SwLebensglut::TagwerkWert("CraftChance", 60))
++                                      : sConfigMgr->GetOption<int32>("Playerbots.CityLife.CraftChance", 20);
++        int32 const restChance = tagwerk == SwLebensglut::TAGWERK_GESELLIG
++                                     ? int32(SwLebensglut::TagwerkWert("RestChance", 60))
++                                     : sConfigMgr->GetOption<int32>("Playerbots.CityLife.RestChance", 25);
++        if (SwPlatz::HierFrei(bot) && roll_chance_i(craftChance))
+         {
+             if (bot->isMoving())
+                 bot->StopMoving();
+@@ -366,13 +375,13 @@ namespace
+             return true;
+         }
+         // SW 0066: Rast auf Stuhl/Bank, bei anderen oder an der Wand – nicht mitten im Weg
+-        if (!roll_chance_i(sConfigMgr->GetOption<int32>("Playerbots.CityLife.RestChance", 25)) ||
+-            !SwPlatz::Rasten(bot, info))
++        if (!roll_chance_i(restChance) || !SwPlatz::Rasten(bot, info))
+             info.ChangeToWanderNpc();
+         return true;
+     }
+ 
+-    bool CityLifeTryStart(Player* bot, PlayerbotAI* botAI, NewRpgInfo& info)
++    // tagwerk (SW 0102, SW-394): glutlos im Tagwerk – ohne Zufallswurf, mit Tagwerk.StadtFaktor-fachem Kontingent
++    bool CityLifeTryStart(Player* bot, PlayerbotAI* botAI, NewRpgInfo& info, bool tagwerk = false)
+     {
+         // laufender Aufenthalt (z. B. nach Teleport/KI-Reset wieder IDLE) einfach fortsetzen
+         if (info.cityStayUntil)
+@@ -410,15 +419,17 @@ namespace
+         if (SwPortal::FrischDrueben(bot))
+             return false;
+         // SW 0030: Ruheständler zieht es öfter in die Stadt (Playerbots.Sw.Retire.CityChance)
+-        if (!anreise && !roll_chance_i(std::max<int32>(sConfigMgr->GetOption<int32>("Playerbots.CityLife.Chance", 20),
+-                                                       int32(SwRetire::StadtChance(bot)))))
++        if (!anreise && !tagwerk &&
++            !roll_chance_i(std::max<int32>(sConfigMgr->GetOption<int32>("Playerbots.CityLife.Chance", 20),
++                                           int32(SwRetire::StadtChance(bot)))))
+             return false;
+         if (!bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported() || bot->IsRooted() ||
+             bot->GetGroup() || bot->InBattleground() || bot->InArena() || bot->InBattlegroundQueue() ||
+             !bot->GetMap() || bot->GetMap()->Instanceable())
+             return false;
+ 
+-        uint32 const maxPerCity = CityLifeMaxPerCity();
++        uint32 const maxPerCity =
++            CityLifeMaxPerCity() * (tagwerk ? std::max<uint32>(1, SwLebensglut::TagwerkWert("StadtFaktor", 3)) : 1);
+         uint32 const stayMin = sConfigMgr->GetOption<uint32>("Playerbots.CityLife.StayMinMinutes", 15);
+         uint32 const stayMax = std::max(stayMin, sConfigMgr->GetOption<uint32>("Playerbots.CityLife.StayMaxMinutes", 30));
+         uint32 const now = CityLifeNow();
+@@ -518,6 +529,34 @@ namespace
+     }
+ }
+ 
++namespace
++{
++    // SW 0102 Tagwerk (SW-394): glutlos statt Jagd und Quest – Handwerk/Handel/Geselligkeit in der Stadt (sonst
++    // Händler bzw. Rast in der Nähe), Sammeln draußen, Ruhe am Rastplatz
++    bool TagwerkStart(Player* bot, PlayerbotAI* botAI, NewRpgInfo& info, uint8 art)
++    {
++        switch (art)
++        {
++            case SwLebensglut::TAGWERK_SAMMELN:
++                info.ChangeToDoGather();
++                return true;
++            case SwLebensglut::TAGWERK_HANDWERK:
++            case SwLebensglut::TAGWERK_HANDEL:
++            case SwLebensglut::TAGWERK_GESELLIG:
++                if (CityLifeTryStart(bot, botAI, info, true))
++                    return true;
++                if (art == SwLebensglut::TAGWERK_GESELLIG && SwPlatz::Rasten(bot, info))
++                    return true;
++                info.ChangeToWanderNpc();
++                return true;
++            default:
++                if (!SwPlatz::Rasten(bot, info))
++                    info.ChangeToRest();
++                return true;
++        }
++    }
++}
++
+ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+ {
+     // SW: Bots echter Spieler (Gefaehrten, Gruppen-Bots) wechseln den RPG-Status nie selbst,
+@@ -540,6 +579,10 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+     switch (status)
+     {
+         case RPG_IDLE:
++            // SW 0102 (SW-394): glutlos kein Abenteuer – Tagwerk (ein laufender Stadtaufenthalt geht vor)
++            if (!info.cityStayUntil)
++                if (uint8 const tagwerk = SwLebensglut::TagwerkWahl(bot))
++                    return TagwerkStart(bot, botAI, info, tagwerk);
+             if (CityLifeTryStart(bot, botAI, info))
+                 return true;
+             // SW 0030: Ruheständler questen und grinden nicht mehr – Gasthaus/Lager, Händler, Rast, Reisen
+@@ -620,9 +663,14 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+         {
+             SwPlatz::RastSchritt(bot, info);  // SW 0066: zum Rastplatz gehen, dort hinsetzen
+             // REST -> IDLE (in der Stadt länger sitzen bleiben)
++            // SW 0102 (SW-394): im Tagwerk (Ruhe, Geselligkeit) länger sitzen bleiben
++            uint8 const tagwerk =
++                info.cityStayUntil ? uint8(SwLebensglut::TAGWERK_KEINS) : SwLebensglut::TagwerkArt(bot);
+             if (info.HasStatusPersisted(info.cityStayUntil
+                     ? sConfigMgr->GetOption<int32>("Playerbots.CityLife.RestSeconds", 90) * IN_MILLISECONDS
+-                    : statusRestDuration))
++                    : tagwerk >= SwLebensglut::TAGWERK_GESELLIG
++                          ? int32(SwLebensglut::TagwerkWert("RastSekunden", 180)) * IN_MILLISECONDS
++                          : statusRestDuration))
+             {
+                 if (CityLifeContinue(bot, botAI, info))
+                     return true;
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index 13c0f2e..196b8dd 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -8,6 +8,7 @@
+ #include "Bag.h"
+ #include "CellImpl.h"
+ #include "Chat.h"
++#include "Creature.h"
+ #include "DatabaseEnv.h"
+ #include "DBCStores.h"
+ #include "GameTime.h"
+@@ -29,6 +30,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <ctime>
+ #include <mutex>
+ #include <sstream>
+ #include <unordered_map>
+@@ -82,6 +84,10 @@ namespace
+         std::string wTagwerk;
+         uint32 wZone = 0, wTs = 0;
+         bool geaendert = false;      // Mahlzeit/Schlaf seit dem letzten Schreiben
++        // 0102 Tagwerk (SW-394)
++        bool imTagwerk = false;
++        uint8 tagwerkArt = 0;        // SwLebensglut::TagwerkTaetigkeit, im Map-Thread gewählt
++        uint32 tagwerkSeit = 0, tagwerkMahlzeitAb = 0, tagwerkPlauderAb = 0;
+     };
+ 
+     std::mutex g_mx;
+@@ -423,7 +429,18 @@ namespace
+             return "bettelt";
+         if (!botAI)
+             return "unterwegs";
+-        switch (botAI->rpgInfo.GetStatus())
++        NewRpgStatus const st = botAI->rpgInfo.GetStatus();
++        if (z.imTagwerk && (st == RPG_IDLE || st == RPG_REST || st == RPG_WANDER_NPC || st == RPG_DO_GATHER))
++            switch (z.tagwerkArt)
++            {
++                case SwLebensglut::TAGWERK_HANDWERK: return "handwerkt";
++                case SwLebensglut::TAGWERK_SAMMELN: return "sammelt";
++                case SwLebensglut::TAGWERK_HANDEL: return "handelt";
++                case SwLebensglut::TAGWERK_GESELLIG: return st == RPG_REST ? "sitzt beisammen" : "trifft Leute";
++                case SwLebensglut::TAGWERK_RUHE: return "ruht sich aus";
++                default: break;
++            }
++        switch (st)
+         {
+             case RPG_DO_QUEST: return "questet";
+             case RPG_GO_GRIND: return "zieht zur Jagd";
+@@ -437,6 +454,25 @@ namespace
+         }
+     }
+ 
++    // Mahlzeit verbuchen (unter g_mx): Glut anfachen, jede Mahlzeit seit dem Schlaf schwächer;
++    // 0 = zu kurz nach der letzten
++    float MahlzeitGesperrt(Zustand& z, uint32 now, bool trinken)
++    {
++        if (z.glut < 0)
++            return 0;
++        // Essen und Trinken kurz hintereinander sind eine Mahlzeit
++        if (z.letzteMahlzeit && now < z.letzteMahlzeit + U("Mahlzeit.AbstandSekunden", 600))
++            return 0;
++        static uint32 const wirkung[] = {100, 60, 35, 20, 10};
++        uint32 const pct = wirkung[std::min<uint32>(z.mahlzeiten, 4)];
++        float const gewonnen = U("Mahlzeit.Punkte", 30) * pct / 100.0f * (trinken ? 0.6f : 1.0f);
++        z.glut = std::min(100.0f, z.glut + gewonnen);
++        ++z.mahlzeiten;
++        z.letzteMahlzeit = now;
++        z.geaendert = true;
++        return gewonnen;
++    }
++
+     Zustand* Finde(Player* bot)  // unter g_mx aufrufen
+     {
+         auto it = g_z.find(bot->GetGUID().GetCounter());
+@@ -602,6 +638,141 @@ namespace
+                       "Das Kartell vergisst nichts. Und nimmt alles."});
+     }
+ 
++    // ---------------------------------------------------------------- Tagwerk (0102, SW-394)
++    // Essen aus der Tasche: Verbrauchsgut „Essen“ mit Zauberkategorie 11 (Essen) oder 59 (Trinken), kein Alkohol
++    Item* EssenInTasche(Player* bot, bool& trinken)
++    {
++        Item* bestesTrinken = nullptr;
++        for (Item* it : Taschen(bot))
++        {
++            ItemTemplate const* p = it->GetTemplate();
++            if (!p || p->Class != ITEM_CLASS_CONSUMABLE || p->SubClass != ITEM_SUBCLASS_FOOD ||
++                p->RequiredLevel > bot->GetLevel())
++                continue;
++            uint32 const zauber = p->Spells[0].SpellId;
++            if (zauber == 11007 || zauber == 11008 || zauber == 11009 || zauber == 11629 || zauber == 50986)
++                continue;  // Alkohol
++            if (p->Spells[0].SpellCategory == 11)
++            {
++                trinken = false;
++                return it;
++            }
++            if (p->Spells[0].SpellCategory == 59 && !bestesTrinken)
++                bestesTrinken = it;
++        }
++        trinken = bestesTrinken != nullptr;
++        return bestesTrinken;
++    }
++
++    // Gastwirt in der Nähe = im Gasthaus (Bots lösen keine Gasthaus-Bereiche aus, darum über den Wirt)
++    struct GastwirtPruef
++    {
++        WorldObject const* obj;
++        float range;
++        bool operator()(Creature* c) const
++        {
++            return c && c->IsAlive() && c->HasNpcFlag(UNIT_NPC_FLAG_INNKEEPER) && obj->IsWithinDist(c, range, false);
++        }
++    };
++    bool BeimGastwirt(Player* bot)
++    {
++        std::list<Creature*> nah;
++        GastwirtPruef pruef{bot, 25.0f};
++        Acore::CreatureListSearcher<GastwirtPruef> such(bot, nah, pruef);
++        Cell::VisitObjects(bot, such, 25.0f);
++        return !nah.empty();
++    }
++
++    // Glut-Zustand und Tagwerk-Schalter: hinein unter GlutUnter, heraus ab GlutBis (Hysterese); Landstreicher nicht
++    void TagwerkZustand(Zustand& z, uint32 now)
++    {
++        bool const war = z.imTagwerk;
++        if (!B("Tagwerk.Enable", true) || z.lage == SwLebensglut::LAGE_LANDSTREICHER ||
++            z.glut >= float(U("Tagwerk.GlutBis", 40)))
++            z.imTagwerk = false;
++        else if (z.glut < float(U("Tagwerk.GlutUnter", 25)))
++            z.imTagwerk = true;
++        if (z.imTagwerk == war)
++            return;
++        if (z.imTagwerk)
++        {
++            z.tagwerkSeit = now;
++            z.tagwerkMahlzeitAb = now + 5 * MINUTE;
++            Stat("tagwerk_beginn", 1, 0);
++        }
++        else
++        {
++            Stat("tagwerk_ende", 1, 0);
++            Stat("tagwerk_minuten", (now - z.tagwerkSeit) / MINUTE, 0);
++            z.tagwerkArt = SwLebensglut::TAGWERK_KEINS;
++        }
++        z.geaendert = true;
++    }
++
++    // je Takt im Tagwerk (Welt-Thread, frei, unter g_mx): Mahlzeit, in Gesellschaft plaudern
++    void TagwerkTakt(Player* bot, PlayerbotAI* botAI, Zustand& z, uint32 now)
++    {
++        if (bot->isMoving() || bot->GetTradeData())
++            return;
++        NewRpgStatus const st = botAI->rpgInfo.GetStatus();
++        bool const stadt = InHauptstadt(bot) || ImStadtaufenthalt(bot, botAI);
++
++        // Mahlzeit: aus der Tasche, sonst in Stadt/Gasthaus bezahlt (nicht pleite) – draußen ohne Proviant nur rasten
++        if (now >= z.tagwerkMahlzeitAb && (stadt || st == RPG_REST || st == RPG_IDLE))
++        {
++            z.tagwerkMahlzeitAb = now + std::max<uint32>(5, U("Tagwerk.MahlzeitMinuten", 20)) * MINUTE;
++            bool trinken = false;
++            Item* essen = EssenInTasche(bot, trinken);
++            uint64 preis = 0;
++            if (!essen)
++            {
++                trinken = false;
++                if (z.lage >= SwLebensglut::LAGE_PLEITE || !(stadt || BeimGastwirt(bot)))
++                    return;
++                preis = uint64(bot->GetLevel()) * U("Tagwerk.MahlzeitKupferProStufe", 8);
++                if (z.lage == SwLebensglut::LAGE_KNAPP)
++                    preis /= 2;  // Eintopf statt Braten
++                preis = std::max<uint64>(preis, 5);
++                if (bot->GetMoney() < preis)
++                    return;
++            }
++            if (!MahlzeitGesperrt(z, now, trinken))
++                return;
++            if (essen)
++            {
++                uint32 eins = 1;
++                bot->DestroyItemCount(essen, eins, true);
++            }
++            else
++                bot->ModifyMoney(-int32(preis));
++            Stat(essen ? "tagwerk_mahlzeit_tasche" : "tagwerk_mahlzeit_gekauft", 1, preis);
++            Stat(trinken ? "mahlzeit_trinken" : "mahlzeit_essen", 1, 0);
++            bot->SetStandState(UNIT_STAND_STATE_SIT);
++            bot->HandleEmoteCommand(EMOTE_ONESHOT_EAT);
++            if (urand(0, 3) == 0)
++                SagEins(bot, {"Erst einmal etwas Warmes in den Magen.",
++                              "Eine Pause und ein ordentliches Essen – das tut gut.",
++                              "Mit leerem Bauch zieht niemand los.", "Noch einen Happen, dann geht's wieder."});
++            return;
++        }
++
++        // Geselligkeit: sitzt jemand in der Nähe, gelegentlich plaudern, lachen, zuprosten
++        if (z.tagwerkArt == SwLebensglut::TAGWERK_GESELLIG && st == RPG_REST && now >= z.tagwerkPlauderAb)
++        {
++            z.tagwerkPlauderAb = now + urand(60, 240);
++            std::list<Player*> nah;
++            Acore::AnyPlayerInObjectRangeCheck check(bot, 8.0f, true, true);
++            Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> searcher(bot, nah, check);
++            Cell::VisitObjects(bot, searcher, 8.0f);
++            if (nah.size() < 2)  // nur er selbst
++                return;
++            static uint32 const gesten[] = {EMOTE_ONESHOT_TALK, EMOTE_ONESHOT_LAUGH, EMOTE_ONESHOT_CHEER,
++                                            EMOTE_ONESHOT_EXCLAMATION, EMOTE_ONESHOT_QUESTION, EMOTE_ONESHOT_YES};
++            bot->HandleEmoteCommand(gesten[urand(0, 5)]);
++            Stat("tagwerk_plaudern", 1, 0);
++        }
++    }
++
+     // ---------------------------------------------------------------- Ein Bot im Takt (Welt-Thread)
+     void BotTakt(Player* bot, Zustand& z, uint32 now, std::vector<std::string>& zeilen, std::vector<std::string>& gold)
+     {
+@@ -691,12 +862,15 @@ namespace
+             Stat("aufstieg", 1, 0);
+         }
+         z.lage = neu;
++        TagwerkZustand(z, now);
+ 
+         // Verhalten (nur aktive Bots, nicht im Kampf, nicht in Instanzen, ohne echten Meister)
+         bool const frei = aktiv && bot->IsAlive() && !bot->IsInCombat() && !bot->IsInFlight() && bot->GetMap() &&
+                           !bot->GetMap()->Instanceable() && !botAI->HasGameClientMaster();
+         if (frei)
+         {
++            if (z.imTagwerk)
++                TagwerkTakt(bot, botAI, z, now);
+             if (z.lage >= SwLebensglut::LAGE_PLEITE)
+                 Betteln(bot, botAI, z);
+             if (z.lage == SwLebensglut::LAGE_VERSCHULDET)
+@@ -1058,23 +1232,10 @@ namespace SwLebensglut
+     {
+         if (!Betrifft(bot))
+             return;
+-        uint32 const now = Now();
+-        float gewonnen = 0;
+         {
+             std::lock_guard<std::mutex> lock(g_mx);
+-            Zustand& z = g_z[bot->GetGUID().GetCounter()];
+-            if (z.glut < 0)
++            if (!MahlzeitGesperrt(g_z[bot->GetGUID().GetCounter()], Now(), trinken))
+                 return;
+-            // Essen und Trinken kurz hintereinander sind eine Mahlzeit
+-            if (z.letzteMahlzeit && now < z.letzteMahlzeit + U("Mahlzeit.AbstandSekunden", 600))
+-                return;
+-            static uint32 const wirkung[] = {100, 60, 35, 20, 10};
+-            uint32 const pct = wirkung[std::min<uint32>(z.mahlzeiten, 4)];
+-            gewonnen = U("Mahlzeit.Punkte", 30) * pct / 100.0f * (trinken ? 0.6f : 1.0f);
+-            z.glut = std::min(100.0f, z.glut + gewonnen);
+-            ++z.mahlzeiten;
+-            z.letzteMahlzeit = now;
+-            z.geaendert = true;
+         }
+         Stat(trinken ? "mahlzeit_trinken" : "mahlzeit_essen", 1, 0);
+     }
+@@ -1199,6 +1360,132 @@ namespace SwLebensglut
+         bot->Say("Habt Dank, " + spender->GetName() + "! Das vergesse ich Euch nicht.", LANG_UNIVERSAL);
+     }
+ 
++    // ---------------------------------------------------------------- Tagwerk (0102, SW-394)
++    uint32 TagwerkWert(char const* key, uint32 def) { return U((std::string("Tagwerk.") + key).c_str(), def); }
++
++    uint8 TagwerkArt(Player* bot)
++    {
++        if (!Betrifft(bot))
++            return TAGWERK_KEINS;
++        std::lock_guard<std::mutex> lock(g_mx);
++        Zustand const* z = Finde(bot);
++        return z && z->imTagwerk ? z->tagwerkArt : uint8(TAGWERK_KEINS);
++    }
++
++    uint8 TagwerkWahl(Player* bot)
++    {
++        if (!Betrifft(bot) || !B("Tagwerk.Enable", true))
++            return TAGWERK_KEINS;
++        uint8 lage = LAGE_AUSKOMMEN;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            Zustand const* z = Finde(bot);
++            if (!z || !z->imTagwerk)
++                return TAGWERK_KEINS;
++            lage = z->lage;
++        }
++
++        // Berufe: Herstellen (in der Stadt) und Sammeln (Kräuter, Erz – was DO_GATHER kann)
++        static uint32 const herstellen[] = {SKILL_BLACKSMITHING, SKILL_TAILORING,    SKILL_LEATHERWORKING,
++                                            SKILL_ENGINEERING,   SKILL_ALCHEMY,      SKILL_ENCHANTING,
++                                            SKILL_JEWELCRAFTING, SKILL_INSCRIPTION,  SKILL_COOKING,
++                                            SKILL_FIRST_AID};
++        bool hersteller = false;
++        for (uint32 sk : herstellen)
++            hersteller = hersteller || bot->GetSkillValue(sk) > 0;
++        bool const sammler = bot->GetSkillValue(SKILL_HERBALISM) > 0 || bot->GetSkillValue(SKILL_MINING) > 0;
++
++        // Grundgewichte: Handwerk, Sammeln, Handel, Geselligkeit, Ruhe
++        float w[6] = {0, hersteller ? 30.0f : 0, sammler ? 25.0f : 0, 25.0f, 25.0f, 20.0f};
++        switch (SwRetire::SpielerTyp(bot->GetGUID().GetCounter()))
++        {
++            case 1: w[4] *= 1.6f; w[5] *= 1.4f; w[1] *= 0.6f; break;                // Gelegenheit: gesellig, ruhig
++            case 3: w[1] *= 1.5f; w[2] *= 1.5f; w[3] *= 1.3f; w[5] *= 0.6f; break;  // Viel: Handwerk, Handel
++            case 4: w[3] *= 1.8f; break;                                            // Twink: Auktionshaus
++            case 5: w[5] *= 2.0f; w[4] *= 0.7f; break;                              // Abbrecher: ruht
++            default: break;
++        }
++        time_t const t = time_t(Now());
++        tm lt{};
++        localtime_r(&t, &lt);
++        if (lt.tm_hour >= 23 || lt.tm_hour < 6)  // Nacht
++        {
++            w[5] *= 2.5f; w[4] *= 0.8f; w[3] *= 0.4f; w[2] *= 0.6f;
++        }
++        else if (lt.tm_hour >= 18)  // Abend: Gasthaus
++            w[4] *= 2.0f;
++        else if (lt.tm_hour < 12)   // Vormittag: Werkstatt, Markt
++        {
++            w[1] *= 1.3f; w[2] *= 1.3f; w[3] *= 1.2f;
++        }
++        bool const stadt = InHauptstadt(bot);
++        if (stadt)
++        {
++            w[3] *= 1.5f; w[4] *= 1.3f; w[2] *= 0.3f;
++        }
++        else
++            w[5] *= 1.3f;
++        if (lage >= LAGE_PLEITE)  // nichts zu kaufen – lieber etwas herstellen oder sammeln
++        {
++            w[3] *= 0.5f; w[1] *= 1.2f; w[2] *= 1.3f;
++        }
++
++        float summe = 0;
++        for (uint8 i = 1; i < 6; ++i)
++            summe += w[i];
++        float r = frand(0.0f, summe);
++        uint8 art = TAGWERK_RUHE;
++        for (uint8 i = 1; i < 6; ++i)
++        {
++            if (r < w[i])
++            {
++                art = i;
++                break;
++            }
++            r -= w[i];
++        }
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            if (Zustand* z = Finde(bot))
++                z->tagwerkArt = art;
++        }
++        static char const* namen[] = {"",
++                                      "tagwerk_handwerk",
++                                      "tagwerk_sammeln",
++                                      "tagwerk_handel",
++                                      "tagwerk_gesellig",
++                                      "tagwerk_ruhe"};
++        Stat(namen[art], 1, 0);
++        return art;
++    }
++
++    void MuedeZuerst(std::vector<uint32>& guids)
++    {
++        if (!An() || !B("Tagwerk.Enable", true) || !B("Tagwerk.Feierabend", true))
++            return;
++        float const grenze = float(U("Tagwerk.GlutUnter", 25));
++        std::vector<std::pair<float, uint32>> muede;
++        std::vector<uint32> rest;
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            for (uint32 g : guids)
++            {
++                auto it = g_z.find(g);
++                if (it != g_z.end() && it->second.glut >= 0 && it->second.glut < grenze)
++                    muede.emplace_back(it->second.glut, g);
++                else
++                    rest.push_back(g);
++            }
++        }
++        if (muede.empty())
++            return;
++        std::sort(muede.begin(), muede.end());
++        guids.clear();
++        for (auto const& [glut, g] : muede)
++            guids.push_back(g);
++        guids.insert(guids.end(), rest.begin(), rest.end());
++    }
++
+     bool Konsole(std::string const& args)
+     {
+         std::istringstream in(args);
+@@ -1208,12 +1495,20 @@ namespace SwLebensglut
+         if (name == "status")
+         {
+             uint32 l[7] = {0, 0, 0, 0, 0, 0, 0};
++            uint32 tw[6] = {0, 0, 0, 0, 0, 0};
+             std::lock_guard<std::mutex> lock(g_mx);
+             for (auto const& [g, z] : g_z)
++            {
+                 if (z.lage < 7)
+                     ++l[z.lage];
+-            LOG_INFO("playerbots", "SW Lebensglut: {} – {} Zustände, Lagen {}/{}/{}/{}/{}/{}/{}", An() ? "an" : "aus",
+-                     g_z.size(), l[0], l[1], l[2], l[3], l[4], l[5], l[6]);
++                if (z.imTagwerk)
++                    ++tw[z.tagwerkArt < 6 ? z.tagwerkArt : 0];
++            }
++            LOG_INFO("playerbots",
++                     "SW Lebensglut: {} – {} Zustände, Lagen {}/{}/{}/{}/{}/{}/{}, im Tagwerk {} (noch ohne Wahl {}, "
++                     "Handwerk {}, Sammeln {}, Handel {}, Geselligkeit {}, Ruhe {})",
++                     An() ? "an" : "aus", g_z.size(), l[0], l[1], l[2], l[3], l[4], l[5], l[6],
++                     tw[0] + tw[1] + tw[2] + tw[3] + tw[4] + tw[5], tw[0], tw[1], tw[2], tw[3], tw[4], tw[5]);
+             return true;
+         }
+         Player* bot = ObjectAccessor::FindPlayerByName(name, false);
+@@ -1228,6 +1523,14 @@ namespace SwLebensglut
+         Zustand& z = g_z[bot->GetGUID().GetCounter()];
+         if (was == "glut")
+             z.glut = float(std::min<uint32>(wert, 100));
++        else if (was == "tagwerk")
++        {
++            // Testhilfe: glutlos ins Tagwerk (nächster RPG-Leerlauf wählt die Tätigkeit)
++            z.glut = 10.0f;
++            z.imTagwerk = true;
++            z.tagwerkSeit = Now();
++            z.tagwerkMahlzeitAb = Now();
++        }
+         else if (was == "pleite")
+         {
+             // Testhilfe: seit Landstreicher.Stunden pleite
+@@ -1236,8 +1539,9 @@ namespace SwLebensglut
+         }
+         z.geaendert = true;
+         LOG_INFO("playerbots", "SW Lebensglut: {} Glut {:.1f}, Lage {} ({}), Mahlzeiten seit Schlaf {}, Gold {}, Schuld {}, "
+-                               "Tagwerk „{}“", bot->GetName(), z.glut, uint32(z.lage), LageName(z.lage), uint32(z.mahlzeiten),
+-                 bot->GetMoney(), SwBotAuction::Schuld(bot), z.tagwerk);
++                               "Tagwerk „{}“ ({}, Art {})", bot->GetName(), z.glut, uint32(z.lage), LageName(z.lage),
++                 uint32(z.mahlzeiten), bot->GetMoney(), SwBotAuction::Schuld(bot), z.tagwerk,
++                 z.imTagwerk ? "im Tagwerk" : "auf Abenteuer", uint32(z.tagwerkArt));
+         return true;
+     }
+ 
+diff --git a/src/Ai/World/Rpg/SwLebensglut.h b/src/Ai/World/Rpg/SwLebensglut.h
+index 64f4662..3125e4e 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.h
++++ b/src/Ai/World/Rpg/SwLebensglut.h
+@@ -18,6 +18,12 @@
+  *            zieht zu Lagerfeuern (auch aus Jagd/Quest heraus), bettelt. Heraus: Arbeit, Almosen, Spenden echter
+  *            Spieler, seltener Glücksfund.
+  *
++ * Tagwerk (0102, SW-394): Glut unter Tagwerk.GlutUnter → kein Questen/Jagen, bis sie wieder Tagwerk.GlutBis erreicht.
++ * Im RPG-Leerlauf wählt der Bot Handwerk, Sammeln, Handel, Geselligkeit oder Ruhe (Spielertyp, Beruf, Ort, Tageszeit);
++ * Handwerk/Handel/Geselligkeit nutzen den Stadtaufenthalt (0017, im Tagwerk ohne Zufallswurf, mehr Plätze).
++ * Alle Tagwerk.MahlzeitMinuten eine Mahlzeit: aus der Tasche oder in Stadt/Gasthaus bezahlt – nichts geschenkt.
++ * Feierabend über den Tagesablauf: die Müdesten gehen zuerst ins Bett.
++ *
+  * Alles Rechnen läuft im Welt-Thread (WorldScript::OnUpdate, alle Lebensglut.TaktSekunden), zeitlich getrennt von den
+  * Map-Threads; die Spieler-Haken (Kill, Quest, Tod, Mahlzeit) zählen nur unter einem Mutex mit. Fern ruhende Bots
+  * (0094, AllowActivity aus) bekommen nur den Grundverbrauch je Takt, kein Verhalten.
+@@ -33,6 +39,7 @@
+ #include "Define.h"
+ 
+ #include <string>
++#include <vector>
+ 
+ class Player;
+ 
+@@ -70,7 +77,28 @@ namespace SwLebensglut
+     bool NimmtSpenden(Player* bot);
+     // echter Spieler hat dem Bot im Handelsfenster Gold gegeben (Map-Thread)
+     void Spende(Player* bot, Player* spender, uint64 kupfer);
+-    // Konsole: „.playerbots rndbot lebensglut <Name> [glut <n>|pleite|takt]“ bzw. „lebensglut status“ (Test, Ausgabe im Log)
++    // ---- 0102 Tagwerk (SW-394) ----
++    enum TagwerkTaetigkeit : uint8
++    {
++        TAGWERK_KEINS = 0,
++        TAGWERK_HANDWERK = 1,   // Herstellungsberuf: Stadtaufenthalt mit Herstellen/Arbeiten
++        TAGWERK_SAMMELN = 2,    // Kräuter/Erz in der Nähe
++        TAGWERK_HANDEL = 3,     // Stadtaufenthalt: Händler, Auktionshaus
++        TAGWERK_GESELLIG = 4,   // bei anderen sitzen, plaudern
++        TAGWERK_RUHE = 5        // Rastplatz
++    };
++    // Map-Thread (RPG-Leerlauf): glutlos im Tagwerk → neue Tätigkeit (gewürfelt nach Spielertyp, Beruf, Ort,
++    // Tageszeit), sonst TAGWERK_KEINS
++    uint8 TagwerkWahl(Player* bot);
++    // laufende Tätigkeit (TAGWERK_KEINS = nicht im Tagwerk) – thread-sicher
++    uint8 TagwerkArt(Player* bot);
++    // Schalter Lebensglut.Tagwerk.<key>
++    uint32 TagwerkWert(char const* key, uint32 def);
++    // Welt-Thread, Feierabend über den Tagesablauf: glutlose Bots (Low-GUIDs) nach vorn, die müdesten zuerst
++    void MuedeZuerst(std::vector<uint32>& guids);
++
++    // Konsole: „.playerbots rndbot lebensglut <Name> [glut <n>|pleite|tagwerk|takt]“ bzw. „lebensglut status“
++    // (Test, Ausgabe im Log)
+     bool Konsole(std::string const& args);
+ 
+     void AddScripts();
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index be0ece7..b2c99f2 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -388,6 +388,7 @@ void RandomPlayerbotMgr::ApplyDailyPopulation(uint32 target)
+ 
+     std::mt19937 rng(std::random_device{}());
+     std::shuffle(candidates.begin(), candidates.end(), rng);
++    SwLebensglut::MuedeZuerst(candidates);  // SW 0102 (SW-394): die Müdesten gehen zuerst ins Bett
+     uint32 count = std::min<uint32>({sPlayerbotAIConfig.DailyPopulationLogoutPerMinute,
+                                      uint32(currentBots.size() - target), uint32(candidates.size())});
+     for (uint32 i = 0; i < count; ++i)
+@@ -3381,7 +3382,7 @@ bool RandomPlayerbotMgr::HandlePlayerbotConsoleCommand(ChatHandler* /*handler*/,
+     if (cmd.rfind("fernhandel ", 0) == 0)
+         return SwBotAuction::KonsoleFernhandel(cmd.substr(11));
+ 
+-    // SW 0100: „lebensglut <Name> [glut <n>|pleite|takt]“ / „lebensglut status“ – Lebensglut prüfen und testen
++    // SW 0100: „lebensglut <Name> [glut <n>|pleite|tagwerk|takt]“ / „lebensglut status“ – Lebensglut prüfen und testen
+     if (cmd.rfind("lebensglut ", 0) == 0)
+         return SwLebensglut::Konsole(cmd.substr(11));
+ 

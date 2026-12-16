@@ -1,0 +1,70 @@
+SW (15.11.2026): Belagerung lauter (Nutzer: "noch zu ruhig").
+
+Belagerungs-Bots schreien öfter (Schreien 300 m statt Sagen 25 m): im Kampf 70 %, sonst 40 %, während der
+Ansprache 15 %. Alle 3 s rufen zwei zufällige Stadtwachen (Wachen-Flag) der belagerten Stadt, vor der Schlacht
+"Zu den Waffen!", im Kampf "Haltet die Linie!". Dazu CitySiege.BotChatter.PerTick 8 in der Konfig.
+
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index f9585a3..7c60870 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -612,6 +612,14 @@ static bool SwSiegeIsCivilian(Creature* c)
+     return c->HasNpcFlag(NPCFlags(service)) || t->type == CREATURE_TYPE_HUMANOID;
+ }
+ 
++static std::vector<std::string> const kSwWacheVorher = {
++    "Zu den Waffen! Ein Heer der {FEIND} steht vor {STADT}!", "Alle Mann auf die Mauern!", "Bürger, in die Häuser! Sofort!",
++    "Schließt die Tore! Die {FEIND} kommt!", "Bogenschützen, Stellung beziehen!", "Wer eine Waffe tragen kann, zu mir!" };
++static std::vector<std::string> const kSwWacheKampf = {
++    "Haltet die Linie! Für {STADT}!", "Die {FEIND} ist durchgebrochen!", "Keiner weicht zurück!", "Schützt den Thronsaal!",
++    "Verstärkung zum Tor!", "Sie kommen von der Brücke!", "Für {STADT}! Drängt sie zurück!", "Heiler! Wir brauchen Heiler!",
++    "Bildet eine Mauer aus Schilden!", "Kein Fußbreit für die {FEIND}!" };
++
+ static void SwSiegeCitySweep(SiegeEvent& event)
+ {
+     if (!g_CityShutdownEnabled || event.cityId >= CITY_MAX)
+@@ -629,17 +637,34 @@ static void SwSiegeCitySweep(SiegeEvent& event)
+     uint32 const spread = event.cinematicPhase ? g_CityShutdownSpread : 5;
+ 
+     // neue Kandidaten (auch Gitter, die erst während der Belagerung laden)
++    std::vector<Creature*> wachen; // SW (Patch 0006): Wachen rufen durch die Stadt
+     for (auto const& pair : map->GetCreatureBySpawnIdStore())
+     {
+         Creature* c = pair.second;
+         if (!c || !c->IsInWorld() || !c->IsAlive() || c->GetZoneId() != zone)
+             continue;
++        if (c->IsGuard())
++            wachen.push_back(c);
+         ObjectGuid const guid = c->GetGUID();
+         if (guid == event.cityLeaderGuid || event.pendingWithdraw.count(guid) || !SwSiegeIsCivilian(c))
+             continue;
+         event.pendingWithdraw[guid] = now + urand(0, spread);
+     }
+ 
++    // SW (Patch 0006): je Runde (3 s) rufen zwei zufällige Wachen
++    bool const allianceCity = event.cityId <= CITY_EXODAR;
++    for (uint32 i = 0; i < 2 && !wachen.empty(); ++i)
++    {
++        Creature* w = wachen[urand(0, wachen.size() - 1)];
++        auto const& pool = event.cinematicPhase ? kSwWacheVorher : kSwWacheKampf;
++        std::string text = pool[urand(0, pool.size() - 1)];
++        for (size_t pos = text.find("{STADT}"); pos != std::string::npos; pos = text.find("{STADT}", pos))
++            text.replace(pos, 7, DisplayCityName(city.name));
++        for (size_t pos = text.find("{FEIND}"); pos != std::string::npos; pos = text.find("{FEIND}", pos))
++            text.replace(pos, 7, allianceCity ? "Horde" : "Allianz");
++        w->Yell(text, LANG_UNIVERSAL);
++    }
++
+     // fällige Rückzüge
+     uint32 const rest = event.endTime > now ? event.endTime - now : 0;
+     for (auto& [guid, due] : event.pendingWithdraw)
+@@ -1924,7 +1949,8 @@ static void SwSiegeChatter(SiegeEvent& event)
+         auto const& pool = event.cinematicPhase
+             ? (attacker ? kSwChatAngriffWarten : kSwChatVerteidigungWarten)
+             : (attacker ? kSwChatAngriffKampf : kSwChatVerteidigungKampf);
+-        bool const yell = !event.cinematicPhase && (bot->IsInCombat() ? urand(0, 1) == 0 : urand(0, 3) == 0);
++        // SW (Patch 0006): mehr Schreien (300 m statt 25 m), damit man die Belagerung in der ganzen Stadt hört
++        bool const yell = event.cinematicPhase ? urand(0, 99) < 15 : urand(0, 99) < (bot->IsInCombat() ? 70u : 40u);
+         SwSiegeBotSpeak(bot, SwSiegeFillLine(pool[urand(0, pool.size() - 1)], event, attacker), yell);
+     }
+ }

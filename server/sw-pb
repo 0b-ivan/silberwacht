@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Variante "pb": mod-playerbots statt NPCBots. Alle Befehle wie bei ./sw.
+export SW_VARIANT=pb
+exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sw" "$@"

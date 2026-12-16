@@ -1,0 +1,16 @@
+diff --git a/ClientAddon/CitySiege/Utils.lua b/ClientAddon/CitySiege/Utils.lua
+index eb93f31..d10a312 100644
+--- a/ClientAddon/CitySiege/Utils.lua
++++ b/ClientAddon/CitySiege/Utils.lua
+@@ -252,5 +252,9 @@ function Utils:FormatPercent(value, total)
+     return string.format("%.1f%%", percent)
+ end
+ 
+--- Global alias for compatibility
+-CopyTable = CitySiege_Utils.CopyTable
++-- SW 15.11.: Blizzards globales CopyTable NICHT überschreiben. Die alte Zeile setzte die Methode
++-- Utils:CopyTable (mit self) als globale Funktion ein -> CopyTable(t) gab nil zurück, Blizzards
++-- Kampflog-Filter wurden nil, jeder Kampflog-Eintrag warf einen Lua-Fehler (Fehlerkaskade = Ruckler).
++if not CopyTable then
++    CopyTable = function(source) return CitySiege_Utils:CopyTable(source) end
++end

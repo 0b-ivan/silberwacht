@@ -1,0 +1,604 @@
+Silberwacht SW-658: Wirtshauslärm – ist ein echter Spieler im Gasthaus, reden die Bots dort hörbar (Schalter gasthaus-laut)
+
+Neu SwWirtshaus.{h,cpp} (Beschreibung im Kopf), Registrierung in Playerbots.cpp. Gespräche mit 2–4 Beteiligten, Rufe zum Wirt,
+Trinksprüche im Chor, Witze, Würfelrufe, Klagen der Armen, spät Lieder und Lallen, nachts Schnarchen; Begrüßung beim
+Hereinkommen; Neuigkeiten aus Belagerung, Marktmeldung, Kopfgeld, Taschendieben, Pennern (SW-631). Takt: Tag 40–80 s,
+Abend 20–40 s, spät (22–2) 15–35 s, Nacht (2–6) 120–300 s. Einstellungen Lebensglut.Gasthaus.Laut.* (Umkreis 25,
+TagMin/Max, AbendMin/Max, SpaetMin/Max, NachtMin/Max). Statistik gasthaus_laut. Nur Worte und Gesten.
+
+diff --git a/src/Ai/World/Rpg/SwWirtshaus.cpp b/src/Ai/World/Rpg/SwWirtshaus.cpp
+new file mode 100644
+index 0000000..2176383
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwWirtshaus.cpp
+@@ -0,0 +1,540 @@
++/*
++ * Silberwacht SW-658: Wirtshauslärm – Beschreibung im Kopf von SwWirtshaus.h
++ */
++
++#include "SwWirtshaus.h"
++
++#include "CellImpl.h"
++#include "DBCStores.h"
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "GridNotifiers.h"
++#include "GridNotifiersImpl.h"
++#include "SwBotAuction.h"
++#include "SwLebensglut.h"
++#include "SwStadtgespraech.h"
++#include "ObjectAccessor.h"
++#include "Player.h"
++#include "Playerbots.h"
++#include "Random.h"
++#include "RandomPlayerbotMgr.h"
++#include "ScriptMgr.h"
++#include "SwSchalter.h"
++#include "World.h"
++
++#include <algorithm>
++#include <ctime>
++#include <list>
++#include <random>
++#include <string>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
++
++namespace
++{
++    constexpr char const* NAME = "gasthaus-laut";
++    char const* const STADT[8] = {"Sturmwind", "Eisenschmiede", "Darnassus", "die Exodar",
++                                  "Orgrimmar", "Unterstadt",    "Donnerfels", "Silbermond"};
++
++    uint32 U(char const* key, uint32 def)
++    {
++        return SwBotAuction::Einstellung((std::string("Lebensglut.Gasthaus.Laut.") + key).c_str(), def);
++    }
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++    uint32 Stunde()
++    {
++        time_t const t = time_t(Now());
++        tm lt{};
++        localtime_r(&t, &lt);
++        return uint32(lt.tm_hour);
++    }
++
++    enum Phase : uint8 { TAG = 0, ABEND = 1, SPAET = 2, NACHT = 3 };
++    Phase PhaseJetzt()
++    {
++        uint32 const h = Stunde();
++        if (h >= 2 && h < 6)
++            return NACHT;
++        if (h >= 22 || h < 2)
++            return SPAET;
++        if (h >= 18)
++            return ABEND;
++        return TAG;
++    }
++
++    template <class T>
++    T const& Eins(std::vector<T> const& v) { return v[urand(0, uint32(v.size()) - 1)]; }
++
++    std::string Ersetze(std::string s, std::string const& was, std::string const& durch)
++    {
++        for (size_t i = s.find(was); i != std::string::npos; i = s.find(was, i + durch.size()))
++            s.replace(i, was.size(), durch);
++        return s;
++    }
++
++    std::string Gebiet(uint32 zone)
++    {
++        AreaTableEntry const* a = sAreaTableStore.LookupEntry(zone);
++        if (!a)
++            return "";
++        char const* n = a->area_name[sWorld->GetDefaultDbcLocale()];
++        return n && *n ? n : (a->area_name[0] ? a->area_name[0] : "");
++    }
++
++    // ---------------------------------------------------------------- Warteschlange (Antworten mit Tippzeit)
++    struct Spruch
++    {
++        ObjectGuid wer;
++        uint32 ab = 0;
++        std::string text;
++        uint32 geste = 0;
++        uint8 rausch = 0;   // > 0: Rausch mindestens so hoch setzen
++    };
++    std::vector<Spruch> g_warte;
++    uint32 g_letzterEingang = 0;
++
++    void Spaeter(Player* wer, uint32 sek, std::string const& text, uint32 geste = 0, uint8 rausch = 0)
++    {
++        g_warte.push_back({wer->GetGUID(), Now() + sek, text, geste, rausch});
++    }
++
++    void Ausgeben(uint32 now)
++    {
++        for (auto it = g_warte.begin(); it != g_warte.end();)
++        {
++            if (it->ab > now)
++            {
++                ++it;
++                continue;
++            }
++            Player* p = ObjectAccessor::FindConnectedPlayer(it->wer);
++            if (p && p->IsInWorld() && p->IsAlive() && !p->IsInCombat() && !p->IsBeingTeleported())
++            {
++                if (it->rausch && p->GetDrunkValue() < it->rausch)
++                    p->SetDrunkValue(it->rausch);
++                if (it->geste)
++                    p->HandleEmoteCommand(it->geste);
++                if (!it->text.empty())
++                    SwStadtgespraech::Sagen(p, it->text);
++            }
++            it = g_warte.erase(it);
++        }
++    }
++
++    // ---------------------------------------------------------------- Fakten aus der Welt (alle 10 min)
++    struct Fakten
++    {
++        std::string belagerung;          // „Sturmwind ist gefallen“
++        std::string markt[2];            // Titel der letzten Marktmeldung je Fraktion (0 Allianz, 1 Horde)
++        std::string gesucht;             // Name
++        uint32 kopfgeldGold = 0;
++        uint32 diebe = 0;                // Diebstähle in 24 Std.
++        std::vector<std::string> penner[8];  // Penner je Heimatstadt
++        uint32 bis = 0;
++    };
++    Fakten g_f;
++
++    void FaktenLaden(uint32 now)
++    {
++        if (now < g_f.bis)
++            return;
++        Fakten f;
++        f.bis = now + 600;
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT city, outcome FROM sw_livemap_siege_history WHERE ended > UNIX_TIMESTAMP() - 86400 "
++                "ORDER BY ended DESC LIMIT 1"))
++        {
++            uint8 const c = r->Fetch()[0].Get<uint8>();
++            if (c < 8)
++            {
++                std::string s = STADT[c];
++                s[0] = char(std::toupper(s[0]));
++                f.belagerung = s + (r->Fetch()[1].Get<std::string>() == "gefallen" ? " ist gefallen"
++                                                                                   : " hat dem Angriff standgehalten");
++            }
++        }
++        for (uint8 i = 0; i < 2; ++i)
++            if (QueryResult r = CharacterDatabase.Query(
++                    "SELECT titel FROM sw_boerse_meldung WHERE haus = {} AND zeit > UNIX_TIMESTAMP() - 86400 "
++                    "ORDER BY zeit DESC LIMIT 1",
++                    i ? 6 : 2))
++                f.markt[i] = r->Fetch()[0].Get<std::string>();
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT name, kopfgeld FROM sw_lg_kopfgeld WHERE taten > 0 AND kopfgeld >= 10000 "
++                "ORDER BY kopfgeld DESC LIMIT 1"))
++        {
++            f.gesucht = r->Fetch()[0].Get<std::string>();
++            f.kopfgeldGold = uint32(r->Fetch()[1].Get<uint64>() / 10000);
++        }
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT COUNT(*) FROM sw_lg_ereignis WHERE art = 'diebstahl' AND zeit > UNIX_TIMESTAMP() - 86400"))
++            f.diebe = uint32(r->Fetch()[0].Get<uint64>());
++        if (QueryResult r = CharacterDatabase.Query(
++                "SELECT s.heimat, c.name FROM sw_bot_sucht s JOIN characters c ON c.guid = s.guid WHERE s.stufe = 3"))
++            do
++            {
++                uint8 const h = r->Fetch()[0].Get<uint8>();
++                if (h < 8)
++                    f.penner[h].push_back(r->Fetch()[1].Get<std::string>());
++            } while (r->NextRow());
++        g_f = f;
++    }
++
++    // ---------------------------------------------------------------- Inhalte
++    struct Faden
++    {
++        std::string auf;
++        std::vector<std::string> antworten;
++    };
++
++    std::vector<Faden> const& Gespraeche()
++    {
++        static std::vector<Faden> const f = {
++            {"Wie läuft's bei dir?", {"Kann nicht klagen. Und selbst?", "Frag lieber nicht.", "Besser, seit ich hier sitze!"}},
++            {"Die Preise beim Händler steigen jeden Tag.", {"Frag mich mal. Fürs Brot zahl ich mich dumm und dämlich.", "Deshalb trink ich lieber, das macht auch satt.", "Früher war alles billiger."}},
++            {"Morgen geht's wieder raus.", {"Pass auf dich auf da draußen.", "Wohin denn?", "Nimm mich mit, ich hab eh nichts vor."}},
++            {"Was für ein Tag.", {"Du sagst es. Prost!", "Und er ist noch nicht vorbei!", "Erzähl!"}},
++            {"Der Wirt hier zapft ein ordentliches Bier.", {"Besser als das Gesöff in der letzten Stadt.", "Ordentlich? Das ist Wasser mit Schaum!", "Darauf trink ich!"}},
++            {"Wo warst du zuletzt unterwegs?", {"Hier und da. Viel gesehen, wenig verdient.", "Frag nicht. Spinnen. Überall Spinnen.", "Im Brachland. Staub, nichts als Staub."}},
++            {"Ich spar auf ein neues Schwert.", {"Spar lieber auf ein Zimmer.", "Was ist mit dem alten passiert?", "Und ich auf ein Reittier. Seit drei Jahren."}},
++            {"Kennt jemand einen guten Lehrer für Bergbau?", {"Frag den Wirt, der kennt jeden.", "Bergbau? Da wirst du nur dreckig.", "Am Markt hängt ein Aushang."}},
++            {"Hat einer von euch schon mal einen Drachen gesehen?", {"Einmal. Von sehr, sehr weit weg.", "Nur auf Bildern, und das reicht mir.", "Ich hab mal einen Welpen erschlagen. Zählt das?"}},
++            {"Ich sag euch, die Murlocs planen was.", {"Mrglglgl!", "Du hast zu viel getrunken.", "Ich glaub dir. Diese Augen...!"}},
++            {"Weiß jemand, wann das nächste Fest ist?", {"Bald, hoffe ich. Ich brauch was zu feiern.", "Jeden Abend hier ist ein Fest!", "Frag die Zeitung."}},
++            {"Meine Füße bringen mich um.", {"Kauf dir endlich ein Reittier.", "Zieh die Stiefel aus... nein, lass sie lieber an!", "Willkommen im Klub."}},
++            {"Wer hat eigentlich die letzte Runde bezahlt?", {"Ich nicht!", "Du warst dran, glaub ich.", "Der Wirt schreibt's schon auf."}},
++            {"Ich hab heute fast mein ganzes Gold beim Würfeln verloren.", {"Fast? Dann hast du ja noch was!", "Das passiert mir jeden Abend.", "Spiel nie gegen Trolle."}},
++        };
++        return f;
++    }
++
++    // Fakten-Gespräche (leer, wenn es nichts gibt)
++    std::vector<Faden> Neuigkeiten(Player* hoerer)
++    {
++        std::vector<Faden> f;
++        if (!g_f.belagerung.empty())
++            f.push_back({"Habt ihr gehört? " + g_f.belagerung + "!",
++                         {"Ja, schlimme Sache.", "Ich war dabei, ich schwör's!", "Darauf trinken wir!", "Das kommt davon, wenn die Wachen schlafen."}});
++        std::string const& markt = g_f.markt[hoerer->GetTeamId() == TEAM_HORDE ? 1 : 0];
++        if (!markt.empty())
++            f.push_back({"Am Markt erzählen sie: " + markt + ".",
++                         {"Dann kauf ich morgen gar nichts.", "Die Händler finden immer einen Grund.", "Mir egal, solange das Bier bleibt."}});
++        if (!g_f.gesucht.empty())
++            f.push_back({"Auf " + g_f.gesucht + " sind " + std::to_string(g_f.kopfgeldGold) + " Gold Kopfgeld ausgesetzt!",
++                         {"Den hab ich gestern noch gesehen!", "So viel? Da lohnt sich die Jagd.", "Lasst die Finger davon, der ist gefährlich."}});
++        if (g_f.diebe >= 3)
++            f.push_back({"Passt auf eure Beutel auf. Heute wurde schon " + std::to_string(g_f.diebe) + " Mal gestohlen.",
++                         {"Meiner ist leer, da gibt's nichts zu holen.", "Die Wache schläft wohl wieder.", "*hält seinen Beutel fest*"}});
++        return f;
++    }
++
++    std::vector<std::string> const& WirtRufe()
++    {
++        static std::vector<std::string> const r = {"Wirt! Noch eine Runde!", "Wirt, der Krug ist leer!", "He, Wirt! Hier verdurstet einer!",
++                                                   "Noch ein Bier, und zwar ein großes!", "Wirt, bring was zu essen, ich verhungere!",
++                                                   "Wirt! Hast du was Stärkeres als diese Plörre?"};
++        return r;
++    }
++    std::vector<std::string> const& Trinksprueche()
++    {
++        static std::vector<std::string> const r = {"Auf {stadt}!", "Auf die Gefallenen!", "Auf uns, und auf alle, die uns nicht leiden können!",
++                                                   "Hoch die Krüge!", "Auf das Gold, das wir morgen finden!", "Auf den Wirt!"};
++        return r;
++    }
++    std::vector<std::string> const& Chor()
++    {
++        static std::vector<std::string> const r = {"Prost!", "Zum Wohl!", "Hoch die Krüge!", "Darauf trink ich!", "Prooost!", "Jawoll!"};
++        return r;
++    }
++    std::vector<std::pair<std::string, std::string>> const& Witze()
++    {
++        static std::vector<std::pair<std::string, std::string>> const w = {
++            {"Kommt ein Gnom in eine Taverne...", "...und der Wirt fragt: Wo ist er denn?"},
++            {"Warum nehmen Zwerge nie ein Bad?", "Weil der Bart sonst nüchtern wird!"},
++            {"Was sagt ein Untoter im Gasthaus?", "Ein Bier, und lasst mein Bein in Ruhe!"},
++            {"Wisst ihr, warum Murlocs nie lügen?", "Weil niemand versteht, was sie sagen!"},
++            {"Ein Paladin, ein Schurke und ein Magier gehen in eine Taverne.", "Nur zwei kommen raus. Der Schurke ist noch drin, aber keiner sieht ihn."},
++            {"Mein Hexenmeister-Freund sagt, er hat eine Seele gefangen.", "Ich hab ihm gesagt, dass das die Rechnung vom Wirt war."},
++        };
++        return w;
++    }
++    std::vector<std::string> const& Lachen()
++    {
++        static std::vector<std::string> const r = {"Hahaha!", "Der war gut!", "*lacht laut*", "Hör auf, ich kann nicht mehr!", "Den kannte ich schon. Trotzdem gut!"};
++        return r;
++    }
++    std::vector<std::string> const& Lieder()
++    {
++        static std::vector<std::string> const r = {
++            "*singt* Ein Krug für mich, ein Krug für dich...",
++            "*singt* Wir zogen aus nach Westfall, und kamen nie zurück...",
++            "*singt* Oh, Gastwirt mein, schenk ein, schenk ein!",
++            "*singt* Die Nacht ist lang, das Bier ist kalt...",
++        };
++        return r;
++    }
++    std::vector<std::string> const& LiedFolge()
++    {
++        static std::vector<std::string> const r = {"*singt mit* ...und morgen schaun wir weiter!", "*grölt* SCHENK EIN!", "*singt schief mit*",
++                                                   "Ihr singt furchtbar! *singt trotzdem mit*"};
++        return r;
++    }
++    std::vector<std::string> const& Lallen()
++    {
++        static std::vector<std::string> const r = {"Isch... isch bin nisch betrunken... hicks.", "Wer hat den Boden so schief gemacht?",
++                                                   "Ihr seid meine... meine besten Freunde! Alle!", "Noch... noch einen. Den letzten. Wirklich.",
++                                                   "Hicks! Wo... wo bin ich hier eigentlich?", "Ich könnte jetzt einen Drachen besiegen! Hicks."};
++        return r;
++    }
++    std::vector<std::string> const& Klagen()
++    {
++        static std::vector<std::string> const r = {"Wirt, schreib's an... ich zahl morgen.", "Mein letztes Kupfer, und das geht für Bier drauf.",
++                                                   "Hat einer von euch ein paar Silberlinge übrig?", "Früher hatte ich mal ein Zimmer hier oben..."};
++        return r;
++    }
++    std::vector<std::string> const& KlageAntwort()
++    {
++        static std::vector<std::string> const r = {"Das sagst du jeden Abend.", "Na komm, einen geb ich dir aus.", "Such dir endlich Arbeit!",
++                                                   "Wir sitzen alle im selben Boot."};
++        return r;
++    }
++    std::vector<std::string> const& Nacht()
++    {
++        static std::vector<std::string> const r = {"Chrrr... chrrr...", "Psst! Die anderen schlafen schon.", "*gähnt*",
++                                                   "Wo... wo ist mein Zimmer?", "Einer geht noch... *nickt ein*", "Mmh... noch fünf Minuten..."};
++        return r;
++    }
++    std::vector<std::string> const& Gruesse()
++    {
++        static std::vector<std::string> const r = {"Na, Fremder! Setz dich zu uns!", "Mach die Tür zu, es zieht!",
++                                                   "He, schaut mal, wer da reinkommt!", "Willkommen! Der Wirt beißt nicht. Meistens.",
++                                                   "Noch einer! Wirt, wir brauchen mehr Krüge!"};
++        return r;
++    }
++
++    // ---------------------------------------------------------------- ein Ereignis in der Stube
++    void Ereignis(std::vector<Player*>& leute, Player* hoerer, Phase phase, uint32 heimatStadt)
++    {
++        std::shuffle(leute.begin(), leute.end(), std::mt19937(urand(0, 0xFFFFFF)));
++        Player* a = leute[0];
++        std::string const stadt = Gebiet(hoerer->GetZoneId());
++        auto andere = [&](uint32 n) {
++            std::vector<Player*> o(leute.begin() + 1, leute.end());
++            o.resize(std::min<size_t>(o.size(), n));
++            return o;
++        };
++        if (phase == NACHT)
++        {
++            Spaeter(a, 0, Eins(Nacht()), urand(0, 1) ? EMOTE_ONESHOT_NONE : uint32(EMOTE_ONESHOT_TALK));
++            return;
++        }
++        bool const spaet = phase == SPAET;
++        // Gewichte: Gespräch, Neuigkeit, Wirt, Trinkspruch, Witz, Würfel, Klage, Lied, Lallen
++        std::vector<Faden> const neu = Neuigkeiten(hoerer);
++        uint32 const g[9] = {30, neu.empty() ? 0u : 18u, 12, spaet ? 16u : 10u, 10, 6,
++                             SwLebensglut::LageVon(a) >= SwLebensglut::LAGE_PLEITE ? 10u : 0u, spaet ? 12u : 2u, spaet ? 14u : 3u};
++        uint32 sum = 0;
++        for (uint32 x : g)
++            sum += x;
++        uint32 r = urand(0, sum - 1), art = 0;
++        while (r >= g[art])
++            r -= g[art++];
++        uint8 const rausch = spaet ? 70 : 0;
++        switch (art)
++        {
++            case 0:
++            case 1:
++            {
++                Faden const& f = art == 0 ? Eins(Gespraeche()) : Eins(neu);
++                Spaeter(a, 0, f.auf, EMOTE_ONESHOT_TALK);
++                uint32 t = 0;
++                std::vector<std::string> ant = f.antworten;
++                std::shuffle(ant.begin(), ant.end(), std::mt19937(urand(0, 0xFFFFFF)));
++                uint32 i = 0;
++                for (Player* b : andere(urand(1, 3)))
++                {
++                    t += urand(4, 8);
++                    Spaeter(b, t, ant[i++ % ant.size()], urand(0, 2) ? EMOTE_ONESHOT_TALK : EMOTE_ONESHOT_LAUGH, rausch);
++                }
++                break;
++            }
++            case 2:
++                Spaeter(a, 0, Eins(WirtRufe()), EMOTE_ONESHOT_SHOUT, rausch);
++                if (leute.size() > 1 && urand(0, 1))
++                    Spaeter(leute[1], urand(3, 5), "Für mich auch einen!", EMOTE_ONESHOT_SHOUT);
++                break;
++            case 3:
++            {
++                Spaeter(a, 0, Ersetze(Eins(Trinksprueche()), "{stadt}", stadt.empty() ? "uns" : stadt), EMOTE_ONESHOT_CHEER, rausch);
++                uint32 t = 2;
++                for (Player* b : andere(urand(2, 4)))
++                    Spaeter(b, t += urand(1, 2), Eins(Chor()), EMOTE_ONESHOT_CHEER, rausch);
++                break;
++            }
++            case 4:
++            {
++                auto const& w = Eins(Witze());
++                Spaeter(a, 0, w.first, EMOTE_ONESHOT_TALK);
++                Spaeter(a, urand(5, 7), w.second, EMOTE_ONESHOT_LAUGH);
++                uint32 t = 8;
++                for (Player* b : andere(urand(1, 3)))
++                    Spaeter(b, t += urand(1, 2), Eins(Lachen()), EMOTE_ONESHOT_LAUGH);
++                break;
++            }
++            case 5:
++                Spaeter(a, 0, "Wer würfelt mit? Einsatz ein Silberling!", EMOTE_ONESHOT_SHOUT);
++                for (Player* b : andere(urand(1, 2)))
++                    Spaeter(b, urand(3, 6), Eins(std::vector<std::string>{"Bin dabei!", "Gegen dich? Immer!", "Nur wenn du nicht wieder schummelst."}),
++                            EMOTE_ONESHOT_YES);
++                break;
++            case 6:
++                Spaeter(a, 0, Eins(Klagen()), EMOTE_ONESHOT_CRY);
++                if (leute.size() > 1)
++                    Spaeter(leute[1], urand(4, 7), Eins(KlageAntwort()), EMOTE_ONESHOT_TALK);
++                break;
++            case 7:
++            {
++                Spaeter(a, 0, Eins(Lieder()), EMOTE_ONESHOT_CHEER, 60);
++                uint32 t = 5;
++                for (Player* b : andere(urand(1, 3)))
++                    Spaeter(b, t += urand(3, 5), Eins(LiedFolge()), EMOTE_ONESHOT_CHEER, 60);
++                break;
++            }
++            default:
++                Spaeter(a, 0, Eins(Lallen()), EMOTE_ONESHOT_LAUGH, 90);
++                if (leute.size() > 1 && urand(0, 1))
++                    Spaeter(leute[1], urand(4, 6), Eins(std::vector<std::string>{"Du hast genug für heute.", "Setz dich hin, bevor du umfällst.",
++                                                                                  "Bringt den mal ins Bett!"}),
++                            EMOTE_ONESHOT_LAUGH);
++                break;
++        }
++        // Penner der Stadt (Trunksucht) als Gesprächsstoff – selten, nur wenn es welche gibt
++        if (heimatStadt < 8 && !g_f.penner[heimatStadt].empty() && leute.size() > 1 && urand(0, 99) < 8)
++        {
++            std::string const& p = Eins(g_f.penner[heimatStadt]);
++            Spaeter(leute[1], 20, "Habt ihr " + p + " gesehen? Sitzt nur noch auf der Straße und säuft.", EMOTE_ONESHOT_TALK);
++            if (leute.size() > 2)
++                Spaeter(leute[2], 26, Eins(std::vector<std::string>{"Armer Kerl.", "Selbst schuld.", "Hätte jedem von uns passieren können."}),
++                        EMOTE_ONESHOT_NO);
++        }
++        SwLebensglut::Zaehle("gasthaus_laut", 1, 0);
++    }
++
++    // Heimatstadt der Hauptstadt, in der der Hörer ist (für die Penner); 255 = keine
++    uint8 StadtVonZone(uint32 zone)
++    {
++        switch (zone)
++        {
++            case 1519: return 0;
++            case 1537: return 1;
++            case 1657: return 2;
++            case 3557: return 3;
++            case 1637: return 4;
++            case 1497: return 5;
++            case 1638: return 6;
++            case 3487: return 7;
++            default: return 255;
++        }
++    }
++
++    std::unordered_map<uint32, uint32> g_naechst;  // echter Spieler (Low-GUID) → nächstes Ereignis
++    std::unordered_set<uint32> g_drin;             // echte Spieler, die gerade in einem Gasthaus sind
++    uint32 g_takt = 0;
++
++    void Takt()
++    {
++        uint32 const now = Now();
++        if (now < g_takt)
++            return;
++        g_takt = now + 1;
++        Ausgeben(now);
++        if (SwSchalter::Notbremse() || SwSchalter::StufeVon(NAME) == SwSchalter::Stufe::Aus)
++        {
++            g_drin.clear();
++            return;
++        }
++        Phase const phase = PhaseJetzt();
++        float const umkreis = float(std::clamp<uint32>(U("Umkreis", 25), 10, 60));
++        std::vector<Player*> echte = sRandomPlayerbotMgr.GetPlayers();
++        std::unordered_set<uint32> drin;
++        bool geladen = false;
++        for (Player* p : echte)
++        {
++            if (!p || !p->IsInWorld() || !p->HasRestFlag(REST_FLAG_IN_TAVERN) || p->IsGameMaster() ||
++                !SwSchalter::Gilt(NAME, p))
++                continue;
++            uint32 const key = p->GetGUID().GetCounter();
++            drin.insert(key);
++            // zwei echte Spieler in derselben Stube: der mit der kleineren GUID führt
++            bool fuehrt = true;
++            for (Player* q : echte)
++                if (q && q != p && q->IsInWorld() && q->GetMapId() == p->GetMapId() && q->HasRestFlag(REST_FLAG_IN_TAVERN) &&
++                    q->GetGUID().GetCounter() < key && q->GetExactDist(p) < umkreis && SwSchalter::Gilt(NAME, q))
++                    fuehrt = false;
++            if (!fuehrt)
++                continue;
++            bool const neuDrin = !g_drin.count(key);
++            uint32& naechst = g_naechst[key];
++            if (!neuDrin && now < naechst)
++                continue;
++            // Bots in der Stube
++            std::list<Player*> nah;
++            Acore::AnyPlayerInObjectRangeCheck check(p, umkreis, true, true);
++            Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> searcher(p, nah, check);
++            Cell::VisitObjects(p, searcher, umkreis);
++            std::vector<Player*> leute;
++            for (Player* b : nah)
++                if (b != p && GET_PLAYERBOT_AI(b) && sRandomPlayerbotMgr.IsRandomBot(b) && b->IsAlive() && !b->IsInCombat() &&
++                    !b->IsBeingTeleported() && (b->HasRestFlag(REST_FLAG_IN_TAVERN) || b->GetExactDist(p) < 15.0f))
++                    leute.push_back(b);
++            if (leute.size() < 2)
++            {
++                naechst = now + 30;
++                continue;
++            }
++            if (!geladen)
++            {
++                FaktenLaden(now);
++                geladen = true;
++            }
++            // Wer hereinkommt, wird begrüßt (nicht nachts, höchstens alle 30 s irgendwo)
++            if (neuDrin && phase != NACHT && now >= g_letzterEingang + 30)
++            {
++                g_letzterEingang = now;
++                Player* b = leute[urand(0, uint32(leute.size()) - 1)];
++                b->SetFacingToObject(p);
++                Spaeter(b, 2, Eins(Gruesse()), EMOTE_ONESHOT_WAVE);
++                naechst = now + 12;
++                continue;
++            }
++            Ereignis(leute, p, phase, StadtVonZone(p->GetZoneId()));
++            switch (phase)
++            {
++                case NACHT: naechst = now + urand(U("NachtMin", 120), std::max(U("NachtMin", 120), U("NachtMax", 300))); break;
++                case SPAET: naechst = now + urand(U("SpaetMin", 15), std::max(U("SpaetMin", 15), U("SpaetMax", 35))); break;
++                case ABEND: naechst = now + urand(U("AbendMin", 20), std::max(U("AbendMin", 20), U("AbendMax", 40))); break;
++                default: naechst = now + urand(U("TagMin", 40), std::max(U("TagMin", 40), U("TagMax", 80))); break;
++            }
++        }
++        g_drin = drin;
++        if (g_naechst.size() > 500)
++            g_naechst.clear();
++    }
++
++    class WirtshausWorldScript : public WorldScript
++    {
++    public:
++        WirtshausWorldScript() : WorldScript("SwWirtshausWorldScript", {WORLDHOOK_ON_UPDATE}) {}
++        void OnUpdate(uint32 /*diff*/) override
++        {
++            if (SwLebensglut::An())
++                Takt();
++        }
++    };
++}
++
++namespace SwWirtshaus
++{
++    void AddScripts() { new WirtshausWorldScript(); }
++}
+diff --git a/src/Ai/World/Rpg/SwWirtshaus.h b/src/Ai/World/Rpg/SwWirtshaus.h
+new file mode 100644
+index 0000000..25d2cfe
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwWirtshaus.h
+@@ -0,0 +1,24 @@
++/*
++ * Silberwacht SW-658: Wirtshauslärm (Schalter „gasthaus-laut“, docs/schalter.md – gilt nach dem echten Spieler)
++ *
++ * Ist ein echter Spieler im Gasthaus (Rast-Flag Taverne), reden die Zufallsbots um ihn herum (Umkreis
++ * Gasthaus.Laut.Umkreis 25 m, Sagen-Reichweite, egal ob sie sitzen oder stehen) hörbar: Gespräche mit 2–4 Beteiligten (Antworten mit
++ * Tippzeit), Rufe zum Wirt, Trinksprüche im Chor, Witze mit Lachen, Würfelrufe, Klagen der Armen, spät Lieder und
++ * Lallen. Inhalte auch aus echten Ereignissen: letzte Belagerung, Marktmeldung der Fraktion, höchstes Kopfgeld,
++ * Taschendiebe des Tages, Penner der Stadt (Trunksucht SW-631). Wer neu hereinkommt, wird begrüßt.
++ * Takt nach Tageszeit: tagsüber alle 40–80 s, abends (18–22) 20–40 s, spät (22–2) 15–35 s und betrunkener, nachts
++ * (2–6) nur vereinzelt (Schnarchen, Flüstern, ein letzter Trinker). Gilt je Gasthaus für den echten Spieler mit der
++ * kleinsten GUID (zwei Spieler am selben Tisch hören dasselbe, nicht doppelt so viel).
++ * Nur Worte und Gesten: nichts wird gekauft oder bezahlt (das macht das Gasthausleben 0147).
++ * Alles im Welt-Thread; Sprechen ohne Chat-Haken (SwStadtgespraech::Sagen, kein LLM-Echo).
++ */
++
++#ifndef SW_WIRTSHAUS_H
++#define SW_WIRTSHAUS_H
++
++namespace SwWirtshaus
++{
++    void AddScripts();
++}
++
++#endif
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index b09287f..509a2bc 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -11,6 +11,7 @@
+ #include "SwBotHandel.h"
+ #include "SwGasthaus.h"
+ #include "SwTrunksucht.h"
++#include "SwWirtshaus.h"
+ #include "SwKriminalitaet.h"
+ #include "SwStadtgespraech.h"
+ #include "SwBotWaechter.h"
+@@ -687,6 +688,7 @@ void AddPlayerbotsScripts()
+     SwKriminalitaet::AddScripts();      // SW 0107 (SW-399)
+     SwGasthaus::AddScripts();           // SW 0147 (SW-549)
+     SwTrunksucht::AddScripts();          // SW-631 Trunksucht (Schalter trunksucht)
++    SwWirtshaus::AddScripts();           // SW-658 Wirtshauslärm (Schalter gasthaus-laut)
+     SwBotWaechter::AddScripts();  // SW 0101 (SW-404)
+     SwSchwerkraft::AddScripts();  // SW 0122 (SW-404)
+     new PlayerbotsMiscScript();

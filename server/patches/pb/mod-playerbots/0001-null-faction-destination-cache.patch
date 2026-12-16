@@ -1,0 +1,16 @@
+mod-playerbots (nur pb): PrepareDestinationCache dereferenziert factionEntry ohne
+Null-Check. Flightmaster/Innkeeper mit ungültiger faction (Repack-Custom-NPCs) -> Segfault beim Start.
+
+diff --git a/src/Mgr/Travel/TravelMgr.cpp b/src/Mgr/Travel/TravelMgr.cpp
+index 4e86350..7838161 100644
+--- a/src/Mgr/Travel/TravelMgr.cpp
++++ b/src/Mgr/Travel/TravelMgr.cpp
+@@ -4773,6 +4773,8 @@ void TravelMgr::PrepareDestinationCache()
+                 creatureTemplate->Entry != 3838 && creatureTemplate->Entry != 29480)
+         {
+             FactionTemplateEntry const* factionEntry = sFactionTemplateStore.LookupEntry(creatureTemplate->faction);
++            if (!factionEntry) // Custom-NPCs mit ungültiger faction -> sonst Nullzeiger beim Start
++                continue;
+             bool forHorde = !(factionEntry->hostileMask & 4);
+             bool forAlliance = !(factionEntry->hostileMask & 2);
+ 

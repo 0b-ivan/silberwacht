@@ -1,0 +1,299 @@
+SW 0079: Bots folgen ihrem Spieler auf Aufzüge und Bahnen, Rückholen ohne Weg (SW-106, Epic SW-46)
+
+Bots, die einem echten Spieler folgen, stiegen nur in Schiffe und Zeppeline mit ein; Aufzüge und Bahnen (StaticTransport)
+waren ausgenommen, ein Rückholen zum Spieler war auskommentiert. Bot-Gruppen blieben an jedem Aufzug zurück.
+- Mit einsteigen, mitfahren, auf der Ebene des Spielers aussteigen: steht der Spieler auf einem Aufzug/Wagen und der Bot auf derselben Ebene (< 3 yd Höhe, < 25 yd), läuft
+  der Bot auf die Plattform und fährt als Fahrgast mit (Playerbots.Sw.Folgen.Aufzug).
+- Rückholen: kommt der Bot dem Spieler RueckholenSek (15) lang nicht näher und gibt es keinen Weg (steil darüber/darunter
+  oder kein vollständiger Pfad), setzt er sich neben den Spieler. Nicht im Kampf, nicht im Schlachtfeld, nicht auf Schiff/
+  Zeppelin (Playerbots.Sw.Folgen.Rueckholen, Log „[SW Folgen]“).
+
+diff --git a/src/Ai/Base/Actions/FollowActions.cpp b/src/Ai/Base/Actions/FollowActions.cpp
+index be44fd8..2063abc 100644
+--- a/src/Ai/Base/Actions/FollowActions.cpp
++++ b/src/Ai/Base/Actions/FollowActions.cpp
+@@ -14,9 +14,17 @@
+ #include "Playerbots.h"
+ #include "ServerFacade.h"
+ #include "Transport.h"
++#include "Config.h"
++#include "SwElevator.h"
++#include "SwTeleLog.h"
++#include "Log.h"
++#include "PathGenerator.h"
++#include "Timer.h"
+ #include <algorithm>
+ #include <array>
++#include <cfloat>
+ #include <cmath>
++#include <unordered_map>
+ 
+ namespace
+ {
+@@ -94,6 +102,97 @@ namespace
+         outZ = masterZ; // keep deck-level Z to encourage stepping onto the platform/boat
+         return true;
+     }
++
++    // SW 0079 Rückholen: kommt ein Bot seinem Spieler (echter Spieler) länger nicht näher und gibt es keinen Weg zu ihm
++    // (Aufzug oder Bahn ohne ihn abgefahren, andere Ebene, Absatz), setzt er sich neben ihn – wie früher das „I will there
++    // soon“ der Folgeaktion (dort auskommentiert, weil es auch bei bloßem Abstand teleportierte). Nicht im Kampf, nicht im
++    // Schlachtfeld, nicht auf Schiff oder Zeppelin (eigene Einstiegshilfe). Playerbots.Sw.Folgen.*
++    struct Folgezustand
++    {
++        float bestD = FLT_MAX;
++        uint32 seit = 0;   // seit wann kein Fortschritt (getMSTime)
++        uint32 letzt = 0;  // letzter Aufruf
++    };
++
++    bool Rueckholen(Player* bot, Player* master)
++    {
++        if (!sConfigMgr->GetOption<bool>("Playerbots.Sw.Folgen.Rueckholen", true))
++            return false;
++        if (!master || !IsRealPlayer(master) || !master->IsInWorld() || !bot->IsInWorld() ||
++            master->GetMapId() != bot->GetMapId() || master->IsBeingTeleported() || bot->IsBeingTeleported())
++            return false;
++        if (!bot->IsAlive() || !master->IsAlive() || bot->IsInCombat() || master->IsInCombat() || bot->IsInFlight() ||
++            master->IsInFlight() || bot->GetVehicle() || master->GetVehicle())
++            return false;
++        Map* map = bot->GetMap();
++        if (!map || map->IsBattlegroundOrArena())
++            return false;
++        Transport* mt = master->GetTransport();
++        Transport* bt = bot->GetTransport();
++        if ((mt && !mt->IsStaticTransport()) || (bt && !bt->IsStaticTransport()))
++            return false;
++
++        thread_local std::unordered_map<uint64, Folgezustand> zustand;
++        Folgezustand& z = zustand[bot->GetGUID().GetRawValue()];
++        uint32 const jetzt = getMSTime();
++        float const d = bot->GetExactDist(master);
++        if (!z.letzt || getMSTimeDiff(z.letzt, jetzt) > 5 * IN_MILLISECONDS)
++        {
++            z = Folgezustand{};
++            z.bestD = d;
++            z.seit = jetzt;
++        }
++        z.letzt = jetzt;
++        // echter Fortschritt: mindestens 15 % des Abstands (mind. 5 yd) – an einer Kante hin und her zu schieben zählt nicht
++        if (d < 12.0f || d + std::max(5.0f, z.bestD * 0.15f) < z.bestD)
++        {
++            z.bestD = std::min(z.bestD, d);
++            z.seit = jetzt;
++            return false;
++        }
++        uint32 const sek = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Folgen.RueckholenSek", 15);
++        if (getMSTimeDiff(z.seit, jetzt) < sek * IN_MILLISECONDS)
++            return false;
++        z.seit = jetzt;  // nächste Prüfung frühestens nach sek
++
++        // kein Weg? Steil über/unter dem Bot (mehr Höhe als Seitenabstand: Aufzug, Bahn, Absatz) oder kein vollständiger Pfad
++        float const dz = std::fabs(bot->GetPositionZ() - master->GetPositionZ());
++        float const d2 = bot->GetExactDist2d(master);
++        bool keinWeg = dz > 8.0f && dz > d2 * 0.8f;
++        if (!keinWeg)
++        {
++            PathGenerator path(bot);
++            path.CalculatePath(master->GetPositionX(), master->GetPositionY(), master->GetPositionZ());
++            keinWeg = (path.GetPathType() & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE)) != 0;
++        }
++        if (!keinWeg)
++            return false;
++
++        float const o = master->GetOrientation();
++        float const x = mt ? master->GetPositionX() : master->GetPositionX() - 1.5f * std::cos(o);
++        float const y = mt ? master->GetPositionY() : master->GetPositionY() - 1.5f * std::sin(o);
++        float const zz = master->GetPositionZ() + 0.5f;
++        if (sConfigMgr->GetOption<bool>("Playerbots.Sw.Folgen.Log", true))
++            LOG_INFO("playerbots", "[SW Folgen] {} holt zu {} auf ({:.0f} yd, {:.0f} yd Höhe{})", bot->GetName(),
++                     master->GetName(), d, dz, mt ? ", auf Aufzug/Bahn" : "");
++        if (bt)
++            bt->RemovePassenger(bot, true);
++        bot->GetMotionMaster()->Clear();
++        SwTeleLog(bot, "folgen-rueckholen", master->GetMapId(), x, y, zz);
++        if (mt)
++        {
++            // fährt der Spieler gerade (Bahn 42 yd/s): direkt auf den Wagen setzen und als Fahrgast anmelden – ein
++            // Teleport käme erst nach der Bestätigung an, dann ist der Wagen schon weiter
++            map->PlayerRelocation(bot, x, y, master->GetPositionZ(), o);
++            mt->AddPassenger(bot, true);
++            bot->StopMovingOnCurrentPos();
++            bot->SendMovementFlagUpdate();
++        }
++        else
++            bot->TeleportTo(master->GetMapId(), x, y, zz, o);
++        z = Folgezustand{};
++        return true;
++    }
+ }
+ 
+ bool FollowAction::Execute(Event /*event*/)
+@@ -110,6 +209,40 @@ bool FollowAction::Execute(Event /*event*/)
+         Transport* transport = nullptr;
+         bool masterOnTransport = false;
+ 
++        // SW 0079: Bot fährt auf einem Aufzug/Wagen, der Spieler ist schon ausgestiegen – auf seiner Ebene absteigen und zu
++        // ihm laufen, sonst weiter mitfahren (ohne das blieb er stehen und fuhr wieder hinunter)
++        if (Transport* bt = bot->GetTransport())
++        {
++            if (bt->IsStaticTransport() && master->GetTransport() != bt &&
++                sConfigMgr->GetOption<bool>("Playerbots.Sw.Folgen.Aufzug", true))
++            {
++                if (std::fabs(bot->GetPositionZ() - master->GetPositionZ()) >= 3.0f)
++                    return true;  // Kabine noch auf der anderen Ebene: mitfahren
++                bt->RemovePassenger(bot, true);
++                if (bot->GetExactDist2d(master) < 15.0f && IsMovingAllowed())
++                {
++                    float const o = master->GetOrientation();
++                    float const tx = master->GetPositionX() - 1.5f * std::cos(o);
++                    float const ty = master->GetPositionY() - 1.5f * std::sin(o);
++                    float const tz = master->GetPositionZ();
++                    if (bot->IsSitState())
++                        bot->SetStandState(UNIT_STAND_STATE_STAND);
++                    if (MotionMaster* mm = bot->GetMotionMaster())
++                    {
++                        mm->Clear();
++                        mm->MovePoint(0, tx, ty, tz, FORCED_MOVEMENT_NONE, 0.0f, 0.0f, false, false);
++                    }
++                    float delay = IN_MILLISECONDS * MoveDelay(bot->GetExactDist(tx, ty, tz));
++                    delay = std::clamp(delay, 0.0f, static_cast<float>(sPlayerbotAIConfig.MaxWaitForMove));
++                    AI_VALUE(LastMovement&, "last movement")
++                        .Set(mapId, tx, ty, tz, bot->GetOrientation(), delay, MovementPriority::MOVEMENT_NORMAL);
++                    ClearIdleState();
++                    return true;
++                }
++                // weiter weg: normal folgen (Wegfindung ab der Ebene des Spielers)
++            }
++        }
++
+         if (master->GetTransport())
+         {
+             transport = master->GetTransport();
+@@ -122,9 +255,24 @@ bool FollowAction::Execute(Event /*event*/)
+             masterOnTransport = (transport != nullptr);
+         }
+ 
+-        // Ignore static transports (elevators/trams): only keep boats/zeppelins here.
++        // Static transports (elevators/trams): SW 0079 – mit einsteigen, wenn der Spieler darauf steht und der Bot auf
++        // derselben Ebene nah dran ist. Das Einsteigen läuft per Luftlinie ohne Wegfindung; eine Kabine über oder unter
++        // dem Bot würde er sonst „anfliegen“ – darum vorher ganz ausgenommen.
+         if (transport && transport->IsStaticTransport())
+-            transport = nullptr;
++        {
++            bool mit = sConfigMgr->GetOption<bool>("Playerbots.Sw.Folgen.Aufzug", true) && masterOnTransport &&
++                       std::fabs(bot->GetPositionZ() - master->GetPositionZ()) < 3.0f &&
++                       bot->GetExactDist2d(master) < 25.0f;
++            // nur, wenn sie laut Fahrplan lange genug steht (sonst läuft der Bot in Schacht oder Gleisbett)
++            if (mit && bot->GetTransport() != transport)
++            {
++                float const speed = std::max(1.0f, bot->GetSpeed(MOVE_RUN));
++                uint32 const needMs = uint32(bot->GetExactDist(master) / speed * IN_MILLISECONDS) + 1500;
++                mit = SwElevator::StillFor(transport->ToStaticTransport()) >= needMs;
++            }
++            if (!mit)
++                transport = nullptr;
++        }
+ 
+         if (transport && map && bot->GetTransport() != transport)
+         {
+@@ -152,7 +300,17 @@ bool FollowAction::Execute(Event /*event*/)
+                 float edgeY = 0.0f;
+                 float edgeZ = 0.0f;
+ 
+-                if (masterOnTransport &&
++                if (transport->IsStaticTransport())
++                {
++                    // SW 0079: auf den Boden neben dem Spieler (die Kante des Wagens erkennt GetTransportForPos oft nicht)
++                    float const dxb = bot->GetPositionX() - master->GetPositionX();
++                    float const dyb = bot->GetPositionY() - master->GetPositionY();
++                    float const lb = std::max(0.1f, std::sqrt(dxb * dxb + dyb * dyb));
++                    destX = master->GetPositionX() + dxb / lb * 1.2f;
++                    destY = master->GetPositionY() + dyb / lb * 1.2f;
++                    destZ = master->GetPositionZ();
++                }
++                else if (masterOnTransport &&
+                     FindBoardingPointOnTransport(map, transport, master,
+                         master->GetPositionX(), master->GetPositionY(), master->GetPositionZ(),
+                         bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+@@ -205,6 +363,10 @@ bool FollowAction::Execute(Event /*event*/)
+     }
+     // end unified transport handling
+ 
++    // SW 0079: zurückgeblieben (kein Weg zum Spieler) – neben ihn setzen
++    if (Rueckholen(bot, master))
++        return true;
++
+     bool moved = false;
+     if (!target.empty())
+     {
+@@ -259,6 +421,13 @@ bool FollowAction::isUseful()
+     else
+         fTarget = AI_VALUE(Unit*, "group leader");
+ 
++    // SW 0079: auf einem Aufzug/Wagen ohne den Spieler bleibt Folgen an (Aussteigen auf seiner Ebene, siehe Execute)
++    if (Player* m = botAI->GetMaster())
++        if (Transport* bt = bot->GetTransport())
++            if (bt->IsStaticTransport() && m->GetTransport() != bt && m->GetMapId() == bot->GetMapId() &&
++                bot->GetExactDist2d(m) < 60.0f && sConfigMgr->GetOption<bool>("Playerbots.Sw.Folgen.Aufzug", true))
++                return true;
++
+     if (fTarget)
+     {
+         if (fTarget->HasUnitState(UNIT_STATE_IN_FLIGHT))
+diff --git a/src/Mgr/Travel/SwElevator.cpp b/src/Mgr/Travel/SwElevator.cpp
+index a5c684c..9bdf767 100644
+--- a/src/Mgr/Travel/SwElevator.cpp
++++ b/src/Mgr/Travel/SwElevator.cpp
+@@ -230,6 +230,39 @@ bool Levels(StaticTransport* st, float& lowZ, float& highZ, float deck)
+     return true;
+ }
+ 
++uint32 StillFor(StaticTransport* st)
++{
++    TransportAnimation const* anim = Anim(st);
++    if (!anim)
++        return 0;
++    auto lage = [anim](uint32 t)
++    {
++        TransportAnimationEntry const* prev = nullptr;
++        for (auto const& [time, node] : anim->Path)
++        {
++            if (time >= t)
++            {
++                if (!prev || time == t)
++                    return G3D::Vector3(node->X, node->Y, node->Z);
++                float const f = float(t - prev->TimeSeg) / float(time - prev->TimeSeg);
++                return G3D::Vector3(prev->X + f * (node->X - prev->X), prev->Y + f * (node->Y - prev->Y),
++                                    prev->Z + f * (node->Z - prev->Z));
++            }
++            prev = node;
++        }
++        return prev ? G3D::Vector3(prev->X, prev->Y, prev->Z) : G3D::Vector3(0, 0, 0);
++    };
++    uint32 const period = anim->TotalTime;
++    uint32 const now = st->GetPathProgress() % period;
++    G3D::Vector3 const p0 = lage(now);
++    if ((lage((now + 100) % period) - p0).length() > 0.25f)
++        return 0;
++    for (uint32 dt = 200; dt < period; dt += 100)
++        if ((lage((now + dt) % period) - p0).length() > 0.25f)
++            return dt - 100;
++    return period;
++}
++
+ uint32 Period(StaticTransport* st)
+ {
+     TransportAnimation const* anim = Anim(st);
+diff --git a/src/Mgr/Travel/SwElevator.h b/src/Mgr/Travel/SwElevator.h
+index 329b1b8..68f6770 100644
+--- a/src/Mgr/Travel/SwElevator.h
++++ b/src/Mgr/Travel/SwElevator.h
+@@ -65,6 +65,8 @@ bool Levels(StaticTransport* st, float& lowZ, float& highZ, float deck = 0.0f);
+ uint32 RemainingAt(StaticTransport* st, float levelZ, float deck = 0.0f);
+ // Takt des Aufzugs in ms (0 = keiner)
+ uint32 Period(StaticTransport* st);
++// SW 0079: ms, die die Kabine/der Wagen noch an der jetzigen Stelle steht (alle Achsen; 0 = fährt gerade)
++uint32 StillFor(StaticTransport* st);
+ // Standplatz des Bots auf der Plattform / am Warteplatz (je Bot leicht versetzt, damit sie nicht ineinander stehen)
+ G3D::Vector3 BoardPoint(Player* bot, SwElevatorDef const& def, float z);
+ // SW 0077: um die echte Kabinenmitte (schräge Aufzüge: Kriegshymnenfeste, Telredor fahren bis 19 yd seitlich)

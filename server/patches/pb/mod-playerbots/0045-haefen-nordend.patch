@@ -1,0 +1,297 @@
+SW 0045: Nach Nordend über die Häfen (Schiff und Zeppelin), Hafen-Vorhut
+
+Staging 20.11.2026: Nordend hatte keinen Ankunftsweg (Nordend.Gate = 0) – Bots wurden direkt in Nordend-Gebiete
+teleportiert. Entscheidung des Users: wie bei Blizzard mit Schiff und Zeppelin; zuerst Warten am Kai und Überfahrt per
+Teleport, echte Transporter als Ausbaustufe.
+- Häfen (Abfahrt am Hafen-/Zeppelinmeister, Ankunft am Dockmaster/Zeppelinmeister in Nordend):
+  Sturmwind → Valianzfeste, Menethil → Valgarde, Orgrimmar → Kriegshymnenfeste, Unterstadt → Vengeance Landing.
+- SwPortal::HafenAufbruch (in RandomTeleportForLevel nach dem Portal): ab Stufe 68 ohne Nordend-Merker an einen Kai der
+  eigenen Fraktion (Tundra oder Fjord je halb), Playerbots.Sw.Hafen.Chance (100). Solange er wartet, kein anderer Teleport,
+  und der Tagesablauf loggt ihn nicht aus.
+- SwPortal::HafenTick: nach Playerbots.Sw.Hafen.WartenMin..Max (180–600 s) Überfahrt an den Zielkai, Merker
+  sw_bot_ankunft welt 2 art 1 (damit gilt 0035 „frisch drüben“), Flugpunkt am Ankunftsort.
+- Wer übersetzen soll oder am Kai wartet, gilt als „frisch drüben“ (0035): kein automatisches Schlachtfeld bis zur Ankunft.
+- Hafen-Vorhut: eine Minute nach dem Start werden bis zu Playerbots.Sw.Hafen.Vorhut (120) ausgeloggte Bots ab 68 an den
+  vier Kais eingeloggt (docker/sw-erweiterung.sh stellt sie dorthin).
+- Wirkt mit Playerbots.Sw.Nordend.Gate = 1 und MaxPlayerLevel > 70 (sw setzt Gate ab Höchststufe 71).
+
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 34b1df1..e690881 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -2391,6 +2391,10 @@ void RandomPlayerbotMgr::RandomTeleportForLevel(Player* bot)
+     if (SwPortal::Aufbruch(bot))
+         return;
+ 
++    // SW 0045: ab Stufe 68 ohne Nordend-Merker an einen Hafen (Schiff/Zeppelin) statt direkt nach Nordend
++    if (SwPortal::HafenAufbruch(bot))
++        return;
++
+     // SW 0030: Ruheständler halten sich eher in Stadt und Gasthaus auf als in Questgebieten
+     if (uint32 swStadt = SwRetire::StadtChance(bot))
+     {
+diff --git a/src/Mgr/Travel/SwPortal.cpp b/src/Mgr/Travel/SwPortal.cpp
+index ca99cfe..31b4a24 100644
+--- a/src/Mgr/Travel/SwPortal.cpp
++++ b/src/Mgr/Travel/SwPortal.cpp
+@@ -6,6 +6,7 @@
+ #include "SwRetire.h"
+ 
+ #include <mutex>
++#include <sstream>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <vector>
+@@ -55,6 +56,31 @@ namespace
+         uint32 treppeBis = 0;     // so lange erst noch auf der Treppe bleiben
+     };
+ 
++    // SW 0045: Häfen nach Nordend (Abfahrt in Azeroth am Hafenmeister/Zeppelinmeister, Ankunft am Kai in Nordend)
++    struct Hafen
++    {
++        uint32 map;
++        float x, y, z;
++        float zx, zy, zz, zo;
++        bool allianz;
++        char const* von;
++        char const* nach;
++    };
++    constexpr Hafen HAEFEN[] = {
++        {0, -8302.7f, 1402.0f, 5.3f, 2235.7f, 5129.3f, 5.4f, 1.0f, true, "Sturmwind", "Valianzfeste"},        // Leesha Tannerby → Nelno Copperbeam
++        {0, -3726.6f, -576.8f, 4.6f, 594.5f, -5104.7f, 5.3f, 1.0f, true, "Menethil", "Valgarde"},             // Ludin Farrow → Basil Crowe
++        {1, 1174.1f, -4152.4f, 51.7f, 2817.7f, 6177.1f, 122.2f, 2.0f, false, "Orgrimmar", "Kriegshymnenfeste"},// Greeb Ramrocket → Nargo Screwbore
++        {0, 2058.0f, 357.8f, 82.6f, 1975.0f, -6095.2f, 67.2f, 1.0f, false, "Unterstadt", "Vengeance Landing"}, // Meefi Farthrottle → Drenk Spannerspark
++    };
++    constexpr uint8 HAFEN_OFFEN = 255;   // Vorhut: Hafen wird beim ersten Tick nach dem Einloggen bestimmt
++    struct HafenZustand
++    {
++        uint8 hafen = HAFEN_OFFEN;
++        uint32 abfahrt = 0;
++    };
++    std::unordered_map<uint32, HafenZustand> gHafen;
++    std::vector<uint32> gHafenVorhut;
++
+     std::mutex gMutex;
+     bool gGeladen = false;
+     std::unordered_set<uint64> gAngekommen;            // (guid << 8) | welt
+@@ -229,6 +255,11 @@ namespace SwPortal
+             return false;
+         if (Unterwegs(bot) || FlugFaellig(bot))
+             return true;
++        // SW 0045: wer nach Nordend übersetzen soll (ab 68 ohne Nordend-Merker) oder am Kai wartet, geht erst nach der
++        // Ankunft ins Schlachtfeld (Staging 21.11.: 15 von 40 70ern standen in der Kriegshymnenschlucht statt am Kai)
++        if (HafenAktiv() && bot->GetLevel() >= 68 && bot->GetSession() && bot->GetSession()->Expansion() >= 2 &&
++            !Angekommen(bot, WELT_NORDEND))
++            return true;
+         uint32 const stunden = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Portal.BleibenStunden", 6);
+         std::lock_guard<std::mutex> lock(gMutex);
+         LadenUnterSperre();
+@@ -320,10 +351,136 @@ namespace SwPortal
+     bool WantsOnline(uint32 guid)
+     {
+         std::lock_guard<std::mutex> lock(gMutex);
++        if (gHafen.count(guid))   // SW 0045: wartet am Kai auf die Überfahrt
++            return true;
+         auto it = gZustand.find(guid);
+         return it != gZustand.end() && (it->second.unterwegsBis > Jetzt() || it->second.flugOffen);
+     }
+ 
++    // ---------------------------------------------------------------- SW 0045: Häfen nach Nordend
++    bool HafenAktiv()
++    {
++        return sPlayerbotAIConfig.SwPortalEnable && sPlayerbotAIConfig.SwNordendGate &&
++               sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL) > 70;
++    }
++
++    namespace
++    {
++        uint32 HafenWarten()
++        {
++            static uint32 const lo = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Hafen.WartenMin", 180);
++            static uint32 const hi = std::max(lo, sConfigMgr->GetOption<uint32>("Playerbots.Sw.Hafen.WartenMax", 600));
++            return urand(lo, hi);
++        }
++
++        int HafenNahe(Player* bot, float maxDist)
++        {
++            bool const alli = bot->GetTeamId() == TEAM_ALLIANCE;
++            for (int i = 0; i < int(sizeof(HAEFEN) / sizeof(HAEFEN[0])); ++i)
++                if (HAEFEN[i].allianz == alli && HAEFEN[i].map == bot->GetMapId() &&
++                    bot->GetExactDist2d(HAEFEN[i].x, HAEFEN[i].y) < maxDist)
++                    return i;
++            return -1;
++        }
++
++        bool BrauchtHafen(Player* bot)
++        {
++            return HafenAktiv() && IstZufallsBotOhneSpieler(bot) && bot->GetLevel() >= 68 && bot->GetSession() &&
++                   bot->GetSession()->Expansion() >= 2 && !Angekommen(bot, WELT_NORDEND);
++        }
++    }
++
++    bool HafenAufbruch(Player* bot)
++    {
++        if (!BrauchtHafen(bot))
++            return false;
++        uint32 const guid = bot->GetGUID().GetCounter();
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            if (gHafen.count(guid))
++                return true;  // wartet schon am Kai – kein anderer Teleport
++        }
++        static uint32 const chance = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Hafen.Chance", 100);
++        if (urand(1, 100) > chance)
++            return false;
++        PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
++        if (botAI && botAI->HasPlayerNearby(150.0f))
++            return true;  // nicht vor den Augen echter Spieler verschwinden; beim nächsten Mal
++        bool const alli = bot->GetTeamId() == TEAM_ALLIANCE;
++        int const i = (alli ? 0 : 2) + int(urand(0, 1));   // je Fraktion zwei Häfen: Tundra oder Fjord
++        Hafen const& h = HAEFEN[i];
++        bot->GetMotionMaster()->Clear();
++        if (botAI)
++            botAI->Reset(true);
++        bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++        if (!bot->TeleportTo(h.map, h.x + frand(-3.0f, 3.0f), h.y + frand(-3.0f, 3.0f), h.z + 0.3f, bot->GetOrientation()))
++            return false;
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            gHafen[guid] = {uint8(i), Jetzt() + HafenWarten()};
++        }
++        LOG_INFO("playerbots", "[SW Hafen] {} (Stufe {}) wartet in {} auf die Überfahrt nach {}", bot->GetName(),
++                 bot->GetLevel(), h.von, h.nach);
++        return true;
++    }
++
++    void HafenTick(Player* bot)
++    {
++        if (!HafenAktiv() || (bot->GetMapId() != 0 && bot->GetMapId() != 1))
++            return;
++        uint32 const guid = bot->GetGUID().GetCounter();
++        HafenZustand z;
++        bool hat = false;
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            auto it = gHafen.find(guid);
++            if (it != gHafen.end())
++            {
++                z = it->second;
++                hat = true;
++            }
++        }
++        if (!hat || z.hafen == HAFEN_OFFEN)
++        {
++            // Vorhut oder Nachzügler, der schon am Kai steht: einplanen
++            if (!BrauchtHafen(bot))
++            {
++                if (hat)
++                {
++                    std::lock_guard<std::mutex> lock(gMutex);
++                    gHafen.erase(guid);
++                }
++                return;
++            }
++            int const i = HafenNahe(bot, 40.0f);
++            if (i < 0)
++                return;
++            std::lock_guard<std::mutex> lock(gMutex);
++            gHafen[guid] = {uint8(i), Jetzt() + HafenWarten()};
++            return;
++        }
++        if (Jetzt() < z.abfahrt || !bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported())
++            return;
++        // Überfahrt: der Bot geht an Bord und kommt am Kai in Nordend an (Ausbau: echte Schiffe und Zeppeline)
++        Hafen const& h = HAEFEN[z.hafen];
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            gHafen.erase(guid);
++        }
++        if (bot->IsMounted())
++            bot->Dismount();
++        if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
++            ai->Reset(true);
++        bot->GetMotionMaster()->Clear();
++        bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++        if (!bot->TeleportTo(571, h.zx + frand(-3.0f, 3.0f), h.zy + frand(-3.0f, 3.0f), h.zz + 0.3f, h.zo))
++            return;
++        Merken(guid, WELT_NORDEND, 1);
++        if (uint32 node = Knoten(h.zx, h.zy, h.zz, 571, bot->GetTeamId()))
++            bot->m_taxi.SetTaximaskNode(node);   // Flugpunkt am Ankunftsort kennt jeder, der dort anlegt
++        LOG_INFO("playerbots", "[SW Hafen] {} (Stufe {}) legt in {} an", bot->GetName(), bot->GetLevel(), h.nach);
++    }
++
+     void VorhutTakt()
+     {
+         if (!gStartMs)
+@@ -350,12 +507,43 @@ namespace SwPortal
+             }
+             if (!gVorhut.empty())
+                 LOG_INFO("playerbots", "[SW Portal] Vorhut: {} Bots vor dem Dunklen Portal werden eingeloggt", gVorhut.size());
++            // SW 0045: Vorhut an den Häfen (docker/sw-erweiterung.sh stellt sie beim WotLK-Wechsel an die vier Kais)
++            static uint32 const hafenVorhut = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Hafen.Vorhut", 120);
++            if (HafenAktiv() && hafenVorhut)
++            {
++                std::ostringstream w;
++                for (int i = 0; i < int(sizeof(HAEFEN) / sizeof(HAEFEN[0])); ++i)
++                    w << (i ? " OR " : "") << "(map = " << HAEFEN[i].map << " AND position_x BETWEEN " << HAEFEN[i].x - 20
++                      << " AND " << HAEFEN[i].x + 20 << " AND position_y BETWEEN " << HAEFEN[i].y - 20 << " AND "
++                      << HAEFEN[i].y + 20 << ")";
++                if (QueryResult r = CharacterDatabase.Query(
++                        "SELECT guid FROM characters WHERE level >= 68 AND online = 0 AND ({}) "
++                        "AND guid NOT IN (SELECT guid FROM sw_bot_ankunft WHERE welt = 2) ORDER BY RAND() LIMIT {}",
++                        w.str(), hafenVorhut))
++                {
++                    do
++                        gHafenVorhut.push_back(r->Fetch()[0].Get<uint32>());
++                    while (r->NextRow());
++                }
++                if (!gHafenVorhut.empty())
++                    LOG_INFO("playerbots", "[SW Hafen] Vorhut: {} Bots an den Häfen werden eingeloggt", gHafenVorhut.size());
++            }
+             return;
+         }
+         static uint32 naechster = 0;
+-        if (gVorhut.empty() || getMSTime() < naechster)
++        if ((gVorhut.empty() && gHafenVorhut.empty()) || getMSTime() < naechster)
+             return;
+         naechster = getMSTime() + 20000;
++        for (int i = 0; i < 5 && !gHafenVorhut.empty(); ++i)
++        {
++            uint32 guid = gHafenVorhut.back();
++            gHafenVorhut.pop_back();
++            {
++                std::lock_guard<std::mutex> lock(gMutex);
++                gHafen[guid] = {HAFEN_OFFEN, 0};   // Hafen bestimmt HafenTick, sobald er in der Welt ist
++            }
++            sRandomPlayerbotMgr.SwKeepOnline(guid, 3600, "Vorhut am Hafen");
++        }
+         for (int i = 0; i < 5 && !gVorhut.empty(); ++i)
+         {
+             uint32 guid = gVorhut.back();
+@@ -382,6 +570,8 @@ namespace SwPortal
+         if (!sRandomPlayerbotMgr.IsRandomBot(bot))
+             return;
+ 
++        HafenTick(bot);   // SW 0045
++
+         // SW 0044: Todesritter beginnen in Acherus (Karte 609) und ziehen nach Playerbots.Sw.Todesritter.AcherusMinuten
+         // Spielzeit zur Kapelle des Hoffnungslichts (Östliche Pestländer) – dort levelt er 55–58 wie nach der Questreihe
+         if (bot->GetMapId() == 609 && bot->getClass() == CLASS_DEATH_KNIGHT && !SwRetire::BleibtImStartgebiet(bot) &&
+diff --git a/src/Mgr/Travel/SwPortal.h b/src/Mgr/Travel/SwPortal.h
+index 6ccb684..ffcd6e6 100644
+--- a/src/Mgr/Travel/SwPortal.h
++++ b/src/Mgr/Travel/SwPortal.h
+@@ -43,7 +43,12 @@ namespace SwPortal
+     bool FlugFaellig(Player* bot);
+     void Tick(Player* bot, bool taxiCheat);
+     bool FlugpunktErlaubt(Player* bot, uint32 node);
+-    void VorhutTakt();   // Welt-Thread (RandomPlayerbotMgr::UpdateAIInternal)
++    void VorhutTakt();
++    // SW 0045: Häfen nach Nordend (Playerbots.Sw.Nordend.Gate, ab Höchststufe 71). Ab Stufe 68 ohne Nordend-Merker
++    // schickt RandomTeleportForLevel den Bot an einen Kai seiner Fraktion; nach Hafen.WartenMin..Max s fährt er über.
++    bool HafenAktiv();
++    bool HafenAufbruch(Player* bot);
++    void HafenTick(Player* bot);   // Welt-Thread (RandomPlayerbotMgr::UpdateAIInternal)
+ }
+ 
+ class SwPortalLaufenTrigger : public Trigger

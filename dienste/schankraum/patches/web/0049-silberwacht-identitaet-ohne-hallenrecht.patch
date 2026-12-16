@@ -1,0 +1,26 @@
+diff -ru a/packages/client/components/modal/modals/ServerIdentity.tsx b/packages/client/components/modal/modals/ServerIdentity.tsx
+--- a/packages/client/components/modal/modals/ServerIdentity.tsx
++++ b/packages/client/components/modal/modals/ServerIdentity.tsx
+@@ -67,8 +67,10 @@
+         const r = await fetch(website, { method: "POST", body: fd, credentials: "same-origin" });
+         const d = await r.json().catch(() => null);
+         if (!r.ok) throw new Error(d?.message ?? `Speichern fehlgeschlagen (${r.status})`);
+-        // Der Chat zeigt, was die Website daraus macht (Spitzname, sonst Name des Charakters)
+-        if (d?.anzeige && d.anzeige !== props.member.nickname) changes.nickname = d.anzeige;
++        // Der Chat zeigt, was die Website daraus macht (Spitzname, sonst Name des Charakters). SW-834: als eigener
++        // Anzeigename (darf jeder) statt als Hallen-Spitzname – den zu setzen braucht das Recht „Spitznamen ändern“.
++        const ich = client().user;
++        if (d?.anzeige && ich && d.anzeige !== ich.displayName) await ich.edit({ display_name: d.anzeige });
+       } else if (group.controls.nickname.isDirty) {
+         const nickname = group.controls.nickname.value.trim();
+         if (nickname) {
+@@ -98,7 +100,8 @@
+         }
+       }
+ 
+-      await props.member.edit(changes);
++      // SW-834: nur zur Halle schicken, wenn sich dort etwas ändert (sonst prüft der Server Rechte für nichts)
++      if (Object.keys(changes).some((k) => k !== "remove") || changes.remove!.length) await props.member.edit(changes);
+ 
+       props.onClose();
+     } catch (error) {

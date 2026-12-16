@@ -1,0 +1,22 @@
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -199,6 +199,19 @@
+ 
+     void OnPlayerBeforeLogout(Player* player) override
+     {
++        // SW 0025: Zufallsbots nie tot ausloggen. Tagesablauf, Sitzungsende, Neustart usw. loggen Bots aus, ohne auf
++        // den Tod zu achten; zurück blieben Leichen in der DB (Nachttest 19.11.: 23 Stück, bis 57 h alt) und Geister,
++        // die beim nächsten Login erst wiederbelebt werden müssen. Hier – vor allen anderen Logout-Schritten des Cores
++        // und für jeden Logout-Weg – wie RandomPlayerbotMgr::Refresh() wiederbeleben und die Leiche zu Knochen machen;
++        // der Core speichert den Bot danach lebend.
++        if (player->isDead() && player->IsInWorld() && player->GetMap() && player->GetSession() && !IsSelfBot(player) &&
++            sPlayerbotAIConfig.IsInRandomAccountList(player->GetSession()->GetAccountId()))
++        {
++            LOG_INFO("playerbots", "Bot {} war beim Ausloggen tot und wird vorher wiederbelebt.", player->GetName());
++            player->ResurrectPlayer(1.0f);
++            player->SpawnCorpseBones();
++        }
++
+         if (PlayerbotMgr* playerbotMgr = GET_PLAYERBOT_MGR(player))
+         {
+             PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(player);

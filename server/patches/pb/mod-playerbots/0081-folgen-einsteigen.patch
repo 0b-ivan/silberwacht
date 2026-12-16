@@ -1,0 +1,94 @@
+SW 0081: Einsteigen beim Halt – Vorrang, Aufspringen vor der Abfahrt, Diagnose (SW-106)
+
+Im Test (Tiefenbahn) stiegen die Bots beim Halt nicht ein: die Entscheidung stand richtig auf „steigt ein“, aber die
+Bots liefen vom Wagen weg (Einstiegsbewegung verworfen, Rückfall ins normale Folgen; Wegfindung übers Gleisbett) und kamen
+erst per Rückholen auf den fahrenden Wagen.
+- Aufzug/Wagen: Einsteigen hat Vorrang (immer auslösen, nie ins Wegfinden zurückfallen).
+- Reicht die Haltezeit fürs Hinlaufen nicht mehr (oder ist der Bot abgekommen), springt er auf: neben den Spieler auf die
+  stehende Kabine/den Wagen und als Fahrgast angemeldet (bis 40 yd, gleiche Ebene).
+- Neben dem Spieler auf dem Wagen (< 3 yd) direkt Fahrgast; Diagnose „[SW Folgen] …“ je Bot alle 2 s.
+
+diff --git a/src/Ai/Base/Actions/FollowActions.cpp b/src/Ai/Base/Actions/FollowActions.cpp
+index 2063abc..5c13134 100644
+--- a/src/Ai/Base/Actions/FollowActions.cpp
++++ b/src/Ai/Base/Actions/FollowActions.cpp
+@@ -260,15 +260,47 @@ bool FollowAction::Execute(Event /*event*/)
+         // dem Bot würde er sonst „anfliegen“ – darum vorher ganz ausgenommen.
+         if (transport && transport->IsStaticTransport())
+         {
+-            bool mit = sConfigMgr->GetOption<bool>("Playerbots.Sw.Folgen.Aufzug", true) && masterOnTransport &&
+-                       std::fabs(bot->GetPositionZ() - master->GetPositionZ()) < 3.0f &&
+-                       bot->GetExactDist2d(master) < 25.0f;
++            float const d2m = bot->GetExactDist2d(master);
++            bool const nah = sConfigMgr->GetOption<bool>("Playerbots.Sw.Folgen.Aufzug", true) && masterOnTransport &&
++                             std::fabs(bot->GetPositionZ() - master->GetPositionZ()) < 3.0f && d2m < 40.0f;
++            bool mit = nah && d2m < 25.0f;
+             // nur, wenn sie laut Fahrplan lange genug steht (sonst läuft der Bot in Schacht oder Gleisbett)
+-            if (mit && bot->GetTransport() != transport)
++            if (nah && bot->GetTransport() != transport)
+             {
+                 float const speed = std::max(1.0f, bot->GetSpeed(MOVE_RUN));
+                 uint32 const needMs = uint32(bot->GetExactDist(master) / speed * IN_MILLISECONDS) + 1500;
+-                mit = SwElevator::StillFor(transport->ToStaticTransport()) >= needMs;
++                uint32 const still = SwElevator::StillFor(transport->ToStaticTransport());
++                mit = mit && still >= needMs;
++                bool const log = sConfigMgr->GetOption<bool>("Playerbots.Sw.Folgen.Log", true);
++                // SW 0081: Diagnose, je Bot höchstens alle 2 s
++                thread_local std::unordered_map<uint64, uint32> letzteDiag;
++                uint32& ld = letzteDiag[bot->GetGUID().GetRawValue()];
++                if (log && getMSTimeDiff(ld, getMSTime()) > 2000)
++                {
++                    ld = getMSTime();
++                    LOG_INFO("playerbots", "[SW Folgen] {} → {} auf {}: Abstand {:.1f}, Höhe {:.1f}, Halt noch {} ms, braucht {} ms{}",
++                             bot->GetName(), master->GetName(), transport->GetEntry(), bot->GetExactDist(master),
++                             bot->GetPositionZ() - master->GetPositionZ(), still, needMs, mit ? " – steigt ein" : "");
++                }
++                // SW 0081: reicht die Zeit bis zur Abfahrt nicht mehr (oder ist der Bot beim Hinlaufen abgekommen), springt
++                // er auf: neben den Spieler auf die stehende Kabine bzw. den Wagen setzen und als Fahrgast anmelden
++                if (!mit && still > 0 && map)
++                {
++                    float const dxb = bot->GetPositionX() - master->GetPositionX();
++                    float const dyb = bot->GetPositionY() - master->GetPositionY();
++                    float const lb = std::max(0.1f, std::sqrt(dxb * dxb + dyb * dyb));
++                    float const x = master->GetPositionX() + dxb / lb * 1.2f;
++                    float const y = master->GetPositionY() + dyb / lb * 1.2f;
++                    if (log)
++                        LOG_INFO("playerbots", "[SW Folgen] {} springt auf {} (noch {} ms Halt, {:.1f} yd)", bot->GetName(),
++                                 transport->GetEntry(), still, d2m);
++                    bot->GetMotionMaster()->Clear();
++                    map->PlayerRelocation(bot, x, y, master->GetPositionZ(), master->GetOrientation());
++                    transport->AddPassenger(bot, true);
++                    bot->StopMovingOnCurrentPos();
++                    bot->SendMovementFlagUpdate();
++                    return true;
++                }
+             }
+             if (!mit)
+                 transport = nullptr;
+@@ -280,7 +312,10 @@ bool FollowAction::Execute(Event /*event*/)
+             Transport* botSurfaceTransport = GetTransportForPosTolerant(map, bot, bot->GetPhaseMask(),
+                 bot->GetPositionX(), bot->GetPositionY(), botProbeZ);
+ 
+-            if (botSurfaceTransport == transport)
++            // SW 0081: auf Aufzug/Wagen genügt es, neben dem Spieler zu stehen (die Kante erkennt GetTransportForPos oft
++            // nicht, und während der Bot noch nicht Fahrgast ist, fährt der Wagen ohne ihn los)
++            if (botSurfaceTransport == transport ||
++                (transport->IsStaticTransport() && masterOnTransport && bot->GetExactDist(master) < 3.0f))
+             {
+                 transport->AddPassenger(bot, true);
+                 bot->StopMovingOnCurrentPos();
+@@ -328,8 +363,13 @@ bool FollowAction::Execute(Event /*event*/)
+                 bool const movingAllowed = IsMovingAllowed();
+                 bool const dupMove = IsDuplicateMove(destX, destY, destZ);
+                 bool const waiting = IsWaitingForLastMove(priority);
++                // SW 0081: Aufzug/Wagen – Einsteigen hat Vorrang vor der letzten Bewegung (sonst fiel der Bot ins normale
++                // Folgen zurück, dessen Wegfindung zum Spieler – der Wagen ist nicht im Navmesh – übers Gleisbett führte)
++                bool const statisch = transport->IsStaticTransport();
++                if (statisch && !movingAllowed)
++                    return true;
+ 
+-                if (movingAllowed && !dupMove && !waiting)
++                if (movingAllowed && ((!dupMove && !waiting) || statisch))
+                 {
+                     if (bot->IsSitState())
+                         bot->SetStandState(UNIT_STAND_STATE_STAND);

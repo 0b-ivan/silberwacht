@@ -1,0 +1,628 @@
+diff -ru a/packages/client/components/app/interface/channels/text/EditMessage.tsx b/packages/client/components/app/interface/channels/text/EditMessage.tsx
+--- a/packages/client/components/app/interface/channels/text/EditMessage.tsx	2026-12-12 22:10:12
++++ b/packages/client/components/app/interface/channels/text/EditMessage.tsx	2026-12-12 22:10:12
+@@ -80,7 +80,7 @@
+         }
+       >
+         <Match when={change.isPending}>
+-          <Text size="small">Saving message...</Text>
++          <Text size="small">Nachricht wird gespeichert …</Text>
+         </Match>
+       </Switch>
+     </>
+diff -ru a/packages/client/components/app/interface/settings/channel/webhooks/ViewWebhook.tsx b/packages/client/components/app/interface/settings/channel/webhooks/ViewWebhook.tsx
+--- a/packages/client/components/app/interface/settings/channel/webhooks/ViewWebhook.tsx	2026-12-12 22:10:12
++++ b/packages/client/components/app/interface/settings/channel/webhooks/ViewWebhook.tsx	2026-12-12 22:10:12
+@@ -135,7 +135,7 @@
+           disabled={deleteWebhook.isPending}
+           onClick={() => deleteWebhook.mutate()}
+         >
+-          Delete webhook
++          Webhook löschen
+         </CategoryButton>
+       </Column>
+     </Column>
+diff -ru a/packages/client/components/app/interface/settings/user/Advanced.tsx b/packages/client/components/app/interface/settings/user/Advanced.tsx
+--- a/packages/client/components/app/interface/settings/user/Advanced.tsx	2026-12-12 22:10:12
++++ b/packages/client/components/app/interface/settings/user/Advanced.tsx	2026-12-12 22:10:12
+@@ -25,7 +25,7 @@
+             )
+           }
+         >
+-          Compact mode
++          Kompakte Ansicht
+         </Checkbox>
+         <Checkbox
+           checked={state.settings.getValue("advanced:copy_id")}
+@@ -33,7 +33,7 @@
+             state.settings.setValue("advanced:copy_id", e.currentTarget.checked)
+           }
+         >
+-          Show 'copy ID' in context menus
++          „ID kopieren“ in Kontextmenüs zeigen
+         </Checkbox>
+         <Checkbox
+           checked={state.settings.getValue("advanced:admin_panel")}
+@@ -44,7 +44,7 @@
+             )
+           }
+         >
+-          Show admin panel shortcuts in context menus
++          Verknüpfungen zur Verwaltung in Kontextmenüs zeigen
+         </Checkbox>
+       </Column>
+       <CategoryButton.Group>
+diff -ru a/packages/client/components/app/interface/settings/user/appearance/AppearanceMenu.tsx b/packages/client/components/app/interface/settings/user/appearance/AppearanceMenu.tsx
+--- a/packages/client/components/app/interface/settings/user/appearance/AppearanceMenu.tsx	2026-12-12 22:10:12
++++ b/packages/client/components/app/interface/settings/user/appearance/AppearanceMenu.tsx	2026-12-12 22:10:12
+@@ -57,15 +57,14 @@
+     <Column gap="lg">
+       <MessagePreview>
+         <Text>
+-          Welcome to the new appearance menu, custom themes are not available
+-          just yet but we are looking for feedback on how to best implement
+-          them!
++          Willkommen in der Darstellung! Eigene Farbschemata gibt es noch nicht –
++          Silberwacht passt Farben und Bilder des Schankraums ans Zeitalter an.
+         </Text>
+       </MessagePreview>
+ 
+       <Column>
+         <Text class="title" size="small">
+-          Colours
++          Farben
+         </Text>
+ 
+         <Row gap="xs" justify="stretch">
+@@ -320,7 +319,7 @@
+               pronouns={user()?.pronouns}
+               isLink="hide"
+             >
+-              Sphinx of black quartz, judge my vow
++              Zwölf Boxkämpfer jagen Viktor quer über den großen Sylter Deich
+             </MessageContainer>
+             <MessageContainer
+               avatar={<Avatar size={36} fallback={"M"} />}
+@@ -329,7 +328,7 @@
+               isLink="hide"
+             >
+               <code class={css({ fontFamily: `var(--fonts-monospace)` })}>
+-                The quick brown fox jumped over the lazy dog
++                Franz jagt im komplett verwahrlosten Taxi quer durch Bayern
+               </code>
+             </MessageContainer>
+           </MessagePreview>
+diff -ru a/packages/client/components/i18n/catalogs/de/messages.po b/packages/client/components/i18n/catalogs/de/messages.po
+--- a/packages/client/components/i18n/catalogs/de/messages.po	2026-12-12 22:10:12
++++ b/packages/client/components/i18n/catalogs/de/messages.po	2026-12-12 22:10:21
+@@ -442,7 +442,7 @@
+ 
+ #: components/app/interface/settings/shared/Discoverable.tsx
+ msgid "Allow others to join your server from Discover"
+-msgstr ""
++msgstr "Anderen erlauben, deiner Halle über „Entdecken“ beizutreten"
+ 
+ #: components/i18n/errors.tsx
+ msgid "Already friends with this user."
+@@ -640,7 +640,7 @@
+ 
+ #: components/app/interface/settings/shared/Discoverable.tsx
+ msgid "Can't get discover request status right now"
+-msgstr ""
++msgstr "Der Status deiner Entdecken-Anfrage kann gerade nicht abgerufen werden"
+ 
+ #: components/auth/src/flows/FlowLogin.tsx
+ #: components/modal/modals/AddBot.tsx
+@@ -678,7 +678,7 @@
+ 
+ #: components/app/interface/settings/shared/Discoverable.tsx
+ msgid "Cancel discover request"
+-msgstr ""
++msgstr "Entdecken-Anfrage zurückziehen"
+ 
+ #: components/app/menus/UserContextMenu.tsx
+ msgid "Cancel friend request"
+@@ -690,7 +690,7 @@
+ 
+ #: components/app/interface/settings/shared/Discoverable.tsx
+ msgid "Cancel your discover request and remove it from the review queue"
+-msgstr ""
++msgstr "Zieh deine Entdecken-Anfrage zurück und nimm sie aus der Prüfwarteschlange"
+ 
+ #: components/app/interface/settings/user/Account.tsx
+ msgid "Cannot delete account until servers are deleted or transferred"
+@@ -801,7 +801,7 @@
+ #. placeholder {0}: props.discoverable instanceof Bot ? "bot" : "server"
+ #: components/app/interface/settings/shared/Discoverable.tsx
+ msgid "Check back often to see if your {0} has been approved!"
+-msgstr ""
++msgstr "Schau öfter vorbei, ob dein(e) {0} schon freigegeben wurde!"
+ 
+ #: components/auth/src/flows/FlowCheck.tsx
+ msgid "Check your email"
+@@ -812,7 +812,7 @@
+ 
+ #: components/auth/src/flows/FlowConfirmReset.tsx
+ msgid "Choose a new password for your Stoat account."
+-msgstr ""
++msgstr "Wähle ein neues Passwort für dein Stoat-Konto."
+ 
+ #: components/auth/src/flows/FlowLogin.tsx
+ msgid "Choose a username"
+@@ -932,7 +932,7 @@
+ #. placeholder {0}: props.discoverable instanceof Bot ? "bot" : "server"
+ #: components/app/interface/settings/shared/Discoverable.tsx
+ msgid "Contact support to remove this {0} from discover"
+-msgstr ""
++msgstr "Wende dich an den Support, um dieses Element ({0}) aus „Entdecken“ zu entfernen"
+ 
+ #: components/modal/modals/ReportContent.tsx
+ msgid "Content breaks one or more laws"
+@@ -1098,7 +1098,7 @@
+ #: components/auth/src/AuthPage.tsx
+ #: components/auth/src/flows/FlowCreate.tsx
+ msgid "Create account"
+-msgstr ""
++msgstr "Konto erstellen"
+ 
+ #~ msgid "Create an account"
+ #~ msgstr "Einen Account erstellen"
+@@ -1610,7 +1610,7 @@
+ 
+ #: components/auth/src/flows/FlowResend.tsx
+ msgid "Enter your email and we'll send you a fresh link."
+-msgstr ""
++msgstr "Gib deine E-Mail-Adresse ein, dann schicken wir dir einen neuen Link."
+ 
+ #: components/auth/src/flows/Form.tsx
+ msgid "Enter your invite code."
+@@ -1760,11 +1760,11 @@
+ 
+ #: components/auth/src/AppUpsell.tsx
+ msgid "Get Stoat for Android and keep up with your friends wherever you are."
+-msgstr ""
++msgstr "Hol dir Stoat für Android und bleib überall mit deinen Freunden in Kontakt."
+ 
+ #: components/auth/src/AppUpsell.tsx
+ msgid "Get the desktop app for Windows, macOS and Linux and keep your conversations one click away."
+-msgstr ""
++msgstr "Hol dir die Desktop-App für Windows, macOS und Linux und hab deine Unterhaltungen immer nur einen Klick entfernt."
+ 
+ #: components/ui/components/features/messaging/composition/picker/GifPicker.tsx
+ msgid "Gifbox is our own GIF service, so you can keep sharing GIFs right here on Stoat."
+@@ -1981,7 +1981,7 @@
+ 
+ #: components/auth/src/flows/FlowCreate.tsx
+ msgid "Join Stoat"
+-msgstr ""
++msgstr "Stoat beitreten"
+ 
+ #: components/app/interface/settings/user/Feedback.tsx
+ #: src/interface/Home.tsx
+@@ -2745,7 +2745,7 @@
+ #. placeholder {0}: (dr.status as { Removed: string | null }) .Removed
+ #: components/app/interface/settings/shared/Discoverable.tsx
+ msgid "Reason: {0} Contact support for more information."
+-msgstr ""
++msgstr "Grund: {0} Wende dich für mehr Informationen an den Support."
+ 
+ #: components/app/interface/settings/user/notifications/Notifications.tsx
+ msgid "Receive notifications while the app is open and in the background."
+@@ -3012,7 +3012,7 @@
+ 
+ #: components/auth/src/AppUpsell.tsx
+ msgid "Scan with your phone, or"
+-msgstr ""
++msgstr "Mit dem Handy scannen oder"
+ 
+ #: components/app/interface/settings/user/voice/ScreenShareOptions.tsx
+ #: components/modal/modals/ScreenShareSettings.tsx
+@@ -3172,7 +3172,7 @@
+ 
+ #: components/auth/src/flows/FlowCreate.tsx
+ msgid "Set up your account and make yourself at home."
+-msgstr ""
++msgstr "Richte dein Konto ein und fühl dich wie zu Hause."
+ 
+ #: components/modal/modals/CustomStatus.tsx
+ msgid "Set your status"
+@@ -3331,15 +3331,15 @@
+ 
+ #: components/app/interface/settings/user/Native.tsx
+ msgid "Stoat will start in the system tray."
+-msgstr ""
++msgstr "Stoat startet im Infobereich der Taskleiste."
+ 
+ #: src/AndroidNag.tsx
+ msgid "Stoat works best as an app"
+-msgstr ""
++msgstr "Stoat funktioniert am besten als App"
+ 
+ #: components/auth/src/AppUpsell.tsx
+ msgid "Stoat, right on <0>your desktop.</0>"
+-msgstr ""
++msgstr "Stoat, direkt auf <0>deinem Desktop.</0>"
+ 
+ #: components/ui/components/features/voice/callCard/VoiceCallCardActions.tsx
+ msgid "Stop camera"
+@@ -3407,7 +3407,7 @@
+ 
+ #: components/auth/src/AppUpsell.tsx
+ msgid "Take your communities <0>with you.</0>"
+-msgstr ""
++msgstr "Nimm deine Communitys <0>überallhin mit.</0>"
+ 
+ #: components/modal/modals/ReportContent.tsx
+ msgid "Tell us what's wrong with this message"
+@@ -3443,19 +3443,19 @@
+ 
+ #: components/i18n/errors.tsx
+ msgid "The bot has been removed from discover by moderators, the user must contact support."
+-msgstr ""
++msgstr "Der Bot wurde von Moderatoren aus „Entdecken“ entfernt, die Person muss sich an den Support wenden."
+ 
+ #: components/i18n/errors.tsx
+ msgid "The bot is already on discover, the user must contact support to have it removed"
+-msgstr ""
++msgstr "Der Bot ist bereits in „Entdecken“, die Person muss sich an den Support wenden, um ihn entfernen zu lassen."
+ 
+ #: components/i18n/errors.tsx
+ msgid "The Discover request is approved or the item has been removed from discover. In either case, the user must contact support."
+-msgstr ""
++msgstr "Die Entdecken-Anfrage wurde angenommen oder das Element wurde aus „Entdecken“ entfernt. In beiden Fällen muss sich die Person an den Support wenden."
+ 
+ #: components/i18n/errors.tsx
+ msgid "The Discover request was declined. Declined requests cannot be removed, but the user may submit again."
+-msgstr ""
++msgstr "Die Entdecken-Anfrage wurde abgelehnt. Abgelehnte Anfragen können nicht entfernt werden, aber die Person kann erneut eine stellen."
+ 
+ #. placeholder {0}: file.name
+ #: src/interface/channels/text/Composition.tsx
+@@ -3464,7 +3464,7 @@
+ 
+ #: components/i18n/errors.tsx
+ msgid "The item was removed by moderators, and as such future applications are prohibited. Contact support for more information."
+-msgstr ""
++msgstr "Das Element wurde von Moderatoren entfernt, daher sind weitere Anfragen nicht erlaubt. Wende dich für mehr Informationen an den Support."
+ 
+ #: components/i18n/errors.tsx
+ msgid "The password is too short."
+@@ -3472,11 +3472,11 @@
+ 
+ #: components/i18n/errors.tsx
+ msgid "The server has been removed from discover by moderators, the user must contact support."
+-msgstr ""
++msgstr "Die Halle wurde von Moderatoren aus „Entdecken“ entfernt, die Person muss sich an den Support wenden."
+ 
+ #: components/i18n/errors.tsx
+ msgid "The server is already on discover, the user must contact support to have it removed."
+-msgstr ""
++msgstr "Die Halle ist bereits in „Entdecken“, die Person muss sich an den Support wenden, um sie entfernen zu lassen."
+ 
+ #: components/app/interface/settings/user/Sync.tsx
+ msgid "Theme"
+@@ -3485,7 +3485,7 @@
+ #. placeholder {0}: props.discoverable instanceof Bot ? "bot" : "server"
+ #: components/app/interface/settings/shared/Discoverable.tsx
+ msgid "This {0} is discoverable"
+-msgstr ""
++msgstr "Dieses Element ({0}) ist in „Entdecken“ auffindbar"
+ 
+ #: components/i18n/errors.tsx
+ msgid "This account is not activated! Please check your account's inbox and try again."
+@@ -3558,7 +3558,7 @@
+ 
+ #: components/i18n/errors.tsx
+ msgid "This sign up is marked as spam. Please see <0>this support article.</0>"
+-msgstr ""
++msgstr "Diese Registrierung wurde als Spam markiert. Lies dazu <0>diesen Support-Artikel.</0>"
+ 
+ #: components/i18n/errors.tsx
+ msgid "This user has blocked you."
+@@ -3871,7 +3871,7 @@
+ 
+ #: src/AndroidNag.tsx
+ msgid "We are working hard on optimising our web app for mobile."
+-msgstr ""
++msgstr "Wir arbeiten hart daran, unsere Web-App für Mobilgeräte zu optimieren."
+ 
+ #: components/auth/src/flows/FlowLogin.tsx
+ msgid "We couldn't finish logging you in. Try again, and if it keeps happening, check Stoat's status."
+@@ -3879,11 +3879,11 @@
+ 
+ #: components/auth/src/flows/FlowCreate.tsx
+ msgid "We only use it to verify your account and help you get back in if you're ever locked out. We'll never sell it or send you spam."
+-msgstr ""
++msgstr "Wir nutzen sie nur, um dein Konto zu bestätigen und dir zu helfen, falls du dich mal aussperrst. Wir verkaufen sie nie und schicken dir keinen Spam."
+ 
+ #: components/auth/src/flows/FlowReset.tsx
+ msgid "We'll email you a secure link to choose a new password."
+-msgstr ""
++msgstr "Wir schicken dir einen sicheren Link per E-Mail, mit dem du ein neues Passwort wählen kannst."
+ 
+ #: components/auth/src/flows/FlowCheck.tsx
+ msgid "We've sent you a verification email. Please allow up to 10 minutes for it to arrive."
+@@ -3991,7 +3991,7 @@
+ 
+ #: components/app/interface/settings/shared/Discoverable.tsx
+ msgid "You can request again below"
+-msgstr ""
++msgstr "Unten kannst du erneut anfragen"
+ 
+ #. placeholder {0}: err.max
+ #: components/i18n/errors.tsx
+@@ -4064,7 +4064,7 @@
+ 
+ #: components/i18n/errors.tsx
+ msgid "You may not submit this item to discover."
+-msgstr ""
++msgstr "Du darfst dieses Element nicht für „Entdecken“ einreichen."
+ 
+ #: components/ui/components/features/voice/VoiceStatefulUserIcons.tsx
+ msgid "You muted this user."
+@@ -4123,7 +4123,7 @@
+ #. placeholder {0}: props.discoverable instanceof Bot ? "bot" : "server"
+ #: components/app/interface/settings/shared/Discoverable.tsx
+ msgid "Your {0} is under review"
+-msgstr ""
++msgstr "Dein(e) {0} wird geprüft"
+ 
+ #: components/app/interface/settings/user/Account.tsx
+ msgid "Your account and all of your data (including your messages and friends list) will be queued for deletion. A confirmation email will be sent - you can cancel this within 7 days by contacting support."
+@@ -4135,11 +4135,11 @@
+ 
+ #: components/app/interface/settings/shared/Discoverable.tsx
+ msgid "Your discover request has been denied"
+-msgstr ""
++msgstr "Deine Entdecken-Anfrage wurde abgelehnt"
+ 
+ #: components/app/interface/settings/shared/Discoverable.tsx
+ msgid "Your discover request has been removed"
+-msgstr ""
++msgstr "Deine Entdecken-Anfrage wurde entfernt"
+ 
+ #: components/i18n/errors.tsx
+ msgid "Your discriminator change has been ratelimited, please try again later."
+@@ -4147,7 +4147,7 @@
+ 
+ #: components/auth/src/flows/FlowCreate.tsx
+ msgid "Your email stays private"
+-msgstr ""
++msgstr "Deine E-Mail-Adresse bleibt privat"
+ 
+ #: components/i18n/errors.tsx
+ msgid "Your message is too long, please remove some characters and try again."
+@@ -4159,7 +4159,7 @@
+ 
+ #: components/i18n/errors.tsx
+ msgid "Your request failed. Please contact support."
+-msgstr ""
++msgstr "Deine Anfrage ist fehlgeschlagen. Bitte wende dich an den Support."
+ 
+ #: components/i18n/errors.tsx
+ msgid "Your role ranking is too low to take this action."
+@@ -4172,3 +4172,79 @@
+ #: components/i18n/errors.tsx
+ msgid "Your user has already been created? Try logging in again or refreshing the app."
+ msgstr "Dein Nutzer wurde bereits erstellt? Versuche dich erneut anzumelden oder die App neu zu laden."
++
++#. Silberwacht (SW-771)
++msgid "Add an account"
++msgstr "Konto hinzufügen"
++
++#. Silberwacht (SW-771)
++msgid "Add an additional account login for fast-switching"
++msgstr "Weiteres Konto zum schnellen Wechseln hinzufügen"
++
++#. Silberwacht (SW-771)
++msgid "Are you sure you want to transfer ownership to <0>{0}</0>?"
++msgstr "Möchtest du den Besitz wirklich an <0>{0}</0> übertragen?"
++
++#. Silberwacht (SW-771)
++msgid "By creating this bot, you agree to the <0>Community Guidelines</0>."
++msgstr "Mit der Erstellung dieses Bots erklärst du dich mit den <0>Community-Richtlinien</0> einverstanden."
++
++#. Silberwacht (SW-771)
++msgid "By creating this server, you agree to the <0>Community Guidelines</0>."
++msgstr "Mit dem Erstellen dieser Halle erklärst du dich mit den <0>Community-Richtlinien</0> einverstanden."
++
++#. Silberwacht (SW-771)
++msgid "Choose an account"
++msgstr "Konto auswählen"
++
++#. Silberwacht (SW-771)
++msgid "Delete session"
++msgstr "Sitzung löschen"
++
++#. Silberwacht (SW-771)
++msgid "Encountered a problem while saving previous session."
++msgstr "Beim Speichern der vorherigen Sitzung ist ein Problem aufgetreten."
++
++#. Silberwacht (SW-771)
++msgid "Incoming"
++msgstr "Eingehend"
++
++#. Silberwacht (SW-771)
++msgid "Outgoing"
++msgstr "Ausgehend"
++
++#. Silberwacht (SW-771)
++msgid "Switch Accounts"
++msgstr "Konto wechseln"
++
++#. Silberwacht (SW-771)
++msgid "The web socket was unable to connect to the backend."
++msgstr "Der WebSocket konnte keine Verbindung zum Backend herstellen."
++
++#. Silberwacht (SW-771)
++msgid "This account is disabled."
++msgstr "Dieses Konto ist deaktiviert."
++
++#. Silberwacht (SW-771)
++msgid "Transfer Ownership"
++msgstr "Besitz übertragen"
++
++#. Silberwacht (SW-771)
++msgid "Use emoji from other servers"
++msgstr "Emojis aus anderen Hallen verwenden"
++
++#. Silberwacht (SW-771)
++msgid "Use External Emojis"
++msgstr "Externe Emojis verwenden"
++
++#. Silberwacht (SW-771)
++msgid "User session not found. Try switching users or logging in again."
++msgstr "Benutzersitzung nicht gefunden. Wechsle den Benutzer oder melde dich erneut an."
++
++#. Silberwacht (SW-771)
++msgid "Whoops, you're already logged in as this user!"
++msgstr "Hoppla, du bist schon als dieser Benutzer angemeldet!"
++
++#. Silberwacht (SW-771)
++msgid "You don't have permission to see past messages."
++msgstr "Du hast keine Berechtigung, frühere Nachrichten zu sehen."
+diff -ru a/packages/client/components/markdown/plugins/mentions.tsx b/packages/client/components/markdown/plugins/mentions.tsx
+--- a/packages/client/components/markdown/plugins/mentions.tsx	2026-12-12 22:10:12
++++ b/packages/client/components/markdown/plugins/mentions.tsx	2026-12-12 22:10:12
+@@ -51,7 +51,7 @@
+ 
+   return (
+     <Switch
+-      fallback={<span class={mention({ valid: false })}>Unknown User</span>}
++      fallback={<span class={mention({ valid: false })}>Unbekannt</span>}
+     >
+       <Match when={user().user}>
+         <div
+@@ -92,7 +92,7 @@
+ 
+   return (
+     <Switch
+-      fallback={<span class={mention({ valid: false })}>Unknown Role</span>}
++      fallback={<span class={mention({ valid: false })}>Unbekannte Rolle</span>}
+     >
+       <Match when={role()}>
+         <div class={mention()}>
+diff -ru a/packages/client/components/modal/modals/CreateGroupOrServer.tsx b/packages/client/components/modal/modals/CreateGroupOrServer.tsx
+--- a/packages/client/components/modal/modals/CreateGroupOrServer.tsx	2026-12-12 22:10:12
++++ b/packages/client/components/modal/modals/CreateGroupOrServer.tsx	2026-12-12 22:10:12
+@@ -17,7 +17,7 @@
+     <Dialog
+       show={props.show}
+       onClose={props.onClose}
+-      title="Create a group or server"
++      title="Gruppe oder Halle erstellen"
+       actions={[
+         {
+           text: "Group",
+diff -ru a/packages/client/components/modal/modals/CreateOrJoinServer.tsx b/packages/client/components/modal/modals/CreateOrJoinServer.tsx
+--- a/packages/client/components/modal/modals/CreateOrJoinServer.tsx	2026-12-12 22:10:12
++++ b/packages/client/components/modal/modals/CreateOrJoinServer.tsx	2026-12-12 22:10:12
+@@ -17,7 +17,7 @@
+     <Dialog
+       show={props.show}
+       onClose={props.onClose}
+-      title="Create or join a server"
++      title="Halle erstellen oder beitreten"
+       actions={[
+         {
+           text: "Create",
+diff -ru a/packages/client/components/ui/components/features/messaging/composition/picker/CompositionMediaPicker.tsx b/packages/client/components/ui/components/features/messaging/composition/picker/CompositionMediaPicker.tsx
+--- a/packages/client/components/ui/components/features/messaging/composition/picker/CompositionMediaPicker.tsx	2026-12-12 22:10:12
++++ b/packages/client/components/ui/components/features/messaging/composition/picker/CompositionMediaPicker.tsx	2026-12-12 22:10:12
+@@ -193,7 +193,7 @@
+           </Button>
+         </Row>
+ 
+-        <Switch fallback={<span>Not available yet.</span>}>
++        <Switch fallback={<span>Noch nicht verfügbar.</span>}>
+           <Match when={false && props.show() === "gif"}>
+             <GifPicker />
+           </Match>
+diff -ru a/packages/client/components/ui/components/features/messaging/composition/picker/EmojiPicker.tsx b/packages/client/components/ui/components/features/messaging/composition/picker/EmojiPicker.tsx
+--- a/packages/client/components/ui/components/features/messaging/composition/picker/EmojiPicker.tsx	2026-12-12 22:10:12
++++ b/packages/client/components/ui/components/features/messaging/composition/picker/EmojiPicker.tsx	2026-12-12 22:10:12
+@@ -182,7 +182,7 @@
+       <TextField
+         autoFocus={!isMobile}
+         variant="outlined"
+-        placeholder="Search for emojis..."
++        placeholder="Emojis suchen …"
+         value={filter()}
+         onInput={(e) => setFilter(e.currentTarget.value)}
+         class={searchBar}
+diff -ru a/packages/client/components/ui/components/features/messaging/composition/picker/GifPicker.tsx b/packages/client/components/ui/components/features/messaging/composition/picker/GifPicker.tsx
+--- a/packages/client/components/ui/components/features/messaging/composition/picker/GifPicker.tsx	2026-12-12 22:10:12
++++ b/packages/client/components/ui/components/features/messaging/composition/picker/GifPicker.tsx	2026-12-12 22:10:12
+@@ -85,7 +85,7 @@
+           >
+             <IconButton
+               variant="standard"
+-              aria-label="Back to categories"
++              aria-label="Zurück zu den Kategorien"
+               onPress={clearFilter}
+             >
+               <Symbol>arrow_back</Symbol>
+@@ -95,7 +95,7 @@
+         <TextField
+           autoFocus={!isMobile}
+           variant="outlined"
+-          placeholder="Search for GIFs..."
++          placeholder="GIFs suchen …"
+           value={filter()}
+           onInput={(e) => setFilter(e.currentTarget.value)}
+         />
+diff -ru a/packages/client/components/ui/components/features/messaging/elements/Invite.tsx b/packages/client/components/ui/components/features/messaging/elements/Invite.tsx
+--- a/packages/client/components/ui/components/features/messaging/elements/Invite.tsx	2026-12-12 22:10:12
++++ b/packages/client/components/ui/components/features/messaging/elements/Invite.tsx	2026-12-12 22:10:12
+@@ -75,7 +75,7 @@
+             members
+           </Text>
+         </Column>
+-        <Switch fallback={<Button onPress={() => join.mutate()}>Join</Button>}>
++        <Switch fallback={<Button onPress={() => join.mutate()}>Beitreten</Button>}>
+           <Match
+             when={
+               query.data instanceof ServerPublicInvite &&
+diff -ru a/packages/client/components/ui/components/features/profiles/ProfileActions.tsx b/packages/client/components/ui/components/features/profiles/ProfileActions.tsx
+--- a/packages/client/components/ui/components/features/profiles/ProfileActions.tsx	2026-12-12 22:10:12
++++ b/packages/client/components/ui/components/features/profiles/ProfileActions.tsx	2026-12-12 22:10:12
+@@ -62,11 +62,11 @@
+   return (
+     <Actions width={props.width}>
+       <Show when={props.user.relationship === "None" && !props.user.bot}>
+-        <Button onPress={() => props.user.addFriend()}>Add Friend</Button>
++        <Button onPress={() => props.user.addFriend()}>Freund hinzufügen</Button>
+       </Show>
+       <Show when={props.user.relationship === "Incoming"}>
+         <Button onPress={() => props.user.addFriend()}>
+-          Accept friend request
++          Anfrage annehmen
+         </Button>
+         <IconButton onPress={() => props.user.removeFriend()}>
+           <MdCancel />
+@@ -74,11 +74,11 @@
+       </Show>
+       <Show when={props.user.relationship === "Outgoing"}>
+         <Button onPress={() => props.user.removeFriend()}>
+-          Cancel friend request
++          Anfrage zurückziehen
+         </Button>
+       </Show>
+       <Show when={props.user.relationship === "Friend"}>
+-        <Button onPress={openDm}>Message</Button>
++        <Button onPress={openDm}>Nachricht</Button>
+       </Show>
+       <Show when={publicBot()}>
+         <Button
+diff -ru a/packages/client/src/interface/navigation/servers/ServerList.tsx b/packages/client/src/interface/navigation/servers/ServerList.tsx
+--- a/packages/client/src/interface/navigation/servers/ServerList.tsx	2026-12-12 22:10:12
++++ b/packages/client/src/interface/navigation/servers/ServerList.tsx	2026-12-12 22:10:12
+@@ -450,7 +450,7 @@
+       <Shadow>
+         <div />
+       </Shadow>
+-      <Tooltip placement="right" content="Settings">
++      <Tooltip placement="right" content="Einstellungen">
+         <a
+           class={entryContainer()}
+           onClick={() => openModal({ type: "settings", config: "user" })}

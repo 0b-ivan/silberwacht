@@ -1,0 +1,45 @@
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index fed4e7c..66c843e 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -140,7 +140,8 @@ public:
+         PLAYERHOOK_CAN_PLAYER_USE_GUILD_CHAT,
+         PLAYERHOOK_CAN_PLAYER_USE_CHANNEL_CHAT,
+         PLAYERHOOK_ON_GIVE_EXP,
+-        PLAYERHOOK_ON_BEFORE_TELEPORT
++        PLAYERHOOK_ON_BEFORE_TELEPORT,
++        PLAYERHOOK_CAN_MARK_ACCOUNT_OFFLINE
+     }) {}
+ 
+     void OnPlayerLogin(Player* player) override
+@@ -171,6 +172,30 @@ public:
+         }
+     }
+ 
++    // SW: Beim Logout setzt der Core ALLE Charaktere des Kontos auf online = 0. Zufallsbot-Konten haben mehrere
++    // Charaktere zugleich in der Welt – geht einer (Tagesablauf, Sitzungsende), standen die übrigen bis zu ihrer
++    // nächsten Speicherung (PlayerSaveInterval, 15 min) als offline in der DB, obwohl sie weiterspielten
++    // (Weltkarte zeigte bis zu 85 Bots mehr als "online"). Ist noch ein anderer Charakter des Kontos in der Welt,
++    // nur den gehenden auf offline setzen.
++    bool OnPlayerCanMarkAccountOffline(ObjectGuid guid, uint32 accountId) override
++    {
++        bool sibling = false;
++        {
++            std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
++            for (auto const& [otherGuid, other] : ObjectAccessor::GetPlayers())
++                if (other && otherGuid != guid && other->GetSession() &&
++                    other->GetSession()->GetAccountId() == accountId)
++                {
++                    sibling = true;
++                    break;
++                }
++        }
++        if (!sibling)
++            return true;
++        CharacterDatabase.Execute("UPDATE characters SET online = 0 WHERE guid = {}", guid.GetCounter());
++        return false;
++    }
++
+     void OnPlayerBeforeLogout(Player* player) override
+     {
+         if (PlayerbotMgr* playerbotMgr = GET_PLAYERBOT_MGR(player))

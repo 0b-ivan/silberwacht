@@ -1,0 +1,61 @@
+SW 0087: Nordend-Aufzüge – Vergeltungsbucht, Sorlofs Strand, Baelgun 1 und 2; alle Aufzüge geprüft (SW-121, Epic SW-46)
+
+Neu gemessen mit breiter Suche (bis 30 yd um die Kabine, bis 12 yd über der Kabinenhöhe), Warteplätze auf Navmesh mit
+vollständigem Weg zum nächsten Wegenetz-Knoten; den Höhenunterschied fangen Auf- und Abspringen (0085) ab.
+Zeitalter-Test 29.11. (71_74, Rücksprung vor-71_74-20261129-1030), Bots auf Stufe 80: Vergeltungsbucht (Flaveew),
+Sorlofs Strand (Tratzu), Baelgun 1 (Trogzesh), Baelgun 2 (Miigova), Coldarra Ost/West/Nord (Byamai, Trurdasa, Qohko),
+Narvirs Wiege 1–4 (Gustal, Philonia, Tinurn, Midandric), Todesschmiede 1/2 (Awoojeh, Barrutso) – alle hinauf, einige
+auch hinunter. Damit ist kein Aufzug mehr „ungeprüft“; der Schalter bleibt für künftige.
+Weiter nicht dabei: Ivalds Ruine, Forscherliga, Ausgrabung, Gegen-Gondel (an einer Station kein Weg ins Wegenetz).
+
+diff --git a/src/Mgr/Travel/SwElevator.cpp b/src/Mgr/Travel/SwElevator.cpp
+index 7607049..56f85f7 100644
+--- a/src/Mgr/Travel/SwElevator.cpp
++++ b/src/Mgr/Travel/SwElevator.cpp
+@@ -71,6 +71,14 @@ SwElevatorDef const kElevators[] = {
+     // SW 0085 Gondel Kamagua (unten, Aufstellungspunkt) ↔ Uralter Aufzug (oben, 930 yd weiter): Takt 106,7 s, Halt
+     // oben 4,4 s, unten 6,6 s. Die Gegen-Gondel 190587 fehlt – ihre untere Station schwebt 16 yd über dem Navmesh.
+     {"Gondel Kamagua – Uralter Aufzug", 18, 188360, {596.3f, -2893.1f, 0.0f}, {604.1f, -2897.6f, 57.99f}, {685.1f, -3824.2f, 269.99f}, 6.0f, 0.0f},
++    // SW 0087 Heulender Fjord (im Zeitalter-Test 29.11. geprüft): Wikinger-Aufzüge (Kabinenboden 99,8 yd über dem Objekt) und Baelguns Ausgrabungsstätte.
++    // Warteplätze auf erreichbarem Navmesh bis 22 yd neben der Kabine, teils ~9 yd unter der oberen Station bzw. ~8 yd unter
++    // der unteren – den Höhenunterschied fangen Auf- und Abspringen (0085) ab. Ivalds Ruine, Forscherliga und Ausgrabung
++    // fehlen: unten Boden, aber kein Weg ins Wegenetz.
++    {"Vergeltungsbucht", 19, 190118, {1680.1f, -5824.4f, 0.0f}, {1680.1f, -5812.0f, 29.33f}, {1664.5f, -5808.8f, 252.02f}, 5.5f, 99.8f},
++    {"Sorlofs Strand", 20, 190118, {394.8f, -3949.3f, 0.0f}, {408.8f, -3952.9f, 30.16f}, {410.4f, -3964.9f, 262.83f}, 5.5f, 99.8f},
++    {"Baelgun 1", 21, 186761, {148.6f, -5764.9f, 0.0f}, {158.3f, -5762.3f, 38.39f}, {133.2f, -5760.8f, 282.93f}, 7.0f, 0.0f},
++    {"Baelgun 2", 22, 186762, {260.9f, -5906.4f, 0.0f}, {262.4f, -5900.6f, 75.33f}, {264.5f, -5892.9f, 255.74f}, 7.0f, 0.0f},
+     {"Narvirs Wiege 4", 17, 149046, {8026.7f, -337.7f, 0.0f}, {8031.6f, -331.8f, 898.87f}, {8034.4f, -337.9f, 925.97f}, 4.7f, 0.0f},
+ };
+ 
+@@ -91,18 +99,22 @@ GroupArea const kGroups[] = {
+     {0, -6944.8f, -6855.7f, -1254.5f, -1165.2f, false, 209.2f, false, true},  // 4 = Sengende Schlucht Kessel 1
+     {0, -6940.4f, -6852.4f, -1379.3f, -1291.6f, false, 225.9f, false, true},  // 5 = Sengende Schlucht Kessel 2
+     {571, 2820.9f, 2945.3f, 6191.8f, 6278.6f, false, 157.2f, false, true},  // 6 = Kriegshymnenfeste
+-    {571, 4056.5f, 4153.1f, 6720.2f, 6804.2f, false, 221.0f, true, true},  // 7 = Coldarra Ost
+-    {571, 3938.4f, 4026.3f, 7218.6f, 7307.9f, false, 227.7f, true, true},  // 8 = Coldarra Nord
+-    {571, 3517.0f, 3610.5f, 6883.2f, 6974.2f, false, 223.0f, true, true},  // 9 = Coldarra West
++    {571, 4056.5f, 4153.1f, 6720.2f, 6804.2f, false, 221.0f, false, true},  // 7 = Coldarra Ost
++    {571, 3938.4f, 4026.3f, 7218.6f, 7307.9f, false, 227.7f, false, true},  // 8 = Coldarra Nord
++    {571, 3517.0f, 3610.5f, 6883.2f, 6974.2f, false, 223.0f, false, true},  // 9 = Coldarra West
+     {530, 233.9f, 325.7f, 5878.2f, 5987.1f, false, 87.8f, false, true},  // 10 = Telredor
+     {530, 4157.5f, 4259.7f, 3064.8f, 3160.5f, false, 259.6f, false, true},  // 11 = Sturmsäule
+-    {530, -3337.1f, -3255.0f, 1858.1f, 1945.7f, false, 137.2f, true, true},  // 12 = Todesschmiede 1
+-    {530, -3255.0f, -3167.3f, 1949.9f, 2035.8f, false, 154.0f, true, true},  // 13 = Todesschmiede 2
+-    {571, 8075.2f, 8163.2f, -428.3f, -336.0f, false, 997.0f, true, true},  // 14 = Narvirs Wiege 1
+-    {571, 8070.2f, 8159.4f, -290.4f, -202.7f, false, 895.2f, true, true},  // 15 = Narvirs Wiege 2
+-    {571, 8163.1f, 8250.8f, -329.9f, -244.0f, false, 1013.4f, true, true},  // 16 = Narvirs Wiege 3
+-    {571, 7986.7f, 8074.4f, -377.9f, -291.8f, false, 911.8f, true, true},  // 17 = Narvirs Wiege 4
++    {530, -3337.1f, -3255.0f, 1858.1f, 1945.7f, false, 137.2f, false, true},  // 12 = Todesschmiede 1
++    {530, -3255.0f, -3167.3f, 1949.9f, 2035.8f, false, 154.0f, false, true},  // 13 = Todesschmiede 2
++    {571, 8075.2f, 8163.2f, -428.3f, -336.0f, false, 997.0f, false, true},  // 14 = Narvirs Wiege 1
++    {571, 8070.2f, 8159.4f, -290.4f, -202.7f, false, 895.2f, false, true},  // 15 = Narvirs Wiege 2
++    {571, 8163.1f, 8250.8f, -329.9f, -244.0f, false, 1013.4f, false, true},  // 16 = Narvirs Wiege 3
++    {571, 7986.7f, 8074.4f, -377.9f, -291.8f, false, 911.8f, false, true},  // 17 = Narvirs Wiege 4
+     {571, 560.0f, 720.0f, -3870.0f, -2860.0f, false, 162.0f, false, true},  // 18 = Gondel Kamagua – Uralter Aufzug
++    {571, 1624.5f, 1720.1f, -5864.4f, -5768.8f, false, 140.7f, false, true},  // 19 = Vergeltungsbucht
++    {571, 354.8f, 450.4f, -4004.9f, -3909.3f, false, 146.5f, false, true},  // 20 = Sorlofs Strand
++    {571, 93.2f, 198.3f, -5804.9f, -5720.8f, false, 160.7f, false, true},  // 21 = Baelgun 1
++    {571, 220.9f, 304.5f, -5946.4f, -5852.9f, false, 165.5f, false, true},  // 22 = Baelgun 2
+ };
+ constexpr uint32 kGroupCount = sizeof(kGroups) / sizeof(kGroups[0]);
+ 

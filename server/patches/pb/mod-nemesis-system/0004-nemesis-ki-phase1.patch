@@ -1,0 +1,1513 @@
+diff --git a/conf/mod_nemesis_system.conf.dist b/conf/mod_nemesis_system.conf.dist
+index 68295ed..39f0e3a 100644
+--- a/conf/mod_nemesis_system.conf.dist
++++ b/conf/mod_nemesis_system.conf.dist
+@@ -518,3 +518,34 @@ NemesisSystem.Learning.MaxExtraAffixes = 1
+ #
+ 
+ NemesisSystem.Learning.FleeDistance = 30
++
++#
++#    NemesisSystem.AI.Enable
++#        Description: SW – eigene Kampf-KI für Erzfeinde (NemesisAI). Ersetzt beim Ernennen
++#                     die KI der Kreatur (SmartAI ohne Phasen/Quest-Logik oder Standard-KI),
++#                     übernimmt deren Zauber und entscheidet alle 250–400 ms über Ziel,
++#                     Unterbrechen, Heilen, Zauber, Flucht und Hilfe. Nach dem Ende der
++#                     Nemesis bekommt die Kreatur ihre alte KI zurück.
++#                     GM: .nemesis ki info|log|an|aus
++#        Default:     1
++#
++
++NemesisSystem.AI.Enable = 1
++
++#
++#    NemesisSystem.AI.InterruptSpell
++#        Description: Unterbrechen-Zauber für Erzfeinde ohne eigenen (Nahkampf, ab Stufe 2).
++#                     Muss den Effekt „Zauber unterbrechen“ haben, sonst wird er ignoriert.
++#                     0 = aus.
++#        Default:     11978 (Tritt)
++#
++
++NemesisSystem.AI.InterruptSpell = 11978
++
++#
++#    NemesisSystem.AI.InterruptCooldownMs
++#        Description: Abklingzeit dieses Unterbrechens in Millisekunden.
++#        Default:     12000
++#
++
++NemesisSystem.AI.InterruptCooldownMs = 12000
+diff --git a/src/NemesisSystem.cpp b/src/NemesisSystem.cpp
+index c6f1a92..8c8d831 100644
+--- a/src/NemesisSystem.cpp
++++ b/src/NemesisSystem.cpp
+@@ -1,4 +1,10 @@
+ #include "AllCreatureScript.h"
++#include "CreatureAIImpl.h"
++#include "ScriptedCreature.h"
++#include "SmartScriptMgr.h"
++#include "Spell.h"
++#include "SpellMgr.h"
++#include "ThreatManager.h"
+ #include "Chat.h"
+ #include "CharacterCache.h"
+ #include "CommandScript.h"
+@@ -10,6 +16,7 @@
+ #include "Group.h"
+ #include "GuildMgr.h"
+ #include "Map.h"
++#include "MotionMaster.h"
+ #include "ObjectGuid.h"
+ #include "ObjectMgr.h"
+ #include "Player.h"
+@@ -27,6 +34,10 @@
+ #endif
+ 
+ #include <algorithm>
++#include <atomic>
++#include <deque>
++#include <memory>
++#include <unordered_set>
+ #include <array>
+ #include <bit>
+ #include <cctype>
+@@ -2616,6 +2627,1294 @@ namespace
+     }
+ }
+ 
++// =====================================================================
++// SW Patch 0004: NemesisAI – eigene Kampf-KI für Erzfeinde (Phase 1)
++// Konzept: docs/nemesis-ki-konzept.md im SW-Repo.
++//
++// Wird eine Kreatur zur Nemesis, ersetzt NemesisAI ihre KI (AIM_Initialize). Aus den SmartAI-
++// Einträgen bzw. der Zauberliste der Vorlage entsteht ein Fähigkeiten-Katalog; eine Entscheidungs-
++// schleife wählt alle 250–400 ms Ziel und Handlung (Unterbrechen, Heilen, Zauber, Fliehen, Hilfe).
++// Endet die Nemesis, bekommt die Kreatur ihre ursprüngliche KI zurück. Der Tausch passiert nur in
++// OnAllCreatureUpdate, also nach dem KI-Update und nie innerhalb der alten KI.
++// =====================================================================
++namespace
++{
++    bool IsNemesisAIEnabled()
++    {
++        return IsEnabled() && sConfigMgr->GetOption<bool>("NemesisSystem.AI.Enable", true);
++    }
++
++    uint32 GetGenericInterruptSpell()
++    {
++        return sConfigMgr->GetOption<uint32>("NemesisSystem.AI.InterruptSpell", 11978); // Tritt (NPC)
++    }
++
++    uint32 GetGenericInterruptCooldownMs()
++    {
++        return std::max<uint32>(3000, sConfigMgr->GetOption<uint32>("NemesisSystem.AI.InterruptCooldownMs", 12000));
++    }
++
++    // Rang-Staffelung (Konzept Abschnitt 5); Index = wirksame Stufe - 1
++    std::array<uint32, 5> constexpr NEMESIS_AI_DECISION_MS   = { 400, 360, 320, 285, 250 };
++    std::array<uint32, 5> constexpr NEMESIS_AI_REACTION_MS   = { 900, 750, 600, 450, 300 };
++    std::array<float, 5>  constexpr NEMESIS_AI_INTERRUPT_PCT = { 0.0f, 30.0f, 45.0f, 60.0f, 75.0f };
++    uint32 constexpr NEMESIS_AI_TARGET_HOLD_MS = 4000;
++    uint32 constexpr NEMESIS_AI_FIXATE_MS = 5000;
++    uint32 constexpr NEMESIS_AI_HEALER_MEMORY_MS = 6000;
++    size_t constexpr NEMESIS_AI_LOG_SIZE = 12;
++
++    enum class NemesisAbilityKind : uint8
++    {
++        Damage,
++        Debuff,
++        Control,
++        Interrupt,
++        HealSelf,
++        HealAlly,
++        BuffSelf
++    };
++
++    char const* GetAbilityKindName(NemesisAbilityKind kind)
++    {
++        switch (kind)
++        {
++            case NemesisAbilityKind::Damage:    return "Schaden";
++            case NemesisAbilityKind::Debuff:    return "Schwächung";
++            case NemesisAbilityKind::Control:   return "Kontrolle";
++            case NemesisAbilityKind::Interrupt: return "Unterbrechen";
++            case NemesisAbilityKind::HealSelf:  return "Selbstheilung";
++            case NemesisAbilityKind::HealAlly:  return "Heilung Verbündeter";
++            case NemesisAbilityKind::BuffSelf:  return "Stärkung";
++        }
++        return "?";
++    }
++
++    enum class NemesisAbilityTarget : uint8
++    {
++        Self,
++        Victim,
++        Random,
++        RandomNotTop,
++        SecondThreat,
++        LastThreat,
++        Ally
++    };
++
++    struct NemesisAbility
++    {
++        uint32 spellId = 0;
++        NemesisAbilityKind kind = NemesisAbilityKind::Damage;
++        NemesisAbilityTarget target = NemesisAbilityTarget::Victim;
++        uint32 initialMin = 0;
++        uint32 initialMax = 0;
++        uint32 cooldownMin = 8000;
++        uint32 cooldownMax = 12000;
++        float hpMin = 0.0f;
++        float hpMax = 100.0f;
++        float allyHpPct = 60.0f;
++        float allyRange = 30.0f;
++        uint32 chance = 100;
++        bool onAggro = false;
++        bool once = false;
++        bool auraNotPresent = false;
++        bool triggered = false;
++    };
++
++    struct NemesisAIProfile
++    {
++        bool eligible = false;
++        std::string source;  // „SmartAI“, „Standard“
++        std::string reason;  // warum nicht übernommen
++        std::vector<NemesisAbility> abilities;
++        std::vector<NemesisAbility> outOfCombatBuffs;
++        std::vector<uint32> deathSpells;
++        std::vector<uint8> aggroTexts;
++        std::vector<uint8> killTexts;
++        std::vector<uint8> deathTexts;
++        float fleeHpPct = 0.0f;
++        bool callHelp = false;
++        float callHelpRadius = 0.0f;
++        float callHelpHpPct = 0.0f; // 0 = beim Kampfbeginn
++        float casterRange = 0.0f;   // > 0: Zauberwirker, hält Abstand
++    };
++
++    using NemesisAIProfilePtr = std::shared_ptr<NemesisAIProfile const>;
++
++    std::unordered_map<ObjectGuid::LowType, NemesisAIProfilePtr> AIProfiles;
++    std::unordered_set<ObjectGuid::LowType> AIDisabledSpawns;
++    std::unordered_set<ObjectGuid> PendingAIRestores;
++    std::atomic<uint32> PendingAIRestoreCount{ 0 };
++    std::unordered_map<ObjectGuid, uint32> RecentHealers;
++    std::mutex NemesisAIMutex;
++
++    // ---- Heiler erkennen (UnitScript::OnHeal) ---------------------------------------
++    void NoteHeal(Unit* healer, Unit* receiver, uint32 gain)
++    {
++        if (!healer || !receiver || !gain || healer == receiver || !healer->GetCharmerOrOwnerPlayerOrPlayerItself())
++            return;
++
++        if (!healer->IsPlayer() && !healer->IsPet())
++            return;
++
++        uint32 const now = getMSTime();
++        std::lock_guard<std::mutex> lock(NemesisAIMutex);
++        if (RecentHealers.size() > 2000)
++        {
++            for (auto itr = RecentHealers.begin(); itr != RecentHealers.end();)
++            {
++                if (getMSTimeDiff(itr->second, now) > NEMESIS_AI_HEALER_MEMORY_MS)
++                    itr = RecentHealers.erase(itr);
++                else
++                    ++itr;
++            }
++        }
++        RecentHealers[healer->GetGUID()] = now;
++    }
++
++    bool IsRecentHealer(Unit* unit, uint32 now)
++    {
++        std::lock_guard<std::mutex> lock(NemesisAIMutex);
++        auto itr = RecentHealers.find(unit->GetGUID());
++        return itr != RecentHealers.end() && getMSTimeDiff(itr->second, now) <= NEMESIS_AI_HEALER_MEMORY_MS;
++    }
++
++    // ---- Zauber einordnen -----------------------------------------------------------
++    bool IsHealingSpell(SpellInfo const* spellInfo)
++    {
++        return spellInfo->HasEffect(SPELL_EFFECT_HEAL) || spellInfo->HasAura(SPELL_AURA_PERIODIC_HEAL);
++    }
++
++    bool IsDamagingSpell(SpellInfo const* spellInfo)
++    {
++        return spellInfo->HasEffect(SPELL_EFFECT_SCHOOL_DAMAGE) || spellInfo->HasEffect(SPELL_EFFECT_WEAPON_DAMAGE)
++            || spellInfo->HasEffect(SPELL_EFFECT_WEAPON_DAMAGE_NOSCHOOL) || spellInfo->HasEffect(SPELL_EFFECT_NORMALIZED_WEAPON_DMG)
++            || spellInfo->HasEffect(SPELL_EFFECT_WEAPON_PERCENT_DAMAGE) || spellInfo->HasEffect(SPELL_EFFECT_HEALTH_LEECH)
++            || spellInfo->HasAura(SPELL_AURA_PERIODIC_DAMAGE) || spellInfo->HasAura(SPELL_AURA_PERIODIC_LEECH);
++    }
++
++    NemesisAbilityKind ClassifySpell(SpellInfo const* spellInfo, NemesisAbilityTarget target)
++    {
++        if (spellInfo->HasEffect(SPELL_EFFECT_INTERRUPT_CAST))
++            return NemesisAbilityKind::Interrupt;
++
++        if (target == NemesisAbilityTarget::Ally)
++            return NemesisAbilityKind::HealAlly;
++
++        if (target == NemesisAbilityTarget::Self && spellInfo->IsPositive())
++            return IsHealingSpell(spellInfo) ? NemesisAbilityKind::HealSelf : NemesisAbilityKind::BuffSelf;
++
++        if (spellInfo->GetAllEffectsMechanicMask() & NEMESIS_CROWD_CONTROL_MECHANICS)
++            return NemesisAbilityKind::Control;
++
++        return IsDamagingSpell(spellInfo) ? NemesisAbilityKind::Damage : NemesisAbilityKind::Debuff;
++    }
++
++    void FinishAbility(NemesisAbility& ability, SpellInfo const* spellInfo)
++    {
++        if (!ability.cooldownMin && !ability.cooldownMax)
++        {
++            uint32 const recovery = std::max(spellInfo->RecoveryTime, spellInfo->CategoryRecoveryTime);
++            ability.cooldownMin = recovery ? recovery : 8000;
++            ability.cooldownMax = recovery ? recovery + recovery / 4 : 12000;
++        }
++
++        ability.cooldownMin = std::max<uint32>(ability.cooldownMin, 1500);
++        ability.cooldownMax = std::max(ability.cooldownMax, ability.cooldownMin);
++        if (ability.initialMax < ability.initialMin)
++            ability.initialMax = ability.initialMin;
++    }
++
++    // ---- Katalog aus SmartAI --------------------------------------------------------
++    bool ParseSmartTarget(SmartScriptHolder const& entry, NemesisAbilityTarget& target)
++    {
++        switch (entry.GetTargetType())
++        {
++            case SMART_TARGET_SELF:                  target = NemesisAbilityTarget::Self; return true;
++            case SMART_TARGET_VICTIM:
++            case SMART_TARGET_ACTION_INVOKER:        target = NemesisAbilityTarget::Victim; return true;
++            case SMART_TARGET_HOSTILE_SECOND_AGGRO:  target = NemesisAbilityTarget::SecondThreat; return true;
++            case SMART_TARGET_HOSTILE_LAST_AGGRO:    target = NemesisAbilityTarget::LastThreat; return true;
++            case SMART_TARGET_HOSTILE_RANDOM:        target = NemesisAbilityTarget::Random; return true;
++            case SMART_TARGET_HOSTILE_RANDOM_NOT_TOP: target = NemesisAbilityTarget::RandomNotTop; return true;
++            default:                                 return false;
++        }
++    }
++
++    bool BuildSmartProfile(Creature* creature, NemesisAIProfile& profile)
++    {
++        profile.source = "SmartAI";
++
++        SmartAIEventList events = sSmartScriptMgr->GetScript(-int32(creature->GetSpawnId()), SMART_SCRIPT_TYPE_CREATURE);
++        if (events.empty())
++            events = sSmartScriptMgr->GetScript(int32(creature->GetEntry()), SMART_SCRIPT_TYPE_CREATURE);
++
++        // Phasen steuern ganze Abläufe – die bilden wir nicht nach
++        for (SmartScriptHolder const& entry : events)
++        {
++            uint32 const action = entry.GetActionType();
++            if (entry.event.event_phase_mask || action == SMART_ACTION_SET_EVENT_PHASE || action == SMART_ACTION_INC_EVENT_PHASE
++                || action == SMART_ACTION_RANDOM_PHASE || action == SMART_ACTION_RANDOM_PHASE_RANGE)
++            {
++                profile.reason = "SmartAI nutzt Phasen";
++                return false;
++            }
++        }
++
++        // Kette: ein LINK-Eintrag erbt den Auslöser seines Elterneintrags
++        std::unordered_map<uint32, SmartScriptHolder const*> parentOf;
++        for (SmartScriptHolder const& entry : events)
++            if (entry.link)
++                parentOf[entry.link] = &entry;
++
++        for (SmartScriptHolder const& entry : events)
++        {
++            SmartScriptHolder const* trigger = &entry;
++            if (entry.GetEventType() == SMART_EVENT_LINK)
++            {
++                auto const parent = parentOf.find(entry.event_id);
++                if (parent == parentOf.end())
++                    continue;
++                trigger = parent->second;
++            }
++
++            uint32 const eventType = trigger->GetEventType();
++            switch (eventType)
++            {
++                case SMART_EVENT_UPDATE_IC:
++                case SMART_EVENT_UPDATE_OOC:
++                case SMART_EVENT_HEALTH_PCT:
++                case SMART_EVENT_MANA_PCT:
++                case SMART_EVENT_AGGRO:
++                case SMART_EVENT_KILL:
++                case SMART_EVENT_DEATH:
++                case SMART_EVENT_EVADE:
++                case SMART_EVENT_RANGE:
++                case SMART_EVENT_RESPAWN:
++                case SMART_EVENT_VICTIM_CASTING:
++                case SMART_EVENT_FRIENDLY_HEALTH:
++                case SMART_EVENT_RESET:
++                case SMART_EVENT_FRIENDLY_HEALTH_PCT:
++                case SMART_EVENT_AREA_CASTING:
++                    break;
++                default:
++                    profile.reason = Acore::StringFormat("SmartAI-Ereignis {} wird nicht unterstützt", eventType);
++                    return false;
++            }
++
++            switch (entry.GetActionType())
++            {
++                case SMART_ACTION_SOUND:
++                case SMART_ACTION_PLAY_EMOTE:
++                case SMART_ACTION_REMOVEAURASFROMSPELL:
++                    continue;
++
++                case SMART_ACTION_TALK:
++                {
++                    uint8 const group = uint8(entry.action.talk.textGroupID);
++                    if (eventType == SMART_EVENT_AGGRO)
++                        profile.aggroTexts.push_back(group);
++                    else if (eventType == SMART_EVENT_KILL)
++                        profile.killTexts.push_back(group);
++                    else if (eventType == SMART_EVENT_DEATH)
++                        profile.deathTexts.push_back(group);
++                    continue;
++                }
++
++                case SMART_ACTION_FLEE_FOR_ASSIST:
++                    if (eventType == SMART_EVENT_HEALTH_PCT)
++                        profile.fleeHpPct = std::max(profile.fleeHpPct, float(trigger->event.minMaxRepeat.max));
++                    continue;
++
++                case SMART_ACTION_CALL_FOR_HELP:
++                    profile.callHelp = true;
++                    profile.callHelpRadius = std::max(profile.callHelpRadius, float(entry.action.callHelp.range));
++                    if (eventType == SMART_EVENT_HEALTH_PCT)
++                        profile.callHelpHpPct = std::max(profile.callHelpHpPct, float(trigger->event.minMaxRepeat.max));
++                    continue;
++
++                case SMART_ACTION_CAST:
++                    break;
++
++                default:
++                    profile.reason = Acore::StringFormat("SmartAI-Aktion {} wird nicht unterstützt", entry.GetActionType());
++                    return false;
++            }
++
++            SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(entry.action.cast.spell);
++            if (!spellInfo)
++                continue;
++
++            if (eventType == SMART_EVENT_DEATH)
++            {
++                profile.deathSpells.push_back(spellInfo->Id);
++                continue;
++            }
++
++            NemesisAbility ability;
++            ability.spellId = spellInfo->Id;
++            if (eventType == SMART_EVENT_FRIENDLY_HEALTH || eventType == SMART_EVENT_FRIENDLY_HEALTH_PCT)
++                ability.target = NemesisAbilityTarget::Ally;
++            else if (!ParseSmartTarget(entry, ability.target))
++                continue; // z. B. Verbündete in Reichweite stärken – lassen wir weg
++
++            ability.kind = ClassifySpell(spellInfo, ability.target);
++            ability.chance = trigger->event.event_chance ? trigger->event.event_chance : 100;
++            ability.once = (trigger->event.event_flags & SMART_EVENT_FLAG_NOT_REPEATABLE) != 0;
++            ability.auraNotPresent = (entry.action.cast.castFlags & SMARTCAST_AURA_NOT_PRESENT) != 0;
++            ability.triggered = (entry.action.cast.castFlags & SMARTCAST_TRIGGERED) != 0;
++
++            switch (eventType)
++            {
++                case SMART_EVENT_UPDATE_IC:
++                case SMART_EVENT_RANGE:
++                    ability.initialMin = trigger->event.minMaxRepeat.min;
++                    ability.initialMax = trigger->event.minMaxRepeat.max;
++                    ability.cooldownMin = trigger->event.minMaxRepeat.repeatMin;
++                    ability.cooldownMax = trigger->event.minMaxRepeat.repeatMax;
++                    if (eventType == SMART_EVENT_RANGE)
++                        ability.initialMin = ability.initialMax = 0;
++                    break;
++                case SMART_EVENT_UPDATE_OOC:
++                    if (ability.target == NemesisAbilityTarget::Self && spellInfo->IsPositive())
++                    {
++                        FinishAbility(ability, spellInfo);
++                        profile.outOfCombatBuffs.push_back(ability);
++                    }
++                    continue;
++                case SMART_EVENT_HEALTH_PCT:
++                    ability.hpMin = float(trigger->event.minMaxRepeat.min);
++                    ability.hpMax = float(trigger->event.minMaxRepeat.max);
++                    ability.cooldownMin = trigger->event.minMaxRepeat.repeatMin;
++                    ability.cooldownMax = trigger->event.minMaxRepeat.repeatMax;
++                    if (!ability.cooldownMin && !ability.cooldownMax)
++                        ability.once = true;
++                    break;
++                case SMART_EVENT_AGGRO:
++                    ability.onAggro = true;
++                    ability.once = true;
++                    break;
++                case SMART_EVENT_VICTIM_CASTING:
++                    ability.kind = NemesisAbilityKind::Interrupt;
++                    ability.cooldownMin = trigger->event.targetCasting.repeatMin;
++                    ability.cooldownMax = trigger->event.targetCasting.repeatMax;
++                    break;
++                case SMART_EVENT_AREA_CASTING:
++                    ability.kind = NemesisAbilityKind::Interrupt;
++                    ability.cooldownMin = trigger->event.minMaxRepeat.repeatMin;
++                    ability.cooldownMax = trigger->event.minMaxRepeat.repeatMax;
++                    break;
++                case SMART_EVENT_FRIENDLY_HEALTH:
++                    ability.allyRange = float(trigger->event.friendlyHealth.radius);
++                    ability.cooldownMin = trigger->event.friendlyHealth.repeatMin;
++                    ability.cooldownMax = trigger->event.friendlyHealth.repeatMax;
++                    break;
++                case SMART_EVENT_FRIENDLY_HEALTH_PCT:
++                    ability.allyHpPct = float(trigger->event.friendlyHealthPct.hpPct);
++                    ability.allyRange = float(trigger->event.friendlyHealthPct.radius);
++                    ability.cooldownMin = trigger->event.friendlyHealthPct.repeatMin;
++                    ability.cooldownMax = trigger->event.friendlyHealthPct.repeatMax;
++                    break;
++                default:
++                    continue; // Töten, Rückkehr, Respawn, Reset: keine Kampf-Zauber
++            }
++
++            if (ability.allyRange <= 0.0f)
++                ability.allyRange = 30.0f;
++            if (ability.allyHpPct <= 0.0f)
++                ability.allyHpPct = 60.0f;
++
++            FinishAbility(ability, spellInfo);
++            profile.abilities.push_back(ability);
++        }
++
++        return true;
++    }
++
++    // ---- Katalog aus der Zauberliste der Vorlage (Standard-KI) -------------------------
++    void BuildTemplateProfile(Creature* creature, NemesisAIProfile& profile)
++    {
++        profile.source = "Standard";
++
++        for (uint32 i = 0; i < MAX_CREATURE_SPELLS; ++i)
++        {
++            SpellInfo const* spellInfo = creature->m_spells[i] ? sSpellMgr->GetSpellInfo(creature->m_spells[i]) : nullptr;
++            if (!spellInfo)
++                continue;
++
++            AISpellInfoType const* aiInfo = GetAISpellInfo(spellInfo->Id);
++            if (aiInfo && aiInfo->condition == AICOND_DIE)
++            {
++                profile.deathSpells.push_back(spellInfo->Id);
++                continue;
++            }
++
++            NemesisAbility ability;
++            ability.spellId = spellInfo->Id;
++            ability.target = spellInfo->IsPositive() ? NemesisAbilityTarget::Self : NemesisAbilityTarget::Victim;
++            ability.kind = ClassifySpell(spellInfo, ability.target);
++            ability.onAggro = aiInfo && aiInfo->condition == AICOND_AGGRO;
++            ability.once = ability.onAggro;
++            uint32 const cooldown = aiInfo ? std::max<uint32>(aiInfo->cooldown, 2000) : 8000;
++            ability.initialMin = cooldown / 2;
++            ability.initialMax = cooldown;
++            ability.cooldownMin = cooldown;
++            ability.cooldownMax = cooldown * 2;
++            if (ability.kind == NemesisAbilityKind::HealSelf)
++                ability.hpMax = 50.0f;
++
++            FinishAbility(ability, spellInfo);
++            profile.abilities.push_back(ability);
++        }
++    }
++
++    NemesisAIProfilePtr BuildAIProfile(Creature* creature)
++    {
++        auto profile = std::make_shared<NemesisAIProfile>();
++
++        std::string const aiName = creature->GetAIName();
++        if (creature->IsVehicle() || creature->IsTotem() || creature->IsTrigger() || creature->IsCivilian())
++            profile->reason = "Fahrzeug, Totem, Auslöser oder Zivilist";
++        else if (!creature->GetScriptName().empty())
++            profile->reason = "eigenes C++-Skript (" + creature->GetScriptName() + ")";
++        else if (aiName == "SmartAI")
++            profile->eligible = BuildSmartProfile(creature, *profile);
++        else if (aiName.empty() || aiName == "AggressorAI" || aiName == "CombatAI" || aiName == "CasterAI")
++        {
++            BuildTemplateProfile(creature, *profile);
++            profile->eligible = true;
++        }
++        else
++            profile->reason = "KI " + aiName + " wird nicht übernommen";
++
++        if (!profile->eligible)
++            return profile;
++
++        // Zauberwirker: Hauptzauber mit Reichweite, Kreatur hat Mana
++        if (creature->GetMaxPower(POWER_MANA) > 0)
++        {
++            for (NemesisAbility const& ability : profile->abilities)
++            {
++                if (ability.kind != NemesisAbilityKind::Damage || ability.target != NemesisAbilityTarget::Victim || ability.onAggro)
++                    continue;
++
++                if (SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(ability.spellId))
++                {
++                    float const range = spellInfo->GetMaxRange(false);
++                    if (range >= 20.0f)
++                        profile->casterRange = std::max(profile->casterRange, std::min(range, 30.0f));
++                }
++            }
++        }
++
++        return profile;
++    }
++
++    NemesisAIProfilePtr GetAIProfile(Creature* creature)
++    {
++        ObjectGuid::LowType const spawnId = creature->GetSpawnId();
++        {
++            std::lock_guard<std::mutex> lock(NemesisAIMutex);
++            auto itr = AIProfiles.find(spawnId);
++            if (itr != AIProfiles.end())
++                return itr->second;
++        }
++
++        NemesisAIProfilePtr profile = BuildAIProfile(creature);
++        std::lock_guard<std::mutex> lock(NemesisAIMutex);
++        return AIProfiles.emplace(spawnId, profile).first->second;
++    }
++
++    void ClearAIProfiles()
++    {
++        std::lock_guard<std::mutex> lock(NemesisAIMutex);
++        AIProfiles.clear();
++    }
++
++    bool IsAIDisabledSpawn(ObjectGuid::LowType spawnId)
++    {
++        std::lock_guard<std::mutex> lock(NemesisAIMutex);
++        return AIDisabledSpawns.count(spawnId) != 0;
++    }
++
++    void SetAIDisabledSpawn(ObjectGuid::LowType spawnId, bool disabled)
++    {
++        std::lock_guard<std::mutex> lock(NemesisAIMutex);
++        if (disabled)
++            AIDisabledSpawns.insert(spawnId);
++        else
++            AIDisabledSpawns.erase(spawnId);
++    }
++
++    void RequestAIRestore(Creature* creature)
++    {
++        std::lock_guard<std::mutex> lock(NemesisAIMutex);
++        if (PendingAIRestores.insert(creature->GetGUID()).second)
++            ++PendingAIRestoreCount;
++    }
++
++    bool ConsumeAIRestore(Creature* creature)
++    {
++        if (!PendingAIRestoreCount.load(std::memory_order_relaxed))
++            return false;
++
++        std::lock_guard<std::mutex> lock(NemesisAIMutex);
++        if (!PendingAIRestores.erase(creature->GetGUID()))
++            return false;
++
++        --PendingAIRestoreCount;
++        return true;
++    }
++
++    uint8 ClampTier(int32 tier)
++    {
++        return uint8(std::clamp<int32>(tier, 1, 5));
++    }
++}
++
++class NemesisAI : public ScriptedAI
++{
++public:
++    NemesisAI(Creature* creature, NemesisAIProfilePtr profile) : ScriptedAI(creature), _profile(std::move(profile))
++    {
++        _readyAt.assign(_profile->abilities.size(), 0);
++        _used.assign(_profile->abilities.size(), false);
++    }
++
++    NemesisAIProfile const& GetProfile() const { return *_profile; }
++    std::deque<std::string> const& GetDecisionLog() const { return _log; }
++    uint8 GetTier() const { return _tier; }
++    bool IsCasterMode() const { return _casterMode; }
++
++    void Reset() override
++    {
++        ClearOwnFixate();
++        _decisionTimer = 0;
++        _combatStartMs = 0;
++        _holdUntilMs = 0;
++        _genericInterruptReadyAt = 0;
++        _fled = false;
++        _helpCalled = false;
++        _castSeen.clear();
++        std::fill(_readyAt.begin(), _readyAt.end(), 0);
++        std::fill(_used.begin(), _used.end(), false);
++        _casterMode = _profile->casterRange > 0.0f && me->GetMaxPower(POWER_MANA) > 0;
++    }
++
++    void AttackStart(Unit* who) override
++    {
++        if (!who)
++            return;
++
++        if (_casterMode)
++            AttackStartCaster(who, std::max(5.0f, _profile->casterRange - 3.0f));
++        else
++            ScriptedAI::AttackStart(who);
++    }
++
++    void JustEngagedWith(Unit* who) override
++    {
++        uint32 const now = getMSTime();
++        _combatStartMs = now;
++        RefreshState();
++        Log(Acore::StringFormat("Kampfbeginn gegen {} (Stufe {}, {} Fähigkeiten{})", who ? who->GetName() : "?", uint32(_tier),
++            _profile->abilities.size(), _casterMode ? ", Zauberwirker" : ""));
++
++        TalkRandom(_profile->aggroTexts, who);
++
++        for (size_t i = 0; i < _profile->abilities.size(); ++i)
++        {
++            NemesisAbility const& ability = _profile->abilities[i];
++            if (ability.onAggro)
++            {
++                Unit* target = ability.target == NemesisAbilityTarget::Self ? me : who;
++                if (target && roll_chance_i(int32(ability.chance)) && me->CastSpell(target, ability.spellId, ability.triggered) == SPELL_CAST_OK)
++                    Log(Acore::StringFormat("Eröffnung: {}", SpellName(ability.spellId)));
++                _used[i] = true;
++                continue;
++            }
++
++            uint32 const initial = (ability.initialMin || ability.initialMax)
++                ? urand(ability.initialMin, ability.initialMax)
++                : urand(1000, std::max<uint32>(1000, ability.cooldownMin / 2));
++            _readyAt[i] = now + initial;
++        }
++
++        if (_profile->callHelp && _profile->callHelpHpPct <= 0.0f && !_helpCalled)
++        {
++            me->CallForHelp(std::max(10.0f, _profile->callHelpRadius));
++            _helpCalled = true;
++            Log("Ruft um Hilfe");
++        }
++    }
++
++    void KilledUnit(Unit* victim) override
++    {
++        if (victim && victim->IsPlayer())
++            TalkRandom(_profile->killTexts, victim);
++    }
++
++    void JustDied(Unit* killer) override
++    {
++        ClearOwnFixate();
++        TalkRandom(_profile->deathTexts, killer);
++        for (uint32 spellId : _profile->deathSpells)
++            me->CastSpell(killer ? killer : me, spellId, true);
++    }
++
++    void EnterEvadeMode(EvadeReason why) override
++    {
++        ClearOwnFixate();
++        ScriptedAI::EnterEvadeMode(why);
++    }
++
++    void UpdateAI(uint32 diff) override
++    {
++        _stateCheckTimer += diff;
++        if (_stateCheckTimer >= 2000)
++        {
++            _stateCheckTimer = 0;
++            if (!RefreshState())
++                RequestAIRestore(me); // Tausch zurück im nächsten OnAllCreatureUpdate
++        }
++
++        if (!UpdateVictim())
++        {
++            UpdateOutOfCombat(diff);
++            return;
++        }
++
++        if (me->HasUnitState(UNIT_STATE_CASTING))
++            return;
++
++        if (_decisionTimer <= diff)
++        {
++            Decide();
++            _decisionTimer = NEMESIS_AI_DECISION_MS[_tier - 1];
++        }
++        else
++            _decisionTimer -= diff;
++
++        if (!me->HasUnitState(UNIT_STATE_CASTING))
++            DoMeleeAttackIfReady();
++    }
++
++private:
++    struct Foe
++    {
++        Unit* unit = nullptr;
++        float threat = 0.0f;
++    };
++
++    struct CastSeen
++    {
++        uint32 spellId = 0;
++        uint32 firstSeenMs = 0;
++        bool rolled = false;
++        bool allowed = false;
++    };
++
++    struct Candidate
++    {
++        float score = -1.0f;
++        int32 abilityIndex = -1; // -1: Sonderhandlung
++        uint32 spellId = 0;
++        Unit* target = nullptr;
++        bool triggered = false;
++        enum Special : uint8 { None, Flee, CallHelp, GenericInterrupt } special = None;
++        std::string text;
++    };
++
++    // ---- Zustand ---------------------------------------------------------------------
++    bool RefreshState()
++    {
++        NemesisState state;
++        if (!IsNemesisAIEnabled() || !TryGetNemesisState(me, state) || IsAIDisabledSpawn(me->GetSpawnId()))
++            return false;
++
++        _rank = state.rank;
++        _targetGuid = state.targetGuid;
++        return true;
++    }
++
++    void ClearOwnFixate()
++    {
++        if (_fixated)
++        {
++            me->GetThreatMgr().ClearFixate();
++            _fixated = false;
++        }
++        _fixateUntilMs = 0;
++    }
++
++    void Log(std::string text)
++    {
++        uint32 const tenths = _combatStartMs ? getMSTimeDiff(_combatStartMs, getMSTime()) / 100 : 0;
++        _log.push_back(Acore::StringFormat("[{}.{}s] {}", tenths / 10, tenths % 10, text));
++        while (_log.size() > NEMESIS_AI_LOG_SIZE)
++            _log.pop_front();
++    }
++
++    static std::string SpellName(uint32 spellId)
++    {
++        if (SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId))
++        {
++            if (spellInfo->SpellName[LOCALE_deDE] && spellInfo->SpellName[LOCALE_deDE][0])
++                return spellInfo->SpellName[LOCALE_deDE];
++            if (spellInfo->SpellName[LOCALE_enUS] && spellInfo->SpellName[LOCALE_enUS][0])
++                return spellInfo->SpellName[LOCALE_enUS];
++        }
++        return Acore::StringFormat("Zauber {}", spellId);
++    }
++
++    void TalkRandom(std::vector<uint8> const& groups, Unit* target)
++    {
++        if (!groups.empty())
++            Talk(groups[urand(0, uint32(groups.size() - 1))], target);
++    }
++
++    void UpdateOutOfCombat(uint32 diff)
++    {
++        if (_profile->outOfCombatBuffs.empty() || me->IsInCombat())
++            return;
++
++        _buffTimer += diff;
++        if (_buffTimer < 5000)
++            return;
++
++        _buffTimer = 0;
++        for (NemesisAbility const& buff : _profile->outOfCombatBuffs)
++        {
++            if (!me->HasAura(buff.spellId))
++            {
++                DoCastSelf(buff.spellId, buff.triggered);
++                return;
++            }
++        }
++    }
++
++    // ---- Entscheidungsschleife ---------------------------------------------------------
++    void Decide()
++    {
++        uint32 const now = getMSTime();
++        if (!RefreshState())
++            return;
++
++        std::vector<Foe> foes;
++        float topThreat = 0.0f;
++        bool anyTaunt = false;
++        std::unordered_set<ObjectGuid> players;
++
++        for (ThreatReference const* ref : me->GetThreatMgr().GetSortedThreatList())
++        {
++            Unit* unit = ref ? ref->GetVictim() : nullptr;
++            if (!unit || !unit->IsAlive() || !ref->IsAvailable())
++                continue;
++
++            foes.push_back({ unit, ref->GetThreat() });
++            topThreat = std::max(topThreat, ref->GetThreat());
++            anyTaunt |= ref->IsTaunting();
++            if (Player* owner = unit->GetCharmerOrOwnerPlayerOrPlayerItself())
++                players.insert(owner->GetGUID());
++        }
++
++        // Gegen Einzelne eine Stufe weniger, gegen Gruppen ab 3 eine mehr (Konzept Abschnitt 5)
++        int32 tier = int32(_rank);
++        if (players.size() <= 1)
++            --tier;
++        else if (players.size() >= 3)
++            ++tier;
++        _tier = ClampTier(tier);
++
++        if (_casterMode && me->GetPowerPct(POWER_MANA) < 8.0f)
++        {
++            _casterMode = false;
++            if (Unit* victim = me->GetVictim())
++                me->GetMotionMaster()->MoveChase(victim);
++            Log("Mana erschöpft – geht in den Nahkampf");
++        }
++
++        ChooseTarget(foes, topThreat, anyTaunt, now);
++
++        Candidate best;
++        ConsiderInterrupts(foes, now, best);
++        ConsiderSurvival(now, best);
++        ConsiderAbilities(foes, now, best);
++
++        if (best.score < 0.0f)
++            return;
++
++        Execute(best, now);
++    }
++
++    float ScoreFoe(Foe const& foe, float topThreat, uint32 now, std::string& why) const
++    {
++        float score = topThreat > 0.0f ? 100.0f * foe.threat / topThreat : 0.0f;
++
++        if (foe.unit->IsPlayer() && foe.unit->GetGUID().GetCounter() == _targetGuid)
++        {
++            score += 40.0f;
++            why = "sein Opfer";
++        }
++
++        if (_tier >= 3)
++        {
++            if (IsRecentHealer(foe.unit, now))
++            {
++                score += 35.0f;
++                why = "Heiler";
++            }
++
++            if (foe.unit->GetHealthPct() < 25.0f)
++            {
++                score += 30.0f;
++                if (why.empty())
++                    why = "fast tot";
++            }
++        }
++
++        float const distance = me->GetDistance(foe.unit);
++        if (!_casterMode && distance > 8.0f)
++            score -= (distance - 8.0f) * 2.0f;
++
++        if (!me->IsWithinLOSInMap(foe.unit))
++            score -= 50.0f;
++
++        return score;
++    }
++
++    void ChooseTarget(std::vector<Foe> const& foes, float topThreat, bool anyTaunt, uint32 now)
++    {
++        if (_fixateUntilMs && int32(now - _fixateUntilMs) >= 0)
++            ClearOwnFixate();
++
++        // Spott hat immer Vorrang, kurz nach einem Wechsel bleibt das Ziel
++        if (anyTaunt || foes.size() < 2 || int32(now - _holdUntilMs) < 0)
++            return;
++
++        Unit* const current = me->GetVictim();
++        Unit* best = nullptr;
++        float bestScore = -1000000.0f;
++        float currentScore = -1000000.0f;
++        std::string bestWhy;
++
++        for (Foe const& foe : foes)
++        {
++            std::string why;
++            float score = ScoreFoe(foe, topThreat, now, why);
++            if (foe.unit == current)
++            {
++                score += 25.0f; // Trägheit
++                currentScore = score;
++            }
++
++            if (score > bestScore)
++            {
++                bestScore = score;
++                best = foe.unit;
++                bestWhy = why;
++            }
++        }
++
++        if (!best || best == current || bestScore <= currentScore)
++            return;
++
++        me->GetThreatMgr().FixateTarget(best);
++        _fixated = true;
++        _fixateUntilMs = now + NEMESIS_AI_FIXATE_MS;
++        _holdUntilMs = now + NEMESIS_AI_TARGET_HOLD_MS;
++        AttackStart(best);
++        Log(Acore::StringFormat("Zielwechsel auf {}{}", best->GetName(), bestWhy.empty() ? "" : " (" + bestWhy + ")"));
++    }
++
++    Unit* ResolveTarget(NemesisAbility const& ability, SpellInfo const* spellInfo)
++    {
++        float const range = std::max(5.0f, spellInfo->GetMaxRange(false, me));
++        switch (ability.target)
++        {
++            case NemesisAbilityTarget::Self:         return me;
++            case NemesisAbilityTarget::Victim:       return me->GetVictim();
++            case NemesisAbilityTarget::Random:       return SelectTarget(SelectTargetMethod::Random, 0, range, false);
++            case NemesisAbilityTarget::RandomNotTop: return SelectTarget(SelectTargetMethod::Random, 1, range, false);
++            case NemesisAbilityTarget::SecondThreat: return SelectTarget(SelectTargetMethod::MaxThreat, 1, range, false);
++            case NemesisAbilityTarget::LastThreat:   return SelectTarget(SelectTargetMethod::MinThreat, 0, range, false);
++            case NemesisAbilityTarget::Ally:
++            {
++                Unit* ally = DoSelectLowestHpFriendly(ability.allyRange, 1);
++                return ally && ally->GetHealthPct() <= ability.allyHpPct ? ally : nullptr;
++            }
++        }
++        return nullptr;
++    }
++
++    bool InSpellRange(Unit* target, SpellInfo const* spellInfo)
++    {
++        if (target == me)
++        {
++            // Flächenzauber um sich selbst nur, wenn jemand nah dran ist
++            if (spellInfo->IsPositive())
++                return true;
++            Unit* victim = me->GetVictim();
++            return victim && me->GetDistance(victim) <= 10.0f;
++        }
++
++        float const distance = me->GetDistance(target);
++        float const maxRange = spellInfo->GetMaxRange(spellInfo->IsPositive(), me);
++        if (maxRange > 0.0f && distance > maxRange)
++            return false;
++
++        if (distance < spellInfo->GetMinRange(spellInfo->IsPositive()))
++            return false;
++
++        return me->IsWithinLOSInMap(target);
++    }
++
++    bool AbilityReady(size_t index, uint32 now) const
++    {
++        NemesisAbility const& ability = _profile->abilities[index];
++        if (ability.onAggro || (ability.once && _used[index]))
++            return false;
++
++        if (int32(now - _readyAt[index]) < 0)
++            return false;
++
++        float const hp = me->GetHealthPct();
++        return hp >= ability.hpMin && hp <= ability.hpMax;
++    }
++
++    void Offer(Candidate& best, Candidate candidate)
++    {
++        if (candidate.score > best.score)
++            best = std::move(candidate);
++    }
++
++    void ConsiderInterrupts(std::vector<Foe> const& foes, uint32 now, Candidate& best)
++    {
++        if (_tier < 2)
++            return;
++
++        uint32 const reaction = NEMESIS_AI_REACTION_MS[_tier - 1];
++        float const chance = NEMESIS_AI_INTERRUPT_PCT[_tier - 1];
++
++        for (auto itr = _castSeen.begin(); itr != _castSeen.end();)
++        {
++            if (getMSTimeDiff(itr->second.firstSeenMs, now) > 15000)
++                itr = _castSeen.erase(itr);
++            else
++                ++itr;
++        }
++
++        for (Foe const& foe : foes)
++        {
++            Spell* spell = foe.unit->GetCurrentSpell(CURRENT_GENERIC_SPELL);
++            if (!spell || (spell->getState() != SPELL_STATE_PREPARING && spell->getState() != SPELL_STATE_CASTING))
++                spell = foe.unit->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
++
++            SpellInfo const* castInfo = spell ? spell->GetSpellInfo() : nullptr;
++            if (!castInfo || (spell->getState() != SPELL_STATE_PREPARING && spell->getState() != SPELL_STATE_CASTING))
++            {
++                _castSeen.erase(foe.unit->GetGUID());
++                continue;
++            }
++
++            if (!castInfo->IsChanneled() && !(castInfo->InterruptFlags & SPELL_INTERRUPT_FLAG_INTERRUPT))
++                continue;
++
++            CastSeen& seen = _castSeen[foe.unit->GetGUID()];
++            if (seen.spellId != castInfo->Id)
++                seen = { castInfo->Id, now, false, false };
++
++            if (getMSTimeDiff(seen.firstSeenMs, now) < reaction)
++                continue;
++
++            if (!seen.rolled)
++            {
++                seen.rolled = true;
++                seen.allowed = roll_chance_f(chance);
++                if (!seen.allowed)
++                    Log(Acore::StringFormat("Zu langsam für {}s {}", foe.unit->GetName(), SpellName(castInfo->Id)));
++            }
++
++            if (!seen.allowed)
++                continue;
++
++            bool const healing = IsHealingSpell(castInfo);
++            Candidate candidate;
++            candidate.score = 90.0f + (healing ? 10.0f : 0.0f);
++            candidate.target = foe.unit;
++            candidate.text = Acore::StringFormat("Unterbricht {}s {}{}", foe.unit->GetName(), SpellName(castInfo->Id), healing ? " (Heilung)" : "");
++
++            for (size_t i = 0; i < _profile->abilities.size(); ++i)
++            {
++                NemesisAbility const& ability = _profile->abilities[i];
++                if (ability.kind != NemesisAbilityKind::Interrupt || !AbilityReady(i, now))
++                    continue;
++
++                SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(ability.spellId);
++                if (spellInfo && InSpellRange(foe.unit, spellInfo))
++                {
++                    candidate.abilityIndex = int32(i);
++                    candidate.spellId = ability.spellId;
++                    candidate.triggered = ability.triggered;
++                    break;
++                }
++            }
++
++            if (candidate.abilityIndex < 0)
++            {
++                uint32 const generic = GetGenericInterruptSpell();
++                SpellInfo const* genericInfo = generic ? sSpellMgr->GetSpellInfo(generic) : nullptr;
++                if (!genericInfo || !genericInfo->HasEffect(SPELL_EFFECT_INTERRUPT_CAST) || int32(now - _genericInterruptReadyAt) < 0
++                    || !me->IsWithinMeleeRange(foe.unit))
++                    continue;
++
++                candidate.special = Candidate::GenericInterrupt;
++                candidate.spellId = generic;
++                candidate.triggered = true;
++            }
++
++            Offer(best, std::move(candidate));
++        }
++    }
++
++    void ConsiderSurvival(uint32 /*now*/, Candidate& best)
++    {
++        float const hp = me->GetHealthPct();
++
++        if (_profile->fleeHpPct > 0.0f && !_fled && hp <= _profile->fleeHpPct)
++        {
++            Candidate candidate;
++            candidate.score = 85.0f;
++            candidate.special = Candidate::Flee;
++            candidate.text = "Flieht und sucht Hilfe";
++            Offer(best, std::move(candidate));
++        }
++
++        if (_profile->callHelp && !_helpCalled && _profile->callHelpHpPct > 0.0f && hp <= _profile->callHelpHpPct)
++        {
++            Candidate candidate;
++            candidate.score = 80.0f;
++            candidate.special = Candidate::CallHelp;
++            candidate.text = "Ruft um Hilfe";
++            Offer(best, std::move(candidate));
++        }
++    }
++
++    Unit* FindControlTarget(std::vector<Foe> const& foes, SpellInfo const* spellInfo, uint32 now)
++    {
++        // Ab Stufe 4 gegen Gruppen: lieber den Heiler oder einen Zweiten festsetzen als den, den man schlägt
++        Unit* victim = me->GetVictim();
++        Unit* fallback = nullptr;
++        for (Foe const& foe : foes)
++        {
++            if (foe.unit == victim || !InSpellRange(foe.unit, spellInfo))
++                continue;
++            if (IsRecentHealer(foe.unit, now))
++                return foe.unit;
++            if (!fallback)
++                fallback = foe.unit;
++        }
++        return fallback;
++    }
++
++    void ConsiderAbilities(std::vector<Foe> const& foes, uint32 now, Candidate& best)
++    {
++        float const hp = me->GetHealthPct();
++
++        for (size_t i = 0; i < _profile->abilities.size(); ++i)
++        {
++            NemesisAbility const& ability = _profile->abilities[i];
++            if (ability.kind == NemesisAbilityKind::Interrupt || !AbilityReady(i, now))
++                continue;
++
++            SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(ability.spellId);
++            if (!spellInfo)
++                continue;
++
++            Unit* target = ResolveTarget(ability, spellInfo);
++            float score = 0.0f;
++            std::string why;
++
++            switch (ability.kind)
++            {
++                case NemesisAbilityKind::HealSelf:
++                    if (hp > (ability.hpMax < 100.0f ? ability.hpMax : 50.0f))
++                        continue;
++                    score = 70.0f + (50.0f - std::min(hp, 50.0f));
++                    break;
++                case NemesisAbilityKind::HealAlly:
++                    score = 60.0f;
++                    break;
++                case NemesisAbilityKind::BuffSelf:
++                    if (me->HasAura(ability.spellId))
++                        continue;
++                    score = 25.0f;
++                    break;
++                case NemesisAbilityKind::Control:
++                    score = 35.0f;
++                    if (_tier >= 4 && foes.size() >= 2)
++                    {
++                        if (Unit* other = FindControlTarget(foes, spellInfo, now))
++                        {
++                            target = other;
++                            score += 15.0f;
++                            why = IsRecentHealer(other, now) ? " (Heiler)" : " (zweiter Angreifer)";
++                        }
++                    }
++                    break;
++                case NemesisAbilityKind::Debuff:
++                    score = 28.0f;
++                    if (target && target->HasAura(ability.spellId, me->GetGUID()))
++                        continue;
++                    break;
++                case NemesisAbilityKind::Damage:
++                default:
++                    score = 30.0f;
++                    break;
++            }
++
++            if (!target || !target->IsAlive() || !InSpellRange(target, spellInfo))
++                continue;
++
++            if (ability.auraNotPresent && target->HasAura(ability.spellId))
++                continue;
++
++            Candidate candidate;
++            candidate.score = score + float(urand(0, 8));
++            candidate.abilityIndex = int32(i);
++            candidate.spellId = ability.spellId;
++            candidate.target = target;
++            candidate.triggered = ability.triggered;
++            candidate.text = Acore::StringFormat("{}: {} auf {}{}", GetAbilityKindName(ability.kind), SpellName(ability.spellId),
++                target == me ? std::string("sich") : target->GetName(), why);
++            Offer(best, std::move(candidate));
++        }
++    }
++
++    void Execute(Candidate const& candidate, uint32 now)
++    {
++        switch (candidate.special)
++        {
++            case Candidate::Flee:
++                _fled = true;
++                me->DoFleeToGetAssistance();
++                Log(candidate.text);
++                return;
++            case Candidate::CallHelp:
++                _helpCalled = true;
++                me->CallForHelp(std::max(10.0f, _profile->callHelpRadius));
++                Log(candidate.text);
++                return;
++            default:
++                break;
++        }
++
++        if (!candidate.target || !candidate.spellId)
++            return;
++
++        if (candidate.abilityIndex >= 0)
++        {
++            NemesisAbility const& ability = _profile->abilities[candidate.abilityIndex];
++            if (ability.chance < 100 && !roll_chance_i(int32(ability.chance)))
++            {
++                _readyAt[candidate.abilityIndex] = now + 2000;
++                return;
++            }
++        }
++
++        SpellCastResult const result = me->CastSpell(candidate.target, candidate.spellId, candidate.triggered);
++        if (candidate.special == Candidate::GenericInterrupt)
++            _genericInterruptReadyAt = now + (result == SPELL_CAST_OK ? GetGenericInterruptCooldownMs() : 1500);
++
++        if (candidate.abilityIndex >= 0)
++        {
++            NemesisAbility const& ability = _profile->abilities[candidate.abilityIndex];
++            if (result == SPELL_CAST_OK)
++            {
++                _readyAt[candidate.abilityIndex] = now + urand(ability.cooldownMin, ability.cooldownMax);
++                _used[candidate.abilityIndex] = true;
++            }
++            else
++                _readyAt[candidate.abilityIndex] = now + 1500; // z. B. kein Mana, gleich nochmal prüfen
++        }
++
++        if (result == SPELL_CAST_OK)
++            Log(candidate.text);
++    }
++
++    NemesisAIProfilePtr _profile;
++    std::vector<uint32> _readyAt;
++    std::vector<bool> _used;
++    std::unordered_map<ObjectGuid, CastSeen> _castSeen;
++    std::deque<std::string> _log;
++    uint32 _decisionTimer = 0;
++    uint32 _stateCheckTimer = 0;
++    uint32 _buffTimer = 0;
++    uint32 _combatStartMs = 0;
++    uint32 _holdUntilMs = 0;
++    uint32 _fixateUntilMs = 0;
++    uint32 _genericInterruptReadyAt = 0;
++    uint32 _targetGuid = 0;
++    uint8 _rank = 1;
++    uint8 _tier = 1;
++    bool _fixated = false;
++    bool _fled = false;
++    bool _helpCalled = false;
++    bool _casterMode = false;
++};
++
++namespace
++{
++    NemesisAI* GetNemesisAI(Creature* creature)
++    {
++        return creature ? dynamic_cast<NemesisAI*>(creature->AI()) : nullptr;
++    }
++
++    void TryTakeOverAI(Creature* creature)
++    {
++        if (!IsNemesisAIEnabled() || !creature->GetSpawnId() || !creature->IsAlive() || creature->IsInEvadeMode()
++            || creature->IsCharmed() || !creature->IsAIEnabled)
++            return;
++
++        if (GetNemesisAI(creature) || IsAIDisabledSpawn(creature->GetSpawnId()))
++            return;
++
++        NemesisAIProfilePtr profile = GetAIProfile(creature);
++        if (!profile->eligible)
++            return;
++
++        Unit* const victim = creature->GetVictim();
++        std::unique_ptr<NemesisAI> ai = std::make_unique<NemesisAI>(creature, profile);
++        if (!creature->AIM_Initialize(ai.get()))
++            return; // KI gerade gesperrt – nächster Tick
++
++        ai.release(); // gehört jetzt der Kreatur
++        if (victim && victim->IsAlive())
++            creature->AI()->AttackStart(victim);
++    }
++
++    void RestoreOriginalAI(Creature* creature)
++    {
++        if (!GetNemesisAI(creature))
++            return;
++
++        if (creature->IsCharmed())
++        {
++            RequestAIRestore(creature); // erst nach dem Bezaubern
++            return;
++        }
++
++        Unit* const victim = creature->GetVictim();
++        if (!creature->AIM_Initialize())
++        {
++            RequestAIRestore(creature);
++            return;
++        }
++
++        if (victim && victim->IsAlive() && creature->IsAlive())
++            creature->AI()->AttackStart(victim);
++    }
++}
++
+ class NemesisSystemPlayerScript : public PlayerScript
+ {
+ public:
+@@ -2718,10 +4017,24 @@ public:
+ 
+         NemesisState state;
+         if (!TryGetNemesisState(creature, state))
++        {
++            // SW 0004: ehemalige Nemesis bekommt ihre alte KI zurück (nur lebend)
++            if (creature->IsAlive() && ConsumeAIRestore(creature))
++                RestoreOriginalAI(creature);
+             return;
++        }
+ 
+         if (creature->IsAlive())
++        {
++            if (ConsumeAIRestore(creature))
++                RestoreOriginalAI(creature);
++            else
++                TryTakeOverAI(creature);
+             return;
++        }
++
++        if (GetNemesisAI(creature))
++            RequestAIRestore(creature);
+ 
+         EraseRegenAccumulator(creature);
+         DeleteNemesisState(creature, "dead");
+@@ -2732,7 +4045,13 @@ class NemesisSystemUnitScript : public UnitScript
+ {
+ public:
+     NemesisSystemUnitScript() : UnitScript("NemesisSystemUnitScript", true, { UNITHOOK_ON_DAMAGE, UNITHOOK_MODIFY_SPELL_DAMAGE_TAKEN, UNITHOOK_ON_UNIT_UPDATE,
+-        UNITHOOK_MODIFY_MELEE_DAMAGE, UNITHOOK_MODIFY_PERIODIC_DAMAGE_AURAS_TICK, UNITHOOK_ON_AURA_APPLY, UNITHOOK_ON_UNIT_EXIT_COMBAT, UNITHOOK_ON_UNIT_DEATH }) { }
++        UNITHOOK_MODIFY_MELEE_DAMAGE, UNITHOOK_MODIFY_PERIODIC_DAMAGE_AURAS_TICK, UNITHOOK_ON_AURA_APPLY, UNITHOOK_ON_UNIT_EXIT_COMBAT, UNITHOOK_ON_UNIT_DEATH, UNITHOOK_ON_HEAL }) { }
++
++    // SW 0004: Heiler für die Zielwahl der NemesisAI
++    void OnHeal(Unit* healer, Unit* receiver, uint32& gain) override
++    {
++        NoteHeal(healer, receiver, gain);
++    }
+ 
+     // SW: Schulresistenzen und Dickhäutig gegen den Schaden von Spielern
+     static void ApplyLearnedMitigation(Creature* creature, SpellSchoolMask schoolMask, float& multiplier)
+@@ -2896,9 +4215,18 @@ public:
+             { "sync", HandleAddonSync, SEC_GAMEMASTER, Console::No }
+         };
+ 
++        static ChatCommandTable aiTable =
++        {
++            { "info", HandleAIInfo, SEC_GAMEMASTER, Console::No },
++            { "log", HandleAILog, SEC_GAMEMASTER, Console::No },
++            { "an", HandleAIOn, SEC_GAMEMASTER, Console::No },
++            { "aus", HandleAIOff, SEC_GAMEMASTER, Console::No }
++        };
++
+         static ChatCommandTable nemesisTable =
+         {
+             { "addon", addonTable },
++            { "ki", aiTable },
+             { "auftrag", HandleContract, SEC_PLAYER, Console::No },
+             { "kopfgeld", HandleContract, SEC_PLAYER, Console::No },
+             { "nah", HandleNearby, SEC_PLAYER, Console::No },
+@@ -3408,6 +4736,77 @@ public:
+         handler->PSendSysMessage("Cleared all stored nemesis records.");
+         return true;
+     }
++    // SW 0004: .nemesis ki info|log|an|aus – KI der ausgewählten Kreatur
++    static bool HandleAIInfo(ChatHandler* handler)
++    {
++        Creature* target = handler->getSelectedCreature();
++        if (!target)
++        {
++            handler->PSendSysMessage("Wähle eine Kreatur aus.");
++            return true;
++        }
++
++        NemesisAIProfilePtr profile = GetAIProfile(target);
++        NemesisAI* ai = GetNemesisAI(target);
++        handler->PSendSysMessage("{} (Spawn {}): {} | Quelle {} | übernehmbar: {}{}", target->GetName(), uint64(target->GetSpawnId()),
++            ai ? "NemesisAI aktiv" : "eigene KI", profile->source.empty() ? "-" : profile->source, profile->eligible ? "ja" : "nein",
++            profile->reason.empty() ? "" : " (" + profile->reason + ")");
++        if (ai)
++            handler->PSendSysMessage("Stufe {} | {}", uint32(ai->GetTier()), ai->IsCasterMode() ? "Zauberwirker" : "Nahkampf");
++        handler->PSendSysMessage("Flucht bei {:.0f} % | Hilfe rufen: {} | Texte: {} Angriff, {} Sieg, {} Tod", profile->fleeHpPct,
++            profile->callHelp ? "ja" : "nein", profile->aggroTexts.size(), profile->killTexts.size(), profile->deathTexts.size());
++        for (NemesisAbility const& ability : profile->abilities)
++            handler->PSendSysMessage("  {} [{}] {}–{} ms, Leben {:.0f}–{:.0f} %{}", ability.spellId, GetAbilityKindName(ability.kind),
++                ability.cooldownMin, ability.cooldownMax, ability.hpMin, ability.hpMax, ability.onAggro ? ", bei Angriff" : "");
++        return true;
++    }
++
++    static bool HandleAILog(ChatHandler* handler)
++    {
++        NemesisAI* ai = GetNemesisAI(handler->getSelectedCreature());
++        if (!ai)
++        {
++            handler->PSendSysMessage("Die ausgewählte Kreatur läuft nicht mit der NemesisAI.");
++            return true;
++        }
++
++        if (ai->GetDecisionLog().empty())
++            handler->PSendSysMessage("Noch keine Entscheidungen.");
++        for (std::string const& line : ai->GetDecisionLog())
++            handler->PSendSysMessage("{}", line);
++        return true;
++    }
++
++    static bool HandleAIOn(ChatHandler* handler)
++    {
++        Creature* target = handler->getSelectedCreature();
++        if (!target || !target->GetSpawnId())
++        {
++            handler->PSendSysMessage("Wähle eine gespawnte Kreatur aus.");
++            return true;
++        }
++
++        SetAIDisabledSpawn(target->GetSpawnId(), false);
++        handler->PSendSysMessage("NemesisAI für {} erlaubt – übernimmt, sobald die Kreatur eine Nemesis ist.", target->GetName());
++        return true;
++    }
++
++    static bool HandleAIOff(ChatHandler* handler)
++    {
++        Creature* target = handler->getSelectedCreature();
++        if (!target || !target->GetSpawnId())
++        {
++            handler->PSendSysMessage("Wähle eine gespawnte Kreatur aus.");
++            return true;
++        }
++
++        SetAIDisabledSpawn(target->GetSpawnId(), true);
++        if (GetNemesisAI(target))
++            RequestAIRestore(target);
++        handler->PSendSysMessage("NemesisAI für {} aus – die Kreatur bekommt ihre eigene KI zurück.", target->GetName());
++        return true;
++    }
++
+     static bool HandleReload(ChatHandler* handler)
+     {
+         if (!sConfigMgr->LoadModulesConfigs(true, false))
+@@ -3416,6 +4815,7 @@ public:
+             return true;
+         }
+ 
++        ClearAIProfiles(); // SW 0004: Fähigkeiten-Kataloge neu einlesen
+         handler->PSendSysMessage("Nemesis System configuration reloaded.");
+         return true;
+     }

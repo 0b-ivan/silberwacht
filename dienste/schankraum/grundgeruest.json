@@ -1,0 +1,81 @@
+{
+  "_hinweis": "Schankraum (SW-701): Vorlage der Haupthalle. Anwenden mit dienste/schankraum/grundgeruest.py (legt Fehlendes an, gleicht Rechte ab, löscht nichts außer dem Stoat-Startkanal einer neuen Halle). Rollen-Namen Verwaltung/Spielleitung/Allianz/Horde verwaltet die Anmeldung (Backend-Patch 0002) – nicht umbenennen.",
+  "halle": "Silberwacht",
+  "beschreibung": "Der Schankraum von Silberwacht – für alle Abenteurer, angemeldet mit dem Website-Konto.",
+  "symbol": "dienste/cms/theme-sw/features/app-icon-512.png",
+  "gilden_kategorie": "Gilden",
+  "gilde_sprache_ab": 5,
+  "sprache_max": 8,
+  "standard_verbieten": ["InviteOthers", "ChangeNickname"],
+  "rollen": [
+    {
+      "name": "Verwaltung",
+      "farbe": "#E2B04A",
+      "oben": true,
+      "rang": 1,
+      "rechte": ["ManageChannel", "ManageServer", "ManagePermissions", "ManageRole", "ManageCustomisation",
+                 "KickMembers", "BanMembers", "TimeoutMembers", "AssignRoles", "ManageNicknames", "RemoveAvatars",
+                 "ManageMessages", "MentionEveryone", "MentionRoles", "ViewAuditLogs",
+                 "MuteMembers", "DeafenMembers", "MoveMembers"]
+    },
+    {
+      "name": "Spielleitung",
+      "farbe": "#4E9A4E",
+      "oben": true,
+      "rang": 2,
+      "rechte": ["KickMembers", "TimeoutMembers", "ManageNicknames", "RemoveAvatars", "ManageMessages",
+                 "MentionEveryone", "MentionRoles", "ViewAuditLogs", "MuteMembers", "DeafenMembers", "MoveMembers"]
+    },
+    { "name": "Allianz", "farbe": "#3C6FD1", "oben": false, "rang": 3, "rechte": [] },
+    { "name": "Horde", "farbe": "#B3261E", "oben": false, "rang": 4, "rechte": [] }
+  ],
+  "kategorien": [
+    {
+      "titel": "Schankraum",
+      "kanaele": [
+        { "name": "Allgemein", "art": "Text", "beschreibung": "Für alles, was in keinen anderen Kanal passt." },
+        { "name": "Handel", "art": "Text", "beschreibung": "Kaufen, verkaufen, tauschen – später mit dem Handelskanal im Spiel verbunden." },
+        { "name": "Hilfe", "art": "Text", "beschreibung": "Fragen zu Spiel, Client und Website." },
+        { "name": "Bilder", "art": "Text", "beschreibung": "Screenshots und Kunst aus Azeroth." },
+        { "name": "Lagerfeuer", "art": "Voice", "beschreibung": "Sprechen und Video für alle." }
+      ]
+    },
+    {
+      "titel": "Aushang",
+      "kanaele": [
+        { "name": "Ankündigungen", "art": "Text", "nur_lesen": true, "beschreibung": "Wartung, Neustarts, Störungen und Neues von der Spielleitung." },
+        { "name": "Chronik", "alt": "Meldungen", "art": "Text", "nur_lesen": true, "beschreibung": "Neue Kapitel und Zeitalter, Feste, Belagerungen, Zeitung und Neues aus der Taverne." },
+        { "name": "Ruhmeshalle", "art": "Text", "nur_lesen": true, "beschreibung": "Realm-Firsts, erste Siege über Bosse und seltene Gegner, große Erfolge." }
+      ]
+    },
+    {
+      "titel": "Allianz",
+      "nur": ["Allianz", "Spielleitung"],
+      "kanaele": [
+        { "name": "Allianz", "art": "Text", "beschreibung": "Nur für die Allianz." },
+        { "name": "Kriegsrat", "art": "Voice", "beschreibung": "Sprachkanal der Allianz." }
+      ]
+    },
+    {
+      "titel": "Horde",
+      "nur": ["Horde", "Spielleitung"],
+      "kanaele": [
+        { "name": "Horde", "art": "Text", "beschreibung": "Nur für die Horde." },
+        { "name": "Kriegsrat", "art": "Voice", "beschreibung": "Sprachkanal der Horde." }
+      ]
+    },
+    {
+      "titel": "Spielleitung",
+      "nur": ["Spielleitung"],
+      "kanaele": [
+        { "name": "Spielleitung", "art": "Text", "beschreibung": "Absprachen der Spielleitung." },
+        { "name": "Besprechung", "art": "Voice", "beschreibung": "Sprachkanal der Spielleitung." }
+      ]
+    }
+  ],
+  "emojis": {
+    "_quelle": "Klassensymbole von github.com/Toxicom/wow-emojis („free of use“), 90×90 PNG; Mönch/Dämonenjäger fehlen in 3.3.5a (SW-821)",
+    "ordner": "dienste/schankraum/emojis",
+    "namen": ["krieger", "paladin", "jaeger", "schurke", "priester", "todesritter", "schamane", "magier", "hexenmeister", "druide", "ruhestein", "gold", "totenkopf", "murloc", "bier", "allianz", "horde", "schwert", "schild", "hammer", "feuer", "frost", "blitz", "heilung", "trank", "auferstehung", "schaf", "huhn", "schwein", "geschenk", "frage", "drache", "brief", "karte", "geist", "fisch", "angel", "brot", "tasche", "helm", "beute", "schlaf", "auge", "kraut", "erz", "edelstein", "frostgram", "arthas", "wuerfel", "laterne", "trommel", "horn", "kampfruf", "sprint", "liebe", "ding", "mrgl", "wipe", "maeh", "hs", "taler", "flamme", "herzschlag", "zap"]
+  }
+}

@@ -1,0 +1,625 @@
+SW 0065: Verzaubern als Dienstleistung zwischen Bots (SW-26)
+
+Verzauberer hatten keine Abnehmer: Verzauberungen sind keine Ware, die man im Auktionshaus anbieten kann. Wie in Classic
+läuft es als Dienst. Mit Playerbots.BotAuction.Supplies.Enable und Enchant.Service (Standard an):
+- Kunde: Bei einem Besuch am Auktionshaus (Enchant.Chance 30 % × Tagesaktivität) sucht der Bot einen Verzauberer seiner
+  Fraktion in derselben Zone (Stadt), der Rezept, Zutaten und Runenstab dabei hat, und lässt das Teil verzaubern, das
+  am meisten gewinnt (StatsWeightCalculator wie die Fabrik; ab Grün, Enchant.MinQuality). Preis: Zutaten zum
+  Marktwert + Enchant.MarginPercent 25 % + Trinkgeld (Enchant.TipCopper 50 je 25 Rezeptstufen), höchstens
+  Enchant.SpendPercent 15 % des Golds bzw. Enchant.MaxGold 20 g. Vorhandene Verzauberung nur ersetzen, wenn die neue
+  Enchant.ReplacePercent 150 % wert ist. Verzauberer verbrauchen ihre Zutaten und lernen (UpdateCraftSkill);
+  Verzauberer verzaubern sich selbst zum Zutatenpreis
+- Verzauberer halten Zutaten ihrer Enchant.StockRecipes 3 besten Rezepte für Enchant.StockCrafts 2 Anwendungen vorrätig
+  (Händler oder Auktionen bis Enchant.MatMaxPricePercent 150 % des Marktwerts, Budget Enchant.MatSpendPercent 20 % /
+  Enchant.MatMaxGold 10 g)
+- Verzauberer entzaubern vor dem Verkauf grüne bis epische Ware, wenn die erwartete Ausbeute (Mittel aus 20 Würfen der
+  Entzauberungs-Beutetabelle × Marktwert) mindestens Enchant.DisenchantPreferPercent 100 % des Verkaufserlöses bringt
+  (höchstens Enchant.DisenchantPerVisit 5)
+- Sperre für später: ApplyEnchantAndGemsNew (ab Stufe 60) legt Zufallsbots keine Verzauberungen mehr an – nichts wird geschenkt
+- Statistik in sw_bot_essen (verzauberung, verz_selbst, verz_material, entzaubert), Handelsprotokoll
+  sw_boerse_handel art dienst / entzaubern, strategie Verzauberer; Enchant.* auch über sw_bot_einstellung
+- Test: .playerbots rndbot verzaubern <Name> [Eintrag:Anzahl …] legt Testware in die Tasche, holt die Post und spielt Entzaubern, Zutaten (nur Händler) und Verzauberdienst für einen Bot
+  sofort durch (Ausgabe im Server-Log „SW 0065 Test“)
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 1b5e258..cdfa478 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -35,6 +35,9 @@
+ #include "Guild.h"
+ #include "GuildMgr.h"
+ #include "Item.h"
++#include "LootMgr.h"
++#include "StatsWeightCalculator.h"
++#include <shared_mutex>
+ #include "ItemUsageValue.h"
+ #include "Log.h"
+ #include "Mail.h"
+@@ -79,7 +82,7 @@ namespace
+     bool DbEinstellung(std::string const& key, std::string& out)
+     {
+         if (key.rfind("Food.", 0) != 0 && key.rfind("Kredit.", 0) != 0 && key.rfind("Inn.", 0) != 0 &&
+-            key.rfind("Supplies.", 0) != 0)  // SW 0059: Vorräte ebenfalls in der Verwaltung
++            key.rfind("Supplies.", 0) != 0 && key.rfind("Enchant.", 0) != 0)  // SW 0059/0065: Vorräte, Verzaubern
+             return false;
+         uint32 const jetzt = uint32(GameTime::GetGameTime().count());
+         {
+@@ -2298,12 +2301,15 @@ namespace
+         uint32 speculated = 0;
+         uint32 vendorOnly = 0;  // Waren, die sich im Auktionshaus nicht lohnen (gehen an den Händler)
+         uint32 crafted = 0;     // SW Handwerkerkette: hergestellte Stück
++        uint32 enchanted = 0;   // SW 0065: verzauberte Teile (als Kunde)
++        uint32 disenchanted = 0;  // SW 0065: entzauberte Teile
+         uint64 lastMoney = 0;   // Geld aus dem zuletzt geöffneten Brief (für das Handelsprotokoll)
+         uint32 house = 0;       // Auktionshaus-Nummer (2 Allianz, 6 Horde, 7 neutral)
+         bool gearTaken = false;
+         std::vector<std::string> notes;
+ 
+-        bool Changed() const { return sold || bought || bids || speculated || moneyTaken || itemsTaken || mailsDeleted || crafted; }
++        bool Changed() const { return sold || bought || bids || speculated || moneyTaken || itemsTaken || mailsDeleted || crafted ||
++                                     enchanted || disenchanted; }
+     };
+ 
+     // Auktionspost abholen: Gold (Verkäufe, überbotene Gebote), Ware (ersteigert, abgelaufen),
+@@ -3452,6 +3458,439 @@ namespace
+                               std::to_string(before - after) + "c");
+     }
+ 
++    // ---------------------------------------------------------------- SW 0065: Verzaubern als Dienstleistung
++    // Verzauberer hatten keine Abnehmer: Verzauberungen sind keine Ware (sie sitzen auf dem Gegenstand). Wie in Classic
++    // läuft es als Dienst unter Spielern – nichts wird geschenkt (die Fabrik-Verzauberung ab Stufe 60 ist gesperrt): Ein Bot am
++    // Auktionshaus sucht einen Verzauberer seiner Fraktion in derselben Stadt, der ein passendes Rezept, die Zutaten und
++    // den Runenstab dabei hat, und lässt sich das Ausrüstungsteil verzaubern, das am meisten gewinnt (Gewichtung wie die
++    // Fabrik, StatsWeightCalculator). Er zahlt Zutaten zum Marktwert + Enchant.MarginPercent + Trinkgeld; der
++    // Verzauberer verbraucht seine Zutaten und lernt dabei (UpdateCraftSkill). Verzauberer kaufen Zutaten für ihre
++    // besten Rezepte im Auktionshaus nach und entzaubern grüne Ware, wenn Staub und Essenzen mehr bringen als der
++    // Verkauf. Schalter: Playerbots.BotAuction.Enchant.* (mit Supplies.Enable).
++    bool EnchantOn() { return SuppliesOn() && Opt<bool>("Enchant.Service", true); }
++
++    struct EnchantRecipe
++    {
++        uint32 spell;
++        uint32 enchant;
++        uint32 rank;  // Fertigkeit, bei der das Rezept grau wird – Maß für „wie gut“
++        std::vector<std::pair<uint32, uint32>> reagents;
++    };
++
++    std::vector<EnchantRecipe> EnchantRecipesOf(Player* bot)
++    {
++        std::vector<EnchantRecipe> out;
++        if (!bot->HasSkill(SKILL_ENCHANTING))
++            return out;
++        for (auto const& [spellId, ps] : bot->GetSpellMap())
++        {
++            if (!ps || ps->State == PLAYERSPELL_REMOVED || !ps->Active)
++                continue;
++            uint32 rank = 0;
++            bool ench = false;
++            SkillLineAbilityMapBounds bounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellId);
++            for (auto it = bounds.first; it != bounds.second; ++it)
++                if (it->second->SkillLine == SKILL_ENCHANTING)
++                {
++                    ench = true;
++                    rank = std::max(it->second->TrivialSkillLineRankHigh, it->second->MinSkillLineRank);
++                    break;
++                }
++            if (!ench)
++                continue;
++            SpellInfo const* si = sSpellMgr->GetSpellInfo(spellId);
++            if (!si)
++                continue;
++            uint32 enchant = 0;
++            for (uint8 e = 0; e < MAX_SPELL_EFFECTS; ++e)
++                if (si->Effects[e].Effect == SPELL_EFFECT_ENCHANT_ITEM && si->Effects[e].MiscValue > 0)
++                {
++                    enchant = uint32(si->Effects[e].MiscValue);
++                    break;
++                }
++            if (!enchant || !sSpellItemEnchantmentStore.LookupEntry(enchant))
++                continue;
++            EnchantRecipe r{spellId, enchant, rank, {}};
++            for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
++                if (si->Reagent[i] > 0 && si->ReagentCount[i])
++                    r.reagents.push_back({uint32(si->Reagent[i]), si->ReagentCount[i]});
++            if (!r.reagents.empty())
++                out.push_back(std::move(r));
++        }
++        return out;
++    }
++
++    // Runenstab und andere Werkzeuge des Rezepts dabei?
++    bool HasTools(Player* bot, SpellInfo const* si)
++    {
++        for (size_t i = 0; i < si->Totem.size(); ++i)
++            if (si->Totem[i] && !bot->HasItemCount(si->Totem[i], 1))
++                return false;
++        for (size_t i = 0; i < si->TotemCategory.size(); ++i)
++            if (si->TotemCategory[i] && !bot->HasItemTotemCategory(si->TotemCategory[i]))
++                return false;
++        return true;
++    }
++
++    uint64 ReagentUnit(Market const& market, uint32 entry)
++    {
++        if (uint32 v = VendorUnitPrice(entry))
++            return v;
++        ItemTemplate const* p = sObjectMgr->GetItemTemplate(entry);
++        return p ? Lookup(market, p).anchor : 0;
++    }
++
++    // Kunde: am Auktionshaus einen Verzauberer in der Stadt suchen und das lohnendste Teil verzaubern lassen
++    void BuyEnchant(Player* bot, Market const& market, VisitResult& r, bool force = false)
++    {
++        if (!EnchantOn() || IsTraderBot(bot))
++            return;
++        if (!force && !roll_chance_f(float(std::min(95.0, Opt<uint32>("Enchant.Chance", 30) * Activity()))))
++            return;
++        uint64 const budget = std::min<uint64>(uint64(bot->GetMoney()) * Opt<uint32>("Enchant.SpendPercent", 15) / 100,
++                                               uint64(Opt<uint32>("Enchant.MaxGold", 20)) * SW_GOLD);
++        if (!budget)
++            return;
++        uint32 const zone = bot->GetZoneId();
++        uint32 const maxEnch = std::max<uint32>(1, Opt<uint32>("Enchant.MaxEnchanters", 8));
++        std::vector<Player*> enchanters;
++        {
++            std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
++            for (auto const& [guid, p] : ObjectAccessor::GetPlayers())
++            {
++                if (!p || !p->IsInWorld() || p->GetMapId() != bot->GetMapId() || p->GetZoneId() != zone)
++                    continue;
++                if (p->GetTeamId() != bot->GetTeamId() || !p->IsAlive() || p->IsInCombat() || !p->HasSkill(SKILL_ENCHANTING))
++                    continue;
++                if (p != bot && (!sRandomPlayerbotMgr.IsRandomBot(p) || IsTraderBot(p)))
++                    continue;
++                enchanters.push_back(p);
++            }
++        }
++        if (force)
++            LOG_INFO("playerbots", "SW 0065 Test: {} Verzauberer in Zone {}, Budget {}c", enchanters.size(), zone, budget);
++        if (enchanters.empty())
++            return;
++        if (enchanters.size() > maxEnch)
++        {
++            for (uint32 i = 0; i < maxEnch; ++i)
++                std::swap(enchanters[i], enchanters[urand(i, uint32(enchanters.size()) - 1)]);
++            enchanters.resize(maxEnch);
++        }
++        std::vector<std::vector<EnchantRecipe>> lists;
++        lists.reserve(enchanters.size());
++        for (Player* e : enchanters)
++            lists.push_back(EnchantRecipesOf(e));
++
++        uint32 const minQ = Opt<uint32>("Enchant.MinQuality", ITEM_QUALITY_UNCOMMON);
++        uint32 const replacePct = Opt<uint32>("Enchant.ReplacePercent", 150);
++        uint32 const margin = Opt<uint32>("Enchant.MarginPercent", 25);
++        uint32 const tip = Opt<uint32>("Enchant.TipCopper", 50);
++        StatsWeightCalculator calc(bot);
++        struct Deal
++        {
++            Player* ench = nullptr;
++            EnchantRecipe const* rc = nullptr;
++            Item* item = nullptr;
++            uint64 price = 0;
++            uint64 mats = 0;
++            float gain = 0.0f;
++        } best;
++        for (uint8 slot = 0; slot < EQUIPMENT_SLOT_END; ++slot)
++        {
++            if (slot == EQUIPMENT_SLOT_TABARD || slot == EQUIPMENT_SLOT_BODY)
++                continue;
++            Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
++            ItemTemplate const* ip = item ? item->GetTemplate() : nullptr;
++            if (!ip || ip->Quality < minQ)
++                continue;
++            uint32 const cur = item->GetEnchantmentId(PERM_ENCHANTMENT_SLOT);
++            float const curScore = cur ? calc.CalculateEnchant(cur, ip->Delay, ip->IsRangedWeapon()) : 0.0f;
++            for (size_t k = 0; k < enchanters.size(); ++k)
++            {
++                Player* e = enchanters[k];
++                for (EnchantRecipe const& rc : lists[k])
++                {
++                    if (rc.enchant == cur)
++                        continue;
++                    SpellInfo const* si = sSpellMgr->GetSpellInfo(rc.spell);
++                    if (!si || !item->IsFitToSpellRequirements(si))
++                        continue;
++                    SpellItemEnchantmentEntry const* en = sSpellItemEnchantmentStore.LookupEntry(rc.enchant);
++                    if (!en || en->requiredLevel > bot->GetLevel())
++                        continue;
++                    if (en->requiredSkill &&
++                        (!bot->HasSkill(en->requiredSkill) || bot->GetSkillValue(en->requiredSkill) < en->requiredSkillValue))
++                        continue;  // z. B. Ringverzauberungen nur für Verzauberer selbst
++                    bool have = true;
++                    uint64 mats = 0;
++                    for (auto const& [re, n] : rc.reagents)
++                    {
++                        if (!e->HasItemCount(re, n))
++                        {
++                            have = false;
++                            break;
++                        }
++                        mats += ReagentUnit(market, re) * n;
++                    }
++                    if (!have || !HasTools(e, si))
++                        continue;
++                    float const score = calc.CalculateEnchant(rc.enchant, ip->Delay, ip->IsRangedWeapon());
++                    if (score <= 0.0f || (cur && score * 100.0f < curScore * float(replacePct)))
++                        continue;
++                    uint64 const price = e == bot ? 0 :
++                        RoundPriceUp(mats * (100 + margin) / 100 + uint64(tip) * std::max<uint32>(1, rc.rank / 25));
++                    if ((e == bot ? mats : price) > budget)
++                        continue;
++                    float const gain = score - curScore;
++                    if (!best.rc || gain > best.gain || (gain == best.gain && price < best.price))
++                        best = {e, &rc, item, price, mats, gain};
++                }
++            }
++        }
++        if (!best.rc)
++        {
++            if (force)
++                LOG_INFO("playerbots", "SW 0065 Test: kein passendes Rezept mit Zutaten und Werkzeug im Budget");
++            return;
++        }
++
++        Player* e = best.ench;
++        EnchantRecipe const& rc = *best.rc;
++        for (auto const& [re, n] : rc.reagents)
++            if (!e->HasItemCount(re, n))
++                return;
++        if (best.price)
++        {
++            if (bot->GetMoney() < best.price)
++                return;
++            bot->ModifyMoney(-int32(best.price));
++            e->ModifyMoney(int32(best.price));
++        }
++        for (auto const& [re, n] : rc.reagents)
++            e->DestroyItemCount(re, n, true);
++        bot->ApplyEnchantment(best.item, PERM_ENCHANTMENT_SLOT, false);
++        best.item->SetEnchantment(PERM_ENCHANTMENT_SLOT, rc.enchant, 0, 0, e->GetGUID());
++        bot->ApplyEnchantment(best.item, PERM_ENCHANTMENT_SLOT, true);
++        e->UpdateCraftSkill(rc.spell);
++        if (e != bot)
++            e->SaveToDB(false, false);
++        ++r.enchanted;
++        r.spent += best.price;
++        FoodStat(e == bot ? "verz_selbst" : "verzauberung", 1, best.price);
++        LogTrade(e, r.house, best.item->GetEntry(), 1, best.price, best.mats, "dienst", "Verzauberer",
++                 e == bot ? 0 : bot->GetGUID().GetCounter());
++        if (e != bot && MaySay(e, Opt<uint32>("Enchant.SayChance", 20)))
++            SayOne(e, {"Fertig, sitzt!", "Bitte sehr, frisch verzaubert.", "Funkelt doch schön, oder?",
++                       "Beehrt mich bald wieder!", "Staub und Essenz gut angelegt."});
++        if (Verbose() || force)
++            r.notes.push_back(std::string("Verzaubern: ") + (e == bot ? "selbst" : e->GetName()) + " verzaubert " +
++                              best.item->GetTemplate()->Name1 + " für " + std::to_string(best.price) + "c (Zutaten " +
++                              std::to_string(best.mats) + "c)");
++    }
++
++    // Verzauberer: Zutaten der besten eigenen Rezepte vorrätig halten (Händler oder billige Angebote im Auktionshaus)
++    void StockEnchantMats(Player* bot, Creature* auctioneer, AuctionHouseObject* house, Market const& market, VisitResult& r)
++    {
++        if (!EnchantOn() || IsTraderBot(bot) || !bot->HasSkill(SKILL_ENCHANTING))
++            return;
++        std::vector<EnchantRecipe> recipes = EnchantRecipesOf(bot);
++        if (recipes.empty())
++            return;
++        std::sort(recipes.begin(), recipes.end(), [](EnchantRecipe const& x, EnchantRecipe const& y) { return x.rank > y.rank; });
++        uint32 const nRec = std::max<uint32>(1, Opt<uint32>("Enchant.StockRecipes", 3));
++        uint32 const crafts = std::max<uint32>(1, Opt<uint32>("Enchant.StockCrafts", 2));
++        std::map<uint32, uint32> want;
++        uint32 taken = 0;
++        for (EnchantRecipe const& rc : recipes)
++        {
++            SpellInfo const* si = sSpellMgr->GetSpellInfo(rc.spell);
++            if (!si || !HasTools(bot, si))
++                continue;
++            bool ok = true;
++            for (auto const& [re, n] : rc.reagents)
++            {
++                ItemTemplate const* rp = sObjectMgr->GetItemTemplate(re);
++                if (!rp || AbovePhase(rp))
++                    ok = false;
++            }
++            if (!ok)
++                continue;
++            for (auto const& [re, n] : rc.reagents)
++                want[re] += n * crafts;
++            if (++taken >= nRec)
++                break;
++        }
++        if (want.empty())
++            return;
++        uint64 const budget = std::min<uint64>(uint64(bot->GetMoney()) * Opt<uint32>("Enchant.MatSpendPercent", 20) / 100,
++                                               uint64(Opt<uint32>("Enchant.MatMaxGold", 10)) * SW_GOLD);
++        uint32 const maxPct = Opt<uint32>("Enchant.MatMaxPricePercent", 150);
++        ObjectGuid const me = bot->GetGUID();
++        uint32 const account = bot->GetSession()->GetAccountId();
++        uint64 spent = 0;
++        uint32 got = 0;
++        for (auto const& [re, n] : want)
++        {
++            uint32 const have = bot->GetItemCount(re);
++            if (have >= n)
++                continue;
++            uint32 rest = n - have;
++            ItemTemplate const* rp = sObjectMgr->GetItemTemplate(re);
++            if (!rp)
++                continue;
++            if (uint32 vu = VendorUnitPrice(re))
++            {
++                uint64 const cost = uint64(vu) * rest;
++                ItemPosCountVec dest;
++                if (spent + cost > budget || bot->GetMoney() < cost ||
++                    bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, re, rest) != EQUIP_ERR_OK)
++                    continue;
++                bot->ModifyMoney(-int32(cost));  // beim Händler (Kupferstab, Phiolen …)
++                bot->StoreNewItem(dest, re, true);
++                spent += cost;
++                got += rest;
++                continue;
++            }
++            if (!auctioneer)
++                continue;  // Test ohne Auktionator: nur Händlerware
++            uint64 const cap = std::max<uint64>(1, Lookup(market, rp).anchor * maxPct / 100);
++            std::vector<AuctionEntry*> offers;
++            for (auto const& [id, a] : house->GetAuctions())
++            {
++                if (!a || a->item_template != re || !a->buyout || !a->itemCount || a->owner == me)
++                    continue;
++                if (a->bidder && IsRealPlayerGuid(a->bidder))
++                    continue;
++                if (a->buyout / a->itemCount > cap)
++                    continue;
++                offers.push_back(a);
++            }
++            std::sort(offers.begin(), offers.end(), [](AuctionEntry const* x, AuctionEntry const* y)
++                      { return x->buyout / x->itemCount < y->buyout / y->itemCount; });
++            std::vector<uint32> ids;
++            for (AuctionEntry* a : offers)
++            {
++                if (!rest || spent + a->buyout > budget)
++                    break;
++                ids.push_back(a->Id);
++                rest -= std::min(rest, a->itemCount);
++            }
++            for (uint32 aid : ids)
++            {
++                AuctionEntry* a = house->GetAuction(aid);
++                if (!a || !a->buyout || sCharacterCache->GetCharacterAccountIdByGuid(a->owner) == account)
++                    continue;
++                uint32 const price = a->buyout;
++                uint32 const cnt = a->itemCount;
++                uint32 const before = bot->GetMoney();
++                WorldPacket packet(CMSG_AUCTION_PLACE_BID, 8 + 4 + 4);
++                packet << auctioneer->GetGUID() << aid << price;
++                bot->GetSession()->HandleAuctionPlaceBid(packet);
++                uint32 const after = bot->GetMoney();
++                if (after >= before)
++                    continue;
++                spent += before - after;
++                got += cnt;
++                ++r.bought;
++                RecordTrade(r.house, rp, (before - after) / std::max<uint32>(1, cnt));
++            }
++        }
++        if (!spent)
++            return;
++        r.spent += spent;
++        FoodStat("verz_material", got, spent);
++    }
++
++    // Entzaubern: erwartete Ausbeute je DisenchantID (Mittel aus einigen Würfen der Beutetabelle, einmal je Lauf)
++    std::mutex g_deMx;
++    std::unordered_map<uint32, std::vector<std::pair<uint32, float>>> g_deYield;
++
++    std::vector<std::pair<uint32, float>> DeYield(Player* bot, uint32 deId)
++    {
++        std::lock_guard<std::mutex> lock(g_deMx);
++        auto it = g_deYield.find(deId);
++        if (it != g_deYield.end())
++            return it->second;
++        std::map<uint32, uint32> sum;
++        uint32 const tries = 20;
++        for (uint32 i = 0; i < tries; ++i)
++        {
++            Loot loot;
++            loot.FillLoot(deId, LootTemplates_Disenchant, bot, true, true);
++            for (LootItem const& li : loot.items)
++                sum[li.itemid] += li.count;
++        }
++        std::vector<std::pair<uint32, float>> out;
++        for (auto const& [e, c] : sum)
++            out.push_back({e, float(c) / float(tries)});
++        g_deYield[deId] = out;
++        return out;
++    }
++
++    void DisenchantSurplus(Player* bot, PlayerbotAI* botAI, Market const& market, VisitResult& r)
++    {
++        if (!EnchantOn() || !Opt<bool>("Enchant.Disenchant", true) || IsTraderBot(bot) || !bot->HasSkill(SKILL_ENCHANTING))
++            return;
++        uint32 const skill = bot->GetSkillValue(SKILL_ENCHANTING);
++        uint32 const maxN = Opt<uint32>("Enchant.DisenchantPerVisit", 5);
++        uint32 const prefer = std::max<uint32>(1, Opt<uint32>("Enchant.DisenchantPreferPercent", 100));
++        uint32 done = 0;
++        uint64 worth = 0;
++        for (Item* item : BagItems(bot))
++        {
++            if (done >= maxN)
++                break;
++            ItemTemplate const* p = item->GetTemplate();
++            if (!p || (p->Class != ITEM_CLASS_WEAPON && p->Class != ITEM_CLASS_ARMOR) || p->Quality < ITEM_QUALITY_UNCOMMON ||
++                p->Quality > ITEM_QUALITY_EPIC || !p->DisenchantID || int32(p->RequiredDisenchantSkill) < 0 ||
++                p->RequiredDisenchantSkill > skill)
++                continue;
++            if (SwBotAuction::IsSpeculation(bot, p->ItemId))
++                continue;
++            ItemUsage const u = UsageOf(botAI, p->ItemId, item->GetItemRandomPropertyId());
++            if (u == ITEM_USAGE_EQUIP || u == ITEM_USAGE_REPLACE || u == ITEM_USAGE_QUEST || u == ITEM_USAGE_KEEP)
++                continue;
++            uint64 de = 0;
++            for (auto const& [e, c] : DeYield(bot, p->DisenchantID))
++                if (ItemTemplate const* ep = sObjectMgr->GetItemTemplate(e))
++                    de += uint64(double(Lookup(market, ep).anchor) * c);
++            if (!de)
++                continue;
++            uint64 const sell = item->IsSoulBound() ? uint64(p->SellPrice) : Lookup(market, p).anchor * 93 / 100;
++            if (de * 100 < sell * prefer)
++                continue;  // verkauft bringt mehr
++            Loot loot;
++            loot.FillLoot(p->DisenchantID, LootTemplates_Disenchant, bot, true, true);
++            std::vector<std::pair<uint32, uint32>> drops;
++            bool room = true;
++            for (LootItem const& li : loot.items)
++            {
++                ItemPosCountVec dest;
++                if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, li.itemid, li.count) != EQUIP_ERR_OK)
++                    room = false;
++                drops.push_back({li.itemid, li.count});
++            }
++            if (!room || drops.empty())
++                continue;
++            uint32 const entry = p->ItemId;
++            bot->DestroyItem(item->GetBagSlot(), item->GetSlot(), true);
++            for (auto const& [e, c] : drops)
++            {
++                ItemPosCountVec dest;
++                if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, e, c) == EQUIP_ERR_OK)
++                    bot->StoreNewItem(dest, e, true);
++            }
++            LogTrade(bot, r.house, entry, 1, de, sell, "entzaubern", "Verzauberer");
++            ++done;
++            worth += de;
++        }
++        if (!done)
++            return;
++        r.disenchanted += done;
++        FoodStat("entzaubert", done, worth);
++    }
++
+     void CraftForMarket(Player* bot, Creature* auctioneer, AuctionHouseObject* house, Market const& market, VisitResult& r)
+     {
+         if (!Opt<bool>("Craft.Enable", true) || IsTraderBot(bot))
+@@ -4103,6 +4542,7 @@ namespace
+             Observe(house, market);
+             if (Opt<bool>("Buy", true))
+                 FollowUpBids(bot, auctioneer, house, r);
++            DisenchantSurplus(bot, botAI, market, r);  // SW 0065: vor dem Verkauf
+             if (Opt<bool>("Sell", true))
+                 SellItems(bot, botAI, auctioneer, market, r);
+             if (Opt<bool>("Buy", true))
+@@ -4117,6 +4557,8 @@ namespace
+                 if (SuppliesOn())
+                     RestockAmmoNow(bot, "stadt");  // SW 0059
+                 ShopBag(bot, auctioneer, house, r);  // SW 0063
++                StockEnchantMats(bot, auctioneer, house, market, r);  // SW 0065
++                BuyEnchant(bot, market, r);                           // SW 0065
+                 CraftForMarket(bot, auctioneer, house, market, r);
+             }
+             if (wolf)
+@@ -4310,6 +4752,61 @@ namespace SwBotAuction
+ 
+     bool BagsNeeds() { return BagsOn(); }  // SW 0063
+ 
++    bool EnchantServiceOn() { return EnchantOn(); }
++
++    // Test (rndbot verzaubern <Name>): Entzaubern, Zutaten beim Händler, Verzauberdienst für einen Bot sofort durchspielen
++    bool KonsoleVerzaubern(std::string const& args)
++    {
++        // „<Name> [Eintrag:Anzahl …]“ – die Testware landet direkt in der Tasche
++        std::vector<std::string> teile;
++        {
++            std::string cur;
++            for (char ch : args + " ")
++                if (ch == ' ')
++                {
++                    if (!cur.empty())
++                        teile.push_back(cur);
++                    cur.clear();
++                }
++                else
++                    cur += ch;
++        }
++        std::string const name = teile.empty() ? std::string() : teile[0];
++        Player* bot = ObjectAccessor::FindPlayerByName(name, true);
++        PlayerbotAI* botAI = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
++        AuctionHouseObject* house = bot ? sAuctionMgr->GetAuctionsMap(bot->GetFaction()) : nullptr;
++        if (!bot || !botAI || !house)
++        {
++            LOG_INFO("playerbots", "SW 0065 Test: Bot {} nicht in der Welt", name);
++            return false;
++        }
++        VisitResult r;
++        r.house = bot->GetTeamId() == TEAM_HORDE ? 6 : 2;
++        Market const market = BuildMarket(house, bot->GetGUID());
++        for (size_t i = 1; i < teile.size(); ++i)
++        {
++            size_t const colon = teile[i].find(':');
++            uint32 const entry = uint32(std::strtoul(teile[i].substr(0, colon).c_str(), nullptr, 10));
++            uint32 const count = colon == std::string::npos ? 1 : uint32(std::strtoul(teile[i].substr(colon + 1).c_str(), nullptr, 10));
++            ItemPosCountVec dest;
++            if (entry && count && bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, entry, count) == EQUIP_ERR_OK)
++                bot->StoreNewItem(dest, entry, true, Item::GenerateItemRandomPropertyId(entry));
++        }
++        CollectMail(bot, botAI, r);
++        uint32 const vorher = bot->GetMoney();
++        DisenchantSurplus(bot, botAI, market, r);
++        StockEnchantMats(bot, nullptr, house, market, r);
++        BuyEnchant(bot, market, r, true);
++        std::string notes;
++        for (std::string const& n : r.notes)
++            notes += "; " + n;
++        LOG_INFO("playerbots", "SW 0065 Test {} (Stufe {}, Zone {}, Verzaubern {}): Gold {} -> {}, verzaubert {}, entzaubert {}{}",
++                 bot->GetName(), bot->GetLevel(), bot->GetZoneId(), bot->GetSkillValue(SKILL_ENCHANTING), vorher,
++                 bot->GetMoney(), r.enchanted, r.disenchanted, notes);
++        bot->SaveToDB(false, false);
++        return true;
++    }
++
+     uint32 RestockBags(Player* bot, char const* anlass)
+     {
+         return bot && BagsOn() && sRandomPlayerbotMgr.IsRandomBot(bot) ? RestockBagsNow(bot, anlass) : 0;
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+index baf27ac..152eefb 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -48,6 +48,8 @@ namespace SwBotAuction
+     // SW 0063 Taschen (Supplies.Bags): kaufen statt mit jeder Stufe geschenkt; größere ersetzen die kleinste
+     bool BagsNeeds();
+     uint32 RestockBags(Player* bot, char const* anlass);
++    bool EnchantServiceOn();  // SW 0065: Verzauberungen als Dienst
++    bool KonsoleVerzaubern(std::string const& args);  // SW 0065: Test rndbot verzaubern <Name> [Eintrag:Anzahl …]
+     uint32 RestockFood(Player* bot, char const* anlass);
+     bool EmergencyRation(Player* bot);
+     void CountEmergencyRation(Player* bot, bool drink);
+diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFactory.cpp
+index c8079b8..2ad3907 100644
+--- a/src/Bot/Factory/PlayerbotFactory.cpp
++++ b/src/Bot/Factory/PlayerbotFactory.cpp
+@@ -5466,8 +5466,8 @@ void PlayerbotFactory::ApplyEnchantAndGemsNew(bool /*destroyOld*/)
+                 }
+             }
+         }
+-        // enchant item
+-        if (bestEnchantId != -1)
++        // enchant item (SW 0065: Zufallsbots kaufen Verzauberungen bei Verzauberern statt sie geschenkt zu bekommen)
++        if (bestEnchantId != -1 && !(SwBotAuction::EnchantServiceOn() && sRandomPlayerbotMgr.IsRandomBot(bot)))
+         {
+             bot->ApplyEnchantment(item, PERM_ENCHANTMENT_SLOT, false);
+             item->SetEnchantment(PERM_ENCHANTMENT_SLOT, bestEnchantId, 0, 0, bot->GetGUID());
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index bd05538..00ea947 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -3295,6 +3295,10 @@ bool RandomPlayerbotMgr::HandlePlayerbotConsoleCommand(ChatHandler* /*handler*/,
+     if (cmd.rfind("schiff", 0) == 0)
+         return SwSchiff::Konsole(cmd.size() > 7 ? cmd.substr(7) : std::string());
+ 
++    // SW 0065: „verzaubern <Name>“ – Verzauberdienst für einen Bot sofort durchspielen (Test)
++    if (cmd.rfind("verzaubern ", 0) == 0)
++        return SwBotAuction::KonsoleVerzaubern(cmd.substr(11));
++
+     std::map<std::string, ConsoleCommandHandler> handlers;
+     // handlers["initmin"] = &RandomPlayerbotMgr::RandomizeMin;
+     handlers["init"] = &RandomPlayerbotMgr::RandomizeFirst;

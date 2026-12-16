@@ -1,0 +1,1185 @@
+SW 0138 Seelenfaden Stufe 1: Wesen und Gemüt der Zufallsbots (SW-461/SW-466)
+
+Auf 0137 (Kette umgesetzt 6.12.: vorher 0132–0135 auf 0131; 0135–0137 sind Leistung, Nachtruhe, Bot-Fabrik).
+Wesen (sw_bot_wesen): fünf Züge Mut, Geselligkeit, Fleiß, Gier, Neugier (−3…+3) und ein Wert (Ehre, Freiheit,
+Gilde, Wissen, Reichtum, Glaube), einmal gewürfelt aus der Spieler-Karte des Kontos (sw_spieler.spieler.wuerfel)
+und der Klasse, je GUID reproduzierbar; ohne Karte breite Streuung. Gemüt (sw_bot_gemuet): Laune, Zuversicht,
+Spaß, Geselligkeit. Anlässe aus Tod/PvP-Tod, Stufe, Quest, PvP-Sieg und der Lebensglut-/Kriminalitäts-Chronik
+(Ereignis → SwSeelenfaden::Anstoss). Welt-Takt (Seelenfaden.TaktSekunden 60): Laune wandert zur Grundstimmung
+(Lebensglut, Lage, Langeweile, Einsamkeit), Spaß aus Gebietswechsel/Wiederholung/Dungeon, Geselligkeit aus Gruppe,
+Rastgebiet und geselligem Tagwerk; starke Gefühle selten als Geste (Emote.Chance 4 %). Regeln ohne AzerothCore in
+SwSeelenfadenRegeln.h (offline geprüft: seelenfaden-probe/probe/regeln_test.cpp). Lebensglut: GlutVon(). Konsole:
+rndbot seelenfaden <Name> [laune <n>|anlass <art>] / status / takt. g_sfMx ist eine Blatt-Sperre.
+Schalter Playerbots.BotAuction.Seelenfaden.Enable (Vorgabe 0), TaktSekunden, WesenJeTakt 200, Langeweile.Minuten 20,
+SchreibenSekunden 600, Emote.Enable 1, Emote.Chance 4, SpielerDatenbank sw_spieler. Rückweg: Enable = 0.
+Ungebaut geparkt (6.12.), gebaut wird gebündelt mit Stufe 2–4.
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 4a86e5f..dd210b9 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -101,7 +101,8 @@ namespace
+         if (key.rfind("Food.", 0) != 0 && key.rfind("Kredit.", 0) != 0 && key.rfind("Inn.", 0) != 0 &&
+             key.rfind("Supplies.", 0) != 0 && key.rfind("Enchant.", 0) != 0 &&
+             key.rfind("Fernhandel.", 0) != 0 &&  // SW 0059/0065/0069: Vorräte, Verzaubern, Fernhandel
+-            key.rfind("Lebensglut.", 0) != 0)    // SW 0100
++            key.rfind("Lebensglut.", 0) != 0 &&  // SW 0100
++            key.rfind("Seelenfaden.", 0) != 0)   // SW 0138 (SW-466): Seelenfaden.* auch aus der Verwaltung
+             return false;
+         uint32 const jetzt = uint32(GameTime::GetGameTime().count());
+         {
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index ec92e6f..98d79a6 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -17,6 +17,7 @@
+ #include "GridNotifiersImpl.h"
+ #include "SwBotAuction.h"
+ #include "SwRetire.h"
++#include "SwSeelenfaden.h"
+ #include "SwKriminalitaet.h"
+ #include "SwStadtgespraech.h"
+ #include "Item.h"
+@@ -141,8 +142,12 @@ namespace
+         q << "(" << Now() << "," << bot->GetGUID().GetCounter() << ",'" << art << "'," << kupfer << "," << partnerGuid
+           << ",'" << Esc(partnerName) << "'," << (echt ? 1 : 0) << "," << bot->GetZoneId() << ",'"
+           << Esc(text.substr(0, 160)) << "')";
+-        std::lock_guard<std::mutex> lock(g_qMx);
+-        g_ereignisse.push_back(q.str());
++        {
++            std::lock_guard<std::mutex> lock(g_qMx);
++            g_ereignisse.push_back(q.str());
++        }
++        // SW 0138 (SW-466): das Ereignis bewegt das Gemüt (g_sfMx ist eine Blatt-Sperre, auch unter g_mx erlaubt)
++        SwSeelenfaden::Anstoss(bot, art);
+     }
+ 
+     void Tabellen()
+@@ -1464,6 +1469,15 @@ namespace SwLebensglut
+         return z && z->glut >= 0 ? z->lage : uint8(LAGE_AUSKOMMEN);
+     }
+ 
++    float GlutVon(Player* bot)
++    {
++        if (!bot)
++            return -1.0f;
++        std::lock_guard<std::mutex> lock(g_mx);
++        Zustand const* z = Finde(bot);
++        return z ? z->glut : -1.0f;
++    }
++
+     bool Spart(Player* bot) { return Betrifft(bot) && LageVon(bot) >= LAGE_KNAPP; }
+ 
+     void Mahlzeit(Player* bot, bool trinken)
+diff --git a/src/Ai/World/Rpg/SwLebensglut.h b/src/Ai/World/Rpg/SwLebensglut.h
+index b8fd90e..0ed68e8 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.h
++++ b/src/Ai/World/Rpg/SwLebensglut.h
+@@ -62,6 +62,8 @@ namespace SwLebensglut
+     bool Betrifft(Player* bot);
+     // zuletzt berechnete Lebenslage (thread-sicher; unbekannt = Auskommen)
+     uint8 LageVon(Player* bot);
++    // SW 0138 (SW-466): zuletzt berechnete Glut 0–100 (thread-sicher; −1 = unbekannt)
++    float GlutVon(Player* bot);
+     // knapp oder schlechter: billigstes Essen, kein Gasthauszimmer
+     bool Spart(Player* bot);
+     // echtes Essen/Trinken aus der Tasche (Map-Thread)
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.cpp b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+new file mode 100644
+index 0000000..addb77e
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+@@ -0,0 +1,651 @@
++/*
++ * SW 0138 Seelenfaden Stufe 1 – siehe SwSeelenfaden.h
++ */
++
++#include "SwSeelenfaden.h"
++#include "SwSeelenfadenRegeln.h"
++
++#include "Config.h"
++#include "DatabaseEnv.h"
++#include "GameTime.h"
++#include "Group.h"
++#include "SwBotAuction.h"
++#include "SwLebensglut.h"
++#include "Log.h"
++#include "Map.h"
++#include "ObjectAccessor.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "Playerbots.h"
++#include "Random.h"
++#include "RandomPlayerbotMgr.h"
++#include "ScriptMgr.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cctype>
++#include <cmath>
++#include <mutex>
++#include <sstream>
++#include <unordered_map>
++#include <vector>
++
++namespace R = SwSeelenfaden::Regeln;
++
++namespace
++{
++    // ---------------------------------------------------------------- Einstellungen
++    uint32 U(char const* key, uint32 def)
++    {
++        return SwBotAuction::Einstellung((std::string("Seelenfaden.") + key).c_str(), def);
++    }
++    bool B(char const* key, bool def) { return U(key, def ? 1 : 0) != 0; }
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++
++    std::string Esc(std::string s)
++    {
++        CharacterDatabase.EscapeString(s);
++        return s;
++    }
++
++    // ---------------------------------------------------------------- Zustand je Charakter
++    struct Zustand
++    {
++        R::Wesen wesen;
++        R::Gemuet g;
++        bool wesenDa = false;
++        // Takt
++        uint32 taktZeit = 0;          // 0 = seit dem Einloggen noch kein Takt
++        uint32 zonen[8] = {};         // zuletzt besuchte Gebiete (Ring)
++        uint8 zonenPos = 0;
++        uint32 zone = 0;              // Gebiet beim letzten Takt
++        uint32 taetigkeit = 0xFFFFFFFF;  // RPG-Status·16 + Tagwerk-Art
++        uint32 taetigkeitSeit = 0;
++        // Anlässe
++        std::string anlassText;       // zuletzt erwähnenswerter Anlass (für den Bot-Chat)
++        uint32 anlassTs = 0;
++        bool neuerAnlass = false;
++        uint32 todOffen = 0;          // Tod gemeldet, Art (PvP oder nicht) entscheidet der nächste Takt
++        bool todPvp = false;
++        bool jubeln = false;          // Stufenaufstieg: Jubel im nächsten Takt
++        // zuletzt geschrieben
++        R::Gemuet w;
++        uint32 wTs = 0;
++    };
++
++    // Blatt-Sperre: unter g_sfMx wird nichts anderes aufgerufen (auch keine Lebensglut, keine DB, kein Player-Zugriff
++    // außer GUID und Name)
++    std::mutex g_sfMx;
++    std::unordered_map<uint32, Zustand> g_z;  // Low-GUID → Zustand (unter g_sfMx)
++    std::atomic<bool> g_geladen{false};
++    uint32 g_naechsterTakt = 0;               // nur Welt-Thread
++    bool g_karten = false;                    // gibt es die Spieler-Karten (sw_spieler.spieler.wuerfel)?
++    std::string g_spielerDb;                  // Schema der Spieler-Karten, geprüft
++
++    // Schema-Name nur aus Buchstaben, Ziffern und _ (kommt aus der Konfiguration in eine Abfrage)
++    std::string SicheresSchema(std::string s)
++    {
++        if (s.empty() || s.size() > 64)
++            return "";
++        for (char c : s)
++            if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_')
++                return "";
++        return s;
++    }
++
++    void Tabellen()
++    {
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_bot_wesen (guid INT UNSIGNED NOT NULL, mut TINYINT NOT NULL DEFAULT 0, "
++            "gesellig TINYINT NOT NULL DEFAULT 0, fleiss TINYINT NOT NULL DEFAULT 0, gier TINYINT NOT NULL DEFAULT 0, "
++            "neugier TINYINT NOT NULL DEFAULT 0, wert TINYINT UNSIGNED NOT NULL DEFAULT 0, "
++            "quelle TINYINT UNSIGNED NOT NULL DEFAULT 0, herkunft VARCHAR(255) NOT NULL DEFAULT '', "
++            "seit INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (guid)) ENGINE=InnoDB");
++        CharacterDatabase.DirectExecute(
++            "CREATE TABLE IF NOT EXISTS sw_bot_gemuet (guid INT UNSIGNED NOT NULL, laune FLOAT NOT NULL DEFAULT 0, "
++            "zuversicht FLOAT NOT NULL DEFAULT 0, spass FLOAT NOT NULL DEFAULT 60, gesellig FLOAT NOT NULL DEFAULT 60, "
++            "anlass VARCHAR(96) NOT NULL DEFAULT '', anlass_ts INT UNSIGNED NOT NULL DEFAULT 0, "
++            "ts INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (guid), KEY ts (ts)) ENGINE=InnoDB");
++
++        g_spielerDb = SicheresSchema(
++            sConfigMgr->GetOption<std::string>("Playerbots.BotAuction.Seelenfaden.SpielerDatenbank", "sw_spieler"));
++        g_karten = !g_spielerDb.empty() &&
++                   bool(CharacterDatabase.Query(
++                       "SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '" + g_spielerDb +
++                       "' AND TABLE_NAME = 'spieler' AND COLUMN_NAME = 'wuerfel'"));
++    }
++
++    void Laden()
++    {
++        if (g_geladen)
++            return;
++        Tabellen();
++        uint32 wesen = 0, gemuet = 0;
++        {
++            std::lock_guard<std::mutex> lock(g_sfMx);
++            if (QueryResult r = CharacterDatabase.Query(
++                    "SELECT guid, mut, gesellig, fleiss, gier, neugier, wert, quelle FROM sw_bot_wesen"))
++                do
++                {
++                    Field* f = r->Fetch();
++                    Zustand& z = g_z[f[0].Get<uint32>()];
++                    z.wesen.mut = f[1].Get<int8>();
++                    z.wesen.gesellig = f[2].Get<int8>();
++                    z.wesen.fleiss = f[3].Get<int8>();
++                    z.wesen.gier = f[4].Get<int8>();
++                    z.wesen.neugier = f[5].Get<int8>();
++                    z.wesen.wert = std::min<uint8>(f[6].Get<uint8>(), R::WERT_ANZAHL - 1);
++                    z.wesen.ausKarte = f[7].Get<uint8>() != 0;
++                    z.wesenDa = true;
++                    ++wesen;
++                } while (r->NextRow());
++            if (QueryResult r = CharacterDatabase.Query(
++                    "SELECT guid, laune, zuversicht, spass, gesellig, anlass, anlass_ts, ts FROM sw_bot_gemuet"))
++                do
++                {
++                    Field* f = r->Fetch();
++                    Zustand& z = g_z[f[0].Get<uint32>()];
++                    z.g.laune = f[1].Get<float>();
++                    z.g.zuversicht = f[2].Get<float>();
++                    z.g.spass = f[3].Get<float>();
++                    z.g.gesellig = f[4].Get<float>();
++                    R::Klemmen(z.g);
++                    z.anlassText = f[5].Get<std::string>();
++                    z.anlassTs = f[6].Get<uint32>();
++                    z.w = z.g;
++                    z.wTs = f[7].Get<uint32>();
++                    ++gemuet;
++                } while (r->NextRow());
++        }
++        g_geladen = true;
++        LOG_INFO("playerbots", "SW Seelenfaden: {} Wesen, {} Gemüter geladen, Spieler-Karten {}.", wesen, gemuet,
++                 g_karten ? g_spielerDb : std::string("fehlen"));
++    }
++
++    // ---------------------------------------------------------------- Wesen würfeln (Welt-Thread, synchron, gestapelt)
++    void WesenWuerfeln(std::vector<uint32> const& guids)
++    {
++        if (guids.empty())
++            return;
++        std::ostringstream in;
++        for (size_t i = 0; i < guids.size(); ++i)
++            in << (i ? "," : "") << guids[i];
++        std::string q;
++        if (g_karten)
++            q = "SELECT c.guid, c.class, s.konto IS NOT NULL, "
++                "IFNULL(JSON_UNQUOTE(JSON_EXTRACT(s.wuerfel, '$.stil')), ''), "
++                "IFNULL(JSON_UNQUOTE(JSON_EXTRACT(s.wuerfel, '$.typ')), ''), "
++                "IFNULL(JSON_UNQUOTE(JSON_EXTRACT(s.wuerfel, '$.erfahrung')), ''), "
++                "IFNULL(CAST(JSON_EXTRACT(s.wuerfel, '$.antriebe') AS CHAR), '') "
++                "FROM characters c LEFT JOIN " + g_spielerDb + ".spieler s ON s.konto = c.account AND s.test = 0 "
++                "WHERE c.guid IN (" + in.str() + ")";
++        else
++            q = "SELECT guid, class, 0, '', '', '', '' FROM characters WHERE guid IN (" + in.str() + ")";
++
++        struct Neu
++        {
++            uint32 guid;
++            R::Wesen w;
++            std::string herkunft;
++        };
++        std::vector<Neu> neu;
++        if (QueryResult r = CharacterDatabase.Query(q))
++            do
++            {
++                Field* f = r->Fetch();
++                R::Karte k;
++                k.stil = f[3].Get<std::string>();
++                k.typ = f[4].Get<std::string>();
++                k.erfahrung = f[5].Get<std::string>();
++                k.antriebe = f[6].Get<std::string>();
++                k.da = f[2].Get<uint64>() != 0 && !k.stil.empty();
++                uint32 const guid = f[0].Get<uint32>();
++                std::string herkunft = k.da ? "Karte " + k.typ + "-" + k.stil + "-" + k.erfahrung + " " + k.antriebe
++                                            : std::string("Würfel");
++                neu.push_back({guid, R::Wuerfeln(guid, f[1].Get<uint8>(), k), herkunft.substr(0, 255)});
++            } while (r->NextRow());
++        if (neu.empty())
++            return;
++
++        std::ostringstream ins;
++        ins << "INSERT IGNORE INTO sw_bot_wesen (guid, mut, gesellig, fleiss, gier, neugier, wert, quelle, herkunft, "
++               "seit) VALUES ";
++        uint32 const now = Now();
++        for (size_t i = 0; i < neu.size(); ++i)
++        {
++            R::Wesen const& w = neu[i].w;
++            ins << (i ? "," : "") << "(" << neu[i].guid << "," << int32(w.mut) << "," << int32(w.gesellig) << ","
++                << int32(w.fleiss) << "," << int32(w.gier) << "," << int32(w.neugier) << "," << uint32(w.wert) << ","
++                << (w.ausKarte ? 1 : 0) << ",'" << Esc(neu[i].herkunft) << "'," << now << ")";
++        }
++        CharacterDatabase.Execute(ins.str());
++
++        std::lock_guard<std::mutex> lock(g_sfMx);
++        for (Neu const& n : neu)
++        {
++            Zustand& z = g_z[n.guid];
++            if (z.wesenDa)
++                continue;
++            z.wesen = n.w;
++            z.wesenDa = true;
++        }
++    }
++
++    // ---------------------------------------------------------------- Anlass (unter g_sfMx)
++    void AnlassSetzen(Zustand& z, R::Anlass a, uint32 now)
++    {
++        if (a == R::ANLASS_KEINER)
++            return;
++        R::Anwenden(z.g, z.wesen, a);
++        char const* text = R::AnlassText(a);
++        if (*text)
++        {
++            z.anlassText = text;
++            z.anlassTs = now;
++        }
++        z.neuerAnlass = true;
++        if (a == R::ANLASS_STUFE)
++            z.jubeln = true;
++    }
++
++    // Konsole/Test: Chronik-Arten und die eigenen Haken-Anlässe
++    R::Anlass AnlassAusName(std::string const& art)
++    {
++        if (art == "tod")
++            return R::ANLASS_TOD;
++        if (art == "tod_pvp")
++            return R::ANLASS_TOD_PVP;
++        if (art == "stufe")
++            return R::ANLASS_STUFE;
++        if (art == "quest")
++            return R::ANLASS_QUEST;
++        if (art == "pvp_sieg")
++            return R::ANLASS_PVP_SIEG;
++        return R::AnlassAusChronik(art);
++    }
++
++    void Zeile(std::ostringstream& q, uint32 guid, Zustand const& z, uint32 now)
++    {
++        q << "(" << guid << "," << z.g.laune << "," << z.g.zuversicht << "," << z.g.spass << "," << z.g.gesellig
++          << ",'" << Esc(z.anlassText.substr(0, 96)) << "'," << z.anlassTs << "," << now << ")";
++    }
++
++    void Schreiben(std::vector<std::string> const& zeilen)
++    {
++        static std::string const kopf =
++            "REPLACE INTO sw_bot_gemuet (guid, laune, zuversicht, spass, gesellig, anlass, anlass_ts, ts) VALUES ";
++        for (size_t i = 0; i < zeilen.size(); i += 200)
++        {
++            std::string q = kopf;
++            for (size_t j = i; j < std::min(zeilen.size(), i + 200); ++j)
++                q += (j > i ? "," : "") + zeilen[j];
++            CharacterDatabase.Execute(q);
++        }
++    }
++
++    // deutlich anders als zuletzt geschrieben?
++    bool Geaendert(R::Gemuet const& a, R::Gemuet const& b)
++    {
++        return std::fabs(a.laune - b.laune) >= 1.0f || std::fabs(a.zuversicht - b.zuversicht) >= 1.0f ||
++               std::fabs(a.spass - b.spass) >= 5.0f || std::fabs(a.gesellig - b.gesellig) >= 5.0f;
++    }
++
++    // ---------------------------------------------------------------- Takt (Welt-Thread)
++    struct Eintrag
++    {
++        Player* bot;
++        uint32 guid;
++        uint32 zone;
++        uint32 taetigkeit;
++        bool ruhig;  // lebt, kein Kampf, steht – darf eine Geste machen
++        R::TaktLage lage;
++    };
++
++    void Takt()
++    {
++        uint32 const now = Now();
++        if (now < g_naechsterTakt)
++            return;
++        g_naechsterTakt = now + std::max<uint32>(10, U("TaktSekunden", 60));
++        Laden();
++
++        // 1. Lage einsammeln – ohne g_sfMx (Lebensglut nimmt ihre eigene Sperre)
++        std::vector<Eintrag> liste;
++        for (auto const& [g, bot] : sRandomPlayerbotMgr.GetAllBots())
++        {
++            if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported() || !sRandomPlayerbotMgr.IsRandomBot(bot))
++                continue;
++            Eintrag e;
++            e.bot = bot;
++            e.guid = bot->GetGUID().GetCounter();
++            e.zone = bot->GetZoneId();
++            uint8 const tagwerk = SwLebensglut::TagwerkArt(bot);
++            PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
++            uint32 const status = ai ? uint32(ai->rpgInfo.GetStatus()) : 0;
++            e.taetigkeit = status * 16 + tagwerk;
++            e.ruhig = bot->IsAlive() && !bot->IsInCombat() && !bot->isMoving();
++            Group* grp = bot->GetGroup();
++            e.lage.inGruppe = grp && grp->GetMembersCount() > 1;
++            e.lage.unterLeuten = bot->HasPlayerFlag(PLAYER_FLAGS_RESTING) || tagwerk == SwLebensglut::TAGWERK_GESELLIG;
++            e.lage.imDungeon = bot->GetMap() && bot->GetMap()->IsDungeon();
++            if (SwLebensglut::Betrifft(bot))
++            {
++                e.lage.glut = SwLebensglut::GlutVon(bot);
++                e.lage.lage = SwLebensglut::LageVon(bot);
++            }
++            liste.push_back(e);
++        }
++
++        // 2. fehlende Wesen würfeln (gestapelt, damit der erste Takt nach dem Start nicht alles auf einmal liest)
++        std::vector<uint32> fehlend;
++        {
++            uint32 const max = std::max<uint32>(1, U("WesenJeTakt", 200));
++            std::lock_guard<std::mutex> lock(g_sfMx);
++            for (Eintrag const& e : liste)
++                if (!g_z[e.guid].wesenDa && fehlend.size() < max)
++                    fehlend.push_back(e.guid);
++        }
++        WesenWuerfeln(fehlend);
++
++        // 3. Gemüt rechnen
++        uint32 const langeweile = U("Langeweile.Minuten", 20) * MINUTE;
++        uint32 const schreibAlle = U("SchreibenSekunden", 600);
++        uint32 const chance = U("Emote.Chance", 4);  // Prozent je Takt bei starkem Gefühl
++        bool const gesten = B("Emote.Enable", true);
++        std::vector<std::string> zeilen;
++        std::vector<std::pair<Player*, uint32>> emotes;
++        {
++            std::lock_guard<std::mutex> lock(g_sfMx);
++            for (Eintrag& e : liste)
++            {
++                Zustand& z = g_z[e.guid];
++                if (!z.wesenDa)
++                    continue;  // nächster Takt
++                float const min = z.taktZeit ? float(now - z.taktZeit) / 60.0f : 0.0f;
++                bool const erster = z.taktZeit == 0;
++                z.taktZeit = now;
++
++                // Gebietswechsel: neu nur, wenn er die letzten acht Gebiete nicht kennt
++                if (e.zone != z.zone)
++                {
++                    bool bekannt = false;
++                    for (uint32 zo : z.zonen)
++                        bekannt = bekannt || zo == e.zone;
++                    e.lage.neueZone = !erster && !bekannt;
++                    if (!bekannt)
++                    {
++                        z.zonen[z.zonenPos] = e.zone;
++                        z.zonenPos = uint8((z.zonenPos + 1) % 8);
++                    }
++                    z.zone = e.zone;
++                }
++                if (e.taetigkeit != z.taetigkeit)
++                {
++                    z.taetigkeit = e.taetigkeit;
++                    z.taetigkeitSeit = now;
++                }
++                e.lage.gleicheTaetigkeit = now - z.taetigkeitSeit >= langeweile;
++
++                if (z.todOffen)
++                {
++                    AnlassSetzen(z, z.todPvp ? R::ANLASS_TOD_PVP : R::ANLASS_TOD, z.todOffen);
++                    z.todOffen = 0;
++                    z.todPvp = false;
++                }
++                R::Takt(z.g, z.wesen, e.lage, min);
++
++                // Gesten: selten, nur wer still steht
++                if (gesten && e.ruhig)
++                {
++                    uint32 emote = 0;
++                    if (z.jubeln)
++                        emote = EMOTE_ONESHOT_CHEER;
++                    else if (urand(1, 100) <= chance)
++                    {
++                        if (z.g.laune >= 6.0f)
++                            emote = urand(0, 1) ? EMOTE_ONESHOT_LAUGH : EMOTE_ONESHOT_CHEER;
++                        else if (z.g.laune <= -6.0f)
++                            emote = EMOTE_ONESHOT_CRY;
++                        else if (z.g.spass < 15.0f)
++                            emote = urand(0, 1) ? EMOTE_ONESHOT_SHY : EMOTE_ONESHOT_QUESTION;
++                    }
++                    if (emote)
++                        emotes.emplace_back(e.bot, emote);
++                }
++                z.jubeln = false;
++
++                if (z.neuerAnlass || Geaendert(z.g, z.w) || now - z.wTs >= schreibAlle)
++                {
++                    std::ostringstream q;
++                    Zeile(q, e.guid, z, now);
++                    zeilen.push_back(q.str());
++                    z.w = z.g;
++                    z.wTs = now;
++                    z.neuerAnlass = false;
++                }
++            }
++        }
++        Schreiben(zeilen);
++        // Welt-Thread, nicht parallel zu den Map-Updates
++        for (auto const& [bot, emote] : emotes)
++            if (bot->IsInWorld())
++                bot->HandleEmoteCommand(emote);
++
++        // einmal am Tag: Gemüter lange nicht gesehener Bots löschen (das Wesen bleibt)
++        static uint32 aufraeumen = 0;
++        if (now >= aufraeumen)
++        {
++            aufraeumen = now + DAY;
++            CharacterDatabase.Execute("DELETE FROM sw_bot_gemuet WHERE ts < UNIX_TIMESTAMP() - 60*86400");
++        }
++    }
++
++    // ---------------------------------------------------------------- Skripte
++    class SeelenfadenPlayerScript : public PlayerScript
++    {
++    public:
++        SeelenfadenPlayerScript()
++            : PlayerScript("SwSeelenfadenPlayerScript",
++                           {PLAYERHOOK_ON_PLAYER_JUST_DIED, PLAYERHOOK_ON_PVP_KILL, PLAYERHOOK_ON_LEVEL_CHANGED,
++                            PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST, PLAYERHOOK_ON_BEFORE_LOGOUT})
++        {
++        }
++
++        // Map-Threads: nur g_sfMx, keine DB-Abfragen
++        void OnPlayerJustDied(Player* player) override
++        {
++            if (!SwSeelenfaden::Betrifft(player))
++                return;
++            std::lock_guard<std::mutex> lock(g_sfMx);
++            g_z[player->GetGUID().GetCounter()].todOffen = Now();
++        }
++
++        void OnPlayerPVPKill(Player* killer, Player* killed) override
++        {
++            if (killer == killed)
++                return;
++            bool const sieger = SwSeelenfaden::Betrifft(killer);
++            bool const opfer = SwSeelenfaden::Betrifft(killed);
++            if (!sieger && !opfer)
++                return;
++            uint32 const now = Now();
++            std::lock_guard<std::mutex> lock(g_sfMx);
++            if (sieger)
++                AnlassSetzen(g_z[killer->GetGUID().GetCounter()], R::ANLASS_PVP_SIEG, now);
++            if (opfer)
++            {
++                // der Tod selbst kommt über JustDied (Reihenfolge der Haken egal), hier nur: es war ein Gegner
++                Zustand& z = g_z[killed->GetGUID().GetCounter()];
++                z.todPvp = true;
++                if (!z.todOffen)
++                    z.todOffen = now;
++            }
++        }
++
++        void OnPlayerLevelChanged(Player* player, uint8 oldlevel) override
++        {
++            if (!SwSeelenfaden::Betrifft(player) || player->GetLevel() <= oldlevel)
++                return;
++            std::lock_guard<std::mutex> lock(g_sfMx);
++            AnlassSetzen(g_z[player->GetGUID().GetCounter()], R::ANLASS_STUFE, Now());
++        }
++
++        void OnPlayerCompleteQuest(Player* player, Quest const* /*quest*/) override
++        {
++            if (!SwSeelenfaden::Betrifft(player))
++                return;
++            std::lock_guard<std::mutex> lock(g_sfMx);
++            AnlassSetzen(g_z[player->GetGUID().GetCounter()], R::ANLASS_QUEST, Now());
++        }
++
++        void OnPlayerBeforeLogout(Player* player) override
++        {
++            if (!SwSeelenfaden::Betrifft(player))
++                return;
++            uint32 const guid = player->GetGUID().GetCounter();
++            uint32 const now = Now();
++            std::ostringstream q;
++            {
++                std::lock_guard<std::mutex> lock(g_sfMx);
++                auto it = g_z.find(guid);
++                if (it == g_z.end() || !it->second.wesenDa)
++                    return;
++                Zustand& z = it->second;
++                Zeile(q, guid, z, now);
++                z.w = z.g;
++                z.wTs = now;
++                z.neuerAnlass = false;
++                z.taktZeit = 0;  // nach dem Einloggen zählt die Offline-Zeit nicht als Langeweile
++                z.taetigkeit = 0xFFFFFFFF;
++            }
++            // asynchron, auch aus dem Map-Thread erlaubt
++            Schreiben({q.str()});
++        }
++    };
++
++    class SeelenfadenWorldScript : public WorldScript
++    {
++    public:
++        SeelenfadenWorldScript() : WorldScript("SwSeelenfadenWorldScript", {WORLDHOOK_ON_UPDATE}) {}
++
++        void OnUpdate(uint32 /*diff*/) override
++        {
++            if (SwSeelenfaden::An())
++                Takt();
++        }
++    };
++}
++
++namespace SwSeelenfaden
++{
++    bool An() { return B("Enable", false); }
++
++    bool Betrifft(Player* bot) { return bot && An() && sRandomPlayerbotMgr.IsRandomBot(bot); }
++
++    void Anstoss(Player* bot, char const* art)
++    {
++        if (!art || !g_geladen || !Betrifft(bot))
++            return;
++        R::Anlass const a = R::AnlassAusChronik(art);
++        if (a == R::ANLASS_KEINER)
++            return;
++        uint32 const now = Now();
++        std::lock_guard<std::mutex> lock(g_sfMx);
++        Zustand& z = g_z[bot->GetGUID().GetCounter()];
++        if (z.wesenDa)  // ohne Wesen keine Stärke – der Anlass verfällt
++            AnlassSetzen(z, a, now);
++    }
++
++    float LauneVon(Player* bot)
++    {
++        if (!bot)
++            return 0.0f;
++        std::lock_guard<std::mutex> lock(g_sfMx);
++        auto it = g_z.find(bot->GetGUID().GetCounter());
++        return it != g_z.end() && it->second.wesenDa ? it->second.g.laune : 0.0f;
++    }
++
++    bool Konsole(std::string const& args)
++    {
++        std::istringstream in(args);
++        std::string name, was, wert;
++        in >> name >> was >> wert;
++        if (name == "status")
++        {
++            uint32 wesen = 0, karte = 0, aktiv = 0;
++            double laune = 0, spass = 0, gesellig = 0;
++            uint32 werte[R::WERT_ANZAHL] = {};
++            {
++                std::lock_guard<std::mutex> lock(g_sfMx);
++                for (auto const& [g, z] : g_z)
++                {
++                    if (!z.wesenDa)
++                        continue;
++                    ++wesen;
++                    karte += z.wesen.ausKarte ? 1 : 0;
++                    ++werte[z.wesen.wert];
++                    if (!z.taktZeit)
++                        continue;
++                    ++aktiv;
++                    laune += z.g.laune;
++                    spass += z.g.spass;
++                    gesellig += z.g.gesellig;
++                }
++            }
++            double const n = aktiv ? double(aktiv) : 1.0;
++            LOG_INFO("playerbots",
++                     "SW Seelenfaden: {} – {} Wesen ({} aus Spieler-Karten), Werte Ehre {} Freiheit {} Gilde {} "
++                     "Wissen {} Reichtum {} Glaube {}; im Spiel {}: Laune {:.1f}, Spaß {:.0f}, Geselligkeit {:.0f}",
++                     An() ? "an" : "aus", wesen, karte, werte[0], werte[1], werte[2], werte[3], werte[4], werte[5],
++                     aktiv, laune / n, spass / n, gesellig / n);
++            return true;
++        }
++        if (name == "takt")
++        {
++            g_naechsterTakt = 0;
++            return true;
++        }
++        Player* bot = ObjectAccessor::FindPlayerByName(name, false);
++        if (!bot || !Betrifft(bot) || !g_geladen)
++        {
++            LOG_INFO("playerbots", "SW Seelenfaden: {} ist kein Zufallsbot im Spiel (oder Seelenfaden aus).", name);
++            return false;
++        }
++        std::lock_guard<std::mutex> lock(g_sfMx);
++        Zustand& z = g_z[bot->GetGUID().GetCounter()];
++        if (!z.wesenDa)
++        {
++            LOG_INFO("playerbots", "SW Seelenfaden: {} hat noch kein Wesen (nächster Takt).", name);
++            return false;
++        }
++        if (was == "laune")  // Testhilfe: Laune setzen
++        {
++            z.g.laune = std::clamp(float(std::atoi(wert.c_str())), -10.0f, 10.0f);
++            z.neuerAnlass = true;
++        }
++        else if (was == "anlass")
++        {
++            R::Anlass const a = AnlassAusName(wert);
++            if (a == R::ANLASS_KEINER)
++            {
++                LOG_INFO("playerbots", "SW Seelenfaden: unbekannter Anlass „{}“.", wert);
++                return false;
++            }
++            AnlassSetzen(z, a, Now());
++        }
++        R::Wesen const& w = z.wesen;
++        LOG_INFO("playerbots",
++                 "SW Seelenfaden: {} – Wesen Mut {} Geselligkeit {} Fleiß {} Gier {} Neugier {}, Wert {} ({}); "
++                 "Gemüt Laune {:.1f} Zuversicht {:.1f} Spaß {:.0f} Geselligkeit {:.0f}; Anlass „{}“ vor {} s",
++                 bot->GetName(), int32(w.mut), int32(w.gesellig), int32(w.fleiss), int32(w.gier), int32(w.neugier),
++                 R::WertName(w.wert), w.ausKarte ? "Spieler-Karte" : "Würfel", z.g.laune, z.g.zuversicht, z.g.spass,
++                 z.g.gesellig, z.anlassText, z.anlassTs ? Now() - z.anlassTs : 0);
++        return true;
++    }
++
++    void AddScripts()
++    {
++        new SeelenfadenPlayerScript();
++        new SeelenfadenWorldScript();
++    }
++}
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.h b/src/Ai/World/Rpg/SwSeelenfaden.h
+new file mode 100644
+index 0000000..0796c40
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwSeelenfaden.h
+@@ -0,0 +1,44 @@
++/*
++ * SW 0138 Seelenfaden Stufe 1 (SW-461/SW-466): Wesen und Gemüt der Zufallsbots
++ *
++ * Wesen: fünf Züge (Mut, Geselligkeit, Fleiß, Gier, Neugier −3…+3) und ein Wert (Ehre, Freiheit, Gilde, Wissen,
++ * Reichtum, Glaube), einmal gewürfelt aus der Spieler-Karte des Kontos (sw_spieler.spieler.wuerfel) und der Klasse,
++ * gespeichert in sw_bot_wesen. Regeln: SwSeelenfadenRegeln.h (ohne AzerothCore, offline geprüft).
++ * Gemüt: Laune, Zuversicht, Spaß, Geselligkeit in sw_bot_gemuet. Anlässe aus Tod, Stufe, Quest, PvP und der
++ * Lebensglut-/Kriminalitäts-Chronik; der Takt (Welt-Thread, Seelenfaden.TaktSekunden) lässt Laune und Zuversicht zur
++ * Mitte zurückwandern, rechnet Spaß/Geselligkeit aus Lage, Gruppe, Gebietswechsel, Wiederholung und Lebensglut und
++ * zeigt starke Gefühle selten als Emote. mod-pbc liest sw_bot_gemuet für den [GEMÜT]-Block im Bot-Chat (pbc 0017).
++ *
++ * Sperren: g_sfMx ist eine Blatt-Sperre – darunter wird nichts anderes aufgerufen; Lebensglut-Werte werden vorher
++ * geholt. Anstoss() darf deshalb auch unter fremden Sperren (Lebensglut g_mx, Kriminalität) gerufen werden.
++ * Schalter: Playerbots.BotAuction.Seelenfaden.* bzw. sw_bot_einstellung „Seelenfaden.*“;
++ * Rückweg Seelenfaden.Enable = 0.
++ */
++
++#ifndef SW_SEELENFADEN_H
++#define SW_SEELENFADEN_H
++
++#include "Define.h"
++
++#include <string>
++
++class Player;
++
++namespace SwSeelenfaden
++{
++    bool An();
++    // Zufallsbot mit Seelenfaden?
++    bool Betrifft(Player* bot);
++    // Chronik-Ereignis aus Lebensglut/Kriminalität (art wie sw_lg_ereignis.art) – jeder Thread, nimmt nur g_sfMx
++    void Anstoss(Player* bot, char const* art);
++    // Laune −10…+10 (0 = unbekannt) – für spätere Stufen (Wille, Chat)
++    float LauneVon(Player* bot);
++
++    // Konsole: „.playerbots rndbot seelenfaden <Name> [laune <n>|anlass <art>]“ bzw. „seelenfaden status|takt“
++    // (Ausgabe im Log)
++    bool Konsole(std::string const& args);
++
++    void AddScripts();
++}
++
++#endif
+diff --git a/src/Ai/World/Rpg/SwSeelenfadenRegeln.h b/src/Ai/World/Rpg/SwSeelenfadenRegeln.h
+new file mode 100644
+index 0000000..d439e2b
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwSeelenfadenRegeln.h
+@@ -0,0 +1,344 @@
++/*
++ * SW 0138 Seelenfaden Stufe 1 (SW-461/SW-466): reine Regeln für Wesen und Gemüt – ohne AzerothCore,
++ * damit sie offline geprüft werden können (_staging/seelenfaden-probe/probe/regeln_test.cpp).
++ *
++ * Wesen (fest, einmal gewürfelt): fünf Züge −3…+3 und ein Wert. Quelle ist die Spieler-Karte des Kontos
++ * (sw_spieler.spieler.wuerfel: stil, typ, erfahrung, antriebe) mit kleiner Streuung je Charakter, dazu die Klasse.
++ * Ohne Karte: breite Streuung aus der GUID. Gleiche GUID → immer gleiches Wesen.
++ *
++ * Gemüt (wechselt): Laune und Zuversicht −10…+10 (wandern zur Mitte zurück), Spaß und Geselligkeit 0…100
++ * (nach Humanoid Agents: Spaß sinkt bei Wiederholung, steigt bei Neuem; Geselligkeit sinkt allein, steigt unter
++ * Leuten).
++ * Anlässe kommen aus den Spieler-Haken und aus der Lebensglut-/Kriminalitäts-Chronik.
++ */
++
++#ifndef SW_SEELENFADEN_REGELN_H
++#define SW_SEELENFADEN_REGELN_H
++
++#include <algorithm>
++#include <cstdint>
++#include <string>
++
++namespace SwSeelenfaden::Regeln
++{
++    enum Wert : uint8_t
++    {
++        WERT_EHRE = 0,
++        WERT_FREIHEIT = 1,
++        WERT_GILDE = 2,
++        WERT_WISSEN = 3,
++        WERT_REICHTUM = 4,
++        WERT_GLAUBE = 5,
++        WERT_ANZAHL = 6
++    };
++
++    inline char const* WertName(uint8_t w)
++    {
++        static char const* const n[WERT_ANZAHL] = {"Ehre", "Freiheit", "Gilde", "Wissen", "Reichtum", "Glaube"};
++        return w < WERT_ANZAHL ? n[w] : "?";
++    }
++
++    // aus sw_spieler.spieler.wuerfel (leer = keine Karte)
++    struct Karte
++    {
++        bool da = false;
++        std::string stil, typ, erfahrung, antriebe;  // antriebe als JSON-Text, z. B. ["gold", "ruhm"]
++    };
++
++    struct Wesen
++    {
++        int8_t mut = 0, gesellig = 0, fleiss = 0, gier = 0, neugier = 0;
++        uint8_t wert = WERT_EHRE;
++        bool ausKarte = false;
++    };
++
++    struct Gemuet
++    {
++        float laune = 0.0f, zuversicht = 0.0f;  // −10 … +10
++        float spass = 60.0f, gesellig = 60.0f;   // 0 … 100
++    };
++
++    // ---------------------------------------------------------------- Würfel (deterministisch je GUID)
++    inline uint32_t Hash(uint32_t guid, uint32_t salz)
++    {
++        uint32_t h = 2166136261u ^ salz;
++        for (int i = 0; i < 4; ++i)
++        {
++            h ^= (guid >> (8 * i)) & 0xFFu;
++            h *= 16777619u;
++        }
++        h ^= h >> 15;
++        h *= 0x2c1b3c6du;
++        h ^= h >> 12;
++        return h;
++    }
++    // −spanne … +spanne, gleich verteilt
++    inline int Streu(uint32_t guid, uint32_t salz, int spanne)
++    {
++        return int(Hash(guid, salz) % uint32_t(2 * spanne + 1)) - spanne;
++    }
++    inline int8_t Klemme3(int v) { return int8_t(std::clamp(v, -3, 3)); }
++
++    inline Wesen Wuerfeln(uint32_t guid, uint8_t klasse, Karte const& k)
++    {
++        auto hat = [&k](char const* a)
++        { return k.antriebe.find(std::string("\"") + a + "\"") != std::string::npos ? 1 : 0; };
++        auto stil = [&k](char const* s) { return k.stil == s ? 1 : 0; };
++        int mut = 0, ges = 0, fl = 0, gi = 0, ne = 0;
++        Wesen w;
++        w.ausKarte = k.da;
++        if (k.da)
++        {
++            mut = 2 * stil("pvp") + stil("instanz") + hat("wettkampf") + hat("ruhm") - 1;
++            mut += k.erfahrung == "veteran" ? 1 : k.erfahrung == "neuling" ? -1 : 0;
++            ges = 2 * stil("gilde") + stil("rollenspieler") + stil("instanz") + stil("haendler") - stil("twinker");
++            ges += 2 * hat("gemeinschaft") + hat("anerkennung") - (k.typ == "abbrecher" ? 1 : 0) - 1;
++            fl = k.typ == "viel" ? 2 : k.typ == "stamm" ? 1 : 0;
++            fl -= k.typ == "gelegenheit" ? 1 : k.typ == "abbrecher" ? 2 : 0;
++            fl += stil("sammler") + stil("quester") + stil("twinker") + hat("sammeln");
++            gi = 2 * stil("haendler") + stil("twinker") + 2 * hat("gold") - 1;
++            ne = stil("quester") + stil("rollenspieler") + stil("sammler") + 2 * hat("geschichte") + hat("sammeln") - 1;
++            ne += k.erfahrung == "neuling" ? 1 : 0;
++            mut += Streu(guid, 1, 1);
++            ges += Streu(guid, 2, 1);
++            fl += Streu(guid, 3, 1);
++            gi += Streu(guid, 4, 1);
++            ne += Streu(guid, 5, 1);
++        }
++        else
++        {
++            mut = Streu(guid, 1, 3);
++            ges = Streu(guid, 2, 3);
++            fl = Streu(guid, 3, 3);
++            gi = Streu(guid, 4, 3);
++            ne = Streu(guid, 5, 3);
++        }
++        // Klasse: Krieger, Paladin, Todesritter eher mutig; Schurken eher aufs Gold aus
++        if (klasse == 1 || klasse == 2 || klasse == 6)
++            ++mut;
++        if (klasse == 4)
++            ++gi;
++        w.mut = Klemme3(mut);
++        w.gesellig = Klemme3(ges);
++        w.fleiss = Klemme3(fl);
++        w.gier = Klemme3(gi);
++        w.neugier = Klemme3(ne);
++
++        // Wert: größte Neigung, Gleichstand löst der Würfel
++        float p[WERT_ANZAHL] = {
++            float(hat("ruhm") + hat("wettkampf") + stil("pvp") + (klasse == 1 || klasse == 2 ? 1 : 0)),
++            float((k.typ == "gelegenheit" ? 1 : 0) + stil("twinker") +
++                  (klasse == 3 || klasse == 4 || klasse == 11 ? 1 : 0)),
++            float(2 * hat("gemeinschaft") + stil("gilde")),
++            float(2 * hat("geschichte") + stil("rollenspieler")),
++            float(2 * hat("gold") + stil("haendler")),
++            float((klasse == 2 || klasse == 5) ? 2 : klasse == 7 ? 1 : 0)};
++        float const zufall = k.da ? 1.5f : 3.0f;
++        uint8_t best = 0;
++        for (uint8_t i = 0; i < WERT_ANZAHL; ++i)
++        {
++            p[i] += zufall * float(Hash(guid, 100 + i) % 1000) / 1000.0f;
++            if (p[i] > p[best])
++                best = i;
++        }
++        w.wert = best;
++        return w;
++    }
++
++    // ---------------------------------------------------------------- Anlässe
++    enum Anlass : uint8_t
++    {
++        ANLASS_KEINER = 0,
++        ANLASS_TOD,
++        ANLASS_TOD_PVP,
++        ANLASS_STUFE,
++        ANLASS_QUEST,
++        ANLASS_PVP_SIEG,
++        ANLASS_GUTES,     // Spende, Almosen bekommen, Gildenhilfe, Glücksfund, aus der Armut, Pfand eingelöst
++        ANLASS_GEGEBEN,   // Almosen gegeben
++        ANLASS_VERLUST,   // bestohlen, überfallen, gepfändet, Pfand versetzt
++        ANLASS_UNRECHT,   // zu Unrecht beschuldigt
++        ANLASS_HAFT,      // gefasst, verhaftet
++        ANLASS_TAT,       // Diebstahl, Wegezoll gelungen
++        ANLASS_ABSTIEG,   // Landstreicher, Gesindel
++        ANLASS_ANZAHL
++    };
++
++    // Chronik-Art (sw_lg_ereignis.art) → Anlass
++    inline Anlass AnlassAusChronik(std::string const& art)
++    {
++        if (art == "spende" || art == "almosen_bekommen" || art == "gildenhilfe" || art == "gluecksfund" ||
++            art == "aus_der_armut" || art == "pfand_eingeloest" || art == "aufstieg" || art == "kein_gesindel")
++            return ANLASS_GUTES;
++        if (art == "almosen_gegeben")
++            return ANLASS_GEGEBEN;
++        if (art == "bestohlen" || art == "ueberfallen" || art == "gepfaendet" || art == "pfand")
++            return ANLASS_VERLUST;
++        if (art == "beschuldigt")
++            return ANLASS_UNRECHT;
++        if (art == "gefasst" || art == "verhaftet")
++            return ANLASS_HAFT;
++        if (art == "diebstahl" || art == "wegezoll")
++            return ANLASS_TAT;
++        if (art == "landstreicher" || art == "gesindel")
++            return ANLASS_ABSTIEG;
++        return ANLASS_KEINER;
++    }
++
++    // kurzer Satz für den Bot-Chat („Eben: …“), zweite Person; leer = nicht erwähnenswert
++    inline char const* AnlassText(Anlass a)
++    {
++        switch (a)
++        {
++            case ANLASS_TOD: return "du bist gestorben";
++            case ANLASS_TOD_PVP: return "ein Gegner der anderen Fraktion hat dich getötet";
++            case ANLASS_STUFE: return "du bist eine Stufe aufgestiegen";
++            case ANLASS_PVP_SIEG: return "du hast einen Gegner der anderen Fraktion besiegt";
++            case ANLASS_GUTES: return "dir ist gerade etwas Gutes widerfahren (Geld, Hilfe oder Glück)";
++            case ANLASS_GEGEBEN: return "du hast einem Bedürftigen etwas gegeben";
++            case ANLASS_VERLUST: return "du hast gerade Geld oder Besitz verloren";
++            case ANLASS_UNRECHT: return "man hat dich zu Unrecht beschuldigt";
++            case ANLASS_HAFT: return "die Wache hat dich gefasst";
++            case ANLASS_TAT: return "du hast dir gerade auf krummem Weg Gold verschafft";
++            case ANLASS_ABSTIEG: return "du bist ganz unten angekommen";
++            default: return "";
++        }
++    }
++
++    inline void Klemmen(Gemuet& g)
++    {
++        g.laune = std::clamp(g.laune, -10.0f, 10.0f);
++        g.zuversicht = std::clamp(g.zuversicht, -10.0f, 10.0f);
++        g.spass = std::clamp(g.spass, 0.0f, 100.0f);
++        g.gesellig = std::clamp(g.gesellig, 0.0f, 100.0f);
++    }
++
++    // ein Anlass wirkt sofort; die Stärke hängt am Wesen
++    inline void Anwenden(Gemuet& g, Wesen const& w, Anlass a)
++    {
++        float const mut = float(w.mut) / 3.0f;   // −1 … +1
++        float const gier = float(w.gier) / 3.0f;
++        switch (a)
++        {
++            case ANLASS_TOD:
++                g.laune -= 3.0f;
++                g.zuversicht -= 2.0f * (1.0f - 0.3f * mut);
++                g.spass -= 2.0f;
++                break;
++            case ANLASS_TOD_PVP:
++                g.laune -= 4.0f;
++                g.zuversicht -= 2.0f * (1.0f - 0.3f * mut);
++                break;
++            case ANLASS_STUFE:
++                g.laune += 3.0f;
++                g.zuversicht += 1.0f;
++                g.spass += 10.0f;
++                break;
++            case ANLASS_QUEST:
++                g.laune += 0.5f;
++                g.zuversicht += 0.3f;
++                g.spass += 3.0f;
++                break;
++            case ANLASS_PVP_SIEG:
++                g.laune += 2.0f * (1.0f + 0.5f * mut);
++                g.zuversicht += 1.0f;
++                g.spass += 4.0f;
++                break;
++            case ANLASS_GUTES:
++                g.laune += 3.0f;
++                g.gesellig += 5.0f;
++                break;
++            case ANLASS_GEGEBEN:
++                g.laune += w.wert == WERT_GLAUBE ? 2.0f : 1.0f;
++                break;
++            case ANLASS_VERLUST:
++                g.laune -= 3.0f * (1.0f + 0.3f * gier);
++                g.zuversicht -= 1.0f;
++                break;
++            case ANLASS_UNRECHT:
++                g.laune -= w.wert == WERT_EHRE ? 4.0f : 2.5f;
++                break;
++            case ANLASS_HAFT:
++                g.laune -= 3.0f;
++                g.zuversicht -= 1.0f;
++                break;
++            case ANLASS_TAT:
++                // wer nicht gierig ist, hat ein schlechtes Gewissen
++                g.laune += gier > 0.0f ? 2.0f * gier : -1.0f;
++                break;
++            case ANLASS_ABSTIEG:
++                g.laune -= 3.0f;
++                g.zuversicht -= 2.0f;
++                break;
++            default:
++                break;
++        }
++        Klemmen(g);
++    }
++
++    // was der Takt über die Lage des Bots weiß
++    struct TaktLage
++    {
++        bool inGruppe = false;        // Gruppe mit mindestens einem anderen
++        bool unterLeuten = false;     // Rastgebiet (Stadt, Gasthaus) oder geselliges Tagwerk
++        bool neueZone = false;        // Gebiet, in dem er zuletzt nicht war
++        bool gleicheTaetigkeit = false;
++        bool imDungeon = false;
++        float glut = -1.0f;           // Lebensglut 0–100, −1 = unbekannt/aus
++        uint8_t lage = 1;             // Lebensglut-Lage 0 wohlhabend … 6 Gesindel
++    };
++
++    // Grundstimmung: dahin wandert die Laune zurück (statt zur 0) – Lebensglut, Lebenslage und Bedürfnisse.
++    // Wirkt als Ziel, nicht je Minute, damit satte Bots nicht dauerhaft bei +10 und arme nicht bei −10 kleben.
++    inline float Grundstimmung(Gemuet const& g, Wesen const& w, TaktLage const& l)
++    {
++        float grund = 0.0f;
++        if (l.glut >= 70.0f)
++            grund += 2.0f;
++        else if (l.glut >= 0.0f && l.glut < 25.0f)
++            grund -= 2.5f;
++        if (l.lage >= 3)
++            grund -= 1.0f;
++        if (l.lage >= 5)
++            grund -= 1.5f;
++        if (g.spass < 20.0f)
++            grund -= 1.5f * (20.0f - g.spass) / 20.0f;
++        if (g.gesellig < 20.0f && w.gesellig > 0)
++            grund -= 0.7f * float(w.gesellig) * (20.0f - g.gesellig) / 20.0f;
++        return std::clamp(grund, -6.0f, 4.0f);
++    }
++
++    // Takt (Minuten seit dem letzten): Rückkehr zur Grundstimmung, Bedürfnisse
++    inline void Takt(Gemuet& g, Wesen const& w, TaktLage const& l, float min)
++    {
++        min = std::clamp(min, 0.0f, 30.0f);
++        float const grund = Grundstimmung(g, w, l);
++        g.laune += (grund - g.laune) * std::min(1.0f, 0.02f * min);
++        g.zuversicht -= g.zuversicht * std::min(1.0f, 0.01f * min);
++
++        // Spaß: Neues freut (Neugierige mehr), Wiederholung langweilt (Neugierige schneller)
++        float const neu = float(w.neugier) / 3.0f;
++        if (l.neueZone)
++            g.spass += 6.0f * (1.0f + 0.5f * neu);
++        else if (l.gleicheTaetigkeit)
++            g.spass -= 0.25f * min * (1.0f + 0.3f * neu);
++        else
++            g.spass += (50.0f - g.spass) * std::min(1.0f, 0.01f * min);
++        if (l.imDungeon)
++            g.spass += 0.3f * min;
++        if (l.inGruppe)
++            g.spass += 0.2f * min;
++
++        // Geselligkeit: Gesellige brauchen mehr Leute um sich; allein sinkt sie langsam (die meisten Bots sind allein)
++        float const bedarf = 1.0f + 0.15f * float(w.gesellig);
++        if (l.inGruppe)
++            g.gesellig += 1.5f * min;
++        else if (l.unterLeuten)
++            g.gesellig += 0.6f * min;
++        else
++            g.gesellig -= 0.12f * min * bedarf;
++        Klemmen(g);
++    }
++}
++
++#endif
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 586cb18..87b24ad 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -40,6 +40,7 @@ namespace SwPortal { bool WantsOnline(uint32 guid); }
+ #include "PlayerbotFactory.h"
+ #include "SwBotAuction.h"
+ #include "SwLebensglut.h"
++#include "SwSeelenfaden.h"
+ #include "PlayerbotTextMgr.h"
+ #include "Playerbots.h"
+ #include "Position.h"
+@@ -3385,6 +3386,9 @@ bool RandomPlayerbotMgr::HandlePlayerbotConsoleCommand(ChatHandler* /*handler*/,
+     // SW 0100: „lebensglut <Name> [glut <n>|pleite|tagwerk|takt]“ / „lebensglut status“ – Lebensglut prüfen und testen
+     if (cmd.rfind("lebensglut ", 0) == 0)
+         return SwLebensglut::Konsole(cmd.substr(11));
++    // SW 0138 (SW-466): „seelenfaden <Name> [laune <n>|anlass <art>]“ / „seelenfaden status|takt“
++    if (cmd.rfind("seelenfaden ", 0) == 0)
++        return SwSeelenfaden::Konsole(cmd.substr(12));
+ 
+     if (cmd.rfind("verzaubern ", 0) == 0)
+         return SwBotAuction::KonsoleVerzaubern(cmd.substr(11));
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index a77efef..1f31e20 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "Playerbots.h"
+ #include "SwLebensglut.h"
++#include "SwSeelenfaden.h"
+ #include "SwLebensglutSpieler.h"
+ #include "SwBotHandel.h"
+ #include "SwKriminalitaet.h"
+@@ -674,6 +675,7 @@ void AddPlayerbotsScripts()
+     new PlayerbotsDatabaseScript();
+     new PlayerbotsPlayerScript();
+     SwLebensglut::AddScripts();  // SW 0100
++    SwSeelenfaden::AddScripts();  // SW 0138
+     SwLebensglutSpieler::AddScripts();  // SW 0103 (SW-395)
+     SwBotHandel::AddScripts();          // SW 0104 (SW-396)
+     SwStadtgespraech::AddScripts();     // SW 0105 (SW-397)

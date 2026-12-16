@@ -1,0 +1,113 @@
+SW 0124 Schwerkraft: weite Ziele in Etappen, nicht durch Wände (SW-404)
+
+Auf 0123. Rückmeldung des Users 5.12. abends: Bots fliegen in Orgrimmar von Dächern und clippen durch die Stadt.
+Ursache: Laufbefehle über 1–5 km (Navi-Etappen von/zur Windreiter-Plattform und zum Zeppelin) liegen außerhalb des
+geladenen Navigationsnetzes, der Wegfinder baut eine gerade Linie. Neu: gerade Linien über 45 m (auch 3-Punkt-Reste)
+werden zu einer 40-m-Etappe mit Wegsuche, die KI fragt nach MaxWaitForMove neu. Die Gelände-Linie läuft nicht mehr
+durch Stufen > 4 m nach oben (stoppt davor), Kanten hinunter folgt sie dem Boden. Schwerkraft erst ab 2 m (1,3-m-
+Stürze in Orgrimmar waren Bots auf Podesten).
+
+diff --git a/src/Bot/SwSchwerkraft.cpp b/src/Bot/SwSchwerkraft.cpp
+index f44fa88..7289705 100644
+--- a/src/Bot/SwSchwerkraft.cpp
++++ b/src/Bot/SwSchwerkraft.cpp
+@@ -29,7 +29,7 @@ namespace
+     }
+ 
+     // Zähler aus mehreren Map-Threads
+-    std::atomic<uint32> g_gefallen{0}, g_gehoben{0}, g_gelaende{0}, g_hinweis{0};
++    std::atomic<uint32> g_gefallen{0}, g_gehoben{0}, g_gelaende{0}, g_hinweis{0}, g_etappe{0};
+     uint32 g_naechsteSumme = 0;  // nur Welt-Thread
+ 
+     // Liegt in (x, y) ein begehbares Polygon des Navigationsnetzes nahe der Höhe z (± hoch)? Dieselben Daten, über die
+@@ -133,10 +133,11 @@ namespace SwSchwerkraft
+         if (!bot || !botAI || !An("Enable") || !An("Gelaende") || Ausgenommen(bot, botAI))
+             return false;
+         Movement::MoveSpline const* ms = bot->movespline;
+-        if (!ms->Initialized() || ms->Finalized() || ms->isFalling() || ms->_Spline().last() - ms->_Spline().first() != 1)
++        if (!ms->Initialized() || ms->Finalized() || ms->isFalling())
+             return false;
++        int32 const punkte = ms->_Spline().last() - ms->_Spline().first() + 1;
+         // nur der gerade eben gestartete Lauf zu genau diesem Ziel (bei Wurzel/Zauber startet MovePoint keinen)
+-        G3D::Vector3 const ziel = ms->FinalDestination();
++        G3D::Vector3 ziel = ms->FinalDestination();
+         if (std::fabs(ziel.x - x) > 1.0f || std::fabs(ziel.y - y) > 1.0f)
+             return false;
+ 
+@@ -144,8 +145,32 @@ namespace SwSchwerkraft
+         float const weit = std::sqrt((ziel.x - start.x) * (ziel.x - start.x) + (ziel.y - start.y) * (ziel.y - start.y));
+         if (weit < 6.0f)
+             return false;
++        // gerade Notlinie: 2 Punkte; bei weiten Zielen auch ein Rest-Weg mit Abschnitten weit über der Glättung (4 m)
++        bool const gerade = punkte == 2 || (weit > 45.0f && (punkte == 3 || weit / float(punkte - 1) > 20.0f));
++        if (!gerade)
++            return false;
+ 
+         Map* map = bot->GetMap();
++
++        // SW 0124: weite Ziele (bis 5 km, Navi-Etappen) liegen außerhalb des geladenen Netzes – der Wegfinder gibt auf
++        // und der Bot liefe schnurgerade durch Städte, Mauern und Luft (Orgrimmar). Stattdessen eine Etappe von 40 m mit
++        // echter Wegsuche; die KI fragt nach MaxWaitForMove (5 s) ohnehin neu.
++        if (weit > 45.0f)
++        {
++            float const t = 40.0f / weit;
++            float const ex = start.x + (ziel.x - start.x) * t;
++            float const ey = start.y + (ziel.y - start.y) * t;
++            float const ez = bot->GetMapHeight(ex, ey, std::max(start.z, start.z + (ziel.z - start.z) * t) + 6.0f, true,
++                                               60.0f);
++            if (ez <= INVALID_HEIGHT || map->IsInWater(bot->GetPhaseMask(), ex, ey, ez, bot->GetCollisionHeight()))
++                return false;
++            bot->GetMotionMaster()->MovePoint(0, ex, ey, ez, fm, 0.0f, 0.0f, true, false);
++            Merke(bot, botAI, "Etappe", ex, ey, ez);
++            ++g_etappe;
++            GeradeAnsGelaende(bot, botAI, ex, ey, ez, fm);  // auch die Etappe kann eine gerade Notlinie sein
++            return true;
++        }
++
+         uint32 const schritte = std::min<uint32>(uint32(weit / 3.0f), 80);
+         Movement::PointsArray weg;
+         weg.reserve(schritte + 2);
+@@ -160,9 +185,19 @@ namespace SwSchwerkraft
+             float const linie = start.z + (ziel.z - start.z) * t;
+             // von oberhalb der Linie und des letzten Bodenpunkts nach unten suchen: die Linie kann im Hang stecken
+             float const gz = bot->GetMapHeight(px, py, std::max(linie, letzteZ) + 4.0f, true, 40.0f);
+-            if (gz <= INVALID_HEIGHT || std::fabs(gz - letzteZ) > 4.0f ||
+-                map->IsInWater(bot->GetPhaseMask(), px, py, gz, bot->GetCollisionHeight()))
+-                return false;  // Abbruchkante, Wasser oder unklarer Boden: die alte Linie bleibt
++            if (gz <= INVALID_HEIGHT || map->IsInWater(bot->GetPhaseMask(), px, py, gz, bot->GetCollisionHeight()))
++                return false;  // Wasser oder unklarer Boden: die alte Linie bleibt
++            // eine Wand/ein Dach höher als 4 m: nicht hindurch und nicht hinauf – bis davor laufen. Eine Kante hinunter
++            // darf er (springt hinab), statt waagerecht durch die Luft zu gehen.
++            if (gz - letzteZ > 4.0f)
++            {
++                if (weg.size() < 2)
++                    return false;
++                ziel = weg.back();
++                weg.pop_back();
++                abweichung = 99.0f;
++                break;
++            }
+             abweichung = std::max(abweichung, std::fabs(gz - linie));
+             weg.emplace_back(px, py, gz);
+             letzteZ = gz;
+@@ -203,7 +238,7 @@ namespace SwSchwerkraft
+         if (AufNetz(bot, x, y, z, 1.2f))
+             return;
+ 
+-        if (boden > INVALID_HEIGHT && hoehe > 1.2f)
++        if (boden > INVALID_HEIGHT && hoehe > 2.0f)
+         {
+             // fallen nur dorthin, wo unten wirklich begehbarer Boden ist
+             if (hoehe <= 60.0f && AufNetz(bot, x, y, boden, 2.0f))
+@@ -264,8 +299,9 @@ namespace SwSchwerkraft
+                 return;
+             if (g_naechsteSumme && (g_gefallen || g_gehoben || g_gelaende || g_hinweis))
+                 LOG_INFO("playerbots", "SW Schwerkraft (Stunde): {} gefallen, {} aus dem Gelände gehoben, {} Luftlinien "
+-                                       "dem Gelände angepasst, {} Hinweise ohne Netz",
+-                         g_gefallen.exchange(0), g_gehoben.exchange(0), g_gelaende.exchange(0), g_hinweis.exchange(0));
++                                       "dem Gelände angepasst, {} weite Ziele in Etappen, {} Hinweise ohne Netz",
++                         g_gefallen.exchange(0), g_gehoben.exchange(0), g_gelaende.exchange(0), g_etappe.exchange(0),
++                         g_hinweis.exchange(0));
+             g_naechsteSumme = now + HOUR;
+         }
+     };

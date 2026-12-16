@@ -1,0 +1,194 @@
+AzerothCore (nur pb), Silberwacht SW-433: Weltlog entrümpeln, ohne dass Logzeilen verloren gehen.
+1) Config: „Missing property …“ nur einmal je Schlüssel (Module lesen Schalter bei jedem Aufruf – 350.000 Zeilen in 7 min).
+2) AppenderConsole: Wiederholungsbremse nur für die Konsole – gleiche Meldung (Ziffern egal) höchstens 20×/min,
+   danach eine Summenzeile „[Wiederholung] N× …“. Logdateien (Server.log, Errors.log) bekommen weiter jede Zeile.
+3) Log: eigene Meldungen einheitlich „[SW Bereich] Text“ statt „[SW Bereich]“ / „SW Bereich:“ (Wunsch User 5.12.).
+
+diff --git a/src/common/Configuration/Config.cpp b/src/common/Configuration/Config.cpp
+index 79c58af..6eb3552 100644
+--- a/src/common/Configuration/Config.cpp
++++ b/src/common/Configuration/Config.cpp
+@@ -38,6 +38,17 @@ namespace
+     std::unordered_map<std::string /*name*/, std::string /*value*/> _configOptions;
+     std::unordered_map<std::string /*name*/, std::string /*value*/> _envVarCache;
+     std::mutex _configLock;
++
++    // Silberwacht SW-433: „Missing property“ nur einmal je Schlüssel melden. Module lesen manche Schalter bei jedem
++    // Aufruf; ohne Eintrag schrieb das 350.000 gleiche Zeilen in 7 Minuten. Die Vorgabe gilt trotzdem jedes Mal.
++    std::mutex _swGemeldetLock;
++    std::unordered_set<std::string> _swGemeldet;
++
++    bool SwErstesMal(std::string const& name)
++    {
++        std::lock_guard<std::mutex> lock(_swGemeldetLock);
++        return _swGemeldet.insert(name).second;
++    }
+     ConfigPolicy _policy;
+ 
+     std::unordered_set<std::string> _criticalConfigOptions =
+@@ -563,7 +574,7 @@ T ConfigMgr::GetValueDefault(std::string const& name, T const& def, bool showLog
+                     "> Config:\n\nFATAL ERROR: Missing property {} in config file {}, add \"{} = {}\" to this file or define '{}' as an environment variable\n\nYour server cannot start without this option!",
+                     name, _filename, name, Acore::ToString(def), envVarName);
+             }
+-            else
++            else if (SwErstesMal(name))
+             {
+                 std::string configs = _filename;
+                 if (!_moduleConfigFiles.empty())
+@@ -628,7 +639,7 @@ std::string ConfigMgr::GetValueDefault<std::string>(std::string const& name, std
+                     "> Config:\n\nFATAL ERROR: Missing property {} in config file {}, add \"{} = {}\" to this file or define '{}' as an environment variable.\n\nYour server cannot start without this option!",
+                     name, _filename, name, def, envVarName);
+             }
+-            else
++            else if (SwErstesMal(name))
+             {
+                 std::string configs = _filename;
+                 if (!_moduleConfigFiles.empty())
+diff --git a/src/common/Logging/AppenderConsole.cpp b/src/common/Logging/AppenderConsole.cpp
+index 778cbfd..1a99911 100644
+--- a/src/common/Logging/AppenderConsole.cpp
++++ b/src/common/Logging/AppenderConsole.cpp
+@@ -22,6 +22,10 @@
+ #include "StringFormat.h"
+ #include "Tokenize.h"
+ #include "Util.h"
++#include <cctype>
++#include <mutex>
++#include <unordered_map>
++#include <vector>
+ 
+ #if AC_PLATFORM == AC_PLATFORM_WINDOWS
+ #include <Windows.h>
+@@ -169,8 +173,95 @@ void AppenderConsole::ResetColor(bool stdout_stream)
+ #endif
+ }
+ 
++// Silberwacht SW-433: Wiederholungsbremse nur für die Konsole (docker logs). Gleiche Meldungen (Ziffern zählen nicht)
++// erscheinen höchstens SW_GRENZE-mal je Minute, danach eine Summenzeile. Die Logdateien bekommen weiter jede Zeile.
++namespace
++{
++    constexpr uint32 SW_GRENZE = 20;
++    constexpr int64 SW_FENSTER_S = 60;
++
++    struct SwWiederholung
++    {
++        int64 start = 0;
++        uint32 anzahl = 0;
++        uint32 unterdrueckt = 0;
++        std::string beispiel;
++    };
++
++    std::mutex swBremseMx;
++    std::unordered_map<std::string, SwWiederholung> swBremse;
++    int64 swLetzteRunde = 0;
++
++    std::string SwSchluessel(LogMessage const* m)
++    {
++        std::string k = m->type;
++        k += '|';
++        bool ziffer = false;
++        for (char c : m->text)
++        {
++            if (std::isdigit(static_cast<unsigned char>(c)))
++            {
++                if (!ziffer)
++                    k += '#';
++                ziffer = true;
++                continue;
++            }
++            ziffer = false;
++            k += c;
++        }
++        return k;
++    }
++
++    std::string SwBericht(SwWiederholung const& w, int64 jetzt)
++    {
++        return Acore::StringFormat("[Wiederholung] {}x in {} s nur in der Logdatei (Grenze {}/min), zuletzt: {}",
++            w.unterdrueckt, jetzt - w.start, SW_GRENZE, w.beispiel);
++    }
++}
++
+ void AppenderConsole::_write(LogMessage const* message)
+ {
++    if (message->level != LOG_LEVEL_FATAL)
++    {
++        std::vector<std::string> berichte;
++        bool zeigen = true;
++        {
++            std::lock_guard<std::mutex> lock(swBremseMx);
++            int64 const jetzt = message->mtime.count();
++            if (jetzt - swLetzteRunde >= 10)
++            {
++                swLetzteRunde = jetzt;
++                for (auto it = swBremse.begin(); it != swBremse.end();)
++                {
++                    if (jetzt - it->second.start >= SW_FENSTER_S)
++                    {
++                        if (it->second.unterdrueckt)
++                            berichte.push_back(SwBericht(it->second, jetzt));
++                        it = swBremse.erase(it);
++                    }
++                    else
++                        ++it;
++                }
++            }
++
++            SwWiederholung& w = swBremse[SwSchluessel(message)];
++            if (!w.anzahl)
++                w.start = jetzt;
++            if (++w.anzahl > SW_GRENZE)
++            {
++                ++w.unterdrueckt;
++                w.beispiel = message->text.substr(0, 300);
++                zeigen = false;
++            }
++        }
++
++        for (std::string const& b : berichte)
++            utf8printf(stdout, "%s WARN [konsole] %s\n", message->getTimeStr().c_str(), b.c_str());
++
++        if (!zeigen)
++            return;
++    }
++
+     bool stdout_stream = !(message->level == LOG_LEVEL_ERROR || message->level == LOG_LEVEL_FATAL);
+ 
+     if (_colored)
+diff --git a/src/common/Logging/Log.cpp b/src/common/Logging/Log.cpp
+index 736346c..2190f1c 100644
+--- a/src/common/Logging/Log.cpp
++++ b/src/common/Logging/Log.cpp
+@@ -231,9 +231,31 @@ void Log::RegisterAppender(uint8 index, AppenderCreatorFn appenderCreateFn)
+     appenderFactory[index] = appenderCreateFn;
+ }
+ 
++// Silberwacht SW-433: eigene Meldungen einheitlich „[SW Bereich] Text“ – aus „[SW Bereich] Text“ und „SW Bereich: Text“.
++// Nur die Anzeige im Log; Schalter, Tabellen und Code heißen weiter sw/Sw.
++static std::string SwAlsSw(std::string_view m)
++{
++    if (m.substr(0, 5) == "[SW ")
++        return "[SW " + std::string(m.substr(5));
++
++    if (m.substr(0, 4) == "SW ")
++    {
++        std::size_t const doppel = m.find(':', 4);
++        if (doppel != std::string_view::npos && doppel > 4 && doppel <= 40 && m.substr(4, doppel - 4).find('[') == std::string_view::npos)
++        {
++            std::string_view rest = m.substr(doppel + 1);
++            if (!rest.empty() && rest.front() == ' ')
++                rest.remove_prefix(1);
++            return "[SW " + std::string(m.substr(4, doppel - 4)) + "] " + std::string(rest);
++        }
++    }
++
++    return std::string(m);
++}
++
+ void Log::_outMessage(std::string const& filter, LogLevel level, std::string_view message)
+ {
+-    write(std::make_unique<LogMessage>(level, filter, message));
++    write(std::make_unique<LogMessage>(level, filter, SwAlsSw(message)));
+ }
+ 
+ void Log::_outCommand(std::string_view message, std::string_view param1)

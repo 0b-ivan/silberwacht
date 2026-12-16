@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weltkarte – Silberwacht</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="livemap.css?v=20261213sw783">
+</head>
+<body>
+<div id="app">
+  <div id="map" aria-label="Weltkarte"></div>
+
+  <!-- SW-330: eine Werkzeugleiste oben links – Kontinente, Gebietskarte, Live-Anzeige -->
+  <div id="lm-leiste">
+    <nav id="continents" aria-label="Kontinente"></nav>
+    <div id="status" role="status"></div>
+  </div>
+
+  <!-- SW-330: Ebenen und Zeichenerklärung als Klappfenster am Werkzeugrand (vorher Schalter in der Seitenleiste, Legende unten quer) -->
+  <div id="lm-ebenen" hidden role="dialog" aria-label="Ebenen und Zeichenerklärung">
+    <div class="lm-eb-kopf"><b>Auf der Karte</b><button type="button" id="lm-ebenen-zu" aria-label="Schließen">✕</button></div>
+    <div id="filters">
+      <div class="lm-eb-gruppe"><h4>Figuren</h4>
+        <label><input type="checkbox" id="f-players" checked> Spieler</label>
+        <label><input type="checkbox" id="f-bots" checked> Bots</label>
+        <label><input type="checkbox" id="f-groups" checked> Gruppen</label>
+        <label><input type="checkbox" id="f-trails" checked> Spuren</label>
+        <label title="Wo sich viele Charaktere aufhalten, als Wärmebild"><input type="checkbox" id="f-heat"> Dichte</label>
+      </div>
+      <div class="lm-eb-gruppe"><h4>Unterwegs</h4>
+        <label title="Schiffe, Zeppeline, Schildkröten und die Tiefenbahn in Echtzeit"><input type="checkbox" id="f-transporte" checked> Schiffe</label>
+        <label title="Seewege erscheinen sonst nur, solange ein Schiff, Zeppelin oder eine Schildkröte benutzt wird"><input type="checkbox" id="f-seewege"> Alle Seewege</label>
+        <label title="Karawanen der Fernhändler: Händler mit Lasttier und Söldnern auf dem Weg zum neutralen Auktionshaus und zurück"><input type="checkbox" id="f-karawanen" checked> Karawanen</label>
+        <label title="Von Bots und Spielern ausgetretene Wege – je öfter gelaufen, desto deutlicher (Spur, Pfad, Weg, Straße). Die Reiseroute eines Bots erscheint, wenn du ihn anklickst."><input type="checkbox" id="f-pfade" checked> Trampelpfade</label>
+        <label id="f-brand-l" hidden title="Nur für GMs: Wegstücke, an denen Bots hängen bleiben (rot) oder viel länger brauchen als geschätzt (orange) – aus dem Navi-Gedächtnis"><input type="checkbox" id="f-brand"> Navi-Brennpunkte</label>
+      </div>
+      <div class="lm-eb-gruppe"><h4>Orte</h4>
+        <label><input type="checkbox" id="f-zones" checked> Zonennamen</label>
+        <label><input type="checkbox" id="f-cities" checked> Städte</label>
+        <label><input type="checkbox" id="f-instanzen" checked> Instanzen</label>
+        <label><input type="checkbox" id="f-nemesis" checked> Nemesis</label>
+        <label id="f-lager-l" hidden title="Lagerfeuer, an denen Landstreicher die Nacht verbringen (Lebensglut)"><input type="checkbox" id="f-lager" checked> Landstreicher-Lager</label>
+      </div>
+    </div>
+    <h4 class="lm-eb-h">Zeichenerklärung</h4>
+  </div>
+
+  <aside id="panel">
+    <button id="panel-toggle" type="button" aria-expanded="true" aria-controls="panel-body" title="Seitenleiste ein-/ausblenden">☰</button>
+    <div id="panel-body">
+      <div id="summary"></div>
+      <div id="tabs" role="tablist">
+        <button type="button" role="tab" id="tab-list" aria-selected="true" aria-controls="view-list">Liste</button>
+        <button type="button" role="tab" id="tab-feed" aria-selected="false" aria-controls="view-feed">Live<span id="feed-badge" hidden></span></button>
+        <button type="button" role="tab" id="tab-top" aria-selected="false" aria-controls="view-top">Top</button>
+        <button type="button" role="tab" id="tab-guilds" aria-selected="false" aria-controls="view-guilds">Gilden</button>
+        <button type="button" role="tab" id="tab-stats" aria-selected="false" aria-controls="view-stats">Statistik</button>
+      </div>
+
+      <section id="view-list" role="tabpanel" aria-labelledby="tab-list">
+        <input id="search" type="search" placeholder="Charakter suchen …" autocomplete="off" aria-label="Charakter suchen">
+        <div id="list"></div>
+      </section>
+
+      <section id="view-feed" role="tabpanel" aria-labelledby="tab-feed" hidden></section>
+      <section id="view-top" role="tabpanel" aria-labelledby="tab-top" hidden></section>
+      <section id="view-guilds" role="tabpanel" aria-labelledby="tab-guilds" hidden></section>
+      <section id="view-stats" role="tabpanel" aria-labelledby="tab-stats" hidden></section>
+
+      <section id="view-profile" hidden aria-live="polite"></section>
+    </div>
+  </aside>
+
+  <a id="embed-open" hidden target="_top">Zur großen Karte →</a>
+</div>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="vendor/leaflet-heat/leaflet-heat.js"></script>
+<script src="livemap.js?v=20261212sw744b"></script>
+</body>
+</html>

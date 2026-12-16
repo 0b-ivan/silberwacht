@@ -1,0 +1,424 @@
+SW (15.11.2026): 10 Minuten Vorwarnung vor jeder Belagerung, Verteidiger auf Posten.
+
+Statt sofort zu beginnen, melden Späher das Heer (CitySiege.Warning.Minutes, 10; 0 = aus): Systemmeldung an alle
+und eine Stadtwache ruft es durch die Stadt ("Wer nicht kämpfen will, verlasse X rechtzeitig!"), Erinnerungen bei
+5, 2 und 1 Minute. In der Zeit bringen sich die Zivilisten nach und nach in Sicherheit (Rückzug aus 0005 über die
+ganze Vorwarnung verteilt, fort bis Belagerungsende), die Verteidiger-Bots werden schon geholt und beziehen Posten
+gleichmäßig verteilt auf den Wegpunkten (Tor bis Thron, je 2–7 m versetzt). Danach startet die Belagerung wie bisher
+(Heer, Reden, Schlacht) und übernimmt Bots, Posten und geräumte NPCs. Verteidiger mit Posten halten ihn auch in der
+Schlacht und kehren nach jedem Kampf zurück. Die API meldet die Vorwarnung als "Heer vor den Toren"
+(cinematicPhase), Livemap/Lua/KI-Chat reagieren darauf; mod-sw-livemap schreibt sie nicht in die History.
+Befehl: .citysiege start <Stadt> [sofort] – "sofort" überspringt bzw. beendet die Vorwarnung.
+
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index 7c60870..257fc9a 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -222,7 +222,9 @@ static std::string g_RPDefendHorde = "Krieger von {CITY}! Die Allianz kriecht vo
+ static float g_RPTalkRange = 1200.0f;
+ // SW (Patch 0005): Stadtbetrieb ruht – Nicht-Kämpfer ziehen sich während der Belagerung in ihre Häuser zurück
+ static bool g_CityShutdownEnabled = true;
+-static uint32 g_CityShutdownSpread = 90; // Sekunden, über die sich die Stadt während der Ansprache leert // Reden sollen in der ganzen Stadt zu hören sein (Schreien reicht nur 300 m)
++static uint32 g_CityShutdownSpread = 90; // Sekunden, über die sich die Stadt während der Ansprache leert
++// SW (Patch 0007): Vorwarnung – Späher melden das Heer, die Stadt bereitet sich vor, Unbeteiligte können gehen
++static uint32 g_WarningMinutes = 10; // Reden sollen in der ganzen Stadt zu hören sein (Schreien reicht nur 300 m)
+ 
+ #ifdef MOD_PLAYERBOTS
+ // Playerbot Integration
+@@ -330,6 +332,9 @@ struct SiegeEvent
+     std::unordered_map<ObjectGuid, uint32> pendingWithdraw; // SW (Patch 0005): NPC -> Zeitpunkt des Rückzugs (0 = schon weg)
+     std::vector<ObjectGuid> withdrawnNpcs;                   // nach der Belagerung wieder holen
+     uint32 lastCitySweep = 0;
++    bool warning = false;                                    // SW (Patch 0007): angekündigt, Heer noch unterwegs
++    uint32 warningStep = 0;                                  // letzte Ansage (Sekunden vor Beginn)
++    std::unordered_map<ObjectGuid, Waypoint> defenderPost;  // Posten je Verteidiger-Bot
+     std::unordered_map<ObjectGuid, uint32> creatureWaypointProgress; // Tracks which waypoint each creature is on (attackers and defenders)
+     
+     // Playerbot participants
+@@ -376,6 +381,7 @@ struct SiegeEvent
+ 
+ // Active siege events
+ static std::vector<SiegeEvent> g_ActiveSieges;
++static std::vector<SiegeEvent> g_PendingSieges; // SW (Patch 0007): angekündigte Belagerungen (Vorwarnung)
+ static uint32 g_NextSiegeTime = 0;
+ 
+ namespace CitySiegeAPI
+@@ -383,11 +389,19 @@ namespace CitySiegeAPI
+     std::vector<ActiveSiegeSnapshot> GetActiveSieges()
+     {
+         std::vector<ActiveSiegeSnapshot> snapshots;
+-        snapshots.reserve(g_ActiveSieges.size());
++        snapshots.reserve(g_ActiveSieges.size() + g_PendingSieges.size());
+ 
+         uint32 const currentTime = static_cast<uint32>(time(nullptr));
++        // SW (Patch 0007): angekündigte Belagerungen zählen als "Heer vor den Toren" (cinematicPhase);
++        // mod-sw-livemap schreibt sie nicht in die History, weil sie nie die Kampfphase erreichen
++        std::vector<SiegeEvent const*> all;
+         for (SiegeEvent const& event : g_ActiveSieges)
++            all.push_back(&event);
++        for (SiegeEvent const& event : g_PendingSieges)
++            all.push_back(&event);
++        for (SiegeEvent const* eventPtr : all)
+         {
++            SiegeEvent const& event = *eventPtr;
+             CityData const& city = g_Cities[event.cityId];
+ 
+             ActiveSiegeSnapshot snapshot;
+@@ -634,7 +648,8 @@ static void SwSiegeCitySweep(SiegeEvent& event)
+     if (!map)
+         return;
+     uint32 const zone = kSwCityZone[event.cityId];
+-    uint32 const spread = event.cinematicPhase ? g_CityShutdownSpread : 5;
++    uint32 const spread = event.warning ? std::max<uint32>(30, event.endTime > now + 60 ? event.endTime - now - 60 : 30)
++        : (event.cinematicPhase ? g_CityShutdownSpread : 5);
+ 
+     // neue Kandidaten (auch Gitter, die erst während der Belagerung laden)
+     std::vector<Creature*> wachen; // SW (Patch 0006): Wachen rufen durch die Stadt
+@@ -653,7 +668,8 @@ static void SwSiegeCitySweep(SiegeEvent& event)
+ 
+     // SW (Patch 0006): je Runde (3 s) rufen zwei zufällige Wachen
+     bool const allianceCity = event.cityId <= CITY_EXODAR;
+-    for (uint32 i = 0; i < 2 && !wachen.empty(); ++i)
++    uint32 const rufe = event.warning ? (urand(0, 3) == 0 ? 1u : 0u) : 2u; // SW (Patch 0007): in der Vorwarnung seltener
++    for (uint32 i = 0; i < rufe && !wachen.empty(); ++i)
+     {
+         Creature* w = wachen[urand(0, wachen.size() - 1)];
+         auto const& pool = event.cinematicPhase ? kSwWacheVorher : kSwWacheKampf;
+@@ -665,8 +681,8 @@ static void SwSiegeCitySweep(SiegeEvent& event)
+         w->Yell(text, LANG_UNIVERSAL);
+     }
+ 
+-    // fällige Rückzüge
+-    uint32 const rest = event.endTime > now ? event.endTime - now : 0;
++    // fällige Rückzüge (in der Vorwarnung bis Belagerungsende fortbleiben, nicht nur bis Ende der Vorwarnung)
++    uint32 const rest = (event.endTime > now ? event.endTime - now : 0) + (event.warning ? g_EventDuration : 0);
+     for (auto& [guid, due] : event.pendingWithdraw)
+     {
+         if (due == 0 || now < due)
+@@ -904,6 +920,7 @@ void LoadCitySiegeConfiguration()
+     g_RPTalkRange = sConfigMgr->GetOption<float>("CitySiege.RP.TalkRange", 1200.0f);
+     g_CityShutdownEnabled = sConfigMgr->GetOption<bool>("CitySiege.CityShutdown.Enabled", true);
+     g_CityShutdownSpread = sConfigMgr->GetOption<uint32>("CitySiege.CityShutdown.Spread", 90);
++    g_WarningMinutes = sConfigMgr->GetOption<uint32>("CitySiege.Warning.Minutes", 10);
+ 
+ #ifdef MOD_PLAYERBOTS
+     // Playerbot Integration
+@@ -1940,7 +1957,8 @@ static void SwSiegeChatter(SiegeEvent& event)
+ {
+     if (!g_BotChatterEnabled)
+         return;
+-    for (uint32 i = 0; i < g_BotChatterPerTick; ++i)
++    uint32 const sprecher = event.warning ? std::max<uint32>(1, g_BotChatterPerTick / 3) : g_BotChatterPerTick; // SW (Patch 0007)
++    for (uint32 i = 0; i < sprecher; ++i)
+     {
+         bool const attacker = urand(0, 1) == 0;
+         Player* bot = SwSiegeRandomBot(attacker ? event.attackerBots : event.defenderBots);
+@@ -2374,6 +2392,11 @@ void ActivatePlayerbotsForSiege(SiegeEvent& event)
+             event.creatureWaypointProgress[botGuid] = defenderWaypoint;
+             if (!SwSiegeHoldBot(bot))
+                 continue;
++            if (auto postIt = event.defenderPost.find(botGuid); postIt != event.defenderPost.end())
++            {
++                SwSiegeMoveBot(bot, postIt->second); // SW (Patch 0007): auf dem Posten bleiben
++                continue;
++            }
+             if (defenderWaypoint > 0)
+                 SwSiegeMoveBot(bot, city->waypoints[defenderWaypoint - 1]);
+         }
+@@ -2491,7 +2514,9 @@ void DeactivatePlayerbotsFromSiege(SiegeEvent& event)
+  * @brief Starts a new siege event.
+  * @param targetCityId Optional specific city to siege. If -1, selects random city.
+  */
+-void StartSiegeEvent(int targetCityId = -1)
++void SwSiegeAnnounce(CityData* city); // SW (Patch 0007)
++
++void StartSiegeEvent(int targetCityId = -1, bool skipWarning = false)
+ {
+     if (!g_CitySiegeEnabled)
+     {
+@@ -2543,6 +2568,13 @@ void StartSiegeEvent(int targetCityId = -1)
+         return;
+     }
+ 
++    // SW (Patch 0007): erst Vorwarnung (Späher melden das Heer), die eigentliche Belagerung startet danach
++    if (!skipWarning && g_WarningMinutes > 0)
++    {
++        SwSiegeAnnounce(city);
++        return;
++    }
++
+     uint32 currentTime = time(nullptr);
+     SiegeEvent newEvent;
+     newEvent.cityId = city->id;
+@@ -2724,10 +2756,32 @@ void StartSiegeEvent(int targetCityId = -1)
+     // Recruit playerbots if enabled
+     if (g_PlayerbotsEnabled)
+     {
+-        g_ActiveSieges.back().defenderBots = RecruitDefendingPlayerbots(*city, g_ActiveSieges.back());
++        // SW (Patch 0007): Verteidiger und geräumte NPCs aus der Vorwarnung übernehmen
++        auto pend = std::find_if(g_PendingSieges.begin(), g_PendingSieges.end(),
++            [city](SiegeEvent const& p) { return p.cityId == city->id; });
++        if (pend != g_PendingSieges.end() && !pend->defenderBots.empty())
++        {
++            SiegeEvent& e = g_ActiveSieges.back();
++            e.defenderBots = pend->defenderBots;
++            e.botReturnPositions = pend->botReturnPositions;
++            e.defenderPost = pend->defenderPost;
++        }
++        else
++            g_ActiveSieges.back().defenderBots = RecruitDefendingPlayerbots(*city, g_ActiveSieges.back());
+         g_ActiveSieges.back().attackerBots = RecruitAttackingPlayerbots(*city, g_ActiveSieges.back());
+     }
+ #endif
++    {
++        auto pend = std::find_if(g_PendingSieges.begin(), g_PendingSieges.end(),
++            [city](SiegeEvent const& p) { return p.cityId == city->id; });
++        if (pend != g_PendingSieges.end())
++        {
++            SiegeEvent& e = g_ActiveSieges.back();
++            e.pendingWithdraw = pend->pendingWithdraw;
++            e.withdrawnNpcs = pend->withdrawnNpcs;
++            g_PendingSieges.erase(pend);
++        }
++    }
+ 
+     AnnounceSiege(*city, true);
+     SpawnSiegeCreatures(g_ActiveSieges.back());
+@@ -3222,6 +3276,16 @@ void UpdateBotWaypointMovement(SiegeEvent& event)
+         if (!SwSiegeHoldBot(bot))
+             continue;
+ 
++        // SW (Patch 0007): Verteidiger mit Posten halten ihn (nach jedem Kampf zurück)
++        auto postIt = event.defenderPost.find(botGuid);
++        if (postIt != event.defenderPost.end())
++        {
++            Waypoint const& post = postIt->second;
++            if (bot->GetDistance(post.x, post.y, post.z) > 6.0f)
++                SwSiegeMoveBot(bot, post);
++            continue;
++        }
++
+         auto wpIter = event.creatureWaypointProgress.find(botGuid);
+         if (wpIter == event.creatureWaypointProgress.end())
+             continue;
+@@ -3280,6 +3344,152 @@ void HoldBotsDuringCinematic(SiegeEvent& event)
+ }
+ #endif
+ 
++// ---------------------------------------------------------------- SW (Patch 0007): Vorwarnung
++static std::string SwSiegeFill(std::string text, CityData const& city)
++{
++    bool const allianceCity = city.id <= CITY_EXODAR;
++    for (size_t pos = text.find("{STADT}"); pos != std::string::npos; pos = text.find("{STADT}", pos))
++        text.replace(pos, 7, DisplayCityName(city.name));
++    for (size_t pos = text.find("{FEIND}"); pos != std::string::npos; pos = text.find("{FEIND}", pos))
++        text.replace(pos, 7, allianceCity ? "Horde" : "Allianz");
++    return text;
++}
++
++// Eine Stadtwache ruft es durch die ganze Stadt (Talk-Reichweite wie die Reden)
++static void SwSiegeGuardProclaim(CityData const& city, std::string const& text)
++{
++    Map* map = sMapMgr->FindMap(city.mapId, 0);
++    if (!map || city.id >= CITY_MAX)
++        return;
++    std::vector<Creature*> wachen;
++    for (auto const& pair : map->GetCreatureBySpawnIdStore())
++        if (Creature* c = pair.second)
++            if (c->IsInWorld() && c->IsAlive() && c->IsGuard() && c->GetZoneId() == kSwCityZone[city.id])
++                wachen.push_back(c);
++    if (!wachen.empty())
++        wachen[urand(0, wachen.size() - 1)]->Talk(text, CHAT_MSG_MONSTER_YELL, LANG_UNIVERSAL, g_RPTalkRange, nullptr);
++}
++
++// Verteidiger gleichmäßig auf die Wegpunkte (Tor bis Thron) verteilen, je ein paar Meter versetzt
++static void SwSiegeAssignPosts(SiegeEvent& e)
++{
++    CityData const& city = g_Cities[e.cityId];
++    uint32 const n = city.waypoints.size();
++    if (n < 2)
++        return;
++    uint32 i = urand(0, n - 2);
++    for (ObjectGuid const& guid : e.defenderBots)
++    {
++        Waypoint const& wp = city.waypoints[1 + (i++ % (n - 1))];
++        float const a = frand(0.0f, 2.0f * float(M_PI)), r = frand(2.0f, 7.0f);
++        e.defenderPost[guid] = Waypoint{ wp.x + r * std::cos(a), wp.y + r * std::sin(a), wp.z };
++    }
++}
++
++void SwSiegeAnnounce(CityData* city)
++{
++    for (SiegeEvent const& p : g_PendingSieges)
++        if (p.cityId == city->id || !g_AllowMultipleCities)
++            return;
++
++    uint32 const now = time(nullptr);
++    SiegeEvent p;
++    p.cityId = city->id;
++    p.startTime = now;
++    p.endTime = now + g_WarningMinutes * 60;
++    p.isActive = true;
++    p.cinematicPhase = true;
++    p.warning = true;
++    p.warningStep = g_WarningMinutes * 60;
++    p.lastYellTime = p.lastStatusAnnouncement = p.cinematicStartTime = now;
++    p.countdown75Announced = p.countdown50Announced = p.countdown25Announced = false;
++    p.rpScriptIndex = 0;
++    p.weatherOverridden = false;
++    p.lastAddonBroadcast = 0;
++
++    std::string const minuten = std::to_string(g_WarningMinutes);
++    sWorldSessionMgr->SendServerMessage(SERVER_MSG_STRING, SwSiegeFill("|cffff0000[Stadtbelagerung]|r Späher aus {STADT} melden: "
++        "Ein Heer der {FEIND} marschiert auf die Stadt zu! In " + minuten + " Minuten beginnt die Belagerung. "
++        "Wer nicht kämpfen will, verlasse {STADT} rechtzeitig!", *city));
++    SwSiegeGuardProclaim(*city, SwSiegeFill("Späher melden ein Heer der {FEIND}! In " + minuten + " Minuten steht es vor "
++        "unseren Toren! Verteidiger auf die Posten, alle anderen raus aus {STADT}!", *city));
++
++    g_PendingSieges.push_back(std::move(p));
++#ifdef MOD_PLAYERBOTS
++    if (g_PlayerbotsEnabled)
++    {
++        SiegeEvent& e = g_PendingSieges.back();
++        e.defenderBots = RecruitDefendingPlayerbots(*city, e);
++        SwSiegeAssignPosts(e);
++    }
++#endif
++    LOG_INFO("server.loading", "[City Siege] Vorwarnung für {}: Belagerung in {} Minuten", city->name, g_WarningMinutes);
++}
++
++static void SwSiegeUpdatePending()
++{
++    uint32 const now = time(nullptr);
++    for (size_t i = 0; i < g_PendingSieges.size();)
++    {
++        SiegeEvent& p = g_PendingSieges[i];
++        CityData const& city = g_Cities[p.cityId];
++        uint32 const rest = p.endTime > now ? p.endTime - now : 0;
++
++        // Erinnerungen: 5, 2, 1 Minute(n) vorher
++        for (uint32 schwelle : { 300u, 120u, 60u })
++        {
++            if (rest <= schwelle && p.warningStep > schwelle)
++            {
++                p.warningStep = schwelle;
++                std::string const zeit = schwelle == 60 ? "1 Minute" : std::to_string(schwelle / 60) + " Minuten";
++                std::string const zusatz = schwelle == 300 ? " Das Heer der {FEIND} schlägt sein Lager vor den Toren auf."
++                    : schwelle == 120 ? " Die Verteidiger beziehen Stellung. Wer nicht kämpfen will: jetzt raus aus {STADT}!"
++                    : " Letzte Gelegenheit, die Stadt zu verlassen!";
++                SendSiegeScopedMessage(city, SwSiegeFill("|cffff0000[Stadtbelagerung]|r Noch |cffFFFF00" + zeit +
++                    "|r bis zur Belagerung von {STADT}!" + zusatz, city));
++                SwSiegeGuardProclaim(city, SwSiegeFill("Noch " + zeit + "!" + zusatz, city));
++                break;
++            }
++        }
++
++        SwSiegeCitySweep(p); // Zivilisten bringen sich nach und nach in Sicherheit
++#ifdef MOD_PLAYERBOTS
++        if (g_PlayerbotsEnabled && now - p.lastBotSteer >= 2)
++        {
++            p.lastBotSteer = now;
++            for (ObjectGuid const& guid : p.defenderBots)
++            {
++                Player* bot = ObjectAccessor::FindPlayer(guid);
++                if (!SwSiegeHoldBot(bot))
++                    continue;
++                auto postIt = p.defenderPost.find(guid);
++                if (postIt != p.defenderPost.end() && bot->GetDistance(postIt->second.x, postIt->second.y, postIt->second.z) > 6.0f)
++                    SwSiegeMoveBot(bot, postIt->second);
++            }
++            SwSiegeChatter(p);
++        }
++#endif
++
++        if (rest == 0)
++        {
++            CityId const id = p.cityId;
++            StartSiegeEvent(int(id), true); // übernimmt Bots und geräumte NPCs, entfernt den Eintrag
++            auto still = std::find_if(g_PendingSieges.begin(), g_PendingSieges.end(),
++                [id](SiegeEvent const& q) { return q.cityId == id; });
++            if (still != g_PendingSieges.end()) // Start nicht möglich -> alles zurück
++            {
++#ifdef MOD_PLAYERBOTS
++                DeactivatePlayerbotsFromSiege(*still);
++#endif
++                SwSiegeCityRestore(*still);
++                g_PendingSieges.erase(still);
++            }
++            continue; // Index i zeigt jetzt auf den nächsten Eintrag
++        }
++        ++i;
++    }
++}
++
+ /**
+  * @brief Updates all active siege events.
+  * @param diff Time since last update in milliseconds.
+@@ -4555,6 +4765,8 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+         g_ActiveSieges.end()
+     );
+ 
++    SwSiegeUpdatePending(); // SW (Patch 0007): Vorwarnungen
++
+     // Check if it's time to start a new siege
+     if (currentTime >= g_NextSiegeTime)
+     {
+@@ -4620,6 +4832,14 @@ public:
+                 FinalizeSiegeCleanup(event, "shutdown", false);
+         }
+         g_ActiveSieges.clear();
++        for (auto& p : g_PendingSieges) // SW (Patch 0007)
++        {
++#ifdef MOD_PLAYERBOTS
++            DeactivatePlayerbotsFromSiege(p);
++#endif
++            SwSiegeCityRestore(p);
++        }
++        g_PendingSieges.clear();
+ 
+         LOG_INFO("server.loading", "[City Siege] Module shutdown complete");
+     }
+@@ -4662,7 +4882,7 @@ public:
+         return commandTable;
+     }
+ 
+-    static bool HandleCitySiegeStartCommand(ChatHandler* handler, Optional<std::string> cityNameArg)
++    static bool HandleCitySiegeStartCommand(ChatHandler* handler, Optional<std::string> cityNameArg, Optional<std::string> modeArg)
+     {
+         if (!g_CitySiegeEnabled)
+         {
+@@ -4715,15 +4935,32 @@ public:
+             }
+         }
+ 
++        // SW (Patch 0007): "sofort" überspringt die Vorwarnung (oder beendet eine laufende sofort)
++        bool const sofort = modeArg && (*modeArg == "sofort" || *modeArg == "now");
++        if (cityId != -1)
++            for (auto const& p : g_PendingSieges)
++                if (p.cityId == cityId)
++                {
++                    if (!sofort)
++                    {
++                        handler->PSendSysMessage(("Für " + g_Cities[cityId].name + " läuft schon die Vorwarnung. Mit 'sofort' beginnt die Belagerung jetzt.").c_str());
++                        return true;
++                    }
++                    StartSiegeEvent(cityId, true);
++                    return true;
++                }
++
+         // Start the siege
+         if (cityId == -1)
+         {
+-            StartSiegeEvent(); // Random city
++            StartSiegeEvent(-1, sofort); // Random city
+         }
+         else
+         {
+-            StartSiegeEvent(cityId);
++            StartSiegeEvent(cityId, sofort);
+         }
++        if (!sofort && g_WarningMinutes > 0)
++            handler->PSendSysMessage(("Vorwarnung gestartet: Belagerung in " + std::to_string(g_WarningMinutes) + " Minuten ('.citysiege start <Stadt> sofort' zum Überspringen).").c_str());
+ 
+         return true;
+     }

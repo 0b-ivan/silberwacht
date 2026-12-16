@@ -1,0 +1,52 @@
+--
+-- German Unity Core: Bots (mod-playerbots) aus Ansagen, Spieler-Listen und Autospeichern heraushalten.
+-- Erkennung über den Accountnamen: Präfix wie Playerbots.RandomBotAccountPrefix (Standard "rndbot").
+-- .ext-Dateien lädt ALE vor allen .lua-Dateien, SW_IsBot steht den Skripten also global zur Verfügung.
+--
+local PREFIX = "RNDBOT"
+local cache = {} -- GUID -> true/false (Charakter wechselt nie den Account; spart die DB-Abfrage)
+
+function SW_IsBot(player)
+    if not player then return false end
+    local guid = player:GetGUIDLow()
+    local known = cache[guid]
+    if known ~= nil then return known end
+    local name = player:GetAccountName() or ""
+    known = string.upper(name):sub(1, #PREFIX) == PREFIX
+    cache[guid] = known
+    return known
+end
+
+-- Nachtspuk-Geister (e2e/tools/spuk-nacht.sh, Konten SPUK + 10 Hex): keine Ansagen, nichts im Ereignis-Feed,
+-- auf der Weltkarte als Geist (sw_livemap.is_bot = 2).
+local geistCache = {}
+function SW_IsGeist(player)
+    if not player then return false end
+    local guid = player:GetGUIDLow()
+    local known = geistCache[guid]
+    if known ~= nil then return known end
+    local name = string.upper(player:GetAccountName() or "")
+    known = name:match("^SPUK%x%x%x%x%x%x%x%x%x%x$") ~= nil
+    geistCache[guid] = known
+    return known
+end
+
+-- SW-444: Liste der echten Spieler (keine Bots) ohne GetPlayersInWorld(). Das legt bei ~1 200 Bots jedes Mal
+-- 1 200 Lua-Objekte an – im Weltthread und mit Müll für die Lua-Speicherbereinigung. Hier führen Login/Logout
+-- eine kleine Liste; SW_EchteSpieler() gibt nur die Spieler zurück, die gerade in der Welt sind.
+local echte = {} -- GUIDLow -> volle GUID
+local function merken(p)
+    if p and not SW_IsBot(p) then echte[p:GetGUIDLow()] = p:GetGUID() end
+end
+for _, p in ipairs(GetPlayersInWorld() or {}) do merken(p) end -- nach .reload ale schon Eingeloggte
+RegisterPlayerEvent(3, function(_, p) merken(p) end)                                      -- PLAYER_EVENT_ON_LOGIN
+RegisterPlayerEvent(4, function(_, p) if p then echte[p:GetGUIDLow()] = nil end end)     -- PLAYER_EVENT_ON_LOGOUT
+
+function SW_EchteSpieler()
+    local out = {}
+    for low, guid in pairs(echte) do
+        local p = GetPlayerByGUID(guid)
+        if p and p:IsInWorld() then out[#out + 1] = p elseif not p then echte[low] = nil end
+    end
+    return out
+end

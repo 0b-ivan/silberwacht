@@ -1,0 +1,97 @@
+diff --git a/src/core/pbc_world.cpp b/src/core/pbc_world.cpp
+index 204343d..ce5a1a3 100644
+--- a/src/core/pbc_world.cpp
++++ b/src/core/pbc_world.cpp
+@@ -14,6 +14,7 @@
+ #include "pbc_lore_chronicle.h"
+ #include "pbc_bot_bonds.h"
+ #include "SwVerbindlichkeitHaken.h"
++#include "SwSchankraumHaken.h"
+ #include "SwJetzt.h"
+ #include "ObjectAccessor.h"
+ #include "Player.h"
+@@ -30,6 +31,9 @@ void PBC_WorldScript::OnStartup()
+ {
+     PBC_LoadConfig(true);
+ 
++    // Silberwacht SW-758: Website-Flüstern über mod-sw-schankraum annehmen (die Tafel prüft g_PBC_Enable selbst)
++    SwSchankraumHaken::Tafel().webFluestern = &PBC_DispatchWebWhisper;
++
+     if (!g_PBC_Enable)
+     {
+         PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Module is disabled, skipping initialization.");
+@@ -461,6 +465,9 @@ void PBC_WorldScript::OnUpdate(uint32_t diff)
+                             if (mitWort)
+                                 SwVerbindlichkeitHaken::Uebernehmen(bot, target, wortE);
+                         }
++                        // Silberwacht SW-758: kam das Flüstern von der Website, geht die Antwort auch dorthin
++                        // (mod-sw-schankraum prüft das; ohne Modul geschieht nichts)
++                        SwSchankraumHaken::BotAntwort(bot, action.targetGuid.GetCounter(), action.text);
+                     }
+                     else if (ct == CHAT_MSG_PARTY || ct == CHAT_MSG_PARTY_LEADER)
+                     {
+diff --git a/src/events/pbc_event_dispatch.cpp b/src/events/pbc_event_dispatch.cpp
+index 59f1f07..2668404 100644
+--- a/src/events/pbc_event_dispatch.cpp
++++ b/src/events/pbc_event_dispatch.cpp
+@@ -387,6 +387,41 @@ void PBC_DispatchWhisperEvent(Player* sender, Player* target, const std::string&
+     PBC_PushEvent(std::move(ev));
+ }
+ 
++// ---------------------------------------------------------------------------
++// PBC_DispatchWebWhisper (Silberwacht SW-758)
++// ---------------------------------------------------------------------------
++bool PBC_DispatchWebWhisper(Player* bot, uint32_t senderGuid, const std::string& senderName, const std::string& rawMsg)
++{
++    if (!g_PBC_Enable || !PBC_PTR_VALID(bot) || !PBC_IsBot(bot) || !senderGuid || senderName.empty())
++        return false;
++    const std::string msg = PBC_SanitizeChatMessage(rawMsg);
++    if (msg.empty())
++        return false;
++
++    std::string targetName = bot->GetName();
++    PBC_Log(PBC_LogLevel::PBC_DEBUG, "Web-Flüstern (SW-758): {} -> {}: \"{}\"", senderName, targetName, msg);
++
++    PBC_EventItem ev;
++    ev.type               = PBC_EventType::Normal;
++    ev.eventLine          = PBC_Localize("{0} tells you privately: {1}", senderName, msg);
++    ev.source.senderGuid  = senderGuid;
++    ev.source.senderName  = senderName;
++    ev.source.message     = msg;
++    ev.chatType           = CHAT_MSG_WHISPER;
++    ev.whisperSenderName  = senderName;
++    ev.whisperTargetName  = targetName;
++    ev.regenRequesterGuid = senderGuid;
++
++    PBC_CharacterSnapshot snap = PBC_SnapshotCharacter(bot);
++    snap.whisperTargetGuid = ObjectGuid::Create<HighGuid::Player>(senderGuid);
++    snap.whisperTargetName = senderName;
++    ev.respondingChars.push_back(std::move(snap));
++    ev.playerCharGuids.push_back(senderGuid);
++
++    PBC_PushEvent(std::move(ev));
++    return true;
++}
++
+ // ---------------------------------------------------------------------------
+ // PBC_PickTriggerEventLine
+ // ---------------------------------------------------------------------------
+diff --git a/src/events/pbc_event_dispatch.h b/src/events/pbc_event_dispatch.h
+index 8d91a3c..6963e0c 100644
+--- a/src/events/pbc_event_dispatch.h
++++ b/src/events/pbc_event_dispatch.h
+@@ -77,6 +77,14 @@ void PBC_RollBotsForMessage(PBC_EventItem& ev,
+ // ---------------------------------------------------------------------------
+ void PBC_DispatchWhisperEvent(Player* sender, Player* target, const std::string& msg);
+ 
++// ---------------------------------------------------------------------------
++// Silberwacht SW-758: Flüstern von der Website an einen Bot. Der Absender ist der Hauptcharakter eines
++// Website-Kontos und meist nicht im Spiel (kein Player*). Der Bot antwortet immer (keine Antwortquote);
++// die Antwort geht im Welt-Takt an den Charakter, ist er nicht online, über SwSchankraumHaken zurück
++// an die Website. Welt-Thread.
++// ---------------------------------------------------------------------------
++bool PBC_DispatchWebWhisper(Player* bot, uint32_t senderGuid, const std::string& senderName, const std::string& msg);
++
+ // ---------------------------------------------------------------------------
+ // Pick the trigger event line based on the character's last history message.
+ // charName is the name of the character being triggered, used to detect

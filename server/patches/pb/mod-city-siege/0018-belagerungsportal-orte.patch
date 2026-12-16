@@ -1,0 +1,440 @@
+From f8ab0ba1f9fd2054d649960b1e5aa84b8591aba7 Mon Sep 17 00:00:00 2001
+From: Obivan <noreply@silberwacht.invalid>
+Date: Sun, 6 Dec 2026 12:18:16 +0100
+Subject: [PATCH] Belagerungsportal: Portalorte im Spiel setzen (.citysiege
+ portal), Tabelle sw_belagerung_portal (SW-508)
+
+---
+ src/mod-city-siege.cpp | 332 +++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 300 insertions(+), 32 deletions(-)
+
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index 8475d81..2c0f676 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -275,6 +275,9 @@ static uint32 g_SwPortalHeroldHorde = 9520103;
+ static uint32 g_SwPortalHeroldAlliance = 9520104;
+ static uint32 g_SwPortalJoinChance[6] = { 35, 25, 40, 60, 40, 50 }; // unbekannt, Gelegenheit, Stamm, Viel, Twink, Abbrecher
+ static std::string g_SwPortalFrom[8];           // CitySiege.<Stadt>.Portal.From = "karte x y z o" ("0" = kein Heerportal)
++// SW (Patch 0018, SW-508): im Spiel gesetzte Orte (.citysiege portal), Welt-DB sw_belagerung_portal, Vorrang vor Konfig
++struct SwPortalOrt { bool gesetzt = false; uint32 mapId = 0; float x = 0.0f, y = 0.0f, z = 0.0f, o = 0.0f; };
++static SwPortalOrt g_SwPortalOrtDb[8][2]; // [Stadt][0 = Heerportal in der Stadt, 1 = Zielportal vor der Stadt]
+ 
+ #ifdef MOD_PLAYERBOTS
+ // Playerbot Integration
+@@ -981,6 +984,44 @@ void RestoreSiegeWeather(const CityData& city, SiegeEvent& event)
+ /**
+  * @brief Loads the configuration for the City Siege module.
+  */
++// SW (Patch 0018): Tabelle fehlt (sql/world/2026-12-06-belagerungsportal-orte.sql nicht eingespielt) -> nur Standard/Konfig
++static bool SwPortalTabelleDa()
++{
++    QueryResult t = WorldDatabase.Query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
++                                        "AND TABLE_NAME = 'sw_belagerung_portal'");
++    return t && t->Fetch()[0].Get<uint64>();
++}
++
++static void SwPortalOrteLaden()
++{
++    for (auto& stadt : g_SwPortalOrtDb)
++        for (SwPortalOrt& o : stadt)
++            o = SwPortalOrt();
++    if (!SwPortalTabelleDa())
++    {
++        LOG_WARN("server.loading", "[City Siege] Portal: Tabelle sw_belagerung_portal fehlt - nur Standardorte");
++        return;
++    }
++    uint32 n = 0;
++    if (QueryResult r = WorldDatabase.Query("SELECT stadt, art, map, x, y, z, o FROM sw_belagerung_portal"))
++        do
++        {
++            Field* f = r->Fetch();
++            uint32 const stadt = f[0].Get<uint8>(), art = f[1].Get<uint8>();
++            if (stadt >= 8 || art > 1)
++                continue;
++            SwPortalOrt& o = g_SwPortalOrtDb[stadt][art];
++            o.gesetzt = true;
++            o.mapId = f[2].Get<uint16>();
++            o.x = f[3].Get<float>();
++            o.y = f[4].Get<float>();
++            o.z = f[5].Get<float>();
++            o.o = f[6].Get<float>();
++            ++n;
++        } while (r->NextRow());
++    LOG_INFO("server.loading", "[City Siege] Portal: {} im Spiel gesetzte Portalorte geladen", n);
++}
++
+ void LoadCitySiegeConfiguration()
+ {
+     g_CitySiegeEnabled = sConfigMgr->GetOption<bool>("CitySiege.Enabled", true);
+@@ -1126,6 +1167,7 @@ void LoadCitySiegeConfiguration()
+     for (CityData const& c : g_Cities)
+         if (c.id < 8)
+             g_SwPortalFrom[c.id] = sConfigMgr->GetOption<std::string>("CitySiege." + c.name + ".Portal.From", "");
++    SwPortalOrteLaden(); // SW (Patch 0018)
+ 
+ #ifdef MOD_PLAYERBOTS
+     // Playerbot Integration
+@@ -4043,6 +4085,11 @@ static std::unordered_map<uint32, SwPortalState> g_SwPortals; // Stadt -> Port
+ 
+ static Position SwPortalPos(CityData const& city, Map* map)
+ {
++    if (city.id < 8 && g_SwPortalOrtDb[city.id][1].gesetzt) // SW (Patch 0018): im Spiel gesetzt
++    {
++        SwPortalOrt const& d = g_SwPortalOrtDb[city.id][1];
++        return Position(d.x, d.y, d.z, d.o);
++    }
+     float px = 0.0f, py = 0.0f, pz = 0.0f, po = 0.0f;
+     std::string const& ov = city.id < 8 ? g_SwPortalOverride[city.id] : std::string();
+     if (!ov.empty() && sscanf(ov.c_str(), "%f %f %f %f", &px, &py, &pz, &po) == 4)
+@@ -4117,7 +4164,7 @@ static uint32 SwPortalMinLevel()
+ }
+ 
+ // Standard: Teleportpunkte der Städte (game_tele), überschreibbar: CitySiege.<Stadt>.Portal.From = "karte x y z o", "0" = keins
+-static bool SwPortalQuellOrt(uint32 cityId, uint32& mapId, Position& pos)
++static bool SwPortalQuellOrt(uint32 cityId, uint32& mapId, Position& pos, bool mitDb = true)
+ {
+     static float const kOrt[CITY_MAX][5] = {
+         { 0.0f,   -8833.38f,    628.62f,   94.01f, 0.0f }, // Sturmwind, Handelsdistrikt
+@@ -4131,6 +4178,13 @@ static bool SwPortalQuellOrt(uint32 cityId, uint32& mapId, Position& pos)
+     };
+     if (cityId >= CITY_MAX)
+         return false;
++    if (mitDb && g_SwPortalOrtDb[cityId][0].gesetzt) // SW (Patch 0018): im Spiel gesetzt, Vorrang vor Konfig
++    {
++        SwPortalOrt const& d = g_SwPortalOrtDb[cityId][0];
++        mapId = d.mapId;
++        pos.Relocate(d.x, d.y, d.z, d.o);
++        return true;
++    }
+     float m = kOrt[cityId][0], x = kOrt[cityId][1], y = kOrt[cityId][2], z = kOrt[cityId][3], o = kOrt[cityId][4];
+     std::string const& ov = g_SwPortalFrom[cityId];
+     if (ov == "0")
+@@ -4159,11 +4213,43 @@ static void SwPortalAnAngreifer(CityData const& city, std::string const& msg)
+     }
+ }
+ 
+-static void SwPortalQuellenOeffnen(CityData const& city, SwPortalState& st)
++// Heerportal samt Herold an q.pos aufstellen (Höhe auf den Boden, wenn er nahe ist)
++static void SwPortalQuelleAufbauen(Map* map, SwPortalState::Quelle& q, bool hordeGreiftAn)
+ {
+-    bool const hordeGreiftAn = city.id <= CITY_EXODAR;
+     uint32 const goEntry = hordeGreiftAn ? g_SwPortalGoHorde : g_SwPortalGoAlliance;
+     uint32 const heroldEntry = hordeGreiftAn ? g_SwPortalHeroldHorde : g_SwPortalHeroldAlliance;
++    float const gz = map->GetHeight(q.pos.GetPositionX(), q.pos.GetPositionY(), q.pos.GetPositionZ() + 5.0f, true, 20.0f);
++    if (gz > INVALID_HEIGHT && std::fabs(gz - q.pos.GetPositionZ()) < 5.0f)
++        q.pos.m_positionZ = gz;
++    if (GameObject* go = SwPortalSummonGo(map, goEntry, q.pos))
++    {
++        go->setActive(true); // Zelle bleibt geladen, auch wenn gerade niemand in der Nähe ist
++        q.go = go->GetGUID();
++    }
++    if (!sObjectMgr->GetCreatureTemplate(heroldEntry))
++        LOG_ERROR("server.loading", "[City Siege] Portal: Herold {} fehlt (sql/world/2026-12-06-belagerungsportal-herold.sql)", heroldEntry);
++    else
++    {
++        float const a = q.pos.GetOrientation() + float(M_PI) / 2.0f;
++        float const hx = q.pos.GetPositionX() + 5.0f * std::cos(a), hy = q.pos.GetPositionY() + 5.0f * std::sin(a);
++        float hz = map->GetHeight(hx, hy, q.pos.GetPositionZ() + 5.0f, true, 20.0f);
++        if (hz <= INVALID_HEIGHT || std::fabs(hz - q.pos.GetPositionZ()) > 5.0f)
++            hz = q.pos.GetPositionZ();
++        if (Creature* h = map->SummonCreature(heroldEntry, Position(hx, hy, hz + 0.2f, q.pos.GetOrientation())))
++        {
++            h->SetFaction(hordeGreiftAn ? 85 : 12); // Orgrimmar / Sturmwind
++            h->SetReactState(REACT_PASSIVE);
++            h->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
++            h->SetHomePosition(h->GetPosition());
++            h->setActive(true);
++            q.herold = h->GetGUID();
++        }
++    }
++}
++
++static void SwPortalQuellenOeffnen(CityData const& city, SwPortalState& st)
++{
++    bool const hordeGreiftAn = city.id <= CITY_EXODAR;
+     std::string namen;
+     for (uint32 id = 0; id < CITY_MAX; ++id)
+     {
+@@ -4177,38 +4263,12 @@ static void SwPortalQuellenOeffnen(CityData const& city, SwPortalState& st)
+         Map* map = sMapMgr->FindMap(mapId, 0);
+         if (!map)
+             continue;
+-        float const gz = map->GetHeight(pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ() + 5.0f, true, 20.0f);
+-        if (gz > INVALID_HEIGHT && std::fabs(gz - pos.GetPositionZ()) < 5.0f)
+-            pos.m_positionZ = gz;
+-
+         SwPortalState::Quelle q;
+         q.cityId = id;
+         q.mapId = mapId;
+         q.pos = pos;
+-        if (GameObject* go = SwPortalSummonGo(map, goEntry, pos))
+-        {
+-            go->setActive(true); // Zelle bleibt geladen, auch wenn gerade niemand in der Nähe ist
+-            q.go = go->GetGUID();
+-        }
+-        if (!sObjectMgr->GetCreatureTemplate(heroldEntry))
+-            LOG_ERROR("server.loading", "[City Siege] Portal: Herold {} fehlt (sql/world/2026-12-06-belagerungsportal-herold.sql)", heroldEntry);
+-        else
+-        {
+-            float const a = pos.GetOrientation() + float(M_PI) / 2.0f;
+-            float const hx = pos.GetPositionX() + 5.0f * std::cos(a), hy = pos.GetPositionY() + 5.0f * std::sin(a);
+-            float hz = map->GetHeight(hx, hy, pos.GetPositionZ() + 5.0f, true, 20.0f);
+-            if (hz <= INVALID_HEIGHT || std::fabs(hz - pos.GetPositionZ()) > 5.0f)
+-                hz = pos.GetPositionZ();
+-            if (Creature* h = map->SummonCreature(heroldEntry, Position(hx, hy, hz + 0.2f, pos.GetOrientation())))
+-            {
+-                h->SetFaction(hordeGreiftAn ? 85 : 12); // Orgrimmar / Sturmwind
+-                h->SetReactState(REACT_PASSIVE);
+-                h->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
+-                h->SetHomePosition(h->GetPosition());
+-                h->setActive(true);
+-                q.herold = h->GetGUID();
+-            }
+-        }
++        SwPortalQuelleAufbauen(map, q, hordeGreiftAn);
++        pos = q.pos;
+         if (!namen.empty())
+             namen += ", ";
+         namen += DisplayCityName(g_Cities[id].name);
+@@ -4692,6 +4752,75 @@ static void SwPortalClose(int cityId)
+     }
+ }
+ 
++// ---------------------------------------------------------------- SW (Patch 0018, SW-508): Portalorte im Spiel setzen
++// .citysiege portal <Stadt> [ziel] [zeigen|zurueck]: Heerportal in <Stadt> (mit "ziel": Zielportal vor der belagerten <Stadt>)
++// an die eigene Position und Blickrichtung setzen. Gespeichert in acore_world.sw_belagerung_portal, Vorrang vor Konfig und
++// Standard, gilt sofort: ein offenes Heerportal springt samt Herold um. "zeigen" stellt es 2 min zur Ansicht hin,
++// "zurueck" löscht den Eintrag. Das Zielportal (mit Ritualkreis und Wirkern) wechselt erst bei der nächsten Belagerung.
++struct SwPortalVorschau { uint32 mapId = 0; ObjectGuid go; time_t bis = 0; };
++static std::vector<SwPortalVorschau> g_SwPortalVorschau;
++
++static int SwStadtAusName(std::string const& name)
++{
++    auto klein = [](std::string const& t) {
++        std::string r;
++        for (char ch : t)
++            if (ch != ' ' && ch != '-' && ch != '_')
++                r += char(std::tolower(static_cast<unsigned char>(ch)));
++        return r;
++    };
++    std::string const n = klein(name);
++    for (int i = 0; i < CITY_MAX; ++i)
++    {
++        std::string const dn = klein(DisplayCityName(g_Cities[i].name));
++        if (klein(g_Cities[i].name) == n || dn == n || (dn.rfind("die", 0) == 0 && dn.substr(3) == n))
++            return i;
++    }
++    return -1;
++}
++
++static uint32 SwPortalQuelleVersetzen(uint32 cityId)
++{
++    uint32 n = 0;
++    for (auto& [ziel, st] : g_SwPortals)
++        for (SwPortalState::Quelle& q : st.quellen)
++        {
++            if (q.cityId != cityId)
++                continue;
++            Map* map = sMapMgr->FindMap(q.mapId, 0);
++            uint32 mapId = 0;
++            Position pos;
++            if (!map || !SwPortalQuellOrt(cityId, mapId, pos) || mapId != q.mapId)
++                continue;
++            SwPortalDespawnGo(map, q.go);
++            if (Creature* h = map->GetCreature(q.herold))
++                h->DespawnOrUnsummon();
++            q.herold.Clear();
++            q.pos = pos;
++            SwPortalQuelleAufbauen(map, q, ziel <= CITY_EXODAR);
++            ++n;
++        }
++    return n;
++}
++
++static void SwPortalVorschauTakt()
++{
++    if (g_SwPortalVorschau.empty())
++        return;
++    time_t const now = time(nullptr);
++    for (auto it = g_SwPortalVorschau.begin(); it != g_SwPortalVorschau.end();)
++    {
++        if (now < it->bis)
++        {
++            ++it;
++            continue;
++        }
++        if (Map* map = sMapMgr->FindMap(it->mapId, 0))
++            SwPortalDespawnGo(map, it->go);
++        it = g_SwPortalVorschau.erase(it);
++    }
++}
++
+ // Verteidiger gleichmäßig auf die Wegpunkte (Tor bis Thron) verteilen, je ein paar Meter versetzt
+ static void SwSiegeAssignPosts(SiegeEvent& e)
+ {
+@@ -6191,6 +6320,7 @@ public:
+ 
+     void OnUpdate(uint32 diff) override
+     {
++        SwPortalVorschauTakt(); // SW (Patch 0018)
+         if (!g_CitySiegeEnabled)
+         {
+             return;
+@@ -6247,7 +6377,8 @@ public:
+             { "info",         HandleCitySiegeInfoCommand,         SEC_GAMEMASTER, Console::No },
+             { "reload",       HandleCitySiegeReloadCommand,       SEC_ADMINISTRATOR, Console::No },
+             { "sync",         HandleCitySiegeSyncCommand,         SEC_PLAYER, Console::No },
+-            { "mapdata",      HandleCitySiegeMapDataCommand,      SEC_PLAYER, Console::No }
++            { "mapdata",      HandleCitySiegeMapDataCommand,      SEC_PLAYER, Console::No },
++            { "portal",       HandleCitySiegePortalCommand,       SEC_GAMEMASTER, Console::No } // SW (Patch 0018)
+         };
+ 
+         static ChatCommandTable commandTable =
+@@ -6258,6 +6389,143 @@ public:
+         return commandTable;
+     }
+ 
++    // SW (Patch 0018, SW-508): .citysiege portal <Stadt> [ziel] [zeigen|zurueck]
++    static bool HandleCitySiegePortalCommand(ChatHandler* handler, Optional<std::string> stadtArg, Optional<std::string> a1,
++        Optional<std::string> a2)
++    {
++        int const id = stadtArg ? SwStadtAusName(*stadtArg) : -1;
++        if (id < 0)
++        {
++            handler->SendSysMessage("Aufruf: .citysiege portal <Stadt> [ziel] [zeigen|zurueck]  (Stadt: Sturmwind, Eisenschmiede, "
++                "Darnassus, Exodar, Orgrimmar, Unterstadt, Donnerfels, Silbermond)");
++            handler->SendSysMessage("Ohne zeigen/zurueck setzt es das Heerportal der Stadt an deine Stelle, die Portalfläche "
++                "zeigt in deine Blickrichtung. Mit ziel: das Zielportal vor der belagerten Stadt.");
++            return true;
++        }
++        bool ziel = false;
++        std::string aktion = "setzen";
++        for (Optional<std::string> const& a : { a1, a2 })
++        {
++            if (!a)
++                continue;
++            std::string w = *a;
++            std::transform(w.begin(), w.end(), w.begin(), ::tolower);
++            if (w == "ziel")
++                ziel = true;
++            else if (w == "zeigen")
++                aktion = "zeigen";
++            else if (w == "zurueck" || w == "zurück")
++                aktion = "zurueck";
++            else
++            {
++                handler->SendSysMessage(Acore::StringFormat("Unbekannt: {} (erlaubt: ziel, zeigen, zurueck)", *a));
++                return true;
++            }
++        }
++        Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
++        if (!p)
++            return false;
++        CityData const& city = g_Cities[id];
++        std::string const stadt = DisplayCityName(city.name);
++        std::string const was = ziel ? "Zielportal vor " + stadt : "Heerportal in " + stadt;
++        uint32 const art = ziel ? 1 : 0;
++
++        if (aktion == "zeigen")
++        {
++            uint32 mapId = 0;
++            Position pos;
++            if (ziel)
++            {
++                mapId = city.mapId;
++                Map* m = sMapMgr->FindMap(mapId, 0);
++                if (!m)
++                {
++                    handler->SendSysMessage("Karte nicht geladen.");
++                    return true;
++                }
++                pos = SwPortalPos(city, m);
++            }
++            else if (!SwPortalQuellOrt(id, mapId, pos))
++            {
++                handler->SendSysMessage(Acore::StringFormat("Für {} ist kein Heerportal vorgesehen (Portal.From = 0).", stadt));
++                return true;
++            }
++            Map* map = sMapMgr->FindMap(mapId, 0);
++            if (!map)
++            {
++                handler->SendSysMessage("Karte nicht geladen.");
++                return true;
++            }
++            if (!ziel)
++            {
++                float const gz = map->GetHeight(pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ() + 5.0f, true, 20.0f);
++                if (gz > INVALID_HEIGHT && std::fabs(gz - pos.GetPositionZ()) < 5.0f)
++                    pos.m_positionZ = gz;
++            }
++            bool const horde = ziel ? id <= CITY_EXODAR : id >= CITY_ORGRIMMAR;
++            if (GameObject* go = SwPortalSummonGo(map, horde ? g_SwPortalGoHorde : g_SwPortalGoAlliance, pos))
++                g_SwPortalVorschau.push_back({ mapId, go->GetGUID(), time(nullptr) + 120 });
++            handler->SendSysMessage(Acore::StringFormat("{} steht 2 Minuten zur Ansicht{}: .go xyz {:.1f} {:.1f} {:.1f} {} {:.2f}", was,
++                (ziel ? g_SwPortalOrtDb[id][1].gesetzt : g_SwPortalOrtDb[id][0].gesetzt) ? "" : " (Standardort)",
++                pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ(), mapId, pos.GetOrientation()));
++            return true;
++        }
++
++        if (!SwPortalTabelleDa())
++        {
++            handler->SendSysMessage("Tabelle sw_belagerung_portal fehlt (sql/world/2026-12-06-belagerungsportal-orte.sql).");
++            return true;
++        }
++
++        if (aktion == "zurueck")
++        {
++            WorldDatabase.Execute("DELETE FROM sw_belagerung_portal WHERE stadt = {} AND art = {}", id, art);
++            g_SwPortalOrtDb[id][art] = SwPortalOrt();
++            uint32 const n = ziel ? 0 : SwPortalQuelleVersetzen(id);
++            handler->SendSysMessage(Acore::StringFormat("{}: wieder Standardort{}.", was, n ? ", das offene Portal steht schon dort" : ""));
++            LOG_INFO("server.loading", "[City Siege] Portal: {} zurück auf Standard ({})", was, p->GetName());
++            return true;
++        }
++
++        // setzen: auf der richtigen Karte und nicht weiter als 1000 m vom Standardort bzw. Sammelplatz (Tippfehler abfangen)
++        uint32 stdMap = city.mapId;
++        Position stdPos(city.spawnX, city.spawnY, city.spawnZ);
++        if (!ziel)
++            SwPortalQuellOrt(id, stdMap, stdPos, false);
++        if (p->GetMapId() != stdMap || p->GetExactDist2d(stdPos.GetPositionX(), stdPos.GetPositionY()) > 1000.0f)
++        {
++            handler->SendSysMessage(Acore::StringFormat("Zu weit weg: Für das {} musst du in der Nähe stehen (Karte {}, höchstens "
++                "1000 m von {:.0f} {:.0f}).", was, stdMap, stdPos.GetPositionX(), stdPos.GetPositionY()));
++            return true;
++        }
++        if (p->GetTransport())
++        {
++            handler->SendSysMessage("Nicht auf einem Schiff oder Aufzug setzen.");
++            return true;
++        }
++        float const x = p->GetPositionX(), y = p->GetPositionY(), o = p->GetOrientation();
++        float z = p->GetPositionZ();
++        float const gz = p->GetMap()->GetHeight(x, y, z + 2.0f, true, 10.0f);
++        if (gz > INVALID_HEIGHT && std::fabs(gz - z) < 3.0f)
++            z = gz;
++        WorldDatabase.Execute("REPLACE INTO sw_belagerung_portal (stadt, art, map, x, y, z, o, von) VALUES ({}, {}, {}, {}, {}, {}, {}, '{}')",
++            id, art, p->GetMapId(), x, y, z, o, p->GetName());
++        SwPortalOrt& d = g_SwPortalOrtDb[id][art];
++        d.gesetzt = true;
++        d.mapId = p->GetMapId();
++        d.x = x;
++        d.y = y;
++        d.z = z;
++        d.o = o;
++        uint32 const n = ziel ? 0 : SwPortalQuelleVersetzen(id);
++        handler->SendSysMessage(Acore::StringFormat("{} gesetzt: {:.1f} {:.1f} {:.1f}, Blick {:.2f}. {}", was, x, y, z, o,
++            n ? "Das offene Portal steht schon dort." : ziel && g_SwPortals.count(id) ? "Gilt ab der nächsten Belagerung."
++            : "Ansehen: .citysiege portal " + stadtArg.value() + (ziel ? " ziel" : "") + " zeigen"));
++        LOG_INFO("server.loading", "[City Siege] Portal: {} gesetzt von {} (Karte {} bei {:.1f} {:.1f} {:.1f}, Blick {:.2f})", was,
++            p->GetName(), p->GetMapId(), x, y, z, o);
++        return true;
++    }
++
+     static bool HandleCitySiegeStartCommand(ChatHandler* handler, Optional<std::string> cityNameArg, Optional<std::string> modeArg)
+     {
+         if (!g_CitySiegeEnabled)
+-- 
+2.56.0
+

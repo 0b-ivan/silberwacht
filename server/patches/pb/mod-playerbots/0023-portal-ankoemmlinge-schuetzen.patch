@@ -1,0 +1,26 @@
+diff --git a/src/Bot/RandomBotLevelMgr.cpp b/src/Bot/RandomBotLevelMgr.cpp
+--- a/src/Bot/RandomBotLevelMgr.cpp
++++ b/src/Bot/RandomBotLevelMgr.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include "RandomBotLevelMgr.h"
+ #include "SwBotBuddy.h"
++#include "SwPortal.h"
+ #include "ArenaTeamMgr.h"
+ #include "DatabaseEnv.h"
+ #include "LFGMgr.h"
+@@ -450,6 +451,14 @@
+         player->GetLevel() > sPlayerbotAIConfig.LevelBracketsProtectAboveLevel)
+         return -1;
+ 
++    // SW 0023: In derselben Woche auch die frischen Ankömmlinge schützen (Stufe ab alter Höchststufe − 2 mit Portal-Merker).
++    // Sonst ist der Bereich der alten Höchststufe durch Vorhut und Ansturm übervoll und die Stufenverteilung würfelt
++    // Bots, die gerade durchs Portal gezogen sind, auf Stufe 9–36 zurück (Nachttest 19.11.: 5 von 28 nach wenigen Minuten).
++    if (isRandomBot && sPlayerbotAIConfig.LevelBracketsProtectAboveLevel && SwPortal::Aktiv() &&
++        player->GetLevel() + 2 >= sPlayerbotAIConfig.LevelBracketsProtectAboveLevel &&
++        (SwPortal::Angekommen(player, SwPortal::WELT_SCHERBEN) || SwPortal::Angekommen(player, SwPortal::WELT_NORDEND)))
++        return -1;
++
+     TeamId team = player->GetTeamId();
+     int rangeIndex = GetLevelRangeIndex(player->GetLevel(), team);
+     if (rangeIndex >= 0)

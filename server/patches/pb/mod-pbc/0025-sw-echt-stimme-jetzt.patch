@@ -1,0 +1,151 @@
+Silberwacht SW-651: [JETZT]-Block aus dem Jetzt-Blatt (mod-playerbots 0163, Schalter „echt-stimme“)
+
+Schnappschuss (Welt-Thread) holt SwJetzt::Block(bot, Partner, ohne Ort – die Szene hat ihn): Partner ist der erste
+echte Spieler der Gruppe bzw. der flüsternde echte Spieler (Baumeister im Beta-Kreis). Der Block steht vor der Lage
+für Zusagen. Mit [JETZT] lässt [GEMÜT] Laune und Absicht weg (stehen dort; spart ≈ 20–40 Token), Anlass, Wesen,
+Ziele und Tagebuch bleiben. Nach dem Senden geht jede Bot-Zeile an SwJetzt::Gesagt() (Wort → der Wille reist hin).
+Schalter aus: SwJetzt::Aktiv() ist false – alles wie vorher.
+
+diff --git a/src/character/pbc_character.cpp b/src/character/pbc_character.cpp
+index 406d205..c846477 100644
+--- a/src/character/pbc_character.cpp
++++ b/src/character/pbc_character.cpp
+@@ -12,6 +12,7 @@
+ #include "pbc_wissen.h"
+ #include "pbc_spieler.h"
+ #include "pbc_gemuet.h"
++#include "SwJetzt.h"
+ #include "Config.h"
+ #include "WorldSession.h"
+ #include "DatabaseEnv.h"
+@@ -19,6 +20,7 @@
+ #include "ObjectAccessor.h"
+ #include "Map.h"
+ #include "CharacterCache.h"
++#include "Group.h"
+ 
+ #include <fmt/core.h>
+ #include <sstream>
+@@ -891,6 +893,18 @@ PBC_CharacterSnapshot PBC_SnapshotCharacter(Player* bot)
+     // SW-18: zone, sub zone and open quests for the knowledge lookup (only when it is on)
+     PBC_Wissen_FillOrt(bot, snap.wissenOrt);
+ 
++    // Silberwacht SW-651: Jetzt-Blatt (eine Stimme mit Wille und Hüter). Gilt für den Bot-Anteil oder, wenn ein echter
++    // Spieler in der Gruppe Baumeister ist, für ihn. Den Ort hat die Szene schon. Schalter aus: nichts.
++    if (SwJetzt::Aktiv())
++    {
++        Player const* partner = nullptr;
++        if (Group* g = bot->GetGroup())
++            for (GroupReference* r = g->GetFirstMember(); r && !partner; r = r->next())
++                if (Player* m = r->GetSource(); m && m != bot && PBC_IsRealPlayerSession(m->GetSession()))
++                    partner = m;
++        snap.jetzt = SwJetzt::Block(bot, partner, false);
++    }
++
+     // Capture the current global history into the snapshot's local copy
+     // using pre-rendered strings so the event thread never needs name lookups.
+     snap.history = PBC_GetChatHistoryPreRendered(snap.charGuidRaw);
+@@ -1034,6 +1048,9 @@ std::string PBC_BuildUserPromptFromSnapshot(const PBC_CharacterSnapshot& snap,
+     // SW-466 Seelenfaden: the bot's nature and mood – before everything else, so it colours the whole reply
+     if (PBC_Gemuet_Enabled())
+         wissen.block = PBC_Gemuet_Block(snap) + wissen.block;
++    // Silberwacht SW-651: Jetzt-Blatt vor der Lage für Zusagen (Zusagen stehen auch im Blatt)
++    if (!snap.jetzt.empty())
++        wissen.block += snap.jetzt;
+     // Silberwacht SW-586: Lage für Zusagen zuletzt – am nächsten am Ereignis, mit den Kennzeichen-Regeln
+     if (!snap.wortLage.empty())
+         wissen.block += snap.wortLage + "\n";
+diff --git a/src/character/pbc_gemuet.cpp b/src/character/pbc_gemuet.cpp
+index 9ec89fb..015d56e 100644
+--- a/src/character/pbc_gemuet.cpp
++++ b/src/character/pbc_gemuet.cpp
+@@ -243,11 +243,11 @@ std::string PBC_Gemuet_Block(const PBC_CharacterSnapshot& snap)
+     if (gesellig < 20.0f)
+         gemuet.emplace_back("einsam");
+ 
+-    std::string block = "[GEMÜT] ";
+-    if (gemuet.empty())
+-        block += "Du bist gerade ausgeglichen.";
+-    else
+-        block += "Du bist gerade " + Liste(gemuet) + ".";
++    // SW-651: mit [JETZT]-Block (Jetzt-Blatt) stehen Laune und Tun dort – hier nur Anlass, Wesen, Ziele, Tagebuch
++    const bool mitJetzt = !snap.jetzt.empty();
++    std::string block = mitJetzt ? "[GEMÜT]" : "[GEMÜT] ";
++    if (!mitJetzt)
++        block += gemuet.empty() ? std::string("Du bist gerade ausgeglichen.") : "Du bist gerade " + Liste(gemuet) + ".";
+     if (!anlass.empty() && anlassAlter >= 0 && anlassAlter <= int64_t(g_AnlassMinuten) * 60)
+         block += " Eben: " + anlass + ".";
+ 
+@@ -264,7 +264,8 @@ std::string PBC_Gemuet_Block(const PBC_CharacterSnapshot& snap)
+         block += fmt::format("; am wichtigsten ist dir {}.", Wert(f[11].Get<uint8_t>()));
+     }
+     block += ZielZeile(snap.charGuidRaw);
+-    block += AbsichtZeile(snap.charGuidRaw);
++    if (!mitJetzt)
++        block += AbsichtZeile(snap.charGuidRaw);
+     block += " Lass das nur in Ton und Wortwahl spürbar werden, sprich es nicht aus.";
+     block += TagebuchZeile(snap.charGuidRaw, snap.charName);
+     block += "\n";
+diff --git a/src/core/pbc_config.h b/src/core/pbc_config.h
+index 30b0a8c..3e1e333 100644
+--- a/src/core/pbc_config.h
++++ b/src/core/pbc_config.h
+@@ -193,6 +193,9 @@ struct PBC_CharacterSnapshot
+     uint32_t      echtKonto = 0;         // Konto des Bots (Spielerkarte)
+     std::string   echtPartner;           // Name des echten Spielers (bleibt unverändert)
+     uint32_t      echtAbstandMs = 0;     // Rederecht: weiterer Bot auf dieselbe Nachricht wartet so viel länger
++    // Silberwacht SW-651: [JETZT]-Block (Jetzt-Blatt aus mod-playerbots, Schalter echt-stimme), im Welt-Thread gesetzt;
++    // leer = Schalter gilt nicht. Ist er da, lässt der [GEMÜT]-Block Laune und Absicht weg (stehen schon hier).
++    std::string   jetzt;
+ };
+ 
+ // Event types
+diff --git a/src/core/pbc_world.cpp b/src/core/pbc_world.cpp
+index c935c55..204343d 100644
+--- a/src/core/pbc_world.cpp
++++ b/src/core/pbc_world.cpp
+@@ -14,6 +14,7 @@
+ #include "pbc_lore_chronicle.h"
+ #include "pbc_bot_bonds.h"
+ #include "SwVerbindlichkeitHaken.h"
++#include "SwJetzt.h"
+ #include "ObjectAccessor.h"
+ #include "Player.h"
+ #include "Group.h"
+@@ -512,6 +513,14 @@ void PBC_WorldScript::OnUpdate(uint32_t diff)
+                         bot->Say(action.text, LANG_UNIVERSAL);
+                     }
+ 
++                    // Silberwacht SW-651: was der Bot gesagt hat, gilt („bin gleich in IF“ → der Wille reist hin)
++                    if (SwJetzt::Aktiv() && !action.text.empty())
++                        SwJetzt::Gesagt(bot,
++                                        ct == CHAT_MSG_WHISPER && !action.targetGuid.IsEmpty()
++                                            ? ObjectAccessor::FindPlayer(action.targetGuid)
++                                            : nullptr,
++                                        action.text);
++
+                     PBC_Log(PBC_LogLevel::PBC_DEBUG, "OnUpdate: sent chat for character={} type={}",
+                                  bot->GetName(), ct);
+                 }
+diff --git a/src/events/pbc_event_dispatch.cpp b/src/events/pbc_event_dispatch.cpp
+index b708a99..59f1f07 100644
+--- a/src/events/pbc_event_dispatch.cpp
++++ b/src/events/pbc_event_dispatch.cpp
+@@ -8,6 +8,7 @@
+ #include "pbc_log.h"
+ #include "SwVerbindlichkeitHaken.h"
+ #include "SwEchtChat.h"
++#include "SwJetzt.h"
+ 
+ #include "Player.h"
+ #include "Group.h"
+@@ -363,6 +364,9 @@ void PBC_DispatchWhisperEvent(Player* sender, Player* target, const std::string&
+         // Silberwacht SW-586: Bots halten ihr Wort – Lage für Zusagen (leer ohne Modul, Schalter oder Anlass)
+         if (PBC_IsRealPlayerSession(sender->GetSession()))
+             snap.wortLage = SwVerbindlichkeitHaken::Lage(target, sender, msg, true);
++        // Silberwacht SW-651: flüstert ein Baumeister, gilt das Jetzt-Blatt für dieses Gespräch
++        if (snap.jetzt.empty() && SwJetzt::Aktiv() && PBC_IsRealPlayerSession(sender->GetSession()))
++            snap.jetzt = SwJetzt::Block(target, sender, false);
+         ev.respondingChars.push_back(std::move(snap));
+     }
+     else

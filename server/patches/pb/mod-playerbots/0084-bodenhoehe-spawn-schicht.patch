@@ -1,0 +1,158 @@
+SW 0084: Bodenhöhe aus der Schicht echter Spawns – Höhlen und Städte im Berg (SW-110)
+
+Quest-Ziele (Quest-POIs) haben kein z. SwBodenHoehe (0058) nahm die oberste begehbare Fläche über dem Gelände – in
+Höhlen und Städten im Berg die falsche Schicht. Live 28.11.: Bots steckten wiederholt auf dem Hügel über Fel Rock fest
+(Teldrassil, Ziel Lord Melenas z 1324, Bots bei z 1421, 0082 sprang sie 406 yd heraus), Ziel in der Frostmähnenhöhle
+(Dun Morogh, Grik'nir z 370) lag bei z 520, ein Bot stand bei Eisenschmiede auf dem Berg (z 691, Ziel z 503).
+
+Jetzt:
+- SwBodenHoehe sucht die Spawns (Kreaturen und Objekte, Phase 1) im Umkreis von 30 yd; liegt der Boden ihrer Schicht
+  genau unter dem Zielpunkt mehr als 10 yd neben der bisherigen Fläche, gilt er. Fliegende Spawns ohne Boden darunter
+  zählen nicht. Raster 40 yd, einmal beim ersten Aufruf aufgebaut (std::call_once).
+- Neuer Parameter hinweisZ: Ziele mit bekannter Höhe (Notfall-Teleport in MoveFarTo) landen auf dem Boden dieser
+  Schicht statt auf dem Berg darüber.
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index 1b8c7e0..a290960 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -8,6 +8,9 @@
+ #include "SwTeleLog.h"
+ 
+ #include <algorithm>
++#include <mutex>
++#include <unordered_map>
++#include <vector>
+ #include <cmath>
+ 
+ #include "SwBotAuction.h"
+@@ -55,17 +58,99 @@
+ #include "MotionMaster.h"
+ #include "MoveSpline.h"
+ 
+-float SwBodenHoehe(Map* map, uint32 phaseMask, float x, float y)
++// SW 0084: Höhenschicht aus echten Spawns in der Nähe. Quest-Ziele haben kein z; die Fläche über dem Gelände traf in
++// Höhlen und Städten im Berg die falsche Schicht: Fel Rock (Teldrassil, Lord Melenas z 1324) → Hügel darüber z 1421,
++// Eisenschmiede z 503 → Berggipfel z 691, Dun Morogh 137 yd über dem Bot. Bots liefen hinauf und steckten fest.
++namespace
+ {
++    struct SwSpawnZ
++    {
++        float x, y, z;
++    };
++    constexpr float SW_SPAWNZ_ZELLE = 40.0f;
++    std::unordered_map<uint64, std::vector<SwSpawnZ>> gSwSpawnZ;
++    std::once_flag gSwSpawnZEinmal;
++
++    uint64 SwSpawnZSchluessel(uint32 map, int32 cx, int32 cy)
++    {
++        return (uint64(map) << 40) | (uint64(uint32(cx + 0x80000) & 0xFFFFF) << 20) | uint64(uint32(cy + 0x80000) & 0xFFFFF);
++    }
++
++    void SwSpawnZAufbauen()
++    {
++        auto rein = [](uint32 map, float x, float y, float z)
++        {
++            gSwSpawnZ[SwSpawnZSchluessel(map, int32(std::floor(x / SW_SPAWNZ_ZELLE)),
++                                           int32(std::floor(y / SW_SPAWNZ_ZELLE)))]
++                .push_back({x, y, z});
++        };
++        for (auto const& [guid, cd] : sObjectMgr->GetAllCreatureData())
++            if (cd.phaseMask & PHASEMASK_NORMAL)
++                rein(cd.mapid, cd.posX, cd.posY, cd.posZ);
++        for (auto const& [guid, gd] : sObjectMgr->GetAllGOData())
++            if (gd.phaseMask & PHASEMASK_NORMAL)
++                rein(gd.mapid, gd.posX, gd.posY, gd.posZ);
++    }
++
++    // Boden der Schicht der nächsten Spawns (≤ 30 yd waagrecht) genau bei (x, y); fliegende Spawns ohne Boden darunter
++    // zählen nicht. Kein passender Spawn: false.
++    bool SwSpawnSchicht(Map* map, uint32 phaseMask, float x, float y, float& boden)
++    {
++        std::call_once(gSwSpawnZEinmal, SwSpawnZAufbauen);
++        int32 const cx = int32(std::floor(x / SW_SPAWNZ_ZELLE)), cy = int32(std::floor(y / SW_SPAWNZ_ZELLE));
++        std::vector<std::pair<float, float>> nah;  // (Abstand², z)
++        for (int32 i = -1; i <= 1; ++i)
++            for (int32 j = -1; j <= 1; ++j)
++            {
++                auto it = gSwSpawnZ.find(SwSpawnZSchluessel(map->GetId(), cx + i, cy + j));
++                if (it == gSwSpawnZ.end())
++                    continue;
++                for (SwSpawnZ const& s : it->second)
++                {
++                    float const d2 = (s.x - x) * (s.x - x) + (s.y - y) * (s.y - y);
++                    if (d2 < 30.0f * 30.0f)
++                        nah.emplace_back(d2, s.z);
++                }
++            }
++        std::sort(nah.begin(), nah.end());
++        for (size_t k = 0; k < nah.size() && k < 6; ++k)
++        {
++            float const h = map->GetHeight(phaseMask, x, y, nah[k].second + 3.0f, true, 15.0f);
++            if (h > INVALID_HEIGHT && h != VMAP_INVALID_HEIGHT_VALUE && std::fabs(h - nah[k].second) < 8.0f)
++            {
++                boden = h;
++                return true;
++            }
++        }
++        return false;
++    }
++}
++
++float SwBodenHoehe(Map* map, uint32 phaseMask, float x, float y, float hinweisZ)
++{
++    // SW 0084: bekanntes z (Ziel mit echter Höhe): Boden dieser Schicht statt der obersten Fläche
++    if (hinweisZ > -1000.0f && hinweisZ < MAX_HEIGHT - 1.0f)
++    {
++        float const h = map->GetHeight(phaseMask, x, y, hinweisZ + 4.0f, true, 30.0f);
++        if (h > INVALID_HEIGHT && h != VMAP_INVALID_HEIGHT_VALUE)
++            return h;
++    }
++    float alt;
+     float const oben = map->GetHeight(x, y, MAX_HEIGHT);
+     float const gelaende = map->GetGridHeight(x, y);
+     if (gelaende <= INVALID_HEIGHT)
+-        return oben;
+-    // begehbare Fläche bis 6 yd über dem Gelände (Brücke, Hausboden, Steg), sonst das Gelände selbst
+-    float const nah = map->GetHeight(phaseMask, x, y, gelaende + 6.0f, true, 30.0f);
+-    if (nah > INVALID_HEIGHT && nah != VMAP_INVALID_HEIGHT_VALUE)
+-        return nah;
+-    return gelaende;
++        alt = oben;
++    else
++    {
++        // begehbare Fläche bis 6 yd über dem Gelände (Brücke, Hausboden, Steg), sonst das Gelände selbst
++        float const nah = map->GetHeight(phaseMask, x, y, gelaende + 6.0f, true, 30.0f);
++        alt = nah > INVALID_HEIGHT && nah != VMAP_INVALID_HEIGHT_VALUE ? nah : gelaende;
++    }
++    // SW 0084: liegen die Spawns in der Nähe auf einer anderen Schicht (Höhle, Stadt im Berg), gilt deren Boden
++    float schicht;
++    if (SwSpawnSchicht(map, phaseMask, x, y, schicht) && std::fabs(schicht - alt) > 10.0f)
++        return schicht;
++    return alt;
+ }
+ 
+ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
+@@ -196,7 +281,8 @@ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
+         WorldPosition ziel = dest;
+         if (dest.GetMapId() == bot->GetMapId())
+         {
+-            float const boden = SwBodenHoehe(bot->GetMap(), bot->GetPhaseMask(), dest.GetPositionX(), dest.GetPositionY());
++            float const boden = SwBodenHoehe(bot->GetMap(), bot->GetPhaseMask(), dest.GetPositionX(), dest.GetPositionY(),
++                                              dest.GetPositionZ());
+             if (boden <= INVALID_HEIGHT || boden == VMAP_INVALID_HEIGHT_VALUE)
+             {
+                 botAI->rpgInfo.ChangeToIdle();
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.h b/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
+index 37f56ed..bc5e473 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
+@@ -82,6 +82,7 @@ protected:
+ // SW 0058: Bodenhöhe eines Zielpunkts ohne bekanntes z – Geländehöhe plus begehbare Fläche knapp darüber (Brücken,
+ // Böden), statt der obersten Fläche (MAX_HEIGHT traf Baumkronen in Teldrassil, Dächer, Felskuppen: der Bot kam nie an
+ // und wurde nach 90 s „steckt fest“ dorthin teleportiert)
+-float SwBodenHoehe(Map* map, uint32 phaseMask, float x, float y);
++// SW 0084: hinweisZ = bekanntes z des Ziels (sonst weglassen); Höhlen/Städte im Berg über die Spawns in der Nähe
++float SwBodenHoehe(Map* map, uint32 phaseMask, float x, float y, float hinweisZ = -100000.0f);
+ 
+ #endif

@@ -1,0 +1,46 @@
+/* Punkte-Shop: Suche, Produktseite (Links, Dienst-Ablauf, 3D) – geladen von sw-shop.php */
+.sw-shop-search { display: flex; gap: .5rem; margin: 0 0 1rem; max-width: 34rem; }
+.sw-shop-search input[type=search] { flex: 1; min-width: 0; padding: .55rem .8rem; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--wp--preset--color--contrast) 20%, transparent); background: color-mix(in srgb, var(--wp--preset--color--contrast) 5%, transparent); color: inherit; font: inherit; }
+.sw-shop-search button { padding: .55rem 1rem; border-radius: 6px; border: 0; background: var(--wp--preset--color--accent-1); color: var(--wp--preset--color--base); font: inherit; font-weight: 600; cursor: pointer; }
+.sw-shop-links { margin: .75rem 0; font-size: .95rem; }
+.sw-shop-links a { color: var(--wp--preset--color--accent-1); }
+.sw-shop-steps { margin: 1rem 0 1.25rem; padding: 1rem 1.25rem; border: 1px solid color-mix(in srgb, var(--wp--preset--color--accent-1) 35%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--wp--preset--color--accent-1) 6%, transparent); }
+.sw-shop-steps ol { margin: .5rem 0; padding-left: 1.3rem; }
+.sw-shop-steps li { margin: .2rem 0; }
+.sw-shop-steps p { margin: .4rem 0 0; font-size: .9rem; opacity: .8; }
+.sw-shop-3d { margin-top: .75rem; }
+.sw-shop-3d-box { width: 100%; aspect-ratio: 1; max-width: 360px; border-radius: 8px; background: radial-gradient(circle at 50% 45%, #3a2c1d, #15100b 75%); cursor: pointer; }
+.sw-shop-3d-box .npc3d-hint { position: absolute; left: 50%; bottom: .6rem; transform: translateX(-50%); font-size: .8rem; padding: .2rem .6rem; border-radius: 99px; background: rgba(0,0,0,.55); }
+.sw-shop-3d-box .npc3d-stage { position: absolute; inset: 0; }
+.sw-wear3d { margin-top: .75rem; max-width: 360px; }
+.sw-wear3d-stage { position: relative; width: 100%; aspect-ratio: 3 / 4; border-radius: 8px; background: radial-gradient(circle at 50% 40%, #3a2c1d, #15100b 75%); overflow: hidden; display: grid; place-items: center; }
+.sw-wear3d-bar { display: flex; gap: .5rem; margin-top: .5rem; align-items: center; flex-wrap: wrap; }
+.sw-wear3d-bar select, .sw-wear3d-go { font: inherit; padding: .35rem .6rem; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--wp--preset--color--contrast) 25%, transparent); background: transparent; color: inherit; }
+.sw-wear3d-go { background: var(--wp--preset--color--accent-1); color: var(--wp--preset--color--base); border: 0; font-weight: 600; cursor: pointer; }
+.sw-wear3d .npc3d-hint { font-size: .8rem; opacity: .75; }
+.sw-shop-3d-title { margin: 1rem 0 .3rem; font-size: .95rem; letter-spacing: .04em; text-transform: uppercase; opacity: .8; }
+/* SW-360: Produktbild im Kastenrahmen mit Goldecken (wie die Kästen der Startseite, je Zeitalter über --sw-r-kasten) */
+.single-product .woocommerce-product-gallery__image { border: 16px solid transparent; border-image: var(--sw-r-kasten, url("/wp-content/themes/sw/assets/web/kasten.webp")) 34 fill / 16px stretch;
+	filter: drop-shadow(0 12px 22px rgba(0, 0, 0, .5)); }
+.single-product .woocommerce-product-gallery__image img { border-radius: 0 !important; display: block; }
+.single-product .woocommerce-product-gallery__trigger { top: 1.6rem !important; right: 1.6rem !important; }
+/* SW-360: Kaufformular aufgeräumt – Charakterwahl in einer Zeile, keine Leerzeilen aus dem Plugin, Geschenk als eigener Block */
+.single-product form.cart > br, .single-product form.cart .sw-geschenk br { display: none; }
+.single-product form.cart { display: flex !important; flex-wrap: wrap; align-items: center; gap: 1rem .75rem; max-width: 34rem; }
+.single-product form.cart > * { flex: 0 0 100%; order: 1; grid-column: auto !important; }
+/* Menge und Kaufknopf gemeinsam in der letzten Zeile (WooCommerce stellt die Menge sonst vor die Charakterwahl) */
+.single-product form.cart > .quantity { flex: none; order: 2; margin: 0 !important; }
+.single-product form.cart > .single_add_to_cart_button { flex: none; order: 3; margin: 0 !important; }
+.single-product form.cart > .quantity:has(input[type=hidden]) { display: none; }
+.sw-charwahl label, .sw-geschenk label { display: block; margin: 0 0 .35rem; font-weight: 600; }
+.sw-charwahl-zeile { display: flex; align-items: center; gap: .6rem; }
+.sw-charwahl-bilder { display: flex; gap: .3rem; flex: none; }
+.sw-charwahl-bilder img { width: 40px; height: 40px; border-radius: 4px; border: 1px solid rgba(201, 154, 62, .55); object-fit: cover; }
+.sw-charwahl select, .sw-geschenk input[type=text], .sw-geschenk textarea { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; padding: .55rem .75rem; font: inherit;
+	color: inherit; background: rgba(0, 0, 0, .35); border: 1px solid rgba(201, 154, 62, .55); border-radius: 6px; }
+.sw-charwahl-hinweis { margin: .45rem 0 0; font-size: .9rem; opacity: .75; }
+.sw-charwahl > .sw-charwahl-hinweis:first-child { margin: 0; opacity: 1; }
+.sw-geschenk { display: grid; gap: .25rem; padding-top: 1rem; border-top: 1px solid rgba(201, 154, 62, .25); }
+.sw-geschenk .acore-gift-field { margin-bottom: .6rem; }
+.sw-geschenk textarea { resize: vertical; min-height: 3.2rem; }
+@media (max-width: 480px) { .sw-charwahl-bilder img { width: 34px; height: 34px; } .sw-charwahl-bilder #class-icon { display: none; } }

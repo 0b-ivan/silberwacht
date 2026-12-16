@@ -1,0 +1,163 @@
+/* Silberwacht – gemeinsame Stile für Impressum, Datenschutz, Serverregeln, Werkstatt und die 404-Seite (Präfix sw-pf-) */
+
+.sw-pf { max-width: 860px; }
+.sw-pf h2 { font-family: var(--wp--preset--font-family--vollkorn, serif); color: var(--wp--preset--color--accent-1);
+	font-size: 1.45rem; margin: 2.2rem 0 .6rem; line-height: 1.25; }
+.sw-pf h3 { font-family: var(--wp--preset--font-family--vollkorn, serif); font-size: 1.15rem; margin: 1.4rem 0 .4rem; }
+.sw-pf p, .sw-pf li { line-height: 1.6; }
+.sw-pf ul { padding-left: 1.2rem; }
+.sw-pf li { margin-bottom: .35rem; }
+.sw-pf a { color: var(--wp--preset--color--accent-1); }
+.sw-pf code { font-size: .88em; background: var(--wp--preset--color--accent-5); padding: .05em .35em; border-radius: 3px;
+	overflow-wrap: anywhere; }
+.sw-pf-lead { font-size: 1.1rem; color: var(--wp--preset--color--contrast); }
+.sw-pf-stand { margin-top: 2.5rem; font-size: .85rem; color: var(--wp--preset--color--accent-4); opacity: .8; }
+
+/* Platzhalter, die der Betreiber ausfüllen muss */
+.sw-pf-ph { background: #ffe066; color: var(--wp--preset--color--base); padding: .05em .35em; border-radius: 3px; font-weight: 600; }
+
+/* Hinweis nur für Admins */
+.sw-pf-admin { border: 1px dashed var(--wp--preset--color--accent-1); background: rgba(var(--sw-akzent-rgb), .08);
+	border-radius: 6px; padding: .7rem 1rem; margin: 0 0 1.5rem; font-size: .92rem; }
+.sw-pf-admin strong { color: var(--wp--preset--color--accent-1); }
+
+/* Adressblock */
+.sw-pf-box { background: var(--wp--preset--color--accent-5); border: 1px solid var(--wp--preset--color--accent-6);
+	border-radius: 6px; padding: .9rem 1.2rem; margin: .5rem 0 1rem; }
+.sw-pf-box p { margin: .2rem 0; }
+
+/* Inhaltsverzeichnis */
+.sw-pf-toc { background: var(--wp--preset--color--accent-5); border: 1px solid var(--wp--preset--color--accent-6);
+	border-radius: 6px; padding: .8rem 1.2rem .8rem 2.4rem; margin: 1rem 0 1.5rem; columns: 2 16rem; column-gap: 2rem; }
+.sw-pf-toc li { margin-bottom: .25rem; break-inside: avoid; }
+.sw-pf-toc a { text-decoration: none; }
+.sw-pf-toc a:hover { text-decoration: underline; }
+
+/* Tabellen (Cookies) */
+.sw-pf-tablewrap { overflow-x: auto; margin: .6rem 0 1rem; }
+.sw-pf-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.sw-pf-table th { text-align: left; font-size: .75rem; letter-spacing: .06em; text-transform: uppercase;
+	color: var(--wp--preset--color--accent-1); border-bottom: 1px solid var(--wp--preset--color--accent-6); padding: .4rem .5rem; }
+.sw-pf-table td { border-bottom: 1px solid var(--wp--preset--color--accent-6); padding: .45rem .5rem; vertical-align: top; }
+.sw-pf-table td:first-child { width: 34%; }
+
+/* Serverregeln: nummerierte Karten */
+.sw-pf-rules { list-style: none; padding: 0 !important; margin: 1.5rem 0; display: grid; gap: 1rem;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); counter-reset: sw-pf-rule; }
+.sw-pf-rule { counter-increment: sw-pf-rule; position: relative; margin: 0 !important; background: var(--wp--preset--color--accent-5);
+	border: 1px solid var(--wp--preset--color--accent-6); border-radius: 8px; padding: 1rem 1.15rem 1rem 4rem; }
+.sw-pf-rule::before { content: counter(sw-pf-rule); position: absolute; left: 1rem; top: 1rem; width: 2.2rem; height: 2.2rem;
+	border-radius: 50%; border: 1px solid var(--wp--preset--color--accent-1); color: var(--wp--preset--color--accent-1);
+	display: flex; align-items: center; justify-content: center; font-family: var(--wp--preset--font-family--vollkorn, serif);
+	font-weight: 700; font-size: 1.1rem; }
+.sw-pf-rule h2 { margin: .2rem 0 .5rem; font-size: 1.2rem; }
+.sw-pf-rule p { margin: .35rem 0; }
+.sw-pf-rule ul { margin: .35rem 0; }
+.sw-pf-rule.is-wide { grid-column: 1 / -1; }
+.sw-pf-rule.is-strafen { border-color: color-mix(in srgb, var(--wp--preset--color--accent-2) 70%, transparent); }
+.sw-pf-steps { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .6rem 0 !important; padding: 0 !important; list-style: none; }
+.sw-pf-steps li { margin: 0 !important; background: var(--wp--preset--color--accent-3); border-radius: 999px; padding: .15rem .7rem; font-size: .9rem; }
+.sw-pf-steps li + li::before { content: "→"; margin-right: .4rem; color: var(--wp--preset--color--accent-1); }
+
+/* Werkstatt: Zeitstrahl */
+.sw-pf-tl { list-style: none; margin: 1rem 0 2rem; padding: 0 0 0 1.4rem !important; border-left: 2px solid var(--wp--preset--color--accent-3); }
+.sw-pf-tl > li { position: relative; margin: 0 0 1.1rem !important; }
+.sw-pf-tl > li::before { content: ""; position: absolute; left: calc(-1.4rem - 7px); top: .45rem; width: 12px; height: 12px;
+	border-radius: 50%; background: var(--wp--preset--color--accent-1); box-shadow: 0 0 0 3px var(--wp--preset--color--base); }
+.sw-pf-tl > li.is-month::before { background: var(--wp--preset--color--base); border: 2px solid var(--wp--preset--color--accent-1); }
+.sw-pf-tl .sw-pf-month { font-family: var(--wp--preset--font-family--vollkorn, serif); font-size: 1.15rem; color: var(--wp--preset--color--accent-1); margin: 0; }
+.sw-pf-tl strong { color: var(--wp--preset--color--contrast); }
+.sw-pf-tl p { margin: .15rem 0 0; color: var(--wp--preset--color--accent-4); font-size: .95rem; }
+.sw-pf-tl a { text-decoration: none; }
+.sw-pf-tag { display: inline-block; font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; border-radius: 3px;
+	padding: .05rem .4rem; margin-left: .35rem; vertical-align: .1em; background: var(--wp--preset--color--accent-3); color: var(--wp--preset--color--accent-4); }
+.sw-pf-tag.is-new { background: var(--wp--preset--color--accent-2); color: #fff; }
+.sw-pf-road { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); margin: 1rem 0 1.5rem; }
+.sw-pf-col { background: var(--wp--preset--color--accent-5); border: 1px solid var(--wp--preset--color--accent-6); border-radius: 8px; padding: .9rem 1.1rem; }
+.sw-pf-col h3 { margin: 0 0 .5rem; color: var(--wp--preset--color--accent-1); display: flex; justify-content: space-between; gap: .5rem; }
+.sw-pf-col h3 span { font-family: inherit; font-size: .8rem; color: var(--wp--preset--color--accent-4); font-weight: 400; }
+.sw-pf-col ul { list-style: none; padding: 0; margin: 0; }
+.sw-pf-col li { padding: .3rem 0; border-bottom: 1px solid var(--wp--preset--color--accent-6); margin: 0; font-size: .95rem; }
+.sw-pf-col li:last-child { border-bottom: 0; }
+.sw-pf-col li small { display: block; color: var(--wp--preset--color--accent-4); opacity: .85; font-size: .82rem; line-height: 1.4; }
+.sw-pf-ideas { display: flex; flex-wrap: wrap; gap: .45rem; padding: 0 !important; list-style: none; margin: .6rem 0 1.5rem; }
+.sw-pf-ideas li { margin: 0 !important; border: 1px solid var(--wp--preset--color--accent-6); border-radius: 999px; padding: .2rem .75rem; font-size: .9rem; }
+
+/* Footer-Links (Impressum · Datenschutz · …) */
+.sw-pf-footlinks a { color: inherit; }
+
+/* 404 – echter Kartenausschnitt als Hintergrund, Symbole aus dem Spiel */
+.sw-pf-404 { max-width: 1000px; margin: 0 auto; }
+.sw-pf-404-hero { text-align: center; position: relative; border-radius: 10px; overflow: hidden; padding: 2.2rem 1rem 2.6rem; }
+.sw-pf-404-hero.has-map { background: var(--sw-fs-map) center / cover no-repeat var(--wp--preset--color--accent-5);
+	border: 1px solid var(--wp--preset--color--accent-3); box-shadow: 0 10px 40px rgba(0, 0, 0, .45); }
+.sw-pf-404-hero.has-map::before { content: ""; position: absolute; inset: 0; pointer-events: none;
+	background: radial-gradient(ellipse 70% 75% at 50% 48%, rgba(var(--sw-grund-rgb), .78) 0%, rgba(var(--sw-grund-rgb), .62) 55%, rgba(var(--sw-grund-rgb), .9) 100%); }
+.sw-pf-404-in { position: relative; }
+.sw-pf-404-num { font-family: var(--wp--preset--font-family--vollkorn, serif); font-weight: 800; font-size: clamp(4.5rem, 18vw, 8.5rem);
+	line-height: 1; margin: 0; display: flex; align-items: center; justify-content: center; gap: .08em; }
+.sw-pf-404-num span { color: transparent; -webkit-text-stroke: 2px var(--wp--preset--color--accent-1);
+	background: radial-gradient(circle at 50% 40%, rgba(var(--sw-era-glow, 226, 176, 74), .45), transparent 65%); -webkit-background-clip: text; background-clip: text;
+	text-shadow: 0 4px 24px rgba(0, 0, 0, .5); }
+.sw-pf-404-q { width: .78em; height: .78em; border-radius: 12px; border: 3px solid #0b0907;
+	box-shadow: 0 0 0 2px var(--wp--preset--color--accent-1), 0 6px 26px rgba(var(--sw-era-glow, 226, 176, 74), .35); animation: sw-pf-bob 3.2s ease-in-out infinite; }
+@keyframes sw-pf-bob { 50% { transform: translateY(-.06em) rotate(-3deg); } }
+@media (prefers-reduced-motion: reduce) { .sw-pf-404-q { animation: none; } }
+.sw-pf-404 h1 { font-family: var(--wp--preset--font-family--vollkorn, serif); font-size: clamp(1.8rem, 6vw, 2.8rem); margin: .4rem 0 .7rem; text-shadow: 0 2px 12px rgba(0, 0, 0, .6); }
+.sw-pf-404-gag { font-size: 1.12rem; font-style: italic; color: var(--wp--preset--color--contrast); margin: 0 auto .7rem; max-width: 36rem;
+	display: flex; align-items: center; justify-content: center; gap: .7rem; text-align: left; }
+.sw-pf-404-path { color: var(--wp--preset--color--accent-4); font-size: .92rem; margin: 0 auto 1.4rem; max-width: 36rem; }
+.sw-pf-404-path code { overflow-wrap: anywhere; }
+.sw-pf-404-where { position: relative; margin: 1.6rem 0 0; font-size: .85rem; color: var(--wp--preset--color--accent-4);
+	display: flex; align-items: center; justify-content: center; gap: .45rem; }
+.sw-pf-ico { width: 48px; height: 48px; flex: none; border-radius: 6px; border: 1px solid #0b0907;
+	box-shadow: 0 0 0 1px rgba(var(--sw-akzent-rgb), .55), inset 0 0 0 1px rgba(255, 255, 255, .12); background: #0b0907; }
+.sw-pf-ico-sm { width: 36px; height: 36px; border-radius: 5px; }
+.sw-pf-ico-xs { width: 22px; height: 22px; border-radius: 4px; }
+.sw-pf-search { display: flex; gap: .5rem; max-width: 30rem; margin: 0 auto; }
+.sw-pf-search input[type=search] { flex: 1; min-width: 0; padding: .65rem .8rem; font: inherit; color: var(--wp--preset--color--contrast);
+	background: rgba(var(--sw-flaeche-rgb), .92); border: 1px solid rgba(205, 191, 164, .35); border-radius: 6px; }
+.sw-pf-search input[type=search]:focus { outline: none; border-color: var(--wp--preset--color--accent-1); box-shadow: 0 0 0 1px var(--wp--preset--color--accent-1); }
+.sw-pf-search button { padding: .65rem 1.1rem; font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: 6px;
+	background: var(--wp--preset--color--accent-1); color: var(--wp--preset--color--base); }
+.sw-pf-search button:hover { background: var(--wp--preset--color--contrast); }
+.sw-pf-404 h2 { text-align: center; margin-top: 2.4rem; }
+/* 404 im Zeitalter: Scherbenwelt mit Netherschleier (Violett/Teufelsgrün), Nordend mit Frost – Farben aus body.sw-era-* */
+.sw-pf-era-tbc .sw-pf-404-hero.has-map::before { background: radial-gradient(ellipse 70% 75% at 50% 48%, rgba(16, 10, 26, .74) 0%, rgba(30, 14, 48, .6) 55%, rgba(12, 8, 20, .92) 100%); }
+.sw-pf-era-wotlk .sw-pf-404-hero.has-map::before { background: radial-gradient(ellipse 70% 75% at 50% 48%, rgba(10, 16, 24, .74) 0%, rgba(16, 30, 46, .58) 55%, rgba(8, 12, 18, .92) 100%); }
+.sw-pf-era-tbc .sw-pf-404-hero, .sw-pf-era-wotlk .sw-pf-404-hero { box-shadow: 0 10px 40px rgba(0, 0, 0, .45), 0 0 60px rgba(var(--sw-era-glow), .12); }
+.sw-pf-era-tbc .sw-pf-404-q { box-shadow: 0 0 0 2px var(--wp--preset--color--accent-1), 0 6px 26px rgba(var(--sw-era-glow), .35), 0 0 34px rgba(var(--sw-era-2), .45); }
+
+.sw-pf-signs { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); margin: 1rem 0 2rem; }
+.sw-pf-sign { display: flex; align-items: center; gap: .9rem; padding: .9rem 1rem; text-decoration: none; color: inherit !important;
+	background: var(--wp--preset--color--accent-5); border: 1px solid var(--wp--preset--color--accent-6); border-radius: 8px;
+	transition: border-color .15s, transform .15s; }
+.sw-pf-sign:hover { border-color: var(--wp--preset--color--accent-1); transform: translateY(-2px); }
+.sw-pf-sign:hover .sw-pf-ico { box-shadow: 0 0 0 1px var(--wp--preset--color--accent-1), 0 0 14px rgba(var(--sw-akzent-rgb), .45); }
+.sw-pf-sign-t { display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
+.sw-pf-sign strong { font-family: var(--wp--preset--font-family--vollkorn, serif); font-size: 1.2rem; color: var(--wp--preset--color--accent-1); }
+.sw-pf-sign strong::after { content: " →"; }
+.sw-pf-sign-t > span { font-size: .9rem; color: var(--wp--preset--color--accent-4); }
+@media (max-width: 480px) { .sw-pf-404-hero { padding: 1.6rem .8rem 2rem; } .sw-pf-404-gag { font-size: 1rem; } }
+.sw-pf-sr { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sw-pf-work { list-style: none; padding: 0 !important; margin: .6rem 0 1.5rem; display: grid; gap: .6rem;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
+.sw-pf-work li { margin: 0 !important; background: var(--wp--preset--color--accent-5); border: 1px solid var(--wp--preset--color--accent-6);
+	border-left: 3px solid var(--wp--preset--color--accent-1); border-radius: 6px; padding: .55rem .8rem; }
+.sw-pf-work strong { display: block; color: var(--wp--preset--color--contrast); }
+.sw-pf-work strong a { color: inherit; text-decoration: none; }
+.sw-pf-work strong a:hover { color: var(--wp--preset--color--accent-1); }
+.sw-pf-work small { display: block; color: var(--wp--preset--color--accent-4); opacity: .85; font-size: .84rem; line-height: 1.4; margin-top: .15rem; }
+.sw-pf-ws h3 .sw-pf-tag { font-family: var(--wp--preset--font-family--fira-sans, sans-serif); }
+
+/* Handy: Tabellen als gestapelte Zeilen, Regel-Nummer über dem Titel */
+@media (max-width: 640px) {
+	.sw-pf-table thead { display: none; }
+	.sw-pf-table, .sw-pf-table tbody, .sw-pf-table tr, .sw-pf-table td { display: block; width: auto !important; }
+	.sw-pf-table tr { border-bottom: 1px solid var(--wp--preset--color--accent-6); padding: .55rem 0; }
+	.sw-pf-table td { border: 0; padding: .1rem 0; }
+	.sw-pf-table td:last-child { color: var(--wp--preset--color--accent-4); font-size: .85rem; }
+	.sw-pf-rule { padding: 1rem 1.05rem; }
+	.sw-pf-rule::before { position: static; margin-bottom: .5rem; }
+	.sw-pf-toc { padding-left: 2rem; }
+}

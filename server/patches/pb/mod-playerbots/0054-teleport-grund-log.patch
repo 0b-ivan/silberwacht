@@ -1,0 +1,354 @@
+SW 0054: Grund jedes Bot-Teleports ins Log
+
+Schalter Playerbots.Sw.TeleLog (0/1, bei jedem Aufruf gelesen): vor jedem TeleportTo eines Bots außerhalb von
+Raids/Dungeons eine Zeile „[SW Tele] <Name> <grund> Stufe … von -> nach (Abstand)“. Zum Messen, wie oft und warum
+Bots springen statt zu reisen.
+
+diff --git a/src/Ai/Base/Actions/ReleaseSpiritAction.cpp b/src/Ai/Base/Actions/ReleaseSpiritAction.cpp
+index 79a806d..5c5740a 100644
+--- a/src/Ai/Base/Actions/ReleaseSpiritAction.cpp
++++ b/src/Ai/Base/Actions/ReleaseSpiritAction.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "ReleaseSpiritAction.h"
++#include "SwTeleLog.h"
+ #include "Corpse.h"
+ #include "Event.h"
+ #include "GameGraveyard.h"
+@@ -153,6 +154,7 @@ bool AutoReleaseSpiritAction::HandleBattlegroundSpiritHealer()
+ 
+         // Teleport to nearest friendly Spirit Healer when not currently in range of one.
+         bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++        SwTeleLog(bot, "geistheiler", bot->GetMapId(), spiritHealer->GetPositionX(), spiritHealer->GetPositionY(), spiritHealer->GetPositionZ());
+         bot->TeleportTo(bot->GetMapId(), spiritHealer->GetPositionX(), spiritHealer->GetPositionY(), spiritHealer->GetPositionZ(), 0.f);
+         RESET_AI_VALUE(bool, "combat::self target");
+         RESET_AI_VALUE(WorldPosition, "current position");
+@@ -249,6 +251,7 @@ int64 RepopAction::CalculateDeadTime() const
+ void RepopAction::PerformGraveyardTeleport(GraveyardStruct const* graveyard) const
+ {
+     bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++    SwTeleLog(bot, "friedhof-repop", graveyard->Map, graveyard->x, graveyard->y, graveyard->z);
+     bot->TeleportTo(graveyard->Map, graveyard->x, graveyard->y, graveyard->z, 0.f);
+     RESET_AI_VALUE(bool, "combat::self target");
+     RESET_AI_VALUE(WorldPosition, "current position");
+diff --git a/src/Ai/Base/Actions/ReviveFromCorpseAction.cpp b/src/Ai/Base/Actions/ReviveFromCorpseAction.cpp
+index 9b3c5fb..46990b9 100644
+--- a/src/Ai/Base/Actions/ReviveFromCorpseAction.cpp
++++ b/src/Ai/Base/Actions/ReviveFromCorpseAction.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "ReviveFromCorpseAction.h"
++#include "SwTeleLog.h"
+ #include "Corpse.h"
+ #include "Event.h"
+ #include "FleeManager.h"
+@@ -175,6 +176,7 @@ bool FindCorpseAction::Execute(Event /*event*/)
+         {
+             bot->GetMotionMaster()->Clear();
+             bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++            SwTeleLog(bot, "zur-leiche", moveToPos.GetMapId(), moveToPos.GetPositionX(), moveToPos.GetPositionY(), moveToPos.GetPositionZ());
+             bot->TeleportTo(moveToPos.GetMapId(), moveToPos.GetPositionX(), moveToPos.GetPositionY(), moveToPos.GetPositionZ(), 0);
+         }
+ 
+@@ -365,6 +367,7 @@ bool SpiritHealerAction::Execute(Event /*event*/)
+     // {
+     context->GetValue<uint32>("death count")->Set(dCount + 1);
+     bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++    SwTeleLog(bot, "friedhof-geist", ClosestGrave->Map, ClosestGrave->x, ClosestGrave->y, ClosestGrave->z);
+     return bot->TeleportTo(ClosestGrave->Map, ClosestGrave->x, ClosestGrave->y, ClosestGrave->z, 0.f);
+     // }
+ 
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 5983f7f..bf9c048 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "NewRpgAction.h"
++#include "SwTeleLog.h"
+ #include "SwPortal.h"
+ #include "SwQuestGedraenge.h"
+ #include "PlayerbotI18n.h"
+@@ -458,6 +459,7 @@ namespace
+ 
+                 bot->GetMotionMaster()->Clear();
+                 bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++                SwTeleLog(bot, "stadtleben", loc.GetMapId(), x, y, ground);
+                 if (!bot->TeleportTo(loc.GetMapId(), x, y, ground + 0.05f, loc.GetOrientation()))
+                 {
+                     std::lock_guard<std::mutex> lock(gCityLifeMutex);
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index a915df9..55446d7 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "NewRpgBaseAction.h"
++#include "SwTeleLog.h"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -167,6 +168,7 @@ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
+             dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ(), dest.GetMapId(), bot->GetZoneId(),
+             zone_name);
+         bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++        SwTeleLog(bot, "steckt-fest", dest.GetMapId(), dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ());
+         return bot->TeleportTo(dest);
+     }
+ 
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 7439849..88d58d9 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "SwBotAuction.h"
++#include "SwTeleLog.h"
+ #include "SwGuildAdmin.h"
+ 
+ #include <algorithm>
+@@ -3440,6 +3441,7 @@ namespace
+             if (bot->IsAlive() && !bot->IsInCombat() && !bot->InBattleground() && !bot->GetMap()->Instanceable() &&
+                 (bot->GetMapId() != tg->map || bot->GetDistance2d(tg->x, tg->y) > radius))
+             {
++                SwTeleLog(bot, "haendler-heim", tg->map, tg->x, tg->y, tg->z);
+                 bot->TeleportTo(tg->map, tg->x + frand(-6.0f, 6.0f), tg->y + frand(-6.0f, 6.0f), tg->z, tg->o);
+             }
+             return true;
+@@ -3722,6 +3724,7 @@ namespace SwBotAuction
+             return false;
+         float const a = inn->o;
+         // vor den Gastwirt, mit Blick zu ihm
++        SwTeleLog(bot, "gasthaus", inn->map, inn->x, inn->y, inn->z);
+         if (!bot->TeleportTo(inn->map, inn->x + 2.0f * std::cos(a), inn->y + 2.0f * std::sin(a), inn->z + 0.2f,
+                              float(std::fmod(a + M_PI, 2 * M_PI))))
+             return false;
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 7869651..6260a67 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "RandomPlayerbotMgr.h"
++#include "SwTeleLog.h"
+ #include "SwPortal.h"
+ namespace SwPortal { bool WantsOnline(uint32 guid); }
+ #include "SwSchiff.h"
+@@ -2316,6 +2317,7 @@ void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
+         if (botAI)
+             botAI->Reset(true);
+         bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++        SwTeleLog(bot, "zufalls-teleport", loc.GetMapId(), x, y, z);
+         bot->TeleportTo(loc.GetMapId(), x, y, z, 0);
+         bot->SendMovementFlagUpdate();
+ 
+@@ -3522,6 +3524,7 @@ void RandomPlayerbotMgr::OnPlayerLogin(Player* player)
+         }
+ 
+         player->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++        SwTeleLog(player, "rndbot-befehl", botPos.GetMapId(), botPos.GetPositionX(), botPos.GetPositionY(), botPos.GetPositionZ());
+         player->TeleportTo(botPos);
+ 
+         // player->Relocate(botPos.getX(), botPos.getY(), botPos.getZ(), botPos.getO());
+diff --git a/src/Mgr/Guild/SwGuildAdmin.cpp b/src/Mgr/Guild/SwGuildAdmin.cpp
+index 1f4245f..68c4439 100644
+--- a/src/Mgr/Guild/SwGuildAdmin.cpp
++++ b/src/Mgr/Guild/SwGuildAdmin.cpp
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "SwGuildAdmin.h"
++#include "SwTeleLog.h"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -1146,6 +1147,7 @@ namespace
+                     bot->InterruptNonMeleeSpells(true);
+             }
+             bot->GetMotionMaster()->Clear();
++            SwTeleLog(bot, "gildenhaus", cd->mapid, x, y, cd->posZ);
+             bot->TeleportTo(cd->mapid, x, y, cd->posZ + 0.2f, face);
+             return true;
+         }
+diff --git a/src/Mgr/Travel/SwElevator.cpp b/src/Mgr/Travel/SwElevator.cpp
+index 1c3c7d7..0c46be1 100644
+--- a/src/Mgr/Travel/SwElevator.cpp
++++ b/src/Mgr/Travel/SwElevator.cpp
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "SwElevator.h"
++#include "SwTeleLog.h"
+ 
+ #include <cfloat>
+ #include <algorithm>
+@@ -238,7 +239,10 @@ void Rescue(Player* bot, PlayerbotAI* botAI, bool failed)
+         LOG_INFO("playerbots", "[SW Aufzug] {} hing im Zustand {} fest – an den Warteplatz ({:.0f},{:.0f},{:.0f})",
+                  bot->GetName(), uint32(state), to.x, to.y, to.z);
+     if (best < 200.0f)
++    {
++        SwTeleLog(bot, "aufzug-rettung", bot->GetMapId(), to.x, to.y, to.z);
+         bot->TeleportTo(bot->GetMapId(), to.x, to.y, to.z, bot->GetOrientation());
++    }
+ }
+ bool Step(Player* bot, PlayerbotAI* botAI)
+ {
+diff --git a/src/Mgr/Travel/SwPortal.cpp b/src/Mgr/Travel/SwPortal.cpp
+index d127640..10a77f5 100644
+--- a/src/Mgr/Travel/SwPortal.cpp
++++ b/src/Mgr/Travel/SwPortal.cpp
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "SwPortal.h"
++#include "SwTeleLog.h"
+ #include "SwRetire.h"
+ #include "SwSchiff.h"
+ 
+@@ -318,6 +319,7 @@ namespace SwPortal
+         if (botAI)
+             botAI->Reset(true);
+         bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++        SwTeleLog(bot, "portal-aufbruch", 0, x, y, z);
+         if (!bot->TeleportTo(0, x, y, z, 3.0f))
+             return false;
+         {
+@@ -422,6 +424,7 @@ namespace SwPortal
+         if (botAI)
+             botAI->Reset(true);
+         bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++        SwTeleLog(bot, "hafen-aufbruch", h.map, h.x, h.y, h.z);
+         if (!bot->TeleportTo(h.map, h.x + frand(-3.0f, 3.0f), h.y + frand(-3.0f, 3.0f), h.z + 0.3f, bot->GetOrientation()))
+             return false;
+         {
+@@ -487,6 +490,7 @@ namespace SwPortal
+             ai->Reset(true);
+         bot->GetMotionMaster()->Clear();
+         bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++        SwTeleLog(bot, "hafen-nordend", 571, h.zx, h.zy, h.zz);
+         if (!bot->TeleportTo(571, h.zx + frand(-3.0f, 3.0f), h.zy + frand(-3.0f, 3.0f), h.zz + 0.3f, h.zo))
+             return;
+         Merken(guid, WELT_NORDEND, 1);
+@@ -614,6 +618,7 @@ namespace SwPortal
+             if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
+                 ai->Reset(true);
+             bot->GetMotionMaster()->Clear();
++            SwTeleLog(bot, "portal-tick", 0, x, y, z);
+             if (bot->TeleportTo(0, x, y, z, 1.8f))
+                 LOG_INFO("playerbots", "[SW Todesritter] {} verlässt Acherus und zieht zur Kapelle des Hoffnungslichts", bot->GetName());
+             return;
+@@ -688,6 +693,7 @@ bool SwPortalLaufenAction::Execute(Event /*event*/)
+             bot->Dismount();
+         bot->GetMotionMaster()->Clear();
+         LOG_DEBUG("playerbots", "[SW Portal] {} geht durch das Dunkle Portal", bot->GetName());
++        SwTeleLog(bot, "portal-areatrigger", at->target_mapId, at->target_X, at->target_Y, at->target_Z);
+         return bot->TeleportTo(at->target_mapId, at->target_X, at->target_Y, at->target_Z, at->target_Orientation);
+     }
+     // jeden Takt neu (wie die RPG-Aktionen): dieser Auslöser hat Vorrang vor dem RPG-Alltag
+@@ -740,6 +746,7 @@ bool SwTreppeFlugAction::Execute(Event /*event*/)
+         if (uint32 n = Knoten(hx, hy, hz, 530, bot->GetTeamId()))
+             bot->m_taxi.SetTaximaskNode(n);
+         bot->GetMotionMaster()->Clear();
++        SwTeleLog(bot, "treppe-flug", 530, hx, hy, hz);
+         return bot->TeleportTo(530, hx, hy, hz, bot->GetOrientation());
+     }
+     if (!TreppeVorbei(bot))
+@@ -772,6 +779,7 @@ bool SwTreppeFlugAction::Execute(Event /*event*/)
+     }
+     if (!von || !nach)
+     {
++        SwTeleLog(bot, "treppe-flug-ziel", 530, zx, zy, zz);
+         bot->TeleportTo(530, zx, zy, zz, bot->GetOrientation());
+         return true;
+     }
+@@ -790,6 +798,7 @@ bool SwTreppeFlugAction::Execute(Event /*event*/)
+         return true;
+     }
+     // Flug ging nicht (z. B. Pfad fehlt): nicht zu Fuß durch die Front der Legion – wie nach einem Flug ankommen
++    SwTeleLog(bot, "treppe-flug-ziel2", 530, zx, zy, zz);
+     bot->TeleportTo(530, zx, zy, zz, bot->GetOrientation());
+     return true;
+ }
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 31be94d..13dcc5a 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "SwSchiff.h"
++#include "SwTeleLog.h"
+ 
+ #include <algorithm>
+ #include <cfloat>
+@@ -678,6 +679,7 @@ namespace
+             bot->Dismount();
+         bot->GetMotionMaster()->Clear();
+         bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++        SwTeleLog(bot, "schiff-springen", map, x, y, z);
+         bot->TeleportTo(map, x, y, z + 0.3f, bot->GetOrientation());
+     }
+ 
+@@ -1137,6 +1139,7 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+                 if (bot->IsMounted())
+                     bot->Dismount();
+                 bot->GetMotionMaster()->Clear();
++                SwTeleLog(bot, "schiff-areatrigger", at->target_mapId, at->target_X, at->target_Y, at->target_Z);
+                 return bot->TeleportTo(at->target_mapId, at->target_X, at->target_Y, at->target_Z, at->target_Orientation);
+             }
+             return MoveFarTo(WorldPosition(po.map, po.x, po.y, po.z));
+diff --git a/src/Mgr/Travel/SwTeleLog.h b/src/Mgr/Travel/SwTeleLog.h
+new file mode 100644
+index 0000000..8e60444
+--- /dev/null
++++ b/src/Mgr/Travel/SwTeleLog.h
+@@ -0,0 +1,23 @@
++/*
++ * SW 0054: Grund jedes Bot-Teleports ins Log ("[SW Tele]"), Schalter Playerbots.Sw.TeleLog (bei jedem Aufruf gelesen).
++ * Zum Messen, wie oft und warum Bots springen statt zu reisen.
++ */
++
++#ifndef _PLAYERBOT_SWTELELOG_H
++#define _PLAYERBOT_SWTELELOG_H
++
++#include "Config.h"
++#include "Log.h"
++#include "Player.h"
++
++inline void SwTeleLog(Player* bot, char const* grund, uint32 map, float x, float y, float z)
++{
++    if (!bot || !sConfigMgr->GetOption<bool>("Playerbots.Sw.TeleLog", false))
++        return;
++    float const d = bot->GetMapId() == map ? bot->GetExactDist2d(x, y) : -1.0f;
++    LOG_INFO("playerbots", "[SW Tele] {} {} Stufe {} {}:{:.0f},{:.0f},{:.0f} -> {}:{:.0f},{:.0f},{:.0f} ({:.0f} yd)",
++             bot->GetName(), grund, bot->GetLevel(), bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(),
++             bot->GetPositionZ(), map, x, y, z, d);
++}
++
++#endif
+diff --git a/src/Script/WorldThr/PlayerbotOperations.h b/src/Script/WorldThr/PlayerbotOperations.h
+index 92100ae..ff019ac 100644
+--- a/src/Script/WorldThr/PlayerbotOperations.h
++++ b/src/Script/WorldThr/PlayerbotOperations.h
+@@ -8,6 +8,7 @@
+ #define PLAYERBOTS_PLAYERBOTOPERATIONS_H
+ 
+ #include "ArenaTeamMgr.h"
++#include "SwTeleLog.h"
+ #include "Group.h"
+ #include "GroupMgr.h"
+ #include "GuildMgr.h"
+@@ -375,6 +376,7 @@ public:
+                 memberBotAI->Reset();
+ 
+             member->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++            SwTeleLog(member, "gruppe-zum-anfuehrer", leader->GetMapId(), leader->GetPositionX(), leader->GetPositionY(), leader->GetPositionZ());
+             member->TeleportTo(leader->GetMapId(), leader->GetPositionX(), leader->GetPositionY(),
+                               leader->GetPositionZ(), 0);
+ 

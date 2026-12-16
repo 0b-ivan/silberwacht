@@ -1,0 +1,444 @@
+SW 0068: Navi – Bots reisen über die gemalten Straßen (SW-37)
+
+Befund 25.11.2026: Das Straßennetz aus 0010 (tools/roads, Straßen aus den Bodentexturen der Client-Kacheln, gegen die
+mmaps geprüft) griff seit dem Navi (0058) nur noch unter Navi.WegAb (1200 yd). Weite Reisen plante das Navi über das
+Playerbots-Wegenetz (kürzeste Navmesh-Wege) – im Wald von Elwynn lagen nur 6,9 % der Navi-Wege auf der Straße.
+Hier: Das Straßennetz kommt beim Netzbau als eigene Fußwege ins Navi. Knoten an Kreuzungen, Enden und alle
+Strasse.Abschnitt yd (150), Zwischenpunkte (Douglas-Peucker 2,5 yd) läuft der Bot nacheinander ab. Jeder Wegenetz-Knoten
+und Start/Ziel bekommen Anschlüsse an die nächsten Straßenknoten (≤ Strasse.Anschluss yd, 400). Ein Yard Straße kostet
+so viel wie Strasse.Faktor (0,6) Yard querfeldein: Straßen kosten die echte Zeit, Fußwege abseits der Straße,
+Anschlüsse und der direkte Weg 1/Faktor mehr – Flug, Schiff und Portal werden so weiter nach echter Zeit verglichen
+(User 26.11.: „Flug ehrlich rechnen“). Der Trampelpfad-Rabatt (0067) mindert nur den Aufschlag, es zählt der günstigere. Gefahr gilt wie bei allen
+Fußwegen. Schalter: Playerbots.Sw.Navi.Strasse.Enable/Faktor/Abschnitt/Anschluss.
+
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 80b082f..4df53f9 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -11,6 +11,7 @@
+ #include <thread>
+ #include <cfloat>
+ #include <cmath>
++#include <fstream>
+ #include <mutex>
+ #include <functional>
+ #include <queue>
+@@ -735,7 +736,7 @@ namespace
+     bool NaviAn() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Navi.Enable", true); }
+     bool NaviLog() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Navi.Log", false); }
+ 
+-    enum NArt : uint8 { N_NETZ, N_FM, N_KAI, N_PORTAL };
++    enum NArt : uint8 { N_NETZ, N_FM, N_KAI, N_PORTAL, N_STRASSE };
+     enum EArt : uint8 { E_GEHEN, E_FLUG, E_SCHIFF, E_PORTAL };
+     struct NKnoten
+     {
+@@ -756,6 +757,7 @@ namespace
+         int32 ref = -1;                          // E_SCHIFF: route * 2 + seite; E_PORTAL: Portal; E_FLUG: Ziel-FM
+         float fix = 0;                           // feste Sekunden (Warten, Einsteigen, Aufzug)
+         uint8 fraktion = F_BEIDE;
++        int32 zug = -1;                          // SW 0068: Straßenstück – Zwischenpunkte in gZug (sonst -1)
+     };
+     struct NFM
+     {
+@@ -768,6 +770,14 @@ namespace
+     std::vector<NFM> gFM;
+     std::vector<uint32> gTeil;  // Größe des Netz-Splitters je Netzknoten (Anschlüsse bevorzugen große Splitter)
+     std::once_flag gNetzOnce;
++    // SW 0068: Straßen im Navi – Zwischenpunkte je Straßenkante (je Richtung) und Raster der Straßenknoten (100 yd)
++    std::vector<std::vector<G3D::Vector3>> gZug;
++    std::unordered_map<uint64, std::vector<uint32>> gStrRaster;
++    uint64 StrZelle(uint32 m, int32 cx, int32 cy)
++    {
++        return (uint64(m) << 40) | (uint64(uint32(cx + 100000)) << 20) | uint64(uint32(cy + 100000) & 0xFFFFF);
++    }
++    bool StrasseAn() { return sConfigMgr->GetOption<bool>("Playerbots.Sw.Navi.Strasse.Enable", true); }
+ 
+     uint8 LandAm(uint32 map, float x, float y, float z)
+     {
+@@ -845,6 +855,241 @@ namespace
+             Verbinden(k, i);
+     }
+ 
++    // ------------------------------------------------------------------------------------------------ SW 0068 Straßen
++    // Bots reisen über die gemalten Straßen (SW-37). Das Straßennetz aus den Bodentexturen der Client-Kacheln (tools/roads,
++    // Datei Playerbots.RoadTravel.File, gegen die mmaps geprüft) kommt als eigene Fußwege ins Navi: Knoten an Kreuzungen,
++    // Enden und alle Strasse.Abschnitt yd, dazwischen Zwischenpunkte (Douglas-Peucker 2,5 yd), die der Bot abläuft. Ein Yard
++    // Straße kostet Strasse.Faktor (0,6: Umweg bis ~1,6× lohnt). Bisher (0010) griff die Straße nur unter Navi.WegAb.
++
++    // die n nächsten Straßenknoten (Raster 100 yd), gleiche Landmasse, Höhe ≤ 25 yd
++    std::vector<std::pair<float, uint32>> NaechsteStrasse(uint32 map, float x, float y, float z, uint8 land, float maxD, size_t n)
++    {
++        std::vector<std::pair<float, uint32>> v;
++        if (gStrRaster.empty())
++            return v;
++        int32 const cx = int32(std::floor(x / 100.0f)), cy = int32(std::floor(y / 100.0f));
++        int32 const r = int32(std::ceil(maxD / 100.0f));
++        for (int32 dx = -r; dx <= r; ++dx)
++            for (int32 dy = -r; dy <= r; ++dy)
++            {
++                auto it = gStrRaster.find(StrZelle(map, cx + dx, cy + dy));
++                if (it == gStrRaster.end())
++                    continue;
++                for (uint32 i : it->second)
++                {
++                    NKnoten const& k = gK[i];
++                    if (k.land != land || std::fabs(k.z - z) > 25.0f)
++                        continue;
++                    float const d = Abst3(k, x, y, z);
++                    if (d <= maxD)
++                        v.emplace_back(d, i);
++                }
++            }
++        std::sort(v.begin(), v.end());
++        if (v.size() > n)
++            v.resize(n);
++        return v;
++    }
++
++    void DpVereinfachen(std::vector<G3D::Vector3> const& p, size_t a, size_t b, float eps, std::vector<bool>& behalten)
++    {
++        if (b <= a + 1)
++            return;
++        float const vx = p[b].x - p[a].x, vy = p[b].y - p[a].y;
++        float const len = std::hypot(vx, vy);
++        float best = -1.0f;
++        size_t bi = a;
++        for (size_t i = a + 1; i < b; ++i)
++        {
++            float const d = len > 0.01f ? std::fabs((p[i].x - p[a].x) * vy - (p[i].y - p[a].y) * vx) / len
++                                        : std::hypot(p[i].x - p[a].x, p[i].y - p[a].y);
++            if (d > best)
++            {
++                best = d;
++                bi = i;
++            }
++        }
++        if (best <= eps)
++            return;
++        behalten[bi] = true;
++        DpVereinfachen(p, a, bi, eps, behalten);
++        DpVereinfachen(p, bi, b, eps, behalten);
++    }
++
++    // liest das Straßennetz und hängt es an gK/gA an; netz = Anzahl der Wegenetz-Knoten (für die Anschlüsse)
++    void StrassenEinbauen(uint32 netz, uint32& nKnoten, uint32& nKanten, uint32& nAnschluss, float& yd)
++    {
++        nKnoten = nKanten = nAnschluss = 0;
++        yd = 0;
++        if (!StrasseAn())
++            return;
++        std::string const datei = sConfigMgr->GetOption<std::string>("Playerbots.RoadTravel.File", "");
++        std::ifstream in(datei);
++        if (!in)
++        {
++            LOG_ERROR("playerbots", "[SW Navi] Straßennetz {} nicht lesbar – Navi ohne Straßen", datei);
++            return;
++        }
++        struct Netz
++        {
++            std::vector<G3D::Vector3> n;
++            std::vector<std::vector<std::pair<uint32, float>>> adj;
++        };
++        std::unordered_map<uint32, Netz> karten;
++        Netz* cur = nullptr;
++        std::string zeile;
++        while (std::getline(in, zeile))
++        {
++            if (zeile.empty() || zeile[0] == '#')
++                continue;
++            std::istringstream ls(zeile);
++            char t = 0;
++            ls >> t;
++            if (t == 'M')
++            {
++                uint32 m = 0;
++                ls >> m;
++                cur = (m == 0 || m == 1 || m == 530 || m == 571) ? &karten[m] : nullptr;
++            }
++            else if (!cur)
++                continue;
++            else if (t == 'N')
++            {
++                float x = 0, y = 0, z = 0;
++                ls >> x >> y >> z;
++                cur->n.emplace_back(x, y, z);
++                cur->adj.emplace_back();
++            }
++            else if (t == 'E')
++            {
++                uint32 a = 0, b = 0;
++                float l = 0;
++                if ((ls >> a >> b >> l) && a < cur->n.size() && b < cur->n.size() && a != b)
++                {
++                    cur->adj[a].emplace_back(b, l);
++                    cur->adj[b].emplace_back(a, l);
++                }
++            }
++        }
++        float const abschnitt = std::max(40.0f, sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Strasse.Abschnitt", 150.0f));
++        for (auto& kv : karten)
++        {
++            uint32 const m = kv.first;  // keine strukturierte Bindung: die Lambdas unten fangen m und net
++            Netz& net = kv.second;
++            uint32 const anz = uint32(net.n.size());
++            std::vector<int32> knoten(anz, -1);  // Straßenpunkt → Navi-Knoten
++            Map* bm = sMapMgr->CreateBaseMap(m);
++            auto navi = [&](uint32 i) -> uint32
++            {
++                if (knoten[i] >= 0)
++                    return uint32(knoten[i]);
++                G3D::Vector3 const& p = net.n[i];
++                NKnoten k{m, p.x, p.y, p.z, LandAm(m, p.x, p.y, p.z), N_STRASSE};
++                if (bm)
++                    if (AreaTableEntry const* zone = sAreaTableStore.LookupEntry(bm->GetZoneId(PHASEMASK_NORMAL, p.x, p.y, p.z)))
++                        k.stadt = (zone->flags & AREA_FLAG_CAPITAL) != 0;
++                uint32 const ki = NeuerKnoten(k);
++                knoten[i] = int32(ki);
++                if (k.land != L_KEINS)
++                    gStrRaster[StrZelle(m, int32(std::floor(p.x / 100.0f)), int32(std::floor(p.y / 100.0f)))].push_back(ki);
++                ++nKnoten;
++                return ki;
++            };
++            auto schluessel = [](uint32 a, uint32 b) { return (uint64(std::min(a, b)) << 32) | std::max(a, b); };
++            std::unordered_set<uint64> besucht;
++            std::vector<bool> kreuz(anz);
++            for (uint32 i = 0; i < anz; ++i)
++                kreuz[i] = net.adj[i].size() != 2;
++            auto anlegen = [&](uint32 von, uint32 bis, std::vector<G3D::Vector3> const& pts, float lang)
++            {
++                uint32 const ka = navi(von), kb = navi(bis);
++                if (ka == kb || pts.size() < 2)
++                    return;
++                std::vector<bool> beh(pts.size(), false);
++                DpVereinfachen(pts, 0, pts.size() - 1, 2.5f, beh);
++                std::vector<G3D::Vector3> zw;
++                for (size_t i = 1; i + 1 < pts.size(); ++i)
++                    if (beh[i])
++                        zw.push_back(pts[i]);
++                NKante e{};
++                e.art = E_GEHEN;
++                e.dist = std::max(lang, std::hypot(pts.back().x - pts.front().x, pts.back().y - pts.front().y));
++                e.nach = kb;
++                e.zug = int32(gZug.size());
++                gZug.push_back(zw);
++                gA[ka].push_back(e);
++                std::reverse(zw.begin(), zw.end());
++                e.nach = ka;
++                e.zug = int32(gZug.size());
++                gZug.push_back(std::move(zw));
++                gA[kb].push_back(e);
++                ++nKanten;
++                yd += e.dist;
++            };
++            // von start über nb bis zur nächsten Kreuzung/zum Ende; nach je „abschnitt“ yd entsteht ein Zwischenknoten
++            auto laufen = [&](uint32 start, uint32 nb, float l)
++            {
++                uint32 vor = start, at = nb, von = start;
++                std::vector<G3D::Vector3> pts{net.n[start]};
++                float lang = 0;
++                while (true)
++                {
++                    besucht.insert(schluessel(vor, at));
++                    lang += l;
++                    pts.push_back(net.n[at]);
++                    int64 weiter = -1;
++                    float wl = 0;
++                    if (!kreuz[at])
++                        for (auto const& [o, ol] : net.adj[at])
++                            if (o != vor && !besucht.count(schluessel(at, o)))
++                            {
++                                weiter = o;
++                                wl = ol;
++                                break;
++                            }
++                    if (kreuz[at] || weiter < 0 || lang >= abschnitt)
++                    {
++                        anlegen(von, at, pts, lang);
++                        if (kreuz[at] || weiter < 0)
++                            return;
++                        kreuz[at] = true;
++                        von = at;
++                        pts.assign(1, net.n[at]);
++                        lang = 0;
++                    }
++                    vor = at;
++                    at = uint32(weiter);
++                    l = wl;
++                }
++            };
++            for (uint32 i = 0; i < anz; ++i)
++                if (kreuz[i])
++                    for (auto const& [o, ol] : net.adj[i])
++                        if (!besucht.count(schluessel(i, o)))
++                            laufen(i, o, ol);
++            for (uint32 i = 0; i < anz; ++i)  // reine Ringe ohne Kreuzung
++                for (auto const& [o, ol] : net.adj[i])
++                    if (!besucht.count(schluessel(i, o)))
++                    {
++                        kreuz[i] = true;
++                        laufen(i, o, ol);
++                    }
++        }
++        // jeder Wegenetz-Knoten an die zwei nächsten Straßenknoten
++        float const anschl = sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Strasse.Anschluss", 400.0f);
++        for (uint32 a = 0; a < netz; ++a)
++        {
++            NKnoten const kn = gK[a];
++            if (kn.art != N_NETZ)
++                continue;
++            for (auto const& [d, s] : NaechsteStrasse(kn.map, kn.x, kn.y, kn.z, kn.land, anschl, 2))
++            {
++                Verbinden(a, s, 1.3f);
++                ++nAnschluss;
++            }
++        }
++    }
++
+     void NetzBauen()
+     {
+         uint32 const t0 = getMSTime();
+@@ -919,6 +1164,11 @@ namespace
+             } while (res->NextRow());
+         }
+         uint32 const netz = uint32(gK.size());
++        // SW 0068: Straßen vor der Gefahrbestimmung einbauen – Straßenkanten und Anschlüsse bekommen dieselbe Gefahr
++        uint32 strKnoten = 0, strKanten = 0, strAnschluss = 0;
++        float strYd = 0;
++        StrassenEinbauen(netz, strKnoten, strKanten, strAnschluss, strYd);
++        uint32 const mitStrasse = uint32(gK.size());
+ 
+         // Gefahr je Fußweg selbst bestimmen. Die vorberechneten Werte im Wegenetz zählen alle Spawns mit – auch
+         // ausphasierte (Schlacht um Unterstadt: Allianz-Truppen in den Ruinen von Lordaeron machten Horde-Bots den Weg vom
+@@ -968,10 +1218,10 @@ namespace
+                     continue;  // neutral oder beiden freundlich
+                 raster[zelle(cd.mapid, cd.posX, cd.posY)].push_back({cd.posX, cd.posY, uint8(std::min<uint32>(ct->maxlevel, 255)), art});
+             }
+-            for (uint32 a = 0; a < netz; ++a)
++            for (uint32 a = 0; a < mitStrasse; ++a)
+                 for (NKante& e : gA[a])
+                 {
+-                    if (e.art != E_GEHEN || e.nach >= netz)
++                    if (e.art != E_GEHEN || e.nach >= mitStrasse)
+                         continue;
+                     NKnoten const& ka = gK[a];
+                     NKnoten const& kb = gK[e.nach];
+@@ -1173,6 +1423,8 @@ namespace
+         }
+         LOG_INFO("playerbots", "[SW Navi] Netz: {} Knoten ({} Wegenetz, {} Flugmeister), {} Fußwege ({} mit Gefahr neu bestimmt), {} Brücken, {} Flüge, {} Linien – {} ms",
+                  gK.size(), netz, gFM.size(), kanten, gefahrKanten, bruecken, fluege, ROUTEN_N, GetMSTimeDiffToNow(t0));
++        LOG_INFO("playerbots", "[SW Navi] Straßen: {} Knoten, {} Kanten ({:.0f} km), {} Anschlüsse ans Wegenetz", strKnoten, strKanten,
++                 strYd * 0.9144f / 1000.0f, strAnschluss);
+     }
+ 
+     uint64 KantenSchluessel(uint32 a, uint32 b) { return (uint64(a) << 32) | b; }
+@@ -1316,6 +1568,14 @@ namespace
+ 
+         std::shared_ptr<TrampelKarte const> const trampel = TrampelWerte();
+         float const rabatt = std::clamp(sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Trampel.Rabatt", 0.25f), 0.0f, 0.6f);
++        // SW 0068: ein Yard Straße kostet so viel wie strFaktor Yard querfeldein. Die Straße kostet die echte Zeit,
++        // querfeldein (Fußwege abseits der Straße, Anschlüsse, direkter Weg) kostet 1/strFaktor mehr – so bleibt der
++        // Vergleich mit Flug, Schiff und Portal ehrlich (Wunsch des Users 26.11.: der Flug soll nicht verlieren, nur weil
++        // die Straße billiger gerechnet wird). Kosten steigen nur: A* mit Flugtempo bleibt zulässig.
++        float const strFaktor = StrasseAn()
++                                    ? std::clamp(sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Strasse.Faktor", 0.6f), 0.3f, 1.0f)
++                                    : 1.0f;
++        float const aufschlag = fliegtSelbst ? 1.0f : 1.0f / strFaktor;
+         auto kosten = [&](NKante const& e, uint32 von) -> float
+         {
+             if (gesperrt.count(KantenSchluessel(von, e.nach)))
+@@ -1338,13 +1598,16 @@ namespace
+                         if (df > 0)
+                             t *= std::min(30.0f, 1.0f + 0.3f * float(df));
+                     }
++                    // SW 0068: Straße = echte Zeit, querfeldein mit Aufschlag; der Trampelpfad-Rabatt (0067) mindert nur den
++                    // Aufschlag und kommt nicht obendrauf – es zählt der günstigere
++                    float faktor = e.zug >= 0 ? 1.0f : aufschlag;
+                     if (trampel && rabatt > 0)   // SW 0067: ausgetretene Wege sind „kürzer“
+                     {
+                         auto it = trampel->find(KantenSchluessel(von, e.nach));
+                         if (it != trampel->end())
+-                            t *= 1.0f - rabatt * it->second;
++                            faktor = std::min(faktor, aufschlag * (1.0f - rabatt * it->second));
+                     }
+-                    return t + e.fix;
++                    return t * faktor + e.fix;
+                 }
+                 case E_FLUG:
+                 {
+@@ -1389,24 +1652,34 @@ namespace
+             if (vonStart.empty())
+             {
+                 for (auto const& [d, i] : Naechste(bm, bx, by, bz, vonLand, weit, 4, 30))
+-                    vonStart.emplace_back(i, d * 1.3f / tempo);
++                    vonStart.emplace_back(i, d * 1.3f * aufschlag / tempo);
+                 for (auto const& [d, i] : Naechste(bm, bx, by, bz, vonLand, weit, 2))
+-                    vonStart.emplace_back(i, d * 1.3f / tempo);
++                    vonStart.emplace_back(i, d * 1.3f * aufschlag / tempo);
+             }
+             if (zumZiel.empty())
+             {
+                 for (auto const& [d, i] : Naechste(map, x, y, z, zuLand, weit, 4, 30))
+-                    zumZiel[i] = d * 1.3f / tempo;
++                    zumZiel[i] = d * 1.3f * aufschlag / tempo;
+                 for (auto const& [d, i] : Naechste(map, x, y, z, zuLand, weit, 2))
+-                    zumZiel[i] = d * 1.3f / tempo;
++                    zumZiel[i] = d * 1.3f * aufschlag / tempo;
+             }
+         }
++        // SW 0068: wer an einer Straße steht bzw. wessen Ziel an einer liegt, kommt auch direkt auf die Straße
++        if (StrasseAn())
++        {
++            float const weit = std::min(anschluss, sConfigMgr->GetOption<float>("Playerbots.Sw.Navi.Strasse.Anschluss", 400.0f));
++            for (auto const& [d, i] : NaechsteStrasse(bm, bx, by, bz, vonLand, weit, 1))
++                vonStart.emplace_back(i, d * 1.3f * aufschlag / tempo);
++            for (auto const& [d, i] : NaechsteStrasse(map, x, y, z, zuLand, weit, 1))
++                if (!zumZiel.count(i))
++                    zumZiel[i] = d * 1.3f * aufschlag / tempo;
++        }
+         float direkt = -1.0f;
+         if (bm == map && vonLand == zuLand)
+         {
+             float const d = std::hypot(x - bx, y - by);
+             if (d < anschluss * 1.5f)
+-                direkt = d * 1.2f / tempo;
++                direkt = d * 1.2f * aufschlag / tempo;
+         }
+         if ((vonStart.empty() || zumZiel.empty()) && direkt < 0)
+             return false;
+@@ -1484,10 +1757,16 @@ namespace
+         Leg geh{};
+         geh.art = GEHEN;
+         bool gehOffen = false;
+-        auto gehPunkt = [&](uint32 v, uint32 u)
++        auto gehPunkt = [&](uint32 v, uint32 u, G3D::Vector3 const* zwischen = nullptr)
+         {
+             float px = v == G ? x : gK[v].x, py = v == G ? y : gK[v].y, pz = v == G ? z : gK[v].z;
+             uint32 const pm = v == G ? map : gK[v].map;
++            if (zwischen)  // SW 0068: Zwischenpunkt einer Straßenkante u → v
++            {
++                px = zwischen->x;
++                py = zwischen->y;
++                pz = zwischen->z;
++            }
+             if (!gehOffen)
+             {
+                 geh = Leg{};
+@@ -1515,7 +1794,7 @@ namespace
+             NKante const* e = (ki >= 0 && u < S) ? &gA[u][ki] : nullptr;
+             {
+                 float const vx = v == G ? x : gK[v].x, vy = v == G ? y : gK[v].y, vz = v == G ? z : gK[v].z;
+-                det << "\n   " << (e ? char("GFSP"[e->art]) : '-') << " " << int32(vx) << "," << int32(vy) << "," << int32(vz)
++                det << "\n   " << (e ? (e->zug >= 0 ? 'S' : char("GFSP"[e->art])) : '-') << " " << int32(vx) << "," << int32(vy) << "," << int32(vz)
+                     << (e ? " " + std::to_string(int32(e->dist)) + "yd m" + std::to_string(e->mob) + " a" +
+                                 std::to_string(e->wacheA) + " h" + std::to_string(e->wacheH)
+                           : std::string(" Anschluss"));
+@@ -1529,6 +1808,9 @@ namespace
+             }
+             if (!e || e->art == E_GEHEN)
+             {
++                if (e && e->zug >= 0 && size_t(e->zug) < gZug.size())
++                    for (G3D::Vector3 const& p : gZug[e->zug])
++                        gehPunkt(v, u, &p);
+                 gehPunkt(v, u);
+                 continue;
+             }

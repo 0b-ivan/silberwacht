@@ -1,0 +1,400 @@
+diff --git a/conf/playerbots_characters.conf.dist b/conf/playerbots_characters.conf.dist
+index eaf7e24..d4e0b1b 100644
+--- a/conf/playerbots_characters.conf.dist
++++ b/conf/playerbots_characters.conf.dist
+@@ -128,6 +128,42 @@ PBC.Chronicle = 0
+ #     Default:     2
+ PBC.ChronicleChaptersInCard = 2
+ 
++# PBC.LoreChronicle
++#     Description: Diary chapters for random bots without a real player in their group. Another
++#                  module (mod-lore-codex) reports what they live through (src/pbc_lore_bridge.h);
++#                  after PBC.LoreChronicleMinEvents experiences the next chapter is written like a
++#                  normal one (Chronicle prompts), only while the event queue is idle. Needs
++#                  PBC.Chronicle = 1.
++#     Default:     0
++PBC.LoreChronicle = 0
++
++# PBC.LoreChronicleMinEvents
++#     Description: Experiences a bot gathers before its next lore chapter.
++#     Default:     6
++PBC.LoreChronicleMinEvents = 6
++
++# PBC.LoreChroniclePerHour
++#     Description: Lore chapters per hour across all bots (LLM cost cap). 0 = no limit.
++#     Default:     12
++PBC.LoreChroniclePerHour = 12
++
++# PBC.LoreChronicleMinGapMinutes
++#     Description: Minimum time between two lore chapters of the same bot.
++#     Default:     60
++PBC.LoreChronicleMinGapMinutes = 60
++
++# PBC.LoreChronicleLoreChars
++#     Description: Background text kept per experience (characters, cut at a word). 0 = uncut.
++#     Default:     500
++PBC.LoreChronicleLoreChars = 500
++
++# PBC.LoreChronicleConnection
++#     Description: Path to the connection file for lore chapters of solo bots (many short
++#                  diary entries, so a cheaper model is usually enough). Falls back to
++#                  PBC.CondensationConnection if empty.
++#     Default:     (empty)
++PBC.LoreChronicleConnection =
++
+ 
+ # --------------------------------------------
+ # CHARACTER SETTINGS
+diff --git a/src/core/pbc_config.cpp b/src/core/pbc_config.cpp
+index 83618ae..3b35d7d 100644
+--- a/src/core/pbc_config.cpp
++++ b/src/core/pbc_config.cpp
+@@ -41,6 +41,11 @@ uint32_t    g_PBC_PartyMaxHistoryCtx         = 0;
+ uint32_t    g_PBC_CondenseOnPartyLeave       = 0;
+ bool        g_PBC_Chronicle                  = false;
+ uint32_t    g_PBC_ChronicleChaptersInCard    = 2;
++bool        g_PBC_LoreChronicle              = false;
++uint32_t    g_PBC_LoreChronicleMinEvents     = 6;
++uint32_t    g_PBC_LoreChroniclePerHour       = 12;
++uint32_t    g_PBC_LoreChronicleMinGapMinutes = 60;
++uint32_t    g_PBC_LoreChronicleLoreChars     = 500;
+ 
+ std::string g_PBC_SystemPrompt;
+ std::string g_PBC_UserPrompt;
+@@ -377,6 +382,7 @@ static bool PBC_LoadConnections()
+     std::string utilityPath     = sConfigMgr->GetOption<std::string>("PBC.UtilityConnection", "");
+     std::string condensationPath = sConfigMgr->GetOption<std::string>("PBC.CondensationConnection", "");
+     std::string relationshipPath = sConfigMgr->GetOption<std::string>("PBC.RelationshipUpdateConnection", "");
++    std::string loreChroniclePath = sConfigMgr->GetOption<std::string>("PBC.LoreChronicleConnection", "");
+ 
+     // If DefaultConnection is empty, try the legacy fallback.
+     if (defaultPath.empty())
+@@ -432,6 +438,10 @@ static bool PBC_LoadConnections()
+     if (!loadSlot("relationship", relationshipPath))
+         g_PBC_Connections["relationship"] = g_PBC_Connections["default"];
+ 
++    // Lore chapters of solo bots: many short diary entries, so usually a cheaper model.
++    if (!loadSlot("lorechronicle", loreChroniclePath))
++        g_PBC_Connections["lorechronicle"] = g_PBC_Connections["condensation"];
++
+     return true;
+ }
+ 
+@@ -464,6 +474,11 @@ void PBC_LoadConfig(bool /*isStartup*/)
+     g_PBC_CondenseOnPartyLeave       = sConfigMgr->GetOption<uint32_t>("PBC.CondenseOnPartyLeave", 0);
+     g_PBC_Chronicle                  = sConfigMgr->GetOption<bool>("PBC.Chronicle", false);
+     g_PBC_ChronicleChaptersInCard    = sConfigMgr->GetOption<uint32_t>("PBC.ChronicleChaptersInCard", 2);
++    g_PBC_LoreChronicle              = sConfigMgr->GetOption<bool>("PBC.LoreChronicle", false);
++    g_PBC_LoreChronicleMinEvents     = sConfigMgr->GetOption<uint32_t>("PBC.LoreChronicleMinEvents", 6);
++    g_PBC_LoreChroniclePerHour       = sConfigMgr->GetOption<uint32_t>("PBC.LoreChroniclePerHour", 12);
++    g_PBC_LoreChronicleMinGapMinutes = sConfigMgr->GetOption<uint32_t>("PBC.LoreChronicleMinGapMinutes", 60);
++    g_PBC_LoreChronicleLoreChars     = sConfigMgr->GetOption<uint32_t>("PBC.LoreChronicleLoreChars", 500);
+ 
+     {
+         // PBC.Locale: overrides the DBC locale (e.g. enUS DBCs with German client/DB locales)
+@@ -564,6 +579,7 @@ void PBC_LoadConfig(bool /*isStartup*/)
+         logConn("utility");
+         logConn("condensation");
+         logConn("relationship");
++        logConn("lorechronicle");
+     }
+ 
+     PBC_Log(PBC_LogLevel::PBC_DEFAULT,
+diff --git a/src/core/pbc_config.h b/src/core/pbc_config.h
+index b04176e..371e20f 100644
+--- a/src/core/pbc_config.h
++++ b/src/core/pbc_config.h
+@@ -46,6 +46,11 @@ extern uint32_t    g_PBC_PartyMaxHistoryCtx;      // condensation budget while g
+ extern uint32_t    g_PBC_CondenseOnPartyLeave;    // condense on leaving a group if history has at least this many tokens (0 = off)
+ extern bool        g_PBC_Chronicle;               // write a diary chapter after every successful condensation
+ extern uint32_t    g_PBC_ChronicleChaptersInCard; // newest chapters appended to the character card in prompts
++extern bool        g_PBC_LoreChronicle;               // diary chapters for solo bots from reported experiences (pbc_lore_bridge.h)
++extern uint32_t    g_PBC_LoreChronicleMinEvents;      // experiences a bot gathers before a chapter
++extern uint32_t    g_PBC_LoreChroniclePerHour;        // chapters per hour across all bots, 0 = no limit
++extern uint32_t    g_PBC_LoreChronicleMinGapMinutes;  // at least this long between two chapters of one bot
++extern uint32_t    g_PBC_LoreChronicleLoreChars;      // background text per experience, 0 = uncut
+ 
+ // Prompt templates
+ extern std::string g_PBC_SystemPrompt;
+@@ -310,6 +315,7 @@ struct PBC_EventItem
+ 
+     // ChronicleUpdate fields (history = the history that was just condensed)
+     PBC_CharacterSnapshot chronicleChar;
++    bool            chronicleQuiet = false; // no "writes a new chapter" narrator line (lore chapters of solo bots)
+ 
+     // CardAdditionsMigration fields
+     std::string     migrationCondensationSystemPrompt;
+diff --git a/src/core/pbc_world.cpp b/src/core/pbc_world.cpp
+index 62baff4..946f2f8 100644
+--- a/src/core/pbc_world.cpp
++++ b/src/core/pbc_world.cpp
+@@ -11,6 +11,7 @@
+ #include "pbc_bot_helpers.h"
+ #include "pbc_wmo_areas.h"
+ #include "pbc_log.h"
++#include "pbc_lore_chronicle.h"
+ #include "ObjectAccessor.h"
+ #include "Player.h"
+ #include "Group.h"
+@@ -439,6 +440,17 @@ void PBC_WorldScript::OnUpdate(uint32_t diff)
+     // 3. Spawn next event thread if previous one has finished
+     if (g_PBC_EventThreadDone.load())
+     {
++        // Idle: a solo bot may write a lore chapter (only when nothing else is waiting)
++        {
++            bool idle;
++            {
++                std::lock_guard<std::mutex> lock(g_PBC_EventQueueMutex);
++                idle = g_PBC_EventQueue.empty();
++            }
++            if (idle)
++                PBC_LoreChronicleTick(diff);
++        }
++
+         PBC_EventItem nextEvent;
+         bool hasEvent = false;
+ 
+diff --git a/src/events/pbc_event_processor.cpp b/src/events/pbc_event_processor.cpp
+index 968b4bf..f93fbfd 100644
+--- a/src/events/pbc_event_processor.cpp
++++ b/src/events/pbc_event_processor.cpp
+@@ -208,8 +208,9 @@ void ProcessChronicleUpdate(PBC_EventItem& ev)
+             chapter = it->second.back().chapter + 1;
+     }
+ 
+-    PBC_PushNarratorSummary(snap.charObjGuid,
+-        PBC_MakeEventLine(PBC_Localize("{0} writes a new chapter in their diary...", snap.charName)));
++    if (!ev.chronicleQuiet)
++        PBC_PushNarratorSummary(snap.charObjGuid,
++            PBC_MakeEventLine(PBC_Localize("{0} writes a new chapter in their diary...", snap.charName)));
+ 
+     std::string userPrompt = g_PBC_ChronicleUserPrompt;
+     PBC_ExpandNewlineEscapes(userPrompt);
+@@ -218,7 +219,7 @@ void ProcessChronicleUpdate(PBC_EventItem& ev)
+     PBC_ReplaceToken(userPrompt, "chapter_number", std::to_string(chapter));
+     { std::ostringstream histOss; for (const auto& line : snap.history) histOss << line << "\n"; PBC_ReplaceToken(userPrompt, "chat_history", histOss.str()); }
+ 
+-    const PBC_APIConfig* cfg = PBC_GetConnection("condensation");
++    const PBC_APIConfig* cfg = PBC_GetConnection(ev.chronicleQuiet ? "lorechronicle" : "condensation");
+     PBC_LLMResult res = PBC_CallLLMWithConfig(*cfg, g_PBC_ChronicleSystemPrompt, userPrompt, /*preserveNewlines=*/true);
+ 
+     if (!res.success || res.text.empty())
+diff --git a/src/events/pbc_lore_chronicle.cpp b/src/events/pbc_lore_chronicle.cpp
+new file mode 100644
+index 0000000..7d876be
+--- /dev/null
++++ b/src/events/pbc_lore_chronicle.cpp
+@@ -0,0 +1,152 @@
++// Diary chapters for random bots that travel on their own (see pbc_lore_bridge.h).
++//
++// Experiences arrive from map threads and are only collected here. The world thread turns the
++// fullest collection into a ChronicleUpdate event, one at a time, while mod-pbc has nothing else
++// to do, so conversations with real players are never kept waiting behind a bot's diary.
++
++#include "pbc_lore_bridge.h"
++#include "pbc_lore_chronicle.h"
++#include "pbc_config.h"
++#include "pbc_character.h"
++#include "pbc_event_dispatch.h"
++#include "pbc_locales.h"
++#include "pbc_log.h"
++#include "ObjectAccessor.h"
++#include "Player.h"
++
++#include <algorithm>
++#include <ctime>
++#include <deque>
++#include <mutex>
++#include <unordered_map>
++#include <utility>
++#include <vector>
++
++namespace
++{
++    struct PendingLore
++    {
++        std::deque<std::pair<std::string, std::string>> items; // line, lore
++        time_t lastChapter = 0;
++    };
++
++    std::mutex sLoreLock;
++    std::unordered_map<uint64_t, PendingLore> sLorePending;
++    std::deque<time_t> sLoreChapterTimes; // chapters queued during the last hour
++    uint32_t sLoreTimer = 0;
++
++    constexpr uint32_t TICK_MS = 15000;
++
++    // Cut at a word boundary, never inside a UTF-8 character.
++    std::string Shorten(std::string text, size_t maxChars)
++    {
++        if (!maxChars || text.size() <= maxChars)
++            return text;
++        size_t cut = text.rfind(' ', maxChars);
++        if (cut == std::string::npos || cut < maxChars / 2)
++        {
++            cut = maxChars;
++            while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80)
++                --cut;
++        }
++        text.resize(cut);
++        return text + " ...";
++    }
++}
++
++bool PBC_LoreChronicleEnabled()
++{
++    return g_PBC_Enable && g_PBC_Chronicle && g_PBC_LoreChronicle
++        && !g_PBC_ChronicleSystemPrompt.empty() && !g_PBC_ChronicleUserPrompt.empty();
++}
++
++void PBC_LoreExperience(uint64_t botGuid, std::string line, std::string lore)
++{
++    if (!PBC_LoreChronicleEnabled() || !botGuid || line.empty())
++        return;
++
++    lore = Shorten(std::move(lore), g_PBC_LoreChronicleLoreChars);
++
++    size_t const keep = std::max<size_t>(12, size_t(g_PBC_LoreChronicleMinEvents) * 2);
++    std::lock_guard<std::mutex> lock(sLoreLock);
++    PendingLore& pending = sLorePending[botGuid];
++    pending.items.emplace_back(std::move(line), std::move(lore));
++    while (pending.items.size() > keep)
++        pending.items.pop_front();
++}
++
++void PBC_LoreChronicleTick(uint32_t diff)
++{
++    sLoreTimer += diff;
++    if (sLoreTimer < TICK_MS)
++        return;
++    sLoreTimer = 0;
++
++    if (!PBC_LoreChronicleEnabled())
++        return;
++
++    time_t const now = std::time(nullptr);
++    size_t const minEvents = std::max<uint32_t>(1, g_PBC_LoreChronicleMinEvents);
++    time_t const gap = time_t(g_PBC_LoreChronicleMinGapMinutes) * 60;
++
++    // Candidates, fullest first; the lock is not held while touching players.
++    std::vector<std::pair<size_t, uint64_t>> candidates;
++    {
++        std::lock_guard<std::mutex> lock(sLoreLock);
++        while (!sLoreChapterTimes.empty() && now - sLoreChapterTimes.front() >= 3600)
++            sLoreChapterTimes.pop_front();
++        if (g_PBC_LoreChroniclePerHour && sLoreChapterTimes.size() >= g_PBC_LoreChroniclePerHour)
++            return;
++        for (auto const& [guid, pending] : sLorePending)
++            if (pending.items.size() >= minEvents && (!pending.lastChapter || now - pending.lastChapter >= gap))
++                candidates.emplace_back(pending.items.size(), guid);
++    }
++    if (candidates.empty())
++        return;
++    std::sort(candidates.begin(), candidates.end(), [](auto const& a, auto const& b) { return a.first > b.first; });
++
++    for (auto const& [count, guid] : candidates)
++    {
++        Player* bot = ObjectAccessor::FindPlayerByLowGUID(ObjectGuid::LowType(guid));
++        if (!bot || !bot->IsInWorld())
++            continue; // keep the experiences until the bot is back
++
++        PBC_CharacterSnapshot snap = PBC_SnapshotCharacter(bot);
++
++        std::deque<std::pair<std::string, std::string>> items;
++        {
++            std::lock_guard<std::mutex> lock(sLoreLock);
++            auto itr = sLorePending.find(guid);
++            if (itr == sLorePending.end())
++                continue;
++            if (snap.hasRealPlayerInGroup)
++            {
++                // Companions of a real player get their chapters from the party history.
++                sLorePending.erase(itr);
++                continue;
++            }
++            items.swap(itr->second.items);
++            itr->second.lastChapter = now;
++            sLoreChapterTimes.push_back(now);
++        }
++
++        std::deque<std::string> history;
++        for (auto const& [line, lore] : items)
++        {
++            history.push_back(PBC_MakeHistLine(line));
++            if (!lore.empty())
++                history.push_back(PBC_Localize("(What {0} knows about it: {1})", snap.charName, lore));
++        }
++
++        PBC_EventItem ev;
++        ev.type = PBC_EventType::ChronicleUpdate;
++        ev.chronicleChar = std::move(snap);
++        ev.chronicleChar.history = std::move(history);
++        ev.chronicleQuiet = true;
++        PBC_PushEvent(std::move(ev));
++
++        PBC_Log(PBC_LogLevel::PBC_DEBUG, "LoreChronicle: queued chapter for character={} from {} experiences",
++                 bot->GetName(), items.size());
++        return; // one chapter per tick
++    }
++}
+diff --git a/src/events/pbc_lore_chronicle.h b/src/events/pbc_lore_chronicle.h
+new file mode 100644
+index 0000000..bda9530
+--- /dev/null
++++ b/src/events/pbc_lore_chronicle.h
+@@ -0,0 +1,10 @@
++#ifndef MOD_PBC_LORE_CHRONICLE_H
++#define MOD_PBC_LORE_CHRONICLE_H
++
++#include <cstdint>
++
++// World thread, from PBC_WorldScript::OnUpdate while the event thread is idle and the event
++// queue is empty: queues at most one lore chapter (ChronicleUpdate) per call.
++void PBC_LoreChronicleTick(uint32_t diff);
++
++#endif
+diff --git a/src/locales/pbc_locale_deDE.cpp b/src/locales/pbc_locale_deDE.cpp
+index 1dc276c..1b1372c 100644
+--- a/src/locales/pbc_locale_deDE.cpp
++++ b/src/locales/pbc_locale_deDE.cpp
+@@ -460,6 +460,11 @@ static const PBC_LocaleMap deDE = {
+       "{0} schreibt ein neues Kapitel in das Tagebuch..." },
+ 
+     // ---- Chronicle block appended to the card (pbc_character.cpp) -------
++    // ---- Lore chapters of solo bots (pbc_lore_chronicle.cpp) -------------
++    // {0} = character name, {1} = background text (often English lore)
++    { "(What {0} knows about it: {1})",
++      "(Was {0} darüber weiß: {1})" },
++
+     { "Your diary so far (newest chapter last):",
+       "Dein bisheriges Tagebuch (neuestes Kapitel zuletzt):" },
+     // {0} = chapter number, {1} = title
+diff --git a/src/pbc_lore_bridge.h b/src/pbc_lore_bridge.h
+new file mode 100644
+index 0000000..bb9979e
+--- /dev/null
++++ b/src/pbc_lore_bridge.h
+@@ -0,0 +1,23 @@
++#ifndef MOD_PBC_LORE_BRIDGE_H
++#define MOD_PBC_LORE_BRIDGE_H
++
++// Public entry point for other modules (mod-lore-codex finds it with __has_include).
++//
++// Random bots without a real player in their group never get quest or combat narration from
++// mod-pbc, so their diaries stayed empty. Another module that recognises what a bot lived
++// through (a place reached, someone met or fought, a quest taken or finished) reports it here;
++// once a bot has gathered PBC.LoreChronicleMinEvents experiences, mod-pbc writes the next diary
++// chapter from them, but only while its event queue is idle and at most
++// PBC.LoreChroniclePerHour chapters per hour across all bots.
++
++#include <cstdint>
++#include <string>
++
++// Whether lore chapters are written at all (PBC.Enable, PBC.Chronicle and PBC.LoreChronicle).
++bool PBC_LoreChronicleEnabled();
++
++// Thread-safe (called from map threads). line: what happened, a narrator line in the server's
++// language; lore: background the character may know about it (may be empty, gets shortened).
++void PBC_LoreExperience(uint64_t botGuid, std::string line, std::string lore);
++
++#endif

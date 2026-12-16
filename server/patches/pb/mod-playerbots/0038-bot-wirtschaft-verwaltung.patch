@@ -1,0 +1,85 @@
+SW 0038: Essen, Kredit und Gasthaus in der Verwaltung einstellbar (ohne Neustart)
+
+Die Werte Playerbots.BotAuction.Food.*, .Kredit.* und .Inn.* lassen sich auf der Verwaltungsseite „Bot-Wirtschaft“
+ändern. Sie stehen in acore_characters.sw_bot_einstellung (schluessel ohne Präfix, wert) und gehen der
+Konfigurationsdatei vor. Opt() liest die Tabelle höchstens einmal je Minute nach (die Tabelle legt der Server selbst an).
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 8bc45e6..e3f136f 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -15,6 +15,7 @@
+ #include <memory>
+ #include <mutex>
+ #include <string>
++#include <type_traits>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <vector>
+@@ -25,6 +26,7 @@
+ #include "CharacterCache.h"
+ #include "DatabaseEnv.h"
+ #include "Config.h"
++#include "StringConvert.h"
+ #include "Creature.h"
+ #include "Event.h"
+ #include "GameEventMgr.h"
+@@ -64,9 +66,58 @@ namespace
+ {
+     constexpr uint32 SW_GOLD = 10000;
+ 
++    // SW 0038: Essen, Kredit und Gasthaus (Food.*, Kredit.*, Inn.*) lassen sich in der Verwaltung (Seite „Bot-Wirtschaft“)
++    // einstellen. Die Werte stehen in acore_characters.sw_bot_einstellung (schluessel ohne „Playerbots.BotAuction.“, wert)
++    // und gehen der Konfigurationsdatei vor; höchstens einmal je Minute nachgelesen, ohne Neustart oder .reload config.
++    std::mutex g_einstMx;
++    std::unordered_map<std::string, std::string> g_einst;
++    uint32 g_einstStand = 0;
++    bool g_einstTabelle = false;
++
++    bool DbEinstellung(std::string const& key, std::string& out)
++    {
++        if (key.rfind("Food.", 0) != 0 && key.rfind("Kredit.", 0) != 0 && key.rfind("Inn.", 0) != 0)
++            return false;
++        uint32 const jetzt = uint32(GameTime::GetGameTime().count());
++        {
++            std::unique_lock<std::mutex> lock(g_einstMx, std::try_to_lock);
++            if (lock.owns_lock() && jetzt >= g_einstStand + 60)
++            {
++                g_einstStand = jetzt;
++                if (!g_einstTabelle)
++                {
++                    CharacterDatabase.DirectExecute("CREATE TABLE IF NOT EXISTS sw_bot_einstellung (schluessel VARCHAR(80) NOT NULL PRIMARY KEY, "
++                                                    "wert VARCHAR(40) NOT NULL, von VARCHAR(40) NOT NULL DEFAULT '', "
++                                                    "geaendert TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)");
++                    g_einstTabelle = true;
++                }
++                std::unordered_map<std::string, std::string> neu;
++                if (QueryResult r = CharacterDatabase.Query("SELECT schluessel, wert FROM sw_bot_einstellung"))
++                    do
++                        neu[(*r)[0].Get<std::string>()] = (*r)[1].Get<std::string>();
++                    while (r->NextRow());
++                g_einst.swap(neu);
++            }
++        }
++        std::lock_guard<std::mutex> lock(g_einstMx);
++        auto it = g_einst.find(key);
++        if (it == g_einst.end())
++            return false;
++        out = it->second;
++        return true;
++    }
++
+     template <class T>
+     T Opt(char const* key, T def)
+     {
++        std::string v;
++        if (DbEinstellung(key, v))
++        {
++            if constexpr (std::is_same_v<T, bool>)
++                return v == "1" || v == "true" || v == "ja";
++            else if (Optional<T> n = Acore::StringTo<T>(v))
++                return *n;
++        }
+         return sConfigMgr->GetOption<T>(std::string("Playerbots.BotAuction.") + key, def, false);
+     }
+ 

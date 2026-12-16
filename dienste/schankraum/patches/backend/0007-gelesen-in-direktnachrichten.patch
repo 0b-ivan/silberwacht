@@ -1,0 +1,66 @@
+diff --git a/crates/delta/src/routes/session/mod.rs b/crates/delta/src/routes/session/mod.rs
+index 5c8d087..36c9bfb 100644
+--- a/crates/delta/src/routes/session/mod.rs
++++ b/crates/delta/src/routes/session/mod.rs
+@@ -20,6 +20,7 @@ pub fn routes() -> (Vec<Route>, OpenApi) {
+         silberwacht::silberwacht,
+         silberwacht::sperren,
+         silberwacht::ungelesen,
+-        silberwacht::zuordnung
++        silberwacht::zuordnung,
++        silberwacht::gelesen
+     ]
+ }
+diff --git a/crates/delta/src/routes/session/silberwacht.rs b/crates/delta/src/routes/session/silberwacht.rs
+index e52a320..246ca00 100644
+--- a/crates/delta/src/routes/session/silberwacht.rs
++++ b/crates/delta/src/routes/session/silberwacht.rs
+@@ -417,3 +417,48 @@ pub async fn zuordnung(
+     }
+     Ok(Json(aus))
+ }
++
++/// Frage nach dem Lesestand in Direktnachrichten (SW-763): wer fragt (Chat-Nutzer-ID) und welche Kanäle
++#[derive(serde::Deserialize, schemars::JsonSchema)]
++pub struct SwGelesenFrage {
++    nutzer: String,
++    kanaele: Vec<String>,
++}
++
++/// Lesestand des Gegenübers in einer Direktnachricht
++#[derive(serde::Serialize, schemars::JsonSchema)]
++pub struct SwGelesen {
++    partner: String,
++    /// ID der letzten Nachricht, die das Gegenüber gelesen hat (fehlt: noch nie geöffnet)
++    #[serde(skip_serializing_if = "Option::is_none")]
++    bis: Option<String>,
++}
++
++/// # Gelesen-Anzeige für Direktnachrichten
++///
++/// „Gesehen“ im Chatfenster der Website (SW-763): Für jede Direktnachricht, an der `nutzer` beteiligt ist, der
++/// Lesestand des Gegenübers. Andere Kanäle und fremde Direktnachrichten fehlen. Ob das Gegenüber Lesebestätigungen
++/// erlaubt, prüft die Website (Einstellung je Spieler), bevor sie die Antwort weitergibt.
++#[openapi(tag = "Session")]
++#[post("/silberwacht/gelesen", data = "<daten>")]
++pub async fn gelesen(
++    db: &State<Database>,
++    _schluessel: SwSchluessel,
++    daten: Json<SwGelesenFrage>,
++) -> Result<Json<std::collections::HashMap<String, SwGelesen>>> {
++    let mut aus = std::collections::HashMap::new();
++    for kanal in daten.kanaele.iter().take(50) {
++        let Ok(Channel::DirectMessage { recipients, .. }) = db.fetch_channel(kanal).await else {
++            continue;
++        };
++        if !recipients.contains(&daten.nutzer) {
++            continue;
++        }
++        let Some(partner) = recipients.iter().find(|r| **r != daten.nutzer) else {
++            continue;
++        };
++        let bis = db.fetch_unread(partner, kanal).await?.and_then(|u| u.last_id);
++        aus.insert(kanal.clone(), SwGelesen { partner: partner.clone(), bis });
++    }
++    Ok(Json(aus))
++}

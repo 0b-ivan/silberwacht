@@ -1,0 +1,2 @@
+# Patches Byte für Byte erhalten (manche Upstream-Dateien haben CRLF; Umwandlung würde git apply brechen)
+*.patch -text

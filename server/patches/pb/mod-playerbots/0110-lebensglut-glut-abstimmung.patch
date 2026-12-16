@@ -1,0 +1,170 @@
+SW 0110 Lebensglut: Sättigung verdaut, Nickerchen bei Rast, Getränkevorrat (SW-413)
+
+Auf 0109. Nachtlauf 5.12. (SW-393): Glut der Online-Bots nachts nur 34–47, 41 % der Trink-Rasten ohne Getränk.
+- Sättigung: mahlzeiten sinkt je Lebensglut.Mahlzeit.VerdauenMinuten (60) ohne Mahlzeit um eine Stufe. Vorher erst
+  beim Ausloggen – Bots im Tagwerk (Glut < 25) bekamen je Mahlzeit nur noch 3 Punkte und kamen kaum auf 40 zurück.
+- Nickerchen: am Ende einer Tagwerk-Rast (Ruhe) Glut + Nickerchen.Punkte (12, Gasthaus/Stadt) bzw. PunkteDraussen (6),
+  eine Stufe weniger satt, höchstens alle AbstandMinuten (45); setzt letzterSchlaf (Weltkarte: „hat geschlafen“ ▲).
+  Zähler nickerchen_drinnen / nickerchen_draussen.
+- Getränke: eigener Vorrat Food.StockTrinken (40) für Manaklassen; wer gemessen am Vorrat weniger Getränke als Essen
+  hat, kauft zuerst Getränke (vorher brauchte das Essen das Budget auf).
+- MahlzeitGesperrt → MahlzeitVerbuchen, Vergleich <= 0 (zwei Warnungen float → bool weg).
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 6cb66c6..1aa723f 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -672,6 +672,8 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+                           ? int32(SwLebensglut::TagwerkWert("RastSekunden", 180)) * IN_MILLISECONDS
+                           : statusRestDuration))
+             {
++                if (tagwerk == SwLebensglut::TAGWERK_RUHE)
++                    SwLebensglut::Nickerchen(bot);  // SW 0110 (SW-413): ausgeruht – etwas Glut, weniger satt
+                 if (CityLifeContinue(bot, botAI, info))
+                     return true;
+                 info.ChangeToIdle();
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 42157d1..22c78dc 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -25,6 +25,7 @@
+ #include <cstdio>
+ #include <ctime>
+ #include <deque>
++#include <array>
+ #include <map>
+ #include <memory>
+ #include <mutex>
+@@ -1376,13 +1377,22 @@ namespace
+     // Händlerpreis je Stück, höchstens Food.MaxSpendPercent % des Golds. Rückgabe: gekaufte Stück.
+     uint32 RestockFoodNow(Player* bot, char const* anlass)
+     {
+-        uint32 const target = std::max<uint32>(2, Opt<uint32>("Food.Stock", 20));
++        uint32 const foodTarget = std::max<uint32>(2, Opt<uint32>("Food.Stock", 20));
++        // SW 0110 (SW-413): Manaklassen trinken nach fast jedem Kampf – eigener Vorrat. Nachtlauf 5.12.: 41 % der
++        // Trink-Rasten ohne Getränk, weil das Essen zuerst gekauft wurde und das Budget aufbrauchte.
++        uint32 const drinkTarget = std::max<uint32>(2, Opt<uint32>("Food.StockTrinken", 40));
++        bool const drink = WantsDrink(bot);
+         uint64 budget = uint64(bot->GetMoney()) * Opt<uint32>("Food.MaxSpendPercent", 30) / 100;
+         uint32 bought = 0;
+-        for (uint8 const cat : {uint8(11), uint8(59)})
++        // Wer trinkt und davon weniger übrig hat (gemessen am Vorrat), kauft zuerst Getränke
++        bool const drinkFirst =
++            drink && FoodStock(bot, 59) * foodTarget < FoodStock(bot, 11) * drinkTarget;
++        std::array<uint8, 2> const order = drinkFirst ? std::array<uint8, 2>{59, 11} : std::array<uint8, 2>{11, 59};
++        for (uint8 const cat : order)
+         {
+-            if (cat == 59 && !WantsDrink(bot))
++            if (cat == 59 && !drink)
+                 continue;
++            uint32 const target = cat == 59 ? drinkTarget : foodTarget;
+             uint32 const have = FoodStock(bot, cat);
+             if (have >= target / 2)
+                 continue;
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index 77b0212..7ba0df9 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -91,6 +91,9 @@ namespace
+         bool imTagwerk = false;
+         uint8 tagwerkArt = 0;        // SwLebensglut::TagwerkTaetigkeit, im Map-Thread gewählt
+         uint32 tagwerkSeit = 0, tagwerkMahlzeitAb = 0, tagwerkPlauderAb = 0;
++        // 0110 Glut-Abstimmung (SW-413)
++        uint32 verdauZeit = 0;       // Sättigung zuletzt um eine Stufe gesunken
++        uint32 nickerchenAb = 0;     // nächstes Nickerchen frühestens
+     };
+ 
+     std::mutex g_mx;
+@@ -548,7 +551,7 @@ namespace
+ 
+     // Mahlzeit verbuchen (unter g_mx): Glut anfachen, jede Mahlzeit seit dem Schlaf schwächer;
+     // 0 = zu kurz nach der letzten
+-    float MahlzeitGesperrt(Zustand& z, uint32 now, bool trinken)
++    float MahlzeitVerbuchen(Zustand& z, uint32 now, bool trinken)
+     {
+         if (z.glut < 0)
+             return 0;
+@@ -828,7 +831,7 @@ namespace
+                 if (bot->GetMoney() < preis)
+                     return;
+             }
+-            if (!MahlzeitGesperrt(z, now, trinken))
++            if (MahlzeitVerbuchen(z, now, trinken) <= 0.0f)
+                 return;
+             if (essen)
+             {
+@@ -896,6 +899,22 @@ namespace
+         d *= Verbrauch(bot) / 100.0f;
+         z.glut = std::max(0.0f, z.glut - d);
+ 
++        // SW 0110 (SW-413): Sättigung baut sich ab – je Mahlzeit.VerdauenMinuten ohne Mahlzeit wirkt die nächste eine
++        // Stufe stärker. Vorher erst nach dem Ausloggen: Bots blieben stundenlang bei 10 % Wirkung, nachts Glut 34–47.
++        if (uint32 const verdauen = U("Mahlzeit.VerdauenMinuten", 60) * 60)
++        {
++            uint32 const ab = std::max(z.letzteMahlzeit, z.verdauZeit);
++            if (z.mahlzeiten && !ab)
++                z.verdauZeit = now;
++            else if (z.mahlzeiten && now >= ab + verdauen)
++            {
++                uint32 const stufen = std::min<uint32>(z.mahlzeiten, (now - ab) / verdauen);
++                z.mahlzeiten = uint8(z.mahlzeiten - stufen);
++                z.verdauZeit = ab + stufen * verdauen;
++                z.geaendert = true;
++            }
++        }
++
+         // Schuldarbeit: Kämpfe und Quests verschuldeter Bots tilgen beim Kartell (Sammelaufträge, Botengänge)
+         if (z.lage == SwLebensglut::LAGE_VERSCHULDET && (z.kills || z.quests) && B("Schuldarbeit.Enable", true))
+         {
+@@ -1369,12 +1388,37 @@ namespace SwLebensglut
+             return;
+         {
+             std::lock_guard<std::mutex> lock(g_mx);
+-            if (!MahlzeitGesperrt(g_z[bot->GetGUID().GetCounter()], Now(), trinken))
++            if (MahlzeitVerbuchen(g_z[bot->GetGUID().GetCounter()], Now(), trinken) <= 0.0f)
+                 return;
+         }
+         Stat(trinken ? "mahlzeit_trinken" : "mahlzeit_essen", 1, 0);
+     }
+ 
++    // SW 0110 (SW-413): Nickerchen am Ende einer Tagwerk-Rast – etwas Glut, eine Stufe weniger satt. Im Gasthaus oder
++    // in der Stadt mehr als draußen (Lagerfeuer). Höchstens alle Nickerchen.AbstandMinuten. Setzt letzterSchlaf: die
++    // Weltkarte zeigt dann „hat geschlafen“ mit steigendem Pfeil (SW-408).
++    void Nickerchen(Player* bot)
++    {
++        if (!Betrifft(bot) || !B("Nickerchen.Enable", true))
++            return;
++        uint32 const now = Now();
++        bool const drinnen = bot->HasRestFlag(REST_FLAG_IN_TAVERN) || bot->HasRestFlag(REST_FLAG_IN_CITY);
++        {
++            std::lock_guard<std::mutex> lock(g_mx);
++            Zustand* z = Finde(bot);
++            if (!z || z->glut < 0 || now < z->nickerchenAb)
++                return;
++            z->nickerchenAb = now + U("Nickerchen.AbstandMinuten", 45) * 60;
++            float const punkte = float(drinnen ? U("Nickerchen.Punkte", 12) : U("Nickerchen.PunkteDraussen", 6));
++            z->glut = std::min(100.0f, z->glut + punkte);
++            z->letzterSchlaf = now;
++            if (z->mahlzeiten)
++                --z->mahlzeiten;
++            z->geaendert = true;
++        }
++        Stat(drinnen ? "nickerchen_drinnen" : "nickerchen_draussen", 1, 0);
++    }
++
+     void Hunger(Player* bot, bool trinken)
+     {
+         if (!Betrifft(bot))
+diff --git a/src/Ai/World/Rpg/SwLebensglut.h b/src/Ai/World/Rpg/SwLebensglut.h
+index fdd8594..3b1d6ee 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.h
++++ b/src/Ai/World/Rpg/SwLebensglut.h
+@@ -68,6 +68,8 @@ namespace SwLebensglut
+     void Mahlzeit(Player* bot, bool trinken);
+     // Rast ohne Essen – ersetzt die Notration (Map-Thread)
+     void Hunger(Player* bot, bool trinken);
++    // 0110 (SW-413): Nickerchen am Ende einer Tagwerk-Rast – etwas Glut, eine Stufe weniger satt (Map-Thread)
++    void Nickerchen(Player* bot);
+     // Feierabend: im Gasthaus (Zimmer bezahlt) oder draußen
+     void Schlaf(Player* bot, bool gasthaus);
+     // Welt-Thread: Pfandleihe beim Goblin – ein Taschengegenstand gegen Gold, true = need ist jetzt da

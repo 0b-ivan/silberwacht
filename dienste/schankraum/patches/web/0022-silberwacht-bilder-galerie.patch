@@ -1,0 +1,306 @@
+diff --git a/packages/client/src/interface/channels/text/Composition.tsx b/packages/client/src/interface/channels/text/Composition.tsx
+index cb25de7..453ad59 100644
+--- a/packages/client/src/interface/channels/text/Composition.tsx
++++ b/packages/client/src/interface/channels/text/Composition.tsx
+@@ -29,6 +29,8 @@ import {
+   MessageReplyPreview,
+ } from "@revolt/ui";
+ import { Symbol } from "@revolt/ui/components/utils/Symbol";
++
++import { SwGalerie } from "./SwGalerie";
+ import { useSearchSpace } from "@revolt/ui/components/utils/autoComplete";
+ 
+ interface Props {
+@@ -115,6 +117,9 @@ export function MessageComposition(props: Props) {
+   const [nodeReplacement, setNodeReplacement] =
+     createSignal<readonly [string | "_focus"]>();
+ 
++  // Silberwacht (SW-764): Bilder-Galerie offen?
++  const [galerie, setGalerie] = createSignal(false);
++
+   // bind this composition instance to the global node replacement signal
+   state.draft._setNodeReplacement = setNodeReplacement;
+   onCleanup(() => (state.draft._setNodeReplacement = undefined));
+@@ -384,6 +389,21 @@ export function MessageComposition(props: Props) {
+                 <Symbol>add</Symbol>
+               </IconButton>
+             </MessageBox.InlineIcon>
++            {/* Silberwacht (SW-764): Bilder aus dem Kanal oder dem Bildarchiv in die Nachricht holen */}
++            <MessageBox.InlineIcon>
++              <IconButton onPress={() => setGalerie(true)}>
++                <Symbol>photo_library</Symbol>
++              </IconButton>
++            </MessageBox.InlineIcon>
++            <Show when={galerie()}>
++              <SwGalerie
++                channel={props.channel}
++                onClose={() => setGalerie(false)}
++                onFiles={onFiles}
++                onText={(text) => setNodeReplacement([text])}
++                onUpload={addFile}
++              />
++            </Show>
+           </Show>
+         }
+         actionsEnd={
+diff --git a/packages/client/src/interface/channels/text/SwGalerie.tsx b/packages/client/src/interface/channels/text/SwGalerie.tsx
+new file mode 100644
+index 0000000..61728e5
+--- /dev/null
++++ b/packages/client/src/interface/channels/text/SwGalerie.tsx
+@@ -0,0 +1,255 @@
++/**
++ * Silberwacht (SW-764): Bilder-Galerie an der Eingabezeile, wie im Chatfenster der Website
++ * (docker/cms/features/schankraum-galerie.php). Reiter „Im Chat“ (Bilder dieses Kanals), „Bildarchiv“
++ * (REST sw/v1/schankraum-archiv) und „Hochladen“. Ein gewähltes Bild landet als Datei im Entwurf, Archivbilder
++ * bringen ihren Titel als Link ins Archiv mit – gesendet wird wie immer über den Entwurf.
++ */
++import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
++import { Portal } from "solid-js/web";
++
++import { Channel } from "stoat.js";
++
++type ChatBild = { vorschau: string; original: string; name: string; zeit: number };
++type ArchivBild = { id: number; t: string; k: string; g: string; w: number; h: number; u: string };
++type Auswahl = { vorschau: string; quelle: string; name: string; zeile: string; link?: string; text?: string };
++
++const ARCHIV = "/wp-json/sw/v1/schankraum-archiv?v=1";
++const STIL = `
++.sw-gal-hinter { position: fixed; inset: 0; z-index: 9000; display: flex; align-items: center; justify-content: center; padding: 16px;
++  background: rgba(0,0,0,.6); }
++.sw-gal { display: flex; flex-direction: column; width: min(760px, 100%); height: min(620px, 100%); overflow: hidden;
++  background: #0e0c0a; color: #f1e3cf; border: 1px solid rgba(226,176,74,.45); border-radius: 6px; box-shadow: 0 18px 50px rgba(0,0,0,.6);
++  font-family: var(--wp--preset--font-family--fira-sans, "Fira Sans"), system-ui, sans-serif; font-size: 14px; }
++.sw-gal button { font: inherit; color: inherit; cursor: pointer; }
++.sw-gal-kopf { display: flex; align-items: stretch; gap: 2px; padding: 0 8px; border-bottom: 1px solid rgba(226,176,74,.2); }
++.sw-gal-kopf h2 { margin: 0 14px 0 6px; align-self: center; font: 600 16px/1 Vollkorn, Georgia, serif; color: #e2b04a; }
++.sw-gal-kopf [role=tab] { padding: 12px 12px 9px; border: 0; border-bottom: 2px solid transparent; background: none; color: #b8aa92; }
++.sw-gal-kopf [role=tab]:hover { color: #efe2ca; }
++.sw-gal-kopf [aria-selected=true] { color: #f6ead3; font-weight: 700; border-bottom-color: #e2b04a; }
++.sw-gal-zu { margin-left: auto; padding: 4px 12px; border: 0; background: none; font-size: 22px !important; }
++.sw-gal-suche { padding: 10px 14px 0; }
++.sw-gal-suche input { width: 100%; box-sizing: border-box; height: 36px; padding: 0 12px; border: 1px solid rgba(226,176,74,.35); border-radius: 4px;
++  background: rgba(0,0,0,.35); color: #f1e3cf; font: inherit; }
++.sw-gal-suche input:focus { outline: none; border-color: rgba(226,176,74,.8); }
++.sw-gal-feld { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; scrollbar-width: thin; scrollbar-color: rgba(226,176,74,.4) transparent; }
++.sw-gal-raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
++.sw-gal-raster button { aspect-ratio: 1; padding: 0; overflow: hidden; border: 1px solid rgba(226,176,74,.22); border-radius: 4px; background: rgba(0,0,0,.4); }
++.sw-gal-raster button:hover, .sw-gal-raster button:focus-visible { border-color: rgba(226,176,74,.9); outline: none; }
++.sw-gal-raster img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s; }
++.sw-gal-raster button:hover img { transform: scale(1.05); }
++.sw-gal-leer { margin: 28px 8px; text-align: center; color: #9c8f78; }
++.sw-gal-fehler { color: #e88b74; }
++.sw-gal-mehr { display: block; margin: 12px auto 2px; padding: 6px 16px; border: 1px solid rgba(226,176,74,.45); border-radius: 4px; background: none; }
++.sw-gal-ablage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 100%; box-sizing: border-box;
++  padding: 20px; border: 1px dashed rgba(226,176,74,.45); border-radius: 6px; text-align: center; color: #b8aa92; }
++.sw-gal-ablage.ist-ziehen { border-color: #e2b04a; background: rgba(226,176,74,.08); }
++.sw-gal-knopf { padding: 8px 18px; border: 1px solid rgba(226,176,74,.9); border-radius: 4px; font-weight: 700; color: #1b130a !important;
++  background: linear-gradient(#f1c768, #c8902f); }
++.sw-gal-knopf:disabled { opacity: .55; cursor: wait; }
++.sw-gal-leise { padding: 8px 14px; border: 1px solid rgba(226,176,74,.4); border-radius: 4px; background: none; }
++.sw-gal-blick { display: flex; flex-direction: column; gap: 10px; height: 100%; }
++.sw-gal-blick figure { flex: 1; min-height: 0; margin: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.35); border-radius: 4px; }
++.sw-gal-blick figure img { max-width: 100%; max-height: 100%; object-fit: contain; }
++.sw-gal-blick p { margin: 0; color: #b8aa92; font-size: 13px; }
++.sw-gal-blick p b { color: #f1e3cf; }
++.sw-gal-tat { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
++.sw-gal-tat a { margin-left: auto; color: #c9b38a; font-size: 13px; }
++`;
++
++/** die ersten 10 Zeichen einer ULID sind die Zeit in ms (Crockford-Base32) */
++function ulidZeit(id: string) {
++  const A = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
++  let t = 0;
++  for (let i = 0; i < 10; i++) t = t * 32 + A.indexOf(id.charAt(i));
++  return t;
++}
++
++export function SwGalerie(props: {
++  channel: Channel;
++  onClose: () => void;
++  onFiles: (files: File[]) => void;
++  onText: (text: string) => void;
++  onUpload: () => void;
++}) {
++  const [reiter, setReiter] = createSignal<"chat" | "archiv" | "neu">("chat");
++  const [auswahl, setAuswahl] = createSignal<Auswahl>();
++  const [meldung, setMeldung] = createSignal("");
++  const [laedt, setLaedt] = createSignal(false);
++
++  // ---------------- Im Chat
++  const [chat, setChat] = createSignal<ChatBild[]>([]);
++  const [chatEnde, setChatEnde] = createSignal(false);
++  let vor = "";
++  async function chatLaden(neu?: boolean) {
++    if (neu) { vor = ""; setChat([]); setChatEnde(false); }
++    setLaedt(true); setMeldung("");
++    try {
++      const dazu: ChatBild[] = [];
++      for (let seite = 0; seite < 5 && dazu.length < 24; seite++) {
++        const liste = await props.channel.fetchMessages({ limit: 100, sort: "Latest", ...(vor ? { before: vor } : {}) } as never);
++        for (const m of liste) {
++          for (const a of m.attachments ?? []) {
++            if ((a.metadata as { type?: string } | undefined)?.type === "Image") {
++              dazu.push({ vorschau: a.previewUrl, original: a.originalUrl, name: a.filename ?? "Bild", zeit: ulidZeit(m.id) });
++            }
++          }
++        }
++        if (liste.length < 100) { setChatEnde(true); break; }
++        vor = liste[liste.length - 1].id;
++      }
++      setChat((c) => [...c, ...dazu]);
++    } catch {
++      setMeldung("Die Bilder ließen sich nicht laden.");
++    }
++    setLaedt(false);
++  }
++
++  // ---------------- Bildarchiv
++  const [q, setQ] = createSignal("");
++  const [archiv, setArchiv] = createSignal<ArchivBild[]>([]);
++  const [archivN, setArchivN] = createSignal(0);
++  let uhr = 0;
++  async function archivLaden(dazu?: boolean) {
++    const frage = q();
++    setLaedt(true); setMeldung("");
++    try {
++      const r = await fetch(`${ARCHIV}&q=${encodeURIComponent(frage)}&von=${dazu ? archiv().length : 0}`, { credentials: "same-origin" });
++      const d = (await r.json()) as { n: number; bilder: ArchivBild[] };
++      if (frage !== q()) return;
++      setArchivN(d.n || 0);
++      setArchiv((a) => [...(dazu ? a : []), ...(d.bilder || [])]);
++    } catch {
++      setMeldung("Das Bildarchiv antwortet gerade nicht.");
++    }
++    setLaedt(false);
++  }
++
++  createEffect(on(reiter, (r) => {
++    setAuswahl(undefined);
++    if (r === "chat" && !chat().length && !chatEnde()) chatLaden(true);
++    if (r === "archiv" && !archiv().length) archivLaden();
++  }));
++
++  // ---------------- Hochladen: Ziehen/Einfügen gehen direkt in den Entwurf
++  const [ziehen, setZiehen] = createSignal(false);
++  function bilder(liste?: FileList | null) {
++    const f = [...(liste ?? [])].filter((x) => x.type.startsWith("image/"));
++    if (f.length) { props.onFiles(f); props.onClose(); }
++  }
++  const einfuegen = (e: ClipboardEvent) => {
++    const f = e.clipboardData?.files;
++    if (f && [...f].some((x) => x.type.startsWith("image/"))) { e.preventDefault(); bilder(f); }
++  };
++  const taste = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); auswahl() ? setAuswahl(undefined) : props.onClose(); } };
++  onMount(() => { document.addEventListener("paste", einfuegen); document.addEventListener("keydown", taste, true); });
++  onCleanup(() => { document.removeEventListener("paste", einfuegen); document.removeEventListener("keydown", taste, true); clearTimeout(uhr); });
++
++  // ---------------- In den Entwurf
++  const [nimmt, setNimmt] = createSignal(false);
++  async function nehmen(a: Auswahl) {
++    setNimmt(true);
++    try {
++      const r = await fetch(a.quelle, { credentials: "same-origin" });
++      if (!r.ok) throw new Error(String(r.status));
++      const b = await r.blob();
++      props.onFiles([new File([b], a.name, { type: b.type || "image/jpeg" })]);
++      if (a.text) props.onText(a.text);
++      props.onClose();
++    } catch {
++      setMeldung("Das Bild ließ sich nicht laden. Versuch es gleich noch einmal.");
++      setNimmt(false);
++    }
++  }
++
++  return (
++    <Portal>
++      <style>{STIL}</style>
++      <div class="sw-gal-hinter" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
++        <div class="sw-gal" role="dialog" aria-label="Bilder">
++          <div class="sw-gal-kopf" role="tablist">
++            <h2>Bilder</h2>
++            <For each={[["chat", "Im Chat"], ["archiv", "Bildarchiv"], ["neu", "Hochladen"]] as const}>
++              {([id, name]) => (
++                <button type="button" role="tab" aria-selected={reiter() === id} onClick={() => setReiter(id)}>{name}</button>
++              )}
++            </For>
++            <button type="button" class="sw-gal-zu" title="Schließen (Esc)" aria-label="Schließen" onClick={props.onClose}>×</button>
++          </div>
++          <Show when={reiter() === "archiv" && !auswahl()}>
++            <div class="sw-gal-suche">
++              <input type="search" placeholder="Bildarchiv durchsuchen: Thrall, Karazhan, Skizze …" aria-label="Bildarchiv durchsuchen"
++                ref={(el) => setTimeout(() => el.focus(), 30)} value={q()}
++                onInput={(e) => { const v = e.currentTarget.value.trim(); clearTimeout(uhr); uhr = window.setTimeout(() => { setQ(v); archivLaden(); }, 250); }} />
++            </div>
++          </Show>
++          <div class="sw-gal-feld">
++            <Show when={meldung()}><p class="sw-gal-leer sw-gal-fehler">{meldung()}</p></Show>
++            <Show when={auswahl()} fallback={
++              <>
++                <Show when={reiter() === "chat"}>
++                  <Show when={chat().length} fallback={<p class="sw-gal-leer">{laedt() ? "Lade Bilder …" : "In diesem Kanal wurde noch kein Bild gepostet."}</p>}>
++                    <div class="sw-gal-raster">
++                      <For each={chat()}>{(b) => (
++                        <button type="button" title={b.name} onClick={() => {
++                          const w = new Date(b.zeit);
++                          setAuswahl({ vorschau: b.vorschau, quelle: b.original, name: b.name, link: b.original,
++                            zeile: `<b>${esc(b.name)}</b> · gepostet am ${w.toLocaleDateString("de-DE")}, ${w.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` });
++                        }}><img src={b.vorschau} alt={b.name} loading="lazy" /></button>
++                      )}</For>
++                    </div>
++                    <Show when={!chatEnde()}>
++                      <button type="button" class="sw-gal-mehr" disabled={laedt()} onClick={() => chatLaden()}>Ältere Bilder laden</button>
++                    </Show>
++                  </Show>
++                </Show>
++                <Show when={reiter() === "archiv"}>
++                  <Show when={archiv().length} fallback={<p class="sw-gal-leer">{laedt() ? "Lade das Bildarchiv …" : q() ? `Nichts gefunden zu „${q()}“.` : "Das Bildarchiv ist leer."}</p>}>
++                    <div class="sw-gal-raster">
++                      <For each={archiv()}>{(b) => (
++                        <button type="button" title={b.t} onClick={() => {
++                          const seite = `${location.origin}/bildarchiv/?bild=${b.id}`;
++                          const endung = (b.g.split("?")[0].split(".").pop() || "jpg").toLowerCase();
++                          setAuswahl({ vorschau: b.g, quelle: b.g, name: `bildarchiv-${b.id}.${endung}`, link: seite,
++                            text: `[${b.t.replace(/[[\]]/g, "").slice(0, 78)}](${seite}) `,
++                            zeile: `<b>${esc(b.t)}</b>${b.u ? " · " + esc(b.u) : ""}${b.w ? ` · ${b.w} × ${b.h}` : ""}` });
++                        }}><img src={b.k} alt={b.t} loading="lazy" /></button>
++                      )}</For>
++                    </div>
++                    <Show when={archiv().length < archivN()}>
++                      <button type="button" class="sw-gal-mehr" disabled={laedt()} onClick={() => archivLaden(true)}>Mehr laden (noch {archivN() - archiv().length})</button>
++                    </Show>
++                  </Show>
++                </Show>
++                <Show when={reiter() === "neu"}>
++                  <div class={`sw-gal-ablage${ziehen() ? " ist-ziehen" : ""}`}
++                    onDragOver={(e) => { e.preventDefault(); setZiehen(true); }} onDragLeave={() => setZiehen(false)}
++                    onDrop={(e) => { e.preventDefault(); setZiehen(false); bilder(e.dataTransfer?.files); }}>
++                    <span>Bild hierher ziehen oder mit Strg/⌘+V einfügen</span>
++                    <button type="button" class="sw-gal-knopf" onClick={() => { props.onUpload(); props.onClose(); }}>Datei wählen</button>
++                    <span>Das Bild kommt in deine Nachricht – schreib etwas dazu und sende wie immer.</span>
++                  </div>
++                </Show>
++              </>
++            }>
++              {(a) => (
++                <div class="sw-gal-blick">
++                  <figure><img src={a().vorschau} alt={a().name} /></figure>
++                  <p innerHTML={a().zeile} />
++                  <div class="sw-gal-tat">
++                    <button type="button" class="sw-gal-knopf" disabled={nimmt()} onClick={() => nehmen(a())}>{nimmt() ? "Wird geladen …" : "In die Nachricht"}</button>
++                    <button type="button" class="sw-gal-leise" onClick={() => setAuswahl(undefined)}>Zurück</button>
++                    <Show when={a().link}><a href={a().link} target="_blank" rel="noopener">{reiter() === "archiv" ? "Im Bildarchiv" : "Groß öffnen"} ↗</a></Show>
++                  </div>
++                </div>
++              )}
++            </Show>
++          </div>
++        </div>
++      </div>
++    </Portal>
++  );
++}
++
++function esc(s: string) {
++  return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
++}

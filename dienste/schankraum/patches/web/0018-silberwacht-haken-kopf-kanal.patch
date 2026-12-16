@@ -1,0 +1,44 @@
+diff --git a/packages/client/src/interface/navigation/channels/ServerSidebar.tsx b/packages/client/src/interface/navigation/channels/ServerSidebar.tsx
+--- a/packages/client/src/interface/navigation/channels/ServerSidebar.tsx
++++ b/packages/client/src/interface/navigation/channels/ServerSidebar.tsx
+@@ -566,6 +566,9 @@
+         size="normal"
+         data-unread={props.channel.unread ? "" : undefined}
+         data-mentions={props.channel.mentions?.size || undefined}
++        // Silberwacht: feste Haken fürs CMS-Stylesheet (Chip-Knöpfe, SW-756)
++        data-sw-kanal={props.channel.isVoice ? "sprache" : "text"}
++        data-sw-aktiv={props.active ? "ja" : undefined}
+         alert={alertState()}
+         attention={attentionState()}
+         icon={
+diff --git a/packages/client/components/ui/components/layout/Header.tsx b/packages/client/components/ui/components/layout/Header.tsx
+--- a/packages/client/components/ui/components/layout/Header.tsx
++++ b/packages/client/components/ui/components/layout/Header.tsx
+@@ -1,3 +1,4 @@
++import { ComponentProps } from "solid-js";
+ import { styled } from "styled-system/jsx";
+ 
+ export interface Props {
+@@ -10,7 +11,7 @@
+ /**
+  * Header component
+  */
+-export const Header = styled("div", {
++const HeaderBase = styled("div", {
+   base: {
+     gap: "10px",
+     flex: "0 auto",
+@@ -84,6 +85,13 @@
+ });
+ 
+ /**
++ * Silberwacht: fester Haken data-sw-kopf fürs CMS-Stylesheet (Kopfleiste, SW-756)
++ */
++export const Header = (props: ComponentProps<typeof HeaderBase>) => (
++  <HeaderBase data-sw-kopf={props.placement ?? "primary"} {...props} />
++);
++
++/**
+  * Position an element below a floating header
+  *
+  * Ensure you place a div inside to make the positioning work

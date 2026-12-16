@@ -1,0 +1,161 @@
+SW (15.11.2026): Während einer Belagerung ruht der Stadtbetrieb.
+
+Alle Nicht-Kämpfer der belagerten Stadt ziehen sich zurück (verschwinden, 20 % mit einem Satz): Händler,
+Questgeber, Lehrer, Bank, Auktionator, Gastwirt, Flugmeister, Stall-/Kampfmeister und Bürger (Humanoide). Es
+bleiben Wachen (Wachen-Flag), Elite (Königsgarde, Kor'kron, Anführer), Geistheiler, Kämpfende und alles, was nicht
+aus der Welt-DB stammt (Beschwörungen, Wachdienst-Soldaten, Belagerungstruppen). Während der Ansprache leert sich
+die Stadt über CitySiege.CityShutdown.Spread (90 s), danach sofort; alle 3 s wird nachgeprüft (auch neu geladene
+Gitter). DespawnOrUnsummon mit Respawn-Zeit = Restzeit + 2 min; bei Belagerungsende holt Respawn(true) alle sofort
+zurück. Schalter: CitySiege.CityShutdown.Enabled (1).
+
+diff --git a/src/mod-city-siege.cpp b/src/mod-city-siege.cpp
+index 55375e9..f9585a3 100644
+--- a/src/mod-city-siege.cpp
++++ b/src/mod-city-siege.cpp
+@@ -219,7 +219,10 @@ static std::string g_RPScriptsHorde = "The Horde has come to claim {CITY}! Your
+ // SW (Patch 0004): Gegenrede des Stadtanführers (verteidigende Fraktion), abwechselnd mit der Rede der Angreifer
+ static std::string g_RPDefendAlliance = "Bürger von {CITY}, hört mich an! Die Horde steht vor unseren Toren!;Wir haben diese Mauern mit unserem Blut errichtet, und mit unserem Blut werden wir sie halten!;Wachen, auf die Wälle! Heiler, zum Thronsaal! Niemand weicht zurück!;Sie halten uns für schwach. Zeigen wir ihnen, was die Allianz ist!;Für {CITY}! Für die Allianz! Stellt euch ihnen entgegen!|Die Horde wagt es, {CITY} anzugreifen? Dann soll sie unsere Antwort hören!;Ich habe gegen Dämonen und Drachen gestanden. Diese Belagerung wird uns nicht brechen!;Helden von {CITY}! Eure Familien schlafen hinter diesen Mauern, schützt sie!;Das Licht ist mit uns. Keine Klinge der Horde erreicht diesen Thron!;Zu den Waffen! Heute schreiben wir Geschichte!|Späher melden ein Heer der Horde vor {CITY}. Sie kommen, um uns zu brechen.;Doch {CITY} ist nie gefallen, und heute wird es nicht anders sein!;Jeder, der ein Schwert tragen kann, tritt in die Reihen!;Haltet die Brücken, haltet die Tore, haltet die Linie!;Für {CITY} und für die Allianz! Vorwärts!";
+ static std::string g_RPDefendHorde = "Krieger von {CITY}! Die Allianz kriecht vor unsere Tore!;Sie nennen uns Wilde. Heute lernen sie, wie Wilde ihre Heimat verteidigen!;Grunzer, auf die Mauern! Schamanen, ruft die Geister! Niemand weicht!;Jeder Fußbreit dieser Stadt wurde mit dem Blut der Horde erkämpft, und wir geben ihn nicht her!;Lok'tar Ogar! Für {CITY}! Für die Horde!|Die Allianz glaubt, sie könne {CITY} nehmen? Soll sie es versuchen!;Unsere Ahnen wachen über uns. Ihre Geister kämpfen an unserer Seite!;Brüder und Schwestern der Horde, steht zusammen, stark wie ein einziger Krieger!;Wer an diesen Mauern fällt, fällt mit Ehre!;Blut und Donner! Zerschmettert sie!|Die Späher haben nicht gelogen. Ein Heer der Allianz steht vor {CITY}.;Sie bringen ihr Licht und ihre Paladine. Wir bringen unsere Äxte!;Haltet die Tore! Kein Mensch, kein Zwerg, kein Elf setzt einen Fuß in diese Halle!;Heute zeigt die Horde, warum man sie fürchtet!;Für die Horde! Für {CITY}!";
+-static float g_RPTalkRange = 1200.0f; // Reden sollen in der ganzen Stadt zu hören sein (Schreien reicht nur 300 m)
++static float g_RPTalkRange = 1200.0f;
++// SW (Patch 0005): Stadtbetrieb ruht – Nicht-Kämpfer ziehen sich während der Belagerung in ihre Häuser zurück
++static bool g_CityShutdownEnabled = true;
++static uint32 g_CityShutdownSpread = 90; // Sekunden, über die sich die Stadt während der Ansprache leert // Reden sollen in der ganzen Stadt zu hören sein (Schreien reicht nur 300 m)
+ 
+ #ifdef MOD_PLAYERBOTS
+ // Playerbot Integration
+@@ -324,6 +327,9 @@ struct SiegeEvent
+     bool nextRPDefender = false; // abwechselnd Angreifer / Verteidiger
+     uint32 attackerKills = 0; // SW (Patch 0004): gefallene Verteidiger (NPCs + Bots) fürs Addon
+     uint32 defenderKills = 0; // gefallene Angreifer (NPCs + Bots)
++    std::unordered_map<ObjectGuid, uint32> pendingWithdraw; // SW (Patch 0005): NPC -> Zeitpunkt des Rückzugs (0 = schon weg)
++    std::vector<ObjectGuid> withdrawnNpcs;                   // nach der Belagerung wieder holen
++    uint32 lastCitySweep = 0;
+     std::unordered_map<ObjectGuid, uint32> creatureWaypointProgress; // Tracks which waypoint each creature is on (attackers and defenders)
+     
+     // Playerbot participants
+@@ -579,6 +585,98 @@ void RespawnCityLeaderIfNeeded(const CityData& city, const SiegeEvent& event)
+     }
+ }
+ 
++// ---------------------------------------------------------------- SW (Patch 0005): Stadtbetrieb ruht
++// Während einer Belagerung ziehen sich alle Nicht-Kämpfer der belagerten Stadt zurück (verschwinden): Händler,
++// Questgeber, Lehrer, Bank, Auktionator, Gastwirt, Flugmeister, Bürger. Es bleiben Wachen (Wachen-Flag), Elite
++// (Königsgarde, Kor'kron, Anführer), Geistheiler, Kämpfende und alles, was nicht aus der Welt-DB stammt
++// (Beschwörungen, Wachdienst-Soldaten, Belagerungstruppen). Nach der Belagerung kommen alle zurück.
++static uint32 const kSwCityZone[CITY_MAX] = { 1519, 1537, 1657, 3557, 1637, 1497, 1638, 3487 };
++
++static std::vector<std::string> const kSwRueckzug = {
++    "Ich verriegle meinen Laden, bis das vorbei ist!", "Schnell, rein ins Haus!", "Kein Handel mehr heute, die Stadt wird belagert!",
++    "Ich verstecke mich im Keller...", "Kommt wieder, wenn die Belagerung vorbei ist!", "Türen zu, Fenster zu!",
++    "Bei allen Göttern, ich muss hier weg!", "Die Kinder! Wo sind die Kinder?", "Ich bin kein Kämpfer, ich bin weg!" };
++
++static bool SwSiegeIsCivilian(Creature* c)
++{
++    CreatureTemplate const* t = c->GetCreatureTemplate();
++    if (!t || c->IsGuard() || t->rank != CREATURE_ELITE_NORMAL)
++        return false;
++    if (c->HasNpcFlag(NPCFlags(UNIT_NPC_FLAG_SPIRITHEALER | UNIT_NPC_FLAG_SPIRITGUIDE)))
++        return false;
++    uint32 const service = UNIT_NPC_FLAG_QUESTGIVER | UNIT_NPC_FLAG_TRAINER | UNIT_NPC_FLAG_TRAINER_CLASS |
++        UNIT_NPC_FLAG_TRAINER_PROFESSION | UNIT_NPC_FLAG_VENDOR_MASK | UNIT_NPC_FLAG_VENDOR_FOOD | UNIT_NPC_FLAG_REPAIR |
++        UNIT_NPC_FLAG_FLIGHTMASTER | UNIT_NPC_FLAG_INNKEEPER | UNIT_NPC_FLAG_BANKER | UNIT_NPC_FLAG_PETITIONER |
++        UNIT_NPC_FLAG_TABARDDESIGNER | UNIT_NPC_FLAG_BATTLEMASTER | UNIT_NPC_FLAG_AUCTIONEER | UNIT_NPC_FLAG_STABLEMASTER |
++        UNIT_NPC_FLAG_GUILD_BANKER;
++    return c->HasNpcFlag(NPCFlags(service)) || t->type == CREATURE_TYPE_HUMANOID;
++}
++
++static void SwSiegeCitySweep(SiegeEvent& event)
++{
++    if (!g_CityShutdownEnabled || event.cityId >= CITY_MAX)
++        return;
++    uint32 const now = time(nullptr);
++    if (now - event.lastCitySweep < 3)
++        return;
++    event.lastCitySweep = now;
++
++    CityData const& city = g_Cities[event.cityId];
++    Map* map = sMapMgr->FindMap(city.mapId, 0);
++    if (!map)
++        return;
++    uint32 const zone = kSwCityZone[event.cityId];
++    uint32 const spread = event.cinematicPhase ? g_CityShutdownSpread : 5;
++
++    // neue Kandidaten (auch Gitter, die erst während der Belagerung laden)
++    for (auto const& pair : map->GetCreatureBySpawnIdStore())
++    {
++        Creature* c = pair.second;
++        if (!c || !c->IsInWorld() || !c->IsAlive() || c->GetZoneId() != zone)
++            continue;
++        ObjectGuid const guid = c->GetGUID();
++        if (guid == event.cityLeaderGuid || event.pendingWithdraw.count(guid) || !SwSiegeIsCivilian(c))
++            continue;
++        event.pendingWithdraw[guid] = now + urand(0, spread);
++    }
++
++    // fällige Rückzüge
++    uint32 const rest = event.endTime > now ? event.endTime - now : 0;
++    for (auto& [guid, due] : event.pendingWithdraw)
++    {
++        if (due == 0 || now < due)
++            continue;
++        Creature* c = map->GetCreature(guid);
++        if (!c || !c->IsAlive())
++        {
++            due = 0;
++            continue;
++        }
++        if (c->IsInCombat())
++        {
++            due = now + 10; // erst den Kampf zu Ende
++            continue;
++        }
++        due = 0;
++        if (urand(0, 99) < 20)
++            c->Say(kSwRueckzug[urand(0, kSwRueckzug.size() - 1)], LANG_UNIVERSAL);
++        c->DespawnOrUnsummon(3000ms, Seconds(rest + 120));
++        event.withdrawnNpcs.push_back(guid);
++    }
++}
++
++static void SwSiegeCityRestore(SiegeEvent& event)
++{
++    if (event.cityId < CITY_MAX)
++        if (Map* map = sMapMgr->FindMap(g_Cities[event.cityId].mapId, 0))
++            for (ObjectGuid const& guid : event.withdrawnNpcs)
++                if (Creature* c = map->GetCreature(guid))
++                    if (!c->IsAlive())
++                        c->Respawn(true);
++    event.withdrawnNpcs.clear();
++    event.pendingWithdraw.clear();
++}
++
+ void FinalizeSiegeCleanup(SiegeEvent& event, const std::string& winnerForAddon,
+     bool respawnLeader = true)
+ {
+@@ -595,6 +693,7 @@ void FinalizeSiegeCleanup(SiegeEvent& event, const std::string& winnerForAddon,
+ #ifdef MOD_PLAYERBOTS
+     SwSiegeChatterEnd(event, winnerForAddon);
+ #endif
++    SwSiegeCityRestore(event); // SW (Patch 0005)
+     DeactivatePlayerbotsFromSiege(event);
+ 
+     event.creatureWaypointProgress.clear();
+@@ -778,6 +877,8 @@ void LoadCitySiegeConfiguration()
+     g_RPDefendAlliance = sConfigMgr->GetOption<std::string>("CitySiege.RPDefend.Alliance", g_RPDefendAlliance);
+     g_RPDefendHorde = sConfigMgr->GetOption<std::string>("CitySiege.RPDefend.Horde", g_RPDefendHorde);
+     g_RPTalkRange = sConfigMgr->GetOption<float>("CitySiege.RP.TalkRange", 1200.0f);
++    g_CityShutdownEnabled = sConfigMgr->GetOption<bool>("CitySiege.CityShutdown.Enabled", true);
++    g_CityShutdownSpread = sConfigMgr->GetOption<uint32>("CitySiege.CityShutdown.Spread", 90);
+ 
+ #ifdef MOD_PLAYERBOTS
+     // Playerbot Integration
+@@ -4241,6 +4342,8 @@ void UpdateSiegeEvents(uint32 /*diff*/)
+             }
+         }
+ 
++        SwSiegeCitySweep(event); // SW (Patch 0005): Stadtbetrieb ruht
++
+ #ifdef MOD_PLAYERBOTS
+         // Handle bot death tracking and respawning
+         if (!event.cinematicPhase)

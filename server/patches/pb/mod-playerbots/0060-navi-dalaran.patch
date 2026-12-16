@@ -1,0 +1,35 @@
+SW 0060: Dalaran im Navi – Teleportkristalle Violetter Stand ↔ Dalaran und die Stadtportale hinaus
+
+Dalaran schwebt über dem Kristallsangwald; die 28 Wegenetz-Knoten der Stadt hängen nicht am Boden. Spieler kommen über
+den Teleportkristall am Violetten Stand hinein (gameobject 191230) und über den Kristall in der Stadt zurück (191229),
+oder fliegen zu Krasus' Landeplatz. Das Navi kennt jetzt beide Kristalle und die Stadtportale hinaus
+(Allianz, Silberne Enklave: Sturmwind, Eisenschmiede, Darnassus, Exodar, Shattrath; Horde, Sonnenhäscher-Refugium:
+Orgrimmar, Donnerfels, Unterstadt, Silbermond, Shattrath) – nur mit WotLK (Erweiterung 2), Ziele aus
+spell_target_position. Flüge nach Krasus' Landeplatz kennt das Navi schon über die Flugmeister.
+
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 1c52919..4db78e8 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -238,6 +238,21 @@ namespace
+         {4352, 530, 0.0f, 0.0f, 0.0f, "Dunkles Portal → Verwüstete Lande", 0, 0, 0, 0, 3, 1, PB_KEINE, true},
+         {0, 0, 1805.8f, 348.9f, 70.9f, "Kugel der Translokation → Silbermond", 530, 10021.0f, -7014.2f, 49.7f, 2, 1, PB_KEINE, true},
+         {0, 530, 10032.4f, -7000.3f, 61.3f, "Kugel der Translokation → Unterstadt", 0, 1807.5f, 346.5f, 71.0f, 2, 1, PB_KEINE, true},
++        // SW 0060 Dalaran (schwebt über dem Kristallsangwald, zu Fuß nicht erreichbar): Teleportkristalle Violetter Stand ↔
++        // Dalaran (gameobject 191230/191229, Ziel wie „Teleport: Dalaran“ 53140) und die Stadtportale hinaus
++        // (gameobject Typ 22, Ziele aus spell_target_position; Allianz Silberne Enklave, Horde Sonnenhäscher-Refugium)
++        {0, 571, 5731.3f, 1014.8f, 174.5f, "Kristall Violetter Stand → Dalaran", 571, 5807.8f, 588.3f, 661.5f, 3, 2, PB_KEINE, true},
++        {0, 571, 5807.8f, 588.2f, 652.4f, "Kristall Dalaran → Violetter Stand", 571, 5735.0f, 1010.0f, 174.6f, 3, 2, PB_KEINE, true},
++        {0, 571, 5719.2f, 719.7f, 641.7f, "Dalaran → Sturmwind", 0, -9003.5f, 870.0f, 29.6f, 1, 2, PB_KEINE, true},
++        {0, 571, 5712.7f, 724.8f, 641.7f, "Dalaran → Eisenschmiede", 0, -4613.6f, -915.4f, 501.1f, 1, 2, PB_KEINE, true},
++        {0, 571, 5706.2f, 730.1f, 641.7f, "Dalaran → Darnassus", 1, 9660.8f, 2513.6f, 1331.7f, 1, 2, PB_KEINE, true},
++        {0, 571, 5699.6f, 735.5f, 641.8f, "Dalaran → Exodar", 530, -4029.9f, -11572.2f, -138.3f, 1, 2, PB_KEINE, true},
++        {0, 571, 5697.5f, 744.9f, 641.8f, "Dalaran → Shattrath (Allianz)", 530, -1823.7f, 5417.0f, -12.4f, 1, 2, PB_KEINE, true},
++        {0, 571, 5925.9f, 593.2f, 640.6f, "Dalaran → Orgrimmar", 1, 1469.8f, -4221.5f, 59.0f, 2, 2, PB_KEINE, true},
++        {0, 571, 5945.8f, 577.4f, 640.6f, "Dalaran → Donnerfels", 1, -965.0f, 283.4f, 111.2f, 2, 2, PB_KEINE, true},
++        {0, 571, 5934.7f, 590.7f, 640.6f, "Dalaran → Unterstadt", 0, 1773.5f, 61.1f, -46.3f, 2, 2, PB_KEINE, true},
++        {0, 571, 5947.0f, 568.5f, 640.6f, "Dalaran → Silbermond", 530, 9998.5f, -7106.8f, 47.7f, 2, 2, PB_KEINE, true},
++        {0, 571, 5941.7f, 584.9f, 640.6f, "Dalaran → Shattrath (Horde)", 530, -1904.8f, 5443.4f, -12.4f, 2, 2, PB_KEINE, true},
+     };
+ 
+     // Ziel eines Portals (AreaTrigger-Ziel oder fest)

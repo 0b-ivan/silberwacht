@@ -1,0 +1,69 @@
+SW 0061: Berufe je Zeitalter – Juwelierskunst erst ab TBC, Inschriftenkunde erst ab WotLK
+
+Im Prolog hatten Live am 25.11.2026 381 Zufallsbots Juwelierskunst und 329 Inschriftenkunde (Berufe aus TBC und
+WotLK). InitTradeSkills vergibt sie jetzt erst ab Höchststufe 61 bzw. 71; wer sie vorher hat, legt sie beim nächsten
+Auffrischen (Refresh → InitSkills → InitTradeSkills) ab und bekommt einen passenden Classic-Beruf aus der Paartabelle
+(Klasse bzw. Zufall). Mit dem Zeitalterwechsel kommen die Berufe von selbst wieder in die Auswahl.
+User-Entscheidung 25.11.2026: „Berufe classic umstellen, bis es neue gibt“.
+
+diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFactory.cpp
+index fbaed87..1c854fb 100644
+--- a/src/Bot/Factory/PlayerbotFactory.cpp
++++ b/src/Bot/Factory/PlayerbotFactory.cpp
+@@ -3096,11 +3096,40 @@ void PlayerbotFactory::InitTradeSkills()
+                                                               ? GetClassProfessionPairs(bot)
+                                                               : GetRandomProfessionPairs();
+ 
++    // SW 0061: Berufe je Zeitalter – Juwelierskunst gibt es erst mit TBC (Höchststufe über 60), Inschriftenkunde erst mit
++    // WotLK (über 70). Bis dahin vergibt die Fabrik sie nicht, und wer sie hat, verliert sie beim nächsten Auffrischen und
++    // lernt einen passenden Classic-Beruf (Live 25.11.2026 im Prolog: 381 Juweliere, 329 Inschriftenkundige).
++    uint32 const swCap = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
++    auto swEraAllowed = [swCap](uint16 skillId)
++    {
++        if (skillId == SKILL_JEWELCRAFTING)
++            return swCap > 60;
++        if (skillId == SKILL_INSCRIPTION)
++            return swCap > 70;
++        return true;
++    };
++    professionPairs.erase(std::remove_if(professionPairs.begin(), professionPairs.end(),
++                                         [&](WeightedProfessionPair const& w)
++                                         { return !swEraAllowed(w.firstSkill) || !swEraAllowed(w.secondSkill); }),
++                          professionPairs.end());
++    if (!swEraAllowed(firstSkill))
++        firstSkill = 0;
++    if (!swEraAllowed(secondSkill))
++        secondSkill = 0;
++
+     std::vector<uint16> knownPrimarySkills;
++    std::vector<uint16> swEraForeign;
+     for (uint32 tradeSkill : tradeSkills)
+     {
+         if (IsPrimaryTradeSkill(tradeSkill) && bot->HasSkill(tradeSkill))
++        {
++            if (!swEraAllowed(static_cast<uint16>(tradeSkill)))
++            {
++                swEraForeign.push_back(static_cast<uint16>(tradeSkill));
++                continue;
++            }
+             knownPrimarySkills.push_back(static_cast<uint16>(tradeSkill));
++        }
+     }
+ 
+     std::vector<uint16> primarySkills;
+@@ -3183,6 +3212,15 @@ void PlayerbotFactory::InitTradeSkills()
+         if (std::find(primarySkills.begin(), primarySkills.end(), skillId) == primarySkills.end())
+             bot->SetSkill(skillId, 0, 0, 0);
+     }
++    // SW 0061: Beruf aus einem späteren Zeitalter ablegen (Fertigkeit samt Rezepten, dazu der Berufszauber)
++    for (uint16 skillId : swEraForeign)
++    {
++        bot->SetSkill(skillId, 0, 0, 0);
++        if (uint32 const starter = GetProfessionStarterSpell(skillId))
++            if (bot->HasSpell(starter))
++                bot->removeSpell(starter, SPEC_MASK_ALL, false);
++        LOG_DEBUG("playerbots", "SW Berufe: {} legt Beruf {} ab (Höchststufe {})", bot->GetName(), skillId, swCap);
++    }
+ 
+     SetRandomSkill(SKILL_FIRST_AID);
+     SetRandomSkill(SKILL_FISHING);

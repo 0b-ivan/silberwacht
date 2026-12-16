@@ -1,0 +1,131 @@
+--- a/src/api/pbc_http_handlers.h
++++ b/src/api/pbc_http_handlers.h
+@@ -38,6 +38,10 @@
+ // Returns nullptr if the character is not online.
+ Player* FindOnlineCharacter(uint64_t guid);
+ 
++// SW: account of the real player a bot is grouped with (0 = none). Lets the web app show and manage
++// companion bots from other (random bot) accounts that are in the player's group.
++uint32_t PBC_CompanionOwnerAccount(uint64_t guid);
++
+ // Parse :guid from URL params. Returns 0 on failure (and sets 400 status).
+ uint64_t ParseGuidParam(const pbc_httplib::Request& req, pbc_httplib::Response& res);
+ 
+--- a/src/api/pbc_http_handlers.cpp
++++ b/src/api/pbc_http_handlers.cpp
+@@ -202,6 +202,23 @@
+ // belongs to a different account.
+ // ===========================================================================
+ 
++uint32_t PBC_CompanionOwnerAccount(uint64_t guid)
++{
++    Player* bot = FindOnlineCharacter(guid);
++    if (!bot || !bot->IsInWorld() || !PBC_IsBotSession(bot->GetSession()))
++        return 0;
++    Group* grp = bot->GetGroup();
++    if (!grp)
++        return 0;
++    for (GroupReference* ref = grp->GetFirstMember(); ref; ref = ref->next())
++    {
++        Player* member = ref->GetSource();
++        if (member && member != bot && member->IsInWorld() && PBC_IsRealPlayerSession(member->GetSession()))
++            return member->GetSession()->GetAccountId();
++    }
++    return 0;
++}
++
+ static bool VerifyCharOwnership(uint64_t charGuid, uint32_t accountId,
+                                 httplib::Response& res)
+ {
+@@ -212,7 +229,8 @@
+         res.set_content("{\"error\":\"Character not found\"}", "application/json");
+         return false;
+     }
+-    if (charAccount != accountId)
++    // SW: companion bots in the player's group count as the player's characters
++    if (charAccount != accountId && PBC_CompanionOwnerAccount(charGuid) != accountId)
+     {
+         res.status = 403;
+         res.set_content("{\"error\":\"Character does not belong to your account\"}", "application/json");
+@@ -242,7 +260,8 @@
+     }
+ 
+     WorldSession* session = bot->GetSession();
+-    bool isOwnCharacter = (sCharacterCache->GetCharacterAccountIdByGuid(ObjectGuid(charGuid)) == authInfo.accountId);
++    bool isOwnCharacter = (sCharacterCache->GetCharacterAccountIdByGuid(ObjectGuid(charGuid)) == authInfo.accountId) ||
++                          PBC_CompanionOwnerAccount(charGuid) == authInfo.accountId;
+     if (!session || (PBC_IsBotSession(session) && !isOwnCharacter))
+     {
+         res.status = 400;
+@@ -413,6 +432,29 @@
+         } while (result->NextRow());
+     }
+ 
++    // SW: companion bots grouped with this account's player (random bots from other accounts) are listed too,
++    // so the party panel can show them (the frontend only shows party members from this list)
++    if (Player* player = FindOnlinePlayerForAccount(authInfo.accountId))
++        if (Group* grp = player->GetGroup())
++            for (GroupReference* ref = grp->GetFirstMember(); ref; ref = ref->next())
++            {
++                Player* member = ref->GetSource();
++                if (!member || member == player || !member->IsInWorld() || !PBC_IsBotSession(member->GetSession()))
++                    continue;
++                if (sCharacterCache->GetCharacterAccountIdByGuid(member->GetGUID()) == authInfo.accountId)
++                    continue; // already listed above
++                json charJson;
++                charJson["guid"]      = member->GetGUID().GetCounter();
++                charJson["name"]      = member->GetName();
++                charJson["gender"]    = HttpGenderStr(member->getGender());
++                charJson["race"]      = HttpRaceStr(member->getRace());
++                charJson["class"]     = HttpClassStr(member->getClass());
++                charJson["level"]     = member->GetLevel();
++                charJson["is_online"] = true;
++                charJson["is_player"] = false;
++                chars.push_back(charJson);
++            }
++
+     json response;
+     response["account"]     = authInfo.accountName;
+     response["account_id"]  = authInfo.accountId;
+@@ -459,7 +501,8 @@
+         uint32_t memberAccount = sCharacterCache->GetCharacterAccountIdByGuid(ObjectGuid(memberGuid));
+ 
+         // Only include characters belonging to the authenticated account
+-        if (memberAccount == authInfo.accountId)
++        // SW: plus bots grouped with this player (random bot companions)
++        if (memberAccount == authInfo.accountId || PBC_IsBotSession(member->GetSession()))
+             partyGuids.push_back(memberGuid);
+     }
+ 
+@@ -1355,8 +1398,8 @@
+         uint32_t memberAccount = sCharacterCache->GetCharacterAccountIdByGuid(ObjectGuid(memberGuid));
+ 
+         // Only narrate to characters belonging to the authenticated account
+-        if (memberAccount != authInfo.accountId)
+-            continue;
++        // SW: bots in the player's group count as companions (the loop already skips non-bots)
++        (void)memberAccount;
+ 
+         owners.push_back(memberGuid);
+         ++count;
+@@ -1410,7 +1453,7 @@
+ 
+     // Verify target belongs to the authenticated account
+     uint32_t targetAccount = sCharacterCache->GetCharacterAccountIdByGuid(ObjectGuid(charGuid));
+-    if (targetAccount != authInfo.accountId)
++    if (targetAccount != authInfo.accountId && PBC_CompanionOwnerAccount(charGuid) != authInfo.accountId)
+     {
+         res.status = 403;
+         res.set_content("{\"error\":\"Character does not belong to your account\"}", "application/json");
+--- a/src/api/pbc_http_server.cpp
++++ b/src/api/pbc_http_server.cpp
+@@ -96,6 +96,9 @@
+ // Look up the account ID for a character GUID.
+ static uint32_t GetAccountIdByGuid(uint64_t guid)
+ {
++    // SW: live updates of a companion bot go to the player it is grouped with
++    if (uint32_t owner = PBC_CompanionOwnerAccount(guid))
++        return owner;
+     uint32_t accountId = sCharacterCache->GetCharacterAccountIdByGuid(ObjectGuid(guid));
+     return accountId;
+ }

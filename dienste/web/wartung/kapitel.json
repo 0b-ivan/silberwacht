@@ -1,0 +1,467 @@
+{
+ "quelle": "lua_scripts/Wissensdatenbank/Kapitel.lua (tools/wartung_kapitel.py)",
+ "kapitel": [
+  {
+   "phase": "1_19",
+   "titel": "Die Bruderschaft der Defias",
+   "satz": "Azeroth ist jung, die Helden stehen am Anfang – und in Westfall schmiedet die Bruderschaft der Defias ihre Pläne.",
+   "neu": [
+    "Höchststufe 19",
+    "Dungeons: Todesminen, Flammenschlund",
+    "Feste im Jahreslauf: Braufest, Schlotternächte, Liebe liegt in der Luft, Sonnenwende mit Ahune"
+   ],
+   "akt": "Prolog",
+   "aktname": "Die Welt erwacht",
+   "zeitalter": "Classic"
+  },
+  {
+   "phase": "20_29",
+   "titel": "Gnomeregan",
+   "satz": "Die Hauptstadt der Gnome liegt verstrahlt unter Dun Morogh – und ihr Verräter wartet in den Tiefen.",
+   "neu": [
+    "Höchststufe 29",
+    "Dungeons: Gnomeregan, Burg Schattenfang, Höhlen des Wehklagens, Tiefschwarze Grotte, Kral der Klingenhauer, das Verlies"
+   ],
+   "akt": "Prolog",
+   "aktname": "Die Welt erwacht",
+   "zeitalter": "Classic"
+  },
+  {
+   "phase": "30_39",
+   "titel": "Der Scharlachrote Kreuzzug",
+   "satz": "In Tirisfal führt der Scharlachrote Kreuzzug seinen Feldzug gegen alles, was die Seuche berührt hat.",
+   "neu": [
+    "Höchststufe 39",
+    "Dungeons: Scharlachrotes Kloster, Uldaman, Hügel der Klingenhauer"
+   ],
+   "akt": "Prolog",
+   "aktname": "Die Welt erwacht",
+   "zeitalter": "Classic"
+  },
+  {
+   "phase": "40_49",
+   "titel": "Der versunkene Tempel",
+   "satz": "Im Sumpf des Elends regt sich der Blutgott Hakkar – noch ist er nur ein Schatten im versunkenen Tempel.",
+   "neu": [
+    "Höchststufe 49",
+    "Dungeons: Tempel von Atal'Hakkar, Zul'Farrak, Maraudon",
+    "Duale Talentspezialisierung ab Stufe 40 für 500 Gold"
+   ],
+   "akt": "Prolog",
+   "aktname": "Die Welt erwacht",
+   "zeitalter": "Classic"
+  },
+  {
+   "phase": "50_59_1",
+   "titel": "Pest und Dunkeleisen",
+   "satz": "In den Pestländern herrscht die Geißel, unter dem Schwarzfels Imperator Thaurissan – die alte Welt zeigt ihre dunkelsten Orte.",
+   "neu": [
+    "Höchststufe 59",
+    "Dungeons: Schwarzfelstiefen, Düsterbruch, Scholomance, Stratholme",
+    "Duale Talentspezialisierung ab Stufe 50 für 600 Gold"
+   ],
+   "akt": "Prolog",
+   "aktname": "Die Welt erwacht",
+   "zeitalter": "Classic"
+  },
+  {
+   "phase": "50_59_2",
+   "titel": "Die Schwarzfelsspitze",
+   "satz": "Über den Schwarzfelstiefen öffnet sich die Spitze – Drakkisath und die Legion der Schwarzfaust warten.",
+   "neu": [
+    "Dungeon: Untere und Obere Schwarzfelsspitze",
+    "Neue PvP-Ausrüstung bei den Rüstmeistern"
+   ],
+   "akt": "Prolog",
+   "aktname": "Die Welt erwacht",
+   "zeitalter": "Classic"
+  },
+  {
+   "phase": "60_1_1",
+   "titel": "Die Helden der Stufe 60",
+   "satz": "Die ersten Helden erreichen Stufe 60 und jagen in Schwarzfels, Scholomance und Stratholme nach ihrer ersten großen Rüstung.",
+   "neu": [
+    "Höchststufe 60 – die Jagd nach der ersten Ausrüstung der Stufe 60 beginnt",
+    "Duale Talentspezialisierung kostet ab Stufe 60 800 Gold",
+    "Neue PvP-Rangausrüstung bei den Rüstmeistern"
+   ],
+   "akt": "Akt I",
+   "aktname": "Der Schwarzfels",
+   "zeitalter": "Classic"
+  },
+  {
+   "phase": "60_1_2",
+   "titel": "Der Geschmolzene Kern",
+   "satz": "Unter dem Schwarzfels regt sich Ragnaros, der Feuerfürst – die ersten Schlachtzüge steigen in den Kern hinab.",
+   "neu": [
+    "Schlachtzug Geschmolzener Kern (40 Spieler) – Ragnaros und Majordomus Exekutus",
+    "Feuerfürsten-Runen und vergiftetes Wasser im Kern"
+   ],
+   "akt": "Akt I",
+   "aktname": "Der Schwarzfels",
+   "zeitalter": "Classic"
+  },
+  {
+   "phase": "60_2_1",
+   "titel": "Onyxias Hort",
+   "satz": "Die Brutmutter der schwarzen Drachen zeigt in den Düstermarschen ihr wahres Gesicht.",
+   "neu": [
+    "Schlachtzug Onyxias Hort (40 Spieler)",
+    "Weltboss Lord Kazzak in den Verwüsteten Landen",
+    "Weltboss Azuregos in Azshara",
+    "Questreihe „Die große Maskerade“ und Gefängnisausbruch – die Einstimmung der Allianz auf Onyxia",
+    "Neue PvP-Ausrüstung und Belohnungen des Arathibeckens"
+   ],
+   "akt": "Akt II",
+   "aktname": "Der schwarze Drachenschwarm",
+   "zeitalter": "Classic"
+  },
+  {
+   "phase": "60_2_2",
+   "titel": "Der Pechschwingenhort",
+   "satz": "Auf dem Gipfel des Schwarzfels sammelt Nefarian seine Brut für den Krieg gegen die Völker Azeroths.",
+   "neu": [
+    "Schlachtzug Pechschwingenhort (40 Spieler) – Nefarian, Chromaggus und die chromatische Brut",
+    "Neue PvP-Ausrüstung bei den Rüstmeistern"
+   ],
+   "akt": "Akt II",
+   "aktname": "Der schwarze Drachenschwarm",
+   "zeitalter": "Classic"
+  },
+  {
+   "phase": "60_3_1",
+   "titel": "Zul'Gurub",
+   "satz": "Im Schlingendorntal erhebt sich der Blutgott Hakkar, und die Gurubashi folgen seinem Ruf.",
+   "neu": [
+    "Schlachtzug Zul'Gurub (20 Spieler) – Hakkar der Seelenschinder",
+    "Die Drachen des Alptraums: Ysondre, Lethon, Smariss und Taerar als Weltbosse"
+   ],
+   "akt": "Akt III",
+   "aktname": "Erwachende Götter",
+   "zeitalter": "Classic"
+  },
+  {
+   "phase": "60_3_2",
+   "titel": "Die Ruinen von Ahn'Qiraj",
+   "satz": "Der Gong in Silithus ist geschlagen: Die Tore von Ahn'Qiraj öffnen sich für die Heere Azeroths.",
+   "neu": [
+    "Schlachtzug Ruinen von Ahn'Qiraj (20 Spieler)",
+    "Die Kriegsanstrengung von Ahn'Qiraj und die Questreihe zum Skarabäusfürsten",
+    "Ruf bei der Brut von Nozdormu",
+    "Die Einstimmung auf Onyxias Hort entfällt"
+   ],
+   "akt": "Akt III",
+   "aktname": "Erwachende Götter",
+   "zeitalter": "Classic"
+  },
+  {
+   "phase": "60_3_3",
+   "titel": "Der Tempel von Ahn'Qiraj",
+   "satz": "Tief im Tempel erwacht der Alte Gott C'Thun – das letzte Kapitel der alten Welt.",
+   "neu": [
+    "Schlachtzug Tempel von Ahn'Qiraj (40 Spieler) – die Zwillingsimperatoren und C'Thun"
+   ],
+   "akt": "Akt III",
+   "aktname": "Erwachende Götter",
+   "zeitalter": "Classic"
+  },
+  {
+   "phase": "61_64",
+   "titel": "Höllenfeuer und Zangarmarschen",
+   "satz": "Das Dunkle Portal ist offen: Ehrenfeste und Thrallmar halten die Stellung auf der Höllenfeuerhalbinsel.",
+   "neu": [
+    "Höchststufe 64",
+    "Die Scherbenwelt: Höllenfeuerhalbinsel und Zangarmarschen",
+    "Dungeons: Höllenfeuerbollwerk, Blutkessel, Sklavenunterkünfte, Tiefensumpf, Managruft",
+    "Draenei und Blutelfen sind spielbar"
+   ],
+   "akt": "Akt I",
+   "aktname": "Jenseits des Portals",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "65_69",
+   "titel": "Nagrand und die Wälder von Terokkar",
+   "satz": "Tiefer in der Scherbenwelt rufen Shattrath, Nagrand, der Schergrat und das Schattenmondtal.",
+   "neu": [
+    "Höchststufe 69",
+    "Dungeons: Auchenaikrypta, Sethekkhallen, Vorgebirge des Alten Hügellands"
+   ],
+   "akt": "Akt I",
+   "aktname": "Jenseits des Portals",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "70_1_1",
+   "titel": "Die Lüfte der Scherbenwelt",
+   "satz": "Die Helden erreichen Stufe 70 und erheben sich auf Flugtieren über die Scherbenwelt.",
+   "neu": [
+    "Höchststufe 70",
+    "Fliegen in der Scherbenwelt (Expertenreiten)",
+    "Alle normalen Dungeons: Zerschmetterte Hallen, Dampfkammer, Schattenlabyrinth, Mechanar, Botanika, Arkatraz, der Schwarze Morast",
+    "PvP-Tagesquests und das Braufest"
+   ],
+   "akt": "Akt I",
+   "aktname": "Jenseits des Portals",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "70_1_2",
+   "titel": "Heroische Pfade",
+   "satz": "Die Verliese der Scherbenwelt werden heroisch – die Fraktionen verlangen nach ihren Besten.",
+   "neu": [
+    "Heroische Dungeons der Scherbenwelt – die Schlüssel geben die Fraktionen bei ehrfürchtigem Ruf"
+   ],
+   "akt": "Akt I",
+   "aktname": "Jenseits des Portals",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "70_2_1",
+   "titel": "Gruul und Magtheridon",
+   "satz": "Gruul der Drachenschlächter und der gefangene Grubenlord Magtheridon fordern die ersten Schlachtzüge heraus.",
+   "neu": [
+    "Schlachtzüge: Gruuls Unterschlupf und Magtheridons Kammer (25 Spieler)",
+    "Weltbosse Verdammnislord Kazzak und der Verdammniswandler",
+    "Abzeichen der Gerechtigkeit aus den heroischen Dungeons",
+    "Arena-Saison 1"
+   ],
+   "akt": "Akt II",
+   "aktname": "Die Herren der Scherbenwelt",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "70_2_2",
+   "titel": "Karazhan",
+   "satz": "Medivhs Turm im Gebirgspass der Totenwinde öffnet seine Tore – Geister und Erinnerungen warten.",
+   "neu": [
+    "Schlachtzug Karazhan (10 Spieler) – Prinz Malchezaar",
+    "Die geschwärzte Urne ruft Schrecken der Nacht"
+   ],
+   "akt": "Akt II",
+   "aktname": "Die Herren der Scherbenwelt",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "70_2_3",
+   "titel": "Ogri'la",
+   "satz": "Die Oger von Ogri'la bitten die Helden im Schergrat um Hilfe gegen die Legion.",
+   "neu": [
+    "Ruf bei Ogri'la mit Tagesquests auf den Gipfeln des Schergrats"
+   ],
+   "akt": "Akt II",
+   "aktname": "Die Herren der Scherbenwelt",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "70_3_1",
+   "titel": "Die Höhle des Schlangenschreins",
+   "satz": "Lady Vashj sammelt die Naga im Echsenkessel – Illidans Dienerin muss fallen.",
+   "neu": [
+    "Schlachtzug Höhle des Schlangenschreins (25 Spieler) – Lady Vashj",
+    "Rüstungssets der Stufe 5"
+   ],
+   "akt": "Akt III",
+   "aktname": "Illidans Diener",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "70_3_2",
+   "titel": "Die Festung der Stürme",
+   "satz": "Kael'thas Sonnenwanderer herrscht über das Auge, die Himmelswache der Sha'tari steigt in die Lüfte.",
+   "neu": [
+    "Schlachtzug Festung der Stürme: Das Auge (25 Spieler) – Kael'thas Sonnenwanderer",
+    "Ruf bei der Himmelswache der Sha'tari"
+   ],
+   "akt": "Akt III",
+   "aktname": "Illidans Diener",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "70_4_1",
+   "titel": "Die Schlacht um den Berg Hyjal",
+   "satz": "In den Höhlen der Zeit stehen die Helden an der Seite von Jaina und Thrall gegen Archimonde.",
+   "neu": [
+    "Schlachtzug Die Schlacht um den Berg Hyjal (25 Spieler) – Archimonde",
+    "Ruf bei den Netherschwingen mit Tagesquests und Netherdrachen",
+    "Arena-Saison 2"
+   ],
+   "akt": "Akt IV",
+   "aktname": "Der Verräter",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "70_4_2",
+   "titel": "Der Schwarze Tempel",
+   "satz": "Illidan Sturmgrimm erwartet die Helden im Schwarzen Tempel im Schattenmondtal.",
+   "neu": [
+    "Schlachtzug Der Schwarze Tempel (25 Spieler) – Illidan Sturmgrimm"
+   ],
+   "akt": "Akt IV",
+   "aktname": "Der Verräter",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "70_5",
+   "titel": "Zul'Aman",
+   "satz": "Zul'jin ruft die Amani zum Krieg gegen die Elfen der Geisterlande.",
+   "neu": [
+    "Schlachtzug Zul'Aman (10 Spieler) – Zul'jin",
+    "Der Amani-Kriegsbär für die schnellsten Gruppen",
+    "Arena-Saison 3"
+   ],
+   "akt": "Akt V",
+   "aktname": "Der Zorn der Amani",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "70_6_1",
+   "titel": "Die Insel von Quel'Danas",
+   "satz": "Die Offensive der Zerschmetterten Sonne beginnt auf der Insel von Quel'Danas.",
+   "neu": [
+    "Die Insel von Quel'Danas mit den Tagesquests der Offensive der Zerschmetterten Sonne",
+    "Dungeon Terrasse der Magister (normal und heroisch)",
+    "Die Einstimmungen für die Schlachtzüge der Scherbenwelt entfallen"
+   ],
+   "akt": "Akt VI",
+   "aktname": "Die Sonne fällt",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "70_6_2",
+   "titel": "Das Sonnenbrunnenplateau",
+   "satz": "Kil'jaeden will durch den Sonnenbrunnen nach Azeroth – das letzte Gefecht der Scherbenwelt.",
+   "neu": [
+    "Schlachtzug Sonnenbrunnenplateau (25 Spieler) – Kil'jaeden",
+    "Arena-Saison 4"
+   ],
+   "akt": "Akt VI",
+   "aktname": "Die Sonne fällt",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "70_6_3",
+   "titel": "Der Schatten des Lichkönigs",
+   "satz": "Kil'jaeden ist geschlagen – doch aus dem Norden weht ein eisiger Wind, und in den Städten Azeroths geht eine Seuche um.",
+   "neu": [
+    "Expertenreiten (Fliegen) schon ab Stufe 60 für 250 Gold"
+   ],
+   "akt": "Akt VI",
+   "aktname": "Die Sonne fällt",
+   "zeitalter": "The Burning Crusade"
+  },
+  {
+   "phase": "71_74",
+   "titel": "Heulender Fjord und Boreanische Tundra",
+   "satz": "Die Flotten der Allianz und der Horde landen in Nordend – der Krieg gegen den Lichkönig beginnt.",
+   "neu": [
+    "Höchststufe 74",
+    "Nordend: Boreanische Tundra, Heulender Fjord, Drachenöde, Grizzlyhügel – mit Schiffen und Zeppelinen",
+    "Dungeons: Burg Utgarde, der Nexus, Azjol-Nerub, Ahn'kahet: Das Alte Königreich, Feste Drak'Tharon",
+    "Todesritter auf Konten mit einem Charakter ab Stufe 55"
+   ],
+   "akt": "Akt I",
+   "aktname": "Die Landung in Nordend",
+   "zeitalter": "Wrath of the Lich King"
+  },
+  {
+   "phase": "75_79",
+   "titel": "Von Zul'Drak bis zur Eiskrone",
+   "satz": "Durch Sturmgipfel, Zul'Drak und das Sholazarbecken rücken die Helden auf die Eiskrone vor.",
+   "neu": [
+    "Höchststufe 79",
+    "Dungeons: die Violette Festung, Gundrak, die Hallen des Steins, Turm Utgarde, das Oculus, die Hallen der Blitze, das Ausmerzen von Stratholme"
+   ],
+   "akt": "Akt I",
+   "aktname": "Die Landung in Nordend",
+   "zeitalter": "Wrath of the Lich King"
+  },
+  {
+   "phase": "80_1_1",
+   "titel": "Stufe 80 – Dalaran über Nordend",
+   "satz": "Die Helden erreichen Stufe 80, und Dalaran schwebt über dem Kristallsangwald.",
+   "neu": [
+    "Höchststufe 80",
+    "Kaltwetterflug: Fliegen in Nordend"
+   ],
+   "akt": "Akt I",
+   "aktname": "Die Landung in Nordend",
+   "zeitalter": "Wrath of the Lich King"
+  },
+  {
+   "phase": "80_1_2",
+   "titel": "Heroische Pfade Nordends",
+   "satz": "Die Verliese Nordends werden heroisch – die Argentumdämmerung braucht jede Klinge.",
+   "neu": [
+    "Heroische Dungeons Nordends",
+    "Embleme des Heldentums und neue PvP-Händler"
+   ],
+   "akt": "Akt I",
+   "aktname": "Die Landung in Nordend",
+   "zeitalter": "Wrath of the Lich King"
+  },
+  {
+   "phase": "80_1_3",
+   "titel": "Naxxramas und Malygos",
+   "satz": "Kel'Thuzads Nekropole schwebt über der Drachenöde, und Malygos zieht im Nexus seine Kreise.",
+   "neu": [
+    "Schlachtzüge: Naxxramas, das Obsidiansanktum, das Auge der Ewigkeit, Archavons Kammer (10 und 25 Spieler)"
+   ],
+   "akt": "Akt II",
+   "aktname": "Der Schatten von Naxxramas",
+   "zeitalter": "Wrath of the Lich King"
+  },
+  {
+   "phase": "80_2",
+   "titel": "Die Geheimnisse von Ulduar",
+   "satz": "Unter den Sturmgipfeln regt sich in Ulduar der Alte Gott Yogg-Saron.",
+   "neu": [
+    "Schlachtzug Ulduar (10 und 25 Spieler) – Yogg-Saron",
+    "Das Argentumturnier wird aufgebaut",
+    "Arena-Saison 6"
+   ],
+   "akt": "Akt III",
+   "aktname": "Die Geheimnisse von Ulduar",
+   "zeitalter": "Wrath of the Lich King"
+  },
+  {
+   "phase": "80_3",
+   "titel": "Die Prüfung des Kreuzfahrers",
+   "satz": "Tirion Fordring ruft das Argentumturnier aus, um Champions für den letzten Sturm zu finden.",
+   "neu": [
+    "Schlachtzug Prüfung des Kreuzfahrers (10 und 25 Spieler)",
+    "Dungeon Prüfung des Champions",
+    "Onyxias Hort kehrt zurück – für Stufe 80",
+    "Das Argentumturnier mit allen Tagesquests",
+    "Arena-Saison 7"
+   ],
+   "akt": "Akt IV",
+   "aktname": "Das Argentumturnier",
+   "zeitalter": "Wrath of the Lich King"
+  },
+  {
+   "phase": "80_4_1",
+   "titel": "Der Fall des Lichkönigs",
+   "satz": "Die Eiskronenzitadelle öffnet sich: Arthas erwartet die Helden auf dem Frostthron.",
+   "neu": [
+    "Schlachtzug Eiskronenzitadelle (10 und 25 Spieler) – der Lichkönig",
+    "Dungeons: die Seelenschmiede, die Grube von Saron, die Hallen der Reflexion",
+    "Arena-Saison 8"
+   ],
+   "akt": "Akt V",
+   "aktname": "Der Fall des Lichkönigs",
+   "zeitalter": "Wrath of the Lich King"
+  },
+  {
+   "phase": "80_4_2",
+   "titel": "Das Rubinsanktum",
+   "satz": "Halion greift das Rubinsanktum an – das letzte Kapitel im Zeitalter des Lichkönigs.",
+   "neu": [
+    "Schlachtzug Das Rubinsanktum (10 und 25 Spieler) – Halion"
+   ],
+   "akt": "Akt V",
+   "aktname": "Der Fall des Lichkönigs",
+   "zeitalter": "Wrath of the Lich King"
+  }
+ ]
+}

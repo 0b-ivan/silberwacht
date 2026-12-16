@@ -1,0 +1,409 @@
+Silberwacht SW-650 (Epic SW-647 Echtheit, N2): Chat-Takt und Schreibstil im Flüstern, /s und Gruppe – Schalter „echt-chat“
+
+Befund 10.12.: pbc antwortet auf jedes Flüstern (ReplyChanceWhisper 100), sofort nach dem Modell, mit 130–190 Zeichen,
+fast immer *Erzählung* und großem Anfang (echte Spieler: 13–33 Zeichen, ~90 % klein, keine Sternchen) und zeigt
+„… denkt nach“. Neu, über den Baustein SwEchtChat aus mod-ollama-chat (Patch 0012, muss mit hinein):
+- Dispatch (Welt-Thread): PBC_EchtFiltern nach dem Würfeln – nur wenn der Absender ein echter Spieler ist und der
+  Schalter für ihn gilt: Antwortquote und Rederecht je Nachricht (gemeinsam mit mod-ollama-chat).
+- Ereignis-Thread: „denkt nach…“ und *Erzählung* weg (Stellschraube Erzaehler), Wendungs-Sperre, Schreibstil der
+  Spielerkarte – nach PBC_Spieler_AntwortOoc (SW-84 sieht die Antwort des Modells unverändert). Jede Aktion bekommt
+  einen Sendezeitpunkt (Lese- und Tippzeit ab Eingang, Deckel, Abstand aus dem Rederecht).
+- Welt-Thread: Aktionen und Folge-Ereignisse mit Sendezeitpunkt warten in einer Warteschlange; Folge-Ereignisse anderer
+  Bots erst, wenn die Antwort im Chat steht.
+Die Frage nach dem Wesen („bist du ein Bot/eine KI?“) wird IMMER beantwortet (KI-VO Art. 50): keine Quote, kein
+Rederecht, nicht gekürzt. Schalter „aus“: kein Sendezeitpunkt, keine Filterung – alles wie vorher.
+
+diff --git a/src/core/pbc_config.h b/src/core/pbc_config.h
+index 2156e4c..30b0a8c 100644
+--- a/src/core/pbc_config.h
++++ b/src/core/pbc_config.h
+@@ -11,6 +11,7 @@
+ #include <mutex>
+ #include <thread>
+ #include <atomic>
++#include <chrono>
+ #include <cstdint>
+ #include <memory>
+ #include "ObjectGuid.h"
+@@ -186,6 +187,12 @@ struct PBC_CharacterSnapshot
+     std::string   spielerHinweis;
+     // Silberwacht SW-586: Lage für Zusagen (mod-sw-verbindlichkeiten), im Welt-Thread gesetzt; leer = nichts
+     std::string   wortLage;
++    // Silberwacht SW-650 (Schalter „echt-chat“): im Welt-Thread gesetzt (PBC_EchtFiltern), sonst unbenutzt
++    bool          echt = false;          // Takt und Schreibstil gelten für diese Antwort
++    bool          echtKiFrage = false;   // ernsthafte Frage „Mensch oder KI?“ – nicht kürzen, keine Tippfehler
++    uint32_t      echtKonto = 0;         // Konto des Bots (Spielerkarte)
++    std::string   echtPartner;           // Name des echten Spielers (bleibt unverändert)
++    uint32_t      echtAbstandMs = 0;     // Rederecht: weiterer Bot auf dieselbe Nachricht wartet so viel länger
+ };
+ 
+ // Event types
+@@ -294,6 +301,8 @@ struct PBC_LastEventRecord
+ struct PBC_EventItem
+ {
+     PBC_EventType type = PBC_EventType::Normal;
++    // Silberwacht SW-650: Eingang (Welt-Thread) – ab hier zählen Lese- und Tippzeit, die Modell-Laufzeit mit
++    std::chrono::steady_clock::time_point eingang = std::chrono::steady_clock::now();
+ 
+     // Normal / QuestSummarization / CombatSummarization fields
+     std::string eventLine;          // Present-tense for [CURRENT EVENT]
+@@ -371,6 +380,8 @@ struct PBC_PendingAction
+     std::string text;           // Empty = no-op
+     bool        isNarratorMessage = false;  // Send as narrator system message
+     std::string wort;           // Silberwacht SW-586: Zusage-Kennzeichen aus der Antwort (nur Flüstern)
++    // Silberwacht SW-650: frühestens dann senden (Lese- und Tippzeit); leer = sofort, wie bisher
++    std::chrono::steady_clock::time_point sendeAb{};
+ };
+ 
+ extern std::queue<PBC_PendingAction> g_PBC_PendingActions;
+@@ -393,6 +404,10 @@ struct PBC_PendingEventRequest
+     // The secondary event goes through the same ProcessNormal logic as a
+     // regular event — no special handling needed.
+     std::vector<PBC_HistoryEntry> eventHistory;
++
++    // Silberwacht SW-650: erst wenn die Antworten des ersten Ereignisses wirklich im Chat stehen (Tippzeit);
++    // leer = sofort, wie bisher
++    std::chrono::steady_clock::time_point nichtVor{};
+ };
+ 
+ extern std::queue<PBC_PendingEventRequest> g_PBC_PendingEventRequests;
+diff --git a/src/core/pbc_world.cpp b/src/core/pbc_world.cpp
+index 1b1d3e2..c935c55 100644
+--- a/src/core/pbc_world.cpp
++++ b/src/core/pbc_world.cpp
+@@ -175,6 +175,35 @@ void PBC_WorldScript::OnUpdate(uint32_t diff)
+             std::lock_guard<std::mutex> lock(g_PBC_PendingEventRequestsMutex);
+             std::swap(localReqs, g_PBC_PendingEventRequests);
+         }
++        // Silberwacht SW-650 (Schalter „echt-chat“): ein Folge-Ereignis wartet, bis die Antwort, auf die es reagiert,
++        // wirklich im Chat steht. Ohne Zeitpunkt (Schalter aus) wie bisher sofort.
++        {
++            static std::deque<PBC_PendingEventRequest> s_reqWartend;
++            if (!s_reqWartend.empty() || !localReqs.empty())
++            {
++                const auto jetzt = std::chrono::steady_clock::now();
++                std::queue<PBC_PendingEventRequest> bereit;
++                for (auto it = s_reqWartend.begin(); it != s_reqWartend.end(); )
++                {
++                    if (it->nichtVor <= jetzt)
++                    {
++                        bereit.push(std::move(*it));
++                        it = s_reqWartend.erase(it);
++                    }
++                    else
++                        ++it;
++                }
++                while (!localReqs.empty())
++                {
++                    if (localReqs.front().nichtVor > jetzt)
++                        s_reqWartend.push_back(std::move(localReqs.front()));
++                    else
++                        bereit.push(std::move(localReqs.front()));
++                    localReqs.pop();
++                }
++                std::swap(localReqs, bereit);
++            }
++        }
+ 
+         while (!localReqs.empty())
+         {
+@@ -233,6 +262,10 @@ void PBC_WorldScript::OnUpdate(uint32_t diff)
+                     ? g_PBC_ReplyChanceMessage - g_PBC_RollPenaltyOnAnswer : 0;
+ 
+                 PBC_RollBotsWithPenalty(newEv, targets, startingChance, "SecondaryEvent");
++                // Silberwacht SW-650: geht die Kette auf einen echten Spieler zurück, gelten Quote, Takt und Stil auch hier
++                if (req.nichtVor != std::chrono::steady_clock::time_point{} && req.source.senderGuid)
++                    if (Player* ursprung = ObjectAccessor::FindPlayer(ObjectGuid::Create<HighGuid::Player>(req.source.senderGuid)))
++                        PBC_EchtFiltern(newEv, ursprung, req.source.message);
+ 
+                 PBC_Log(PBC_LogLevel::PBC_DEBUG,
+                              "OnUpdate: secondary event materialised — "
+@@ -359,6 +392,35 @@ void PBC_WorldScript::OnUpdate(uint32_t diff)
+             std::lock_guard<std::mutex> lock(g_PBC_PendingActionsMutex);
+             std::swap(local, g_PBC_PendingActions);
+         }
++        // Silberwacht SW-650 (Schalter „echt-chat“): Antworten mit Sendezeitpunkt (Lese- und Tippzeit) warten hier,
++        // nur im Welt-Thread. Ohne Sendezeitpunkt (Schalter aus) geht alles sofort und in derselben Reihenfolge wie bisher.
++        {
++            static std::deque<PBC_PendingAction> s_wartend;
++            if (!s_wartend.empty() || !local.empty())
++            {
++                const auto jetzt = std::chrono::steady_clock::now();
++                std::queue<PBC_PendingAction> bereit;
++                for (auto it = s_wartend.begin(); it != s_wartend.end(); )
++                {
++                    if (it->sendeAb <= jetzt)
++                    {
++                        bereit.push(std::move(*it));
++                        it = s_wartend.erase(it);
++                    }
++                    else
++                        ++it;
++                }
++                while (!local.empty())
++                {
++                    if (local.front().sendeAb > jetzt)
++                        s_wartend.push_back(std::move(local.front()));
++                    else
++                        bereit.push(std::move(local.front()));
++                    local.pop();
++                }
++                std::swap(local, bereit);
++            }
++        }
+         while (!local.empty())
+         {
+             PBC_PendingAction& action = local.front();
+diff --git a/src/events/pbc_event_dispatch.cpp b/src/events/pbc_event_dispatch.cpp
+index e3d8b8b..b708a99 100644
+--- a/src/events/pbc_event_dispatch.cpp
++++ b/src/events/pbc_event_dispatch.cpp
+@@ -7,6 +7,7 @@
+ #include "pbc_bot_helpers.h"
+ #include "pbc_log.h"
+ #include "SwVerbindlichkeitHaken.h"
++#include "SwEchtChat.h"
+ 
+ #include "Player.h"
+ #include "Group.h"
+@@ -168,6 +169,59 @@ bool PBC_RollGroupBotsIntoEvent(PBC_EventItem& ev, Player* player,
+     return true;
+ }
+ 
++// ---------------------------------------------------------------------------
++// Silberwacht SW-650 (Schalter „echt-chat“): nach dem Würfeln, Welt-Thread. Gilt der Schalter für den echten Spieler,
++// antwortet jeder gewürfelte Bot nur mit der Antwortquote (nie unterdrückt: die ernsthafte Frage „Mensch oder KI?“) und
++// bekommt Takt und Schreibstil. Schalter aus oder Absender kein echter Spieler: nichts geschieht.
++// ---------------------------------------------------------------------------
++void PBC_EchtFiltern(PBC_EventItem& ev, Player* sender, const std::string& msg)
++{
++    if (!sender || ev.respondingChars.empty() || !PBC_IsRealPlayerSession(sender->GetSession()))
++        return;
++    bool kiFrage = false;
++    bool kiGeprueft = false;
++    std::vector<PBC_CharacterSnapshot> bleiben;
++    for (PBC_CharacterSnapshot& snap : ev.respondingChars)
++    {
++        Player* bot = ObjectAccessor::FindPlayer(snap.charObjGuid);
++        if (!bot || !SwEchtChat::Gilt(bot, sender, true))
++        {
++            bleiben.push_back(std::move(snap));
++            continue;
++        }
++        if (!kiGeprueft)
++        {
++            kiFrage = SwEchtChat::IstKiFrage(msg);
++            kiGeprueft = true;
++        }
++        if (!kiFrage && !SwEchtChat::Antworten(msg, bot->IsInCombat()))
++        {
++            PBC_Log(PBC_LogLevel::PBC_DEBUG, "Echt (SW-650): {} schweigt (Antwortquote)", bot->GetName());
++            ev.silentCharGuids.push_back(snap.charGuidRaw);
++            continue;
++        }
++        // Rederecht je Nachricht (gemeinsam mit mod-ollama-chat): einer sofort, weitere selten und mit Abstand.
++        // Die Frage nach dem Wesen beantwortet jeder Gefragte (KI-VO Art. 50).
++        if (!kiFrage)
++        {
++            const int32 abstand = SwEchtChat::Rederecht(std::to_string(sender->GetGUID().GetRawValue()) + "|" + msg);
++            if (abstand < 0)
++            {
++                PBC_Log(PBC_LogLevel::PBC_DEBUG, "Echt (SW-650): {} schweigt (Rederecht)", bot->GetName());
++                ev.silentCharGuids.push_back(snap.charGuidRaw);
++                continue;
++            }
++            snap.echtAbstandMs = uint32_t(abstand);
++        }
++        snap.echt        = true;
++        snap.echtKiFrage = kiFrage;
++        snap.echtKonto   = bot->GetSession() ? bot->GetSession()->GetAccountId() : 0;
++        snap.echtPartner = sender->GetName();
++        bleiben.push_back(std::move(snap));
++    }
++    ev.respondingChars.swap(bleiben);
++}
++
+ // ---------------------------------------------------------------------------
+ // PBC_RollBotsWithPenalty
+ // ---------------------------------------------------------------------------
+@@ -315,6 +369,7 @@ void PBC_DispatchWhisperEvent(Player* sender, Player* target, const std::string&
+     {
+         ev.silentCharGuids.push_back(target->GetGUID().GetCounter());
+     }
++    PBC_EchtFiltern(ev, sender, msg);   // Silberwacht SW-650
+ 
+     {
+         WorldSession* senderSess = sender->GetSession();
+@@ -541,6 +596,7 @@ void PBC_DispatchPartyMessageEvent(Player* sender, const std::string& msg,
+     }
+ 
+     PBC_RollBotsForMessage(ev, bots, msg);
++    PBC_EchtFiltern(ev, sender, msg);   // Silberwacht SW-650
+ 
+     // Party chat inside a raid only reaches the sender's sub-group, so only
+     // the real players in that sub-group should receive the history.  Raid
+diff --git a/src/events/pbc_event_dispatch.h b/src/events/pbc_event_dispatch.h
+index 9b1ba08..8d91a3c 100644
+--- a/src/events/pbc_event_dispatch.h
++++ b/src/events/pbc_event_dispatch.h
+@@ -107,6 +107,12 @@ std::string PBC_PickTriggerEventLine(uint64_t botGuid, const std::string& charNa
+ // ---------------------------------------------------------------------------
+ void PBC_DispatchTriggerEvent(Player* bot);
+ 
++// ---------------------------------------------------------------------------
++// Silberwacht SW-650 (Schalter „echt-chat“), Welt-Thread, nach dem Würfeln: Antwortquote, Takt und Schreibstil für die
++// gewürfelten Bots, wenn sender ein echter Spieler ist und der Schalter für ihn gilt; sonst geschieht nichts.
++// ---------------------------------------------------------------------------
++void PBC_EchtFiltern(PBC_EventItem& ev, Player* sender, const std::string& msg);
++
+ // ---------------------------------------------------------------------------
+ // Dispatch a party/raid chat message event from sender to their group bots.
+ // Finds group bots, rolls chances (mention-aware), pushes PBC_EventItem.
+diff --git a/src/events/pbc_event_processor.cpp b/src/events/pbc_event_processor.cpp
+index ee14ad4..e094aaf 100644
+--- a/src/events/pbc_event_processor.cpp
++++ b/src/events/pbc_event_processor.cpp
+@@ -1,4 +1,5 @@
+ #include "SwVerbindlichkeitHaken.h"
++#include "SwEchtChat.h"
+ #include "pbc_event_processor.h"
+ #include "pbc_config.h"
+ #include "pbc_character.h"
+@@ -96,10 +97,38 @@ std::vector<NarratorSegment> ParseNarratorSpans(const std::string& text)
+     return segments;
+ }
+ 
++// Silberwacht SW-650 (Schalter „echt-chat“): Sendezeitpunkte einer Antwort – Lesepause ab Eingang, dann je
++// gesprochenem Stück dessen Tippzeit, nie später als der Deckel.
++struct PBC_EchtTakt
++{
++    uint32_t konto = 0;
++    std::chrono::steady_clock::time_point ab;
++    std::chrono::steady_clock::time_point deckel;
++};
++
++static PBC_EchtTakt PBC_EchtTaktStart(const PBC_CharacterSnapshot& snap, const PBC_EventItem& ev)
++{
++    PBC_EchtTakt t;
++    t.konto  = snap.echtKonto;
++    t.deckel = ev.eingang + std::chrono::milliseconds(SwEchtChat::DeckelMs());
++    t.ab     = std::min(t.deckel, ev.eingang + std::chrono::milliseconds(SwEchtChat::LeseMs(t.konto, ev.source.message.size())));
++    // Rederecht: ein weiterer Bot auf dieselbe Nachricht wartet seinen Abstand zusätzlich (auch über den Deckel)
++    t.ab     += std::chrono::milliseconds(snap.echtAbstandMs);
++    t.deckel += std::chrono::milliseconds(snap.echtAbstandMs);
++    return t;
++}
++
++static std::chrono::steady_clock::time_point PBC_EchtGetippt(PBC_EchtTakt& t, const std::string& stueck)
++{
++    t.ab = std::min(t.deckel, t.ab + std::chrono::milliseconds(SwEchtChat::TippMs(t.konto, stueck.size())));
++    return t.ab;
++}
++
+ void PushReplySegments(const PBC_CharacterSnapshot& snap,
+                        PBC_EventItem& ev,
+                        const std::vector<NarratorSegment>& segments,
+-                       std::string wort = std::string())  // Silberwacht SW-586: an das erste gesprochene Stück
++                       std::string wort = std::string(),  // Silberwacht SW-586: an das erste gesprochene Stück
++                       PBC_EchtTakt* takt = nullptr)      // Silberwacht SW-650: nullptr = sofort senden (wie bisher)
+ {
+     for (const auto& seg : segments)
+     {
+@@ -109,6 +138,8 @@ void PushReplySegments(const PBC_CharacterSnapshot& snap,
+             narrAction.charGuid          = snap.charObjGuid;
+             narrAction.text              = seg.text;
+             narrAction.isNarratorMessage = true;
++            if (takt)
++                narrAction.sendeAb = takt->ab;
+ 
+             std::lock_guard<std::mutex> lock(g_PBC_PendingActionsMutex);
+             g_PBC_PendingActions.push(std::move(narrAction));
+@@ -122,6 +153,8 @@ void PushReplySegments(const PBC_CharacterSnapshot& snap,
+             action.text        = seg.text;
+             action.wort        = std::move(wort);
+             wort.clear();
++            if (takt)
++                action.sendeAb = PBC_EchtGetippt(*takt, seg.text);
+ 
+             std::lock_guard<std::mutex> lock(g_PBC_PendingActionsMutex);
+             g_PBC_PendingActions.push(std::move(action));
+@@ -593,6 +626,8 @@ void ProcessNormal(PBC_EventItem& ev,
+     std::string lastEventLine;
+ 
+     std::vector<PendingReply> replies;
++    // Silberwacht SW-650: letzter Sendezeitpunkt einer Antwort (Folge-Ereignis erst danach); leer = sofort
++    std::chrono::steady_clock::time_point echtLetzte{};
+ 
+     // SW-84: does the chat line ask for the player behind the character (OOC), for the role, or whether he is an AI?
+     const bool spielerEcht = !isRegen && PBC_Spieler_Enabled() && ev.source.IsChat();
+@@ -603,7 +638,8 @@ void ProcessNormal(PBC_EventItem& ev,
+     for (PBC_CharacterSnapshot& snap : ev.respondingChars)
+     {
+         // Post deferred "thinks..." notification
+-        if (g_PBC_DisplayNarratorEvents)
++        // Silberwacht SW-650: „denkt nach…“ verrät den Bot – bei echt-chat nur, wenn Erzählung gezeigt wird
++        if (g_PBC_DisplayNarratorEvents && !(snap.echt && !isRegen && !SwEchtChat::Erzaehler(snap.echtKonto)))
+         {
+             PBC_PendingAction action;
+             action.charGuid          = snap.charObjGuid;
+@@ -706,6 +742,23 @@ void ProcessNormal(PBC_EventItem& ev,
+         if (spielerEcht && snap.spielerKonto)
+             PBC_Spieler_AntwortOoc(snap, res.text);
+ 
++        // Silberwacht SW-650 (Schalter „echt-chat“): nach SW-84 (das sieht die Antwort des Modells unverändert) –
++        // Erzählung weg (außer Rollenspieler), Wendungs-Sperre, Schreibstil der Spielerkarte. Die direkte Antwort an
++        // einen echten Spieler bleibt auch, wenn jeder Satz eine fremde Wendung trägt.
++        const bool echt = snap.echt && !isRegen && !res.text.empty();
++        if (echt)
++        {
++            if (!snap.echtKiFrage)
++            {
++                if (!SwEchtChat::Erzaehler(snap.echtKonto))
++                    res.text = SwEchtChat::OhneErzaehler(res.text);
++                SwEchtChat::WendungPruefen(snap.echtKonto, res.text);
++            }
++            res.text = SwEchtChat::Nachbearbeiten(snap.echtKonto, res.text, { snap.charName, snap.echtPartner },
++                                                  snap.echtKiFrage);
++            SwEchtChat::WendungMerken(snap.echtKonto, res.text);
++        }
++
+         // Collect structured reply data (no pre-rendering)
+         PendingReply reply;
+         reply.authorGuid  = snap.charGuidRaw;
+@@ -770,7 +823,14 @@ void ProcessNormal(PBC_EventItem& ev,
+         if (g_PBC_DisplayNarratorEvents)
+         {
+             auto segments = ParseNarratorSpans(res.text);
+-            PushReplySegments(snap, ev, segments, wort);
++            if (echt)
++            {
++                PBC_EchtTakt takt = PBC_EchtTaktStart(snap, ev);   // Silberwacht SW-650
++                PushReplySegments(snap, ev, segments, wort, &takt);
++                echtLetzte = std::max(echtLetzte, takt.ab);
++            }
++            else
++                PushReplySegments(snap, ev, segments, wort);
+         }
+         else
+         {
+@@ -782,6 +842,12 @@ void ProcessNormal(PBC_EventItem& ev,
+                 action.chatType    = ev.chatType;
+                 action.text        = res.text;
+                 action.wort        = wort;  // Silberwacht SW-586
++                if (echt)                   // Silberwacht SW-650
++                {
++                    PBC_EchtTakt takt = PBC_EchtTaktStart(snap, ev);
++                    action.sendeAb = PBC_EchtGetippt(takt, res.text);
++                    echtLetzte = std::max(echtLetzte, takt.ab);
++                }
+ 
+                 std::lock_guard<std::mutex> lock(g_PBC_PendingActionsMutex);
+                 g_PBC_PendingActions.push(std::move(action));
+@@ -910,6 +976,7 @@ void ProcessNormal(PBC_EventItem& ev,
+             req.originCharGuids.push_back(rs.charGuidRaw);
+         req.playerCharGuids   = ev.playerCharGuids;
+         req.excludedCharGuids = std::move(excluded);
++        req.nichtVor          = echtLetzte;   // Silberwacht SW-650
+ 
+         {
+             std::lock_guard<std::mutex> lock(g_PBC_PendingEventRequestsMutex);

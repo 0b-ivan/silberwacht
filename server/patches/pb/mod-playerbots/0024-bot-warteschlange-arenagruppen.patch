@@ -1,0 +1,282 @@
+--- a/conf/playerbots.conf.dist
++++ b/conf/playerbots.conf.dist
+@@ -1680,6 +1680,16 @@
+ # SW: Anteil (Prozent) der erlaubten Zufallsbots, die eingeloggt sein muessen, bevor Bots
+ # selbst Schlachtfelder/Arenen starten. 100 = alle (Original). Mit Tagesablauf z. B. 50.
+ Playerbots.RandomBotAutoJoinBGMinOnlinePct = 100
++
++# SW: Zeitlimit (Sekunden) fuer Zufallsbots in Schlachtfeld-/Arena-Warteschlangen. Geht die Warteschlange
++# so lange nicht auf, verlassen sie sie (nicht, wenn echte Spieler in derselben warten) und stellen sich
++# RandomBotBGQueuePause Sekunden lang nicht wieder an. 0 = unbegrenzt warten (Original).
++Playerbots.RandomBotBGQueueTimeout = 1200
++Playerbots.RandomBotBGQueuePause = 1800
++
++# SW: Zufallsbots in reinen Bot-Gruppen (z. B. Arena-Teams), die so viele Sekunden auf der Stelle
++# stehen (< 10 m), verlassen die Gruppe und spielen allein weiter. 0 = aus (Original: bleiben fuer immer).
++Playerbots.RandomBotGroupIdleTime = 900
+ 
+ # Required Configuration for RandomBotAutoJoinBG
+ #
+--- a/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
++++ b/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
+@@ -333,6 +333,10 @@
+ 
+     // can't queue while in BG/Arena queue
+     if (bot->InBattlegroundQueue())
++        return false;
++
++    // SW 0024: hat eben eine Warteschlange wegen Zeitlimit verlassen – eine Weile nicht wieder anstellen
++    if (SwBgQueue::IsPaused(bot->GetGUID().GetCounter()))
+         return false;
+ 
+     // do not try right after login (currently not working)
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -427,6 +427,39 @@
+     GetBots();
+     if (sPlayerbotAIConfig.DailyPopulationEnabled)
+         ApplyDailyPopulation(maxAllowedBotCount);
++
++    // SW 0024: BGJoinAction::gatherArenaTeam() loggt fehlende Arena-Teammitglieder per AddPlayerBot() ein – ohne
++    // Sitzung ("add") und ohne Eintrag in currentBots. Solche Bots bearbeitete niemand: kein Sitzungsende, keine
++    // Wiederbelebung, kein Teleport; sie blieben bis zum Neustart online (Nachttest 19.11.: Keralda 9 h). Einmal pro
++    // Minute bekommen sie eine normale Sitzung und laufen ab dann durch ProcessBot() wie alle anderen.
++    {
++        static time_t lastOrphanCheck = 0;
++        time_t const now = time(nullptr);
++        if (now - lastOrphanCheck >= MINUTE)
++        {
++            lastOrphanCheck = now;
++            for (auto const& [guid, player] : playerBots)
++            {
++                uint32 const bot = guid.GetCounter();
++                if (!player || !player->IsInWorld() || !player->GetSession() || player->GetSession()->IsLoggingOut() ||
++                    currentBots.contains(bot) ||
++                    !sPlayerbotAIConfig.IsInRandomAccountList(sCharacterCache->GetCharacterAccountIdByGuid(guid)))
++                    continue;
++
++                if (!GetEventValue(bot, "add"))
++                    SetEventValue(bot, "add", 1,
++                                  sPlayerbotAIConfig.DailyPopulationEnabled
++                                      ? urand(sPlayerbotAIConfig.DailyPopulationSessionMin,
++                                              sPlayerbotAIConfig.DailyPopulationSessionMax)
++                                      : urand(sPlayerbotAIConfig.MinRandomBotInWorldTime,
++                                              sPlayerbotAIConfig.MaxRandomBotInWorldTime));
++                currentBots.insert(bot);
++                LOG_INFO("playerbots", "Bot {} war ohne Sitzung online (Arena-Team) und wird jetzt normal bearbeitet.",
++                         player->GetName());
++            }
++        }
++    }
++
+     // Copied deliberately: ProcessBot() erases from currentBots while this is
+     // being iterated below, so the loops must run over a snapshot.
+     std::unordered_set<uint32> availableBots = currentBots;
+@@ -1512,8 +1545,154 @@
+                      sPlayerbotAIConfig.MaxRandomBotChangeStrategyTime);
+ 
+     SetEventValue(bot, "change_strategy", 1, time);
++}
++
++// SW 0024: Warteschlangen und Bot-Gruppen, in denen Zufallsbots stundenlang stillstanden (Nachttest 19.11.2026)
++#include "BattlegroundQueue.h"
++#include "Config.h"
++#include "Opcodes.h"
++#include "WorldPacket.h"
++
++namespace SwBgQueue
++{
++    static std::mutex pauseLock;
++    static std::unordered_map<uint32, time_t> pausedUntil;
++
++    void Pause(uint32 bot, uint32 seconds)
++    {
++        std::lock_guard<std::mutex> lock(pauseLock);
++        pausedUntil[bot] = time(nullptr) + seconds;
++    }
++
++    bool IsPaused(uint32 bot)
++    {
++        std::lock_guard<std::mutex> lock(pauseLock);
++        auto itr = pausedUntil.find(bot);
++        if (itr == pausedUntil.end())
++            return false;
++        if (time(nullptr) < itr->second)
++            return true;
++        pausedUntil.erase(itr);
++        return false;
++    }
+ }
+ 
++// Gruppe nur aus Zufallsbot-Charakteren (kein echter Spieler, kein Begleiter, keine Schlachtfeld-/LFG-Gruppe).
++// Absichtlich über das Konto geprüft, nicht über IsRandomBot(): das verlangt einen Eintrag in currentBots.
++static bool SwIsRandomBotGroup(Group* group)
++{
++    if (!group || group->isBGGroup() || group->isBFGroup() || group->isLFGGroup())
++        return false;
++
++    for (Group::MemberSlot const& slot : group->GetMemberSlots())
++        if (!sPlayerbotAIConfig.IsInRandomAccountList(sCharacterCache->GetCharacterAccountIdByGuid(slot.guid)))
++            return false;
++
++    return true;
++}
++
++// Schlachtfelder/Arenen gehen auf Stufe 60 oft nie auf (Arathibecken braucht 8 je Fraktion, online waren nachts
++// 17 Allianz : 6 Horde); der Zeitablauf in BGStatusAction greift nur beim Statuspaket des Beitritts (Wartezeit 0)
++// und ist für Schlachtfelder ohnehin abgeschaltet. Wartende Bots teleportiert/erneuert ProcessBot() nicht, sie
++// standen also die ganze Nacht. Nach Playerbots.RandomBotBGQueueTimeout Sekunden verlassen sie die Warteschlange
++// (nicht, wenn echte Spieler in derselben warten oder schon eine Einladung da ist) und stellen sich
++// Playerbots.RandomBotBGQueuePause Sekunden lang nicht wieder an. 0 = aus (Original: unbegrenzt).
++static bool SwLeaveStaleBgQueues(Player* player)
++{
++    uint32 const timeout = sConfigMgr->GetOption<uint32>("Playerbots.RandomBotBGQueueTimeout", 1200);
++    if (!timeout || !player->InBattlegroundQueue() || player->InBattleground() || player->IsInCombat() ||
++        player->IsBeingTeleported() || !player->GetSession())
++        return false;
++
++    uint32 const nowMs = GameTime::GetGameTimeMS().count();
++    bool left = false;
++    for (uint8 slot = 0; slot < PLAYER_MAX_BATTLEGROUND_QUEUES; ++slot)
++    {
++        BattlegroundQueueTypeId queueTypeId = player->GetBattlegroundQueueTypeId(slot);
++        if (queueTypeId == BATTLEGROUND_QUEUE_NONE)
++            continue;
++
++        GroupQueueInfo ginfo;
++        BattlegroundQueue& queue = sBattlegroundMgr->GetBattlegroundQueue(queueTypeId);
++        if (!queue.GetPlayerGroupInfoData(player->GetGUID(), &ginfo) || ginfo.IsInvitedToBGInstanceGUID)
++            continue;
++
++        uint32 const waited = (nowMs - ginfo.JoinTime) / IN_MILLISECONDS; // uint32-Überlauf ist hier gewollt
++        if (waited < timeout)
++            continue;
++
++        auto typeItr = sRandomPlayerbotMgr.BattlegroundData.find(queueTypeId);
++        if (typeItr != sRandomPlayerbotMgr.BattlegroundData.end())
++        {
++            auto bracketItr = typeItr->second.find(ginfo.BracketId);
++            if (bracketItr != typeItr->second.end())
++            {
++                BattlegroundInfo const& info = bracketItr->second;
++                if (info.bgAlliancePlayerCount || info.bgHordePlayerCount || info.ratedArenaPlayerCount ||
++                    info.skirmishArenaPlayerCount)
++                    continue;
++            }
++        }
++
++        // wie BGLeaveAction: CMSG_BATTLEFIELD_PORT mit Aktion 0 = Warteschlange verlassen
++        BattlegroundTypeId bgTypeId = BattlegroundMgr::BGTemplateId(queueTypeId);
++        WorldPacket packet(CMSG_BATTLEFIELD_PORT, 20);
++        packet << uint8(BattlegroundMgr::BGArenaType(queueTypeId)) << uint8(0) << uint32(bgTypeId) << uint16(0x1F90)
++               << uint8(0);
++        player->GetSession()->QueuePacket(new WorldPacket(packet));
++        LOG_INFO("playerbots", "Bot {} verlässt die Warteschlange (Typ {}) nach {} min ohne Start.", player->GetName(),
++                 uint32(queueTypeId), waited / MINUTE);
++        left = true;
++    }
++
++    if (left)
++        SwBgQueue::Pause(player->GetGUID().GetCounter(),
++                          sConfigMgr->GetOption<uint32>("Playerbots.RandomBotBGQueuePause", 1800));
++
++    return left;
++}
++
++// Reine Bot-Gruppen (v. a. Arena-Teams aus gatherArenaTeam) bleiben nach Warteschlange/Kampf bestehen. Bots in
++// Gruppen bearbeitet ProcessBot() nicht (kein Teleport, keine Wiederbelebung), und ist der Bot-Anführer gerade
++// inaktiv (BotActiveAlone), sind es alle Mitglieder – die Gruppe stand tagelang am selben Fleck (Merah, Kanni,
++// Thamweanwe). Steht ein Bot Playerbots.RandomBotGroupIdleTime Sekunden (0 = aus) auf weniger als 10 m, verlässt
++// er die Gruppe und lebt als Zufallsbot weiter. Nur Welt-Thread (ProcessBot).
++static bool SwIdleInBotGroup(Player* player)
++{
++    struct IdleInfo
++    {
++        uint32 mapId;
++        float x, y;
++        time_t since, lastSeen;
++    };
++    static std::unordered_map<uint32, IdleInfo> idle;
++
++    uint32 const bot = player->GetGUID().GetCounter();
++    uint32 const idleTime = sConfigMgr->GetOption<uint32>("Playerbots.RandomBotGroupIdleTime", 900);
++    if (!idleTime || player->InBattleground() || player->InBattlegroundQueue() || player->IsInCombat() ||
++        player->IsBeingTeleported() || player->HasUnitState(UNIT_STATE_IN_FLIGHT))
++    {
++        idle.erase(bot);
++        return false;
++    }
++
++    time_t const now = time(nullptr);
++    auto itr = idle.find(bot);
++    if (itr == idle.end() || itr->second.mapId != player->GetMapId() || now - itr->second.lastSeen > 10 * MINUTE ||
++        player->GetExactDist2d(itr->second.x, itr->second.y) > 10.0f)
++    {
++        idle[bot] = {player->GetMapId(), player->GetPositionX(), player->GetPositionY(), now, now};
++        return false;
++    }
++
++    itr->second.lastSeen = now;
++    if (now - itr->second.since < time_t(idleTime))
++        return false;
++
++    idle.erase(itr);
++    return true;
++}
++
+ bool RandomPlayerbotMgr::ProcessBot(uint32 bot)
+ {
+     ObjectGuid botGUID = ObjectGuid::Create<HighGuid::Player>(bot);
+@@ -1568,7 +1747,10 @@
+     }
+     if (!isValid)
+     {
+-        if (!player || !player->GetGroup())
++        // SW 0024: auch Bots in reinen Zufallsbot-Gruppen (Arena-Teams, "group nearby") gehen am Sitzungsende –
++        // vorher blieben sie online, bis die Gruppe zerfiel (also meist nie). Im Schlachtfeld (Schlachtfeld-Gruppe)
++        // bleibt es beim Original: erst nach dem Kampf.
++        if (!player || !player->GetGroup() || SwIsRandomBotGroup(player->GetGroup()))
+         {
+             if (player)
+                 LOG_DEBUG("playerbots", "Bot #{} {}:{} <{}>: log out", bot, IsAlliance(player->getRace()) ? "A" : "H",
+@@ -1620,7 +1802,24 @@
+ 
+     if (!player->IsInWorld())
+         return false;
++
++    // SW 0024: Warteschlangen mit Zeitlimit und stillstehende Bot-Gruppen (siehe SwLeaveStaleBgQueues/SwIdleInBotGroup)
++    {
++        Group* group = player->GetGroup();
++        bool const botGroup = SwIsRandomBotGroup(group);
++        if ((!group || botGroup) && SwLeaveStaleBgQueues(player))
++            return true;
+ 
++        if (botGroup && SwIdleInBotGroup(player))
++        {
++            LOG_INFO("playerbots", "Bot {} verlässt die Bot-Gruppe: steht seit {} s still.", player->GetName(),
++                     sConfigMgr->GetOption<uint32>("Playerbots.RandomBotGroupIdleTime", 900));
++            if (botAI)
++                botAI->LeaveOrDisbandGroup();
++            return true;
++        }
++    }
++
+     if (player->GetGroup() || player->HasUnitState(UNIT_STATE_IN_FLIGHT))
+         return false;
+ 
+--- a/src/Bot/RandomPlayerbotMgr.h
++++ b/src/Bot/RandomPlayerbotMgr.h
+@@ -305,5 +305,13 @@
+ };
+ 
+ #define sRandomPlayerbotMgr RandomPlayerbotMgr::instance()
++
++// SW 0024: Pause nach einer wegen Zeitlimit verlassenen Schlachtfeld-/Arena-Warteschlange (thread-sicher, setzt
++// RandomPlayerbotMgr, prüft BGJoinAction::isUseful)
++namespace SwBgQueue
++{
++    void Pause(uint32 bot, uint32 seconds);
++    bool IsPaused(uint32 bot);
++}
+ 
+ #endif

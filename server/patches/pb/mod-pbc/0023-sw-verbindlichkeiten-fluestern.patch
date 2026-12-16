@@ -1,0 +1,160 @@
+Silberwacht SW-586: Bots halten ihr Wort auch im Flüstern (mod-sw-verbindlichkeiten)
+
+Spieltest 08.12.: Geflüsterte Antworten kommen aus mod-pbc, nicht aus mod-ollama-chat – dort fehlte die Anbindung.
+Guhlgoldi schrieb „Einladung ist raus“ und „bin aufm Weg zum Flugpunkt“, stand aber in Orgrimmar und tat nichts.
+Jetzt wie in mod-ollama-chat 0011, nur über die Haken-Tafel SwVerbindlichkeitHaken.h (mod-playerbots 0151):
+- Dispatch (Welt-Thread): bei Flüstern eines echten Spielers kommt die Lage in den Snapshot (wortLage).
+- Prompt: die Lage steht zuletzt vor dem aktuellen Ereignis (nach Spieler- und Gemüt-Block).
+- Event-Thread: das Kennzeichen [zusage:…]/[absage] wird aus der Antwort gelöst und an die Flüster-Aktion gehängt.
+- Versand (Welt-Thread): Pruefen ersetzt eine nicht haltbare Zusage durch eine ehrliche Absage, nach dem Senden
+  trägt Uebernehmen die Verbindlichkeit ein.
+Ohne Modul oder bei Schalter „verbindlichkeiten“ aus ist die Lage leer – alles wie vorher.
+
+diff --git a/src/character/pbc_character.cpp b/src/character/pbc_character.cpp
+index fdbbb6a..406d205 100644
+--- a/src/character/pbc_character.cpp
++++ b/src/character/pbc_character.cpp
+@@ -1034,6 +1034,9 @@ std::string PBC_BuildUserPromptFromSnapshot(const PBC_CharacterSnapshot& snap,
+     // SW-466 Seelenfaden: the bot's nature and mood – before everything else, so it colours the whole reply
+     if (PBC_Gemuet_Enabled())
+         wissen.block = PBC_Gemuet_Block(snap) + wissen.block;
++    // Silberwacht SW-586: Lage für Zusagen zuletzt – am nächsten am Ereignis, mit den Kennzeichen-Regeln
++    if (!snap.wortLage.empty())
++        wissen.block += snap.wortLage + "\n";
+ 
+     // SW-18: the knowledge block goes right before the current event
+     if (!wissen.block.empty())
+diff --git a/src/core/pbc_config.h b/src/core/pbc_config.h
+index 0332957..2156e4c 100644
+--- a/src/core/pbc_config.h
++++ b/src/core/pbc_config.h
+@@ -184,6 +184,8 @@ struct PBC_CharacterSnapshot
+     uint64_t      spielerPartner = 0;
+     // Silberwacht SW-84: hint for this reply from sw_spieler.spieler_echt (break or keep the role), event thread.
+     std::string   spielerHinweis;
++    // Silberwacht SW-586: Lage für Zusagen (mod-sw-verbindlichkeiten), im Welt-Thread gesetzt; leer = nichts
++    std::string   wortLage;
+ };
+ 
+ // Event types
+@@ -368,6 +370,7 @@ struct PBC_PendingAction
+     uint32_t    chatType = 0;
+     std::string text;           // Empty = no-op
+     bool        isNarratorMessage = false;  // Send as narrator system message
++    std::string wort;           // Silberwacht SW-586: Zusage-Kennzeichen aus der Antwort (nur Flüstern)
+ };
+ 
+ extern std::queue<PBC_PendingAction> g_PBC_PendingActions;
+diff --git a/src/core/pbc_world.cpp b/src/core/pbc_world.cpp
+index d3b930b..1b1d3e2 100644
+--- a/src/core/pbc_world.cpp
++++ b/src/core/pbc_world.cpp
+@@ -13,6 +13,7 @@
+ #include "pbc_log.h"
+ #include "pbc_lore_chronicle.h"
+ #include "pbc_bot_bonds.h"
++#include "SwVerbindlichkeitHaken.h"
+ #include "ObjectAccessor.h"
+ #include "Player.h"
+ #include "Group.h"
+@@ -385,7 +386,18 @@ void PBC_WorldScript::OnUpdate(uint32_t diff)
+                     {
+                         Player* target = ObjectAccessor::FindPlayer(action.targetGuid);
+                         if (target)
+-                            bot->Whisper(action.text, LANG_UNIVERSAL, target);
++                        {
++                            // Silberwacht SW-586: Zusage hart prüfen (nicht haltbar → ehrliche Absage), erst nach dem
++                            // Senden als Verbindlichkeit eintragen (mod-sw-verbindlichkeiten)
++                            SwVerbindlichkeitHaken::Entscheidung wortE;
++                            bool const mitWort = !action.wort.empty();
++                            if (mitWort)
++                                wortE = SwVerbindlichkeitHaken::Pruefen(bot, target, action.wort, action.text);
++                            if (!action.text.empty())
++                                bot->Whisper(action.text, LANG_UNIVERSAL, target);
++                            if (mitWort)
++                                SwVerbindlichkeitHaken::Uebernehmen(bot, target, wortE);
++                        }
+                     }
+                     else if (ct == CHAT_MSG_PARTY || ct == CHAT_MSG_PARTY_LEADER)
+                     {
+diff --git a/src/events/pbc_event_dispatch.cpp b/src/events/pbc_event_dispatch.cpp
+index 56a1210..e3d8b8b 100644
+--- a/src/events/pbc_event_dispatch.cpp
++++ b/src/events/pbc_event_dispatch.cpp
+@@ -6,6 +6,7 @@
+ #include "pbc_group_helpers.h"
+ #include "pbc_bot_helpers.h"
+ #include "pbc_log.h"
++#include "SwVerbindlichkeitHaken.h"
+ 
+ #include "Player.h"
+ #include "Group.h"
+@@ -305,6 +306,9 @@ void PBC_DispatchWhisperEvent(Player* sender, Player* target, const std::string&
+         PBC_CharacterSnapshot snap = PBC_SnapshotCharacter(target);
+         snap.whisperTargetGuid = sender->GetGUID();
+         snap.whisperTargetName = senderName;
++        // Silberwacht SW-586: Bots halten ihr Wort – Lage für Zusagen (leer ohne Modul, Schalter oder Anlass)
++        if (PBC_IsRealPlayerSession(sender->GetSession()))
++            snap.wortLage = SwVerbindlichkeitHaken::Lage(target, sender, msg, true);
+         ev.respondingChars.push_back(std::move(snap));
+     }
+     else
+diff --git a/src/events/pbc_event_processor.cpp b/src/events/pbc_event_processor.cpp
+index b451d63..ee14ad4 100644
+--- a/src/events/pbc_event_processor.cpp
++++ b/src/events/pbc_event_processor.cpp
+@@ -1,3 +1,4 @@
++#include "SwVerbindlichkeitHaken.h"
+ #include "pbc_event_processor.h"
+ #include "pbc_config.h"
+ #include "pbc_character.h"
+@@ -97,7 +98,8 @@ std::vector<NarratorSegment> ParseNarratorSpans(const std::string& text)
+ 
+ void PushReplySegments(const PBC_CharacterSnapshot& snap,
+                        PBC_EventItem& ev,
+-                       const std::vector<NarratorSegment>& segments)
++                       const std::vector<NarratorSegment>& segments,
++                       std::string wort = std::string())  // Silberwacht SW-586: an das erste gesprochene Stück
+ {
+     for (const auto& seg : segments)
+     {
+@@ -118,6 +120,8 @@ void PushReplySegments(const PBC_CharacterSnapshot& snap,
+             action.targetGuid  = snap.whisperTargetGuid;
+             action.chatType    = ev.chatType;
+             action.text        = seg.text;
++            action.wort        = std::move(wort);
++            wort.clear();
+ 
+             std::lock_guard<std::mutex> lock(g_PBC_PendingActionsMutex);
+             g_PBC_PendingActions.push(std::move(action));
+@@ -691,6 +695,13 @@ void ProcessNormal(PBC_EventItem& ev,
+             }
+         }
+ 
++        // Silberwacht SW-586: Zusage-Kennzeichen [zusage:…]/[absage] lösen – geprüft wird es beim Versand im Welt-Thread
++        std::string wort = SwVerbindlichkeitHaken::KennzeichenLoesen(res.text);
++        if (ev.chatType != CHAT_MSG_WHISPER || snap.whisperTargetGuid.IsEmpty())
++            wort.clear();
++        if (res.text.empty() && wort.empty())
++            continue;
++
+         // SW-84: an OOC-looking reply to a real player – his next line shows whether he plays along
+         if (spielerEcht && snap.spielerKonto)
+             PBC_Spieler_AntwortOoc(snap, res.text);
+@@ -759,7 +770,7 @@ void ProcessNormal(PBC_EventItem& ev,
+         if (g_PBC_DisplayNarratorEvents)
+         {
+             auto segments = ParseNarratorSpans(res.text);
+-            PushReplySegments(snap, ev, segments);
++            PushReplySegments(snap, ev, segments, wort);
+         }
+         else
+         {
+@@ -770,6 +781,7 @@ void ProcessNormal(PBC_EventItem& ev,
+                 action.targetGuid  = snap.whisperTargetGuid;
+                 action.chatType    = ev.chatType;
+                 action.text        = res.text;
++                action.wort        = wort;  // Silberwacht SW-586
+ 
+                 std::lock_guard<std::mutex> lock(g_PBC_PendingActionsMutex);
+                 g_PBC_PendingActions.push(std::move(action));

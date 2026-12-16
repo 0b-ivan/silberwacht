@@ -1,0 +1,68 @@
+SW 0041: Bot-Essen nur aus dem laufenden Zeitalter
+
+Spieltest TBC 20.11.2026: Die Vorratsliste (SW 0033) hatte keinen Zeitalterfilter – in Classic hätten Bots ab
+Stufe 55 TBC-Essen gekauft, im TBC-Zeitalter ab 65 WotLK-Essen. Jetzt: Eintragsgrenze je Zeitalter beim Aufbau,
+Sperrliste sw_erweiterung_gesperrt (SW_Erweiterungssperre.lua, alle 10 min neu gelesen) bei der Auswahl.
+
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -651,6 +651,39 @@
+     };
+     std::once_flag g_foodOnce;
+     std::vector<FoodWare> g_foodWares;
++
++    // SW 0041: Essen nur aus dem laufenden Zeitalter (Spieltest TBC 20.11.2026: ohne Filter kauften Bots ab Stufe 55
++    // in Classic TBC-Essen und ab 65 im TBC-Zeitalter WotLK-Essen). Fest: Eintragsgrenze je Zeitalter wie in
++    // SW_Erweiterungssperre.lua (bis 60: < 24284, bis 70: < 39657). Dazu deren Sperrliste
++    // (acore_characters.sw_erweiterung_gesperrt) – sie wird beim Weltstart asynchron neu gefüllt, darum hier alle
++    // 10 Minuten neu gelesen und erst bei der Auswahl angewendet (die Warenliste selbst bleibt unverändert).
++    uint32 FoodMaxEntry()
++    {
++        uint32 const maxLevel = sConfigMgr->GetOption<uint32>("MaxPlayerLevel", 80);
++        return maxLevel <= 60 ? 24284 : (maxLevel <= 70 ? 39657 : 0);
++    }
++    std::mutex g_foodSperrMx;
++    std::shared_ptr<std::unordered_set<uint32> const> g_foodSperr;
++    uint32 g_foodSperrZeit = 0;
++    std::shared_ptr<std::unordered_set<uint32> const> FoodGesperrt()
++    {
++        uint32 const now = Now();
++        {
++            std::lock_guard<std::mutex> lock(g_foodSperrMx);
++            if (g_foodSperr && now < g_foodSperrZeit + 600)
++                return g_foodSperr;
++            g_foodSperrZeit = now;
++        }
++        auto neu = std::make_shared<std::unordered_set<uint32>>();
++        if (FoodMaxEntry())
++            if (QueryResult r = CharacterDatabase.Query("SELECT entry FROM sw_erweiterung_gesperrt"))
++                do
++                    neu->insert((*r)[0].Get<uint32>());
++                while (r->NextRow());
++        std::lock_guard<std::mutex> lock(g_foodSperrMx);
++        g_foodSperr = neu;
++        return g_foodSperr;
++    }
+ 
+     // Händlerware für den Vorrat (unbegrenzt beim NPC zu haben, ohne Bindung und Ortsbeschränkung). Einmal aufgebaut.
+     std::vector<FoodWare> const& FoodWares()
+@@ -663,6 +696,8 @@
+                 uint8 const cat = FoodCategory(p);
+                 if (!cat || p->Bonding != NO_BIND || p->Area || p->Map || p->RequiredCityRank || p->RequiredHonorRank)
+                     continue;
++                if (uint32 const maxEntry = FoodMaxEntry(); maxEntry && kv.first >= maxEntry)
++                    continue;  // SW 0041
+                 if (uint32 const unit = VendorUnitPrice(kv.first))
+                     g_foodWares.push_back({kv.first, cat, p->RequiredLevel, unit, p->RequiredSkill});
+             }
+@@ -677,8 +712,9 @@
+     {
+         uint32 const lvl = bot->GetLevel();
+         FoodWare const* best = nullptr;
++        auto const gesperrt = FoodGesperrt();  // SW 0041
+         for (FoodWare const& w : FoodWares())
+-            if (w.cat == cat && w.reqLevel <= lvl && (!w.skill || bot->HasSkill(w.skill)) &&
++            if (w.cat == cat && w.reqLevel <= lvl && (!w.skill || bot->HasSkill(w.skill)) && !gesperrt->count(w.entry) &&
+                 (!best || w.reqLevel > best->reqLevel || (w.reqLevel == best->reqLevel && w.unit < best->unit)))
+                 best = &w;
+         return best;

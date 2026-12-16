@@ -1,0 +1,119 @@
+SW 0113 Lebensglut: sichtbares Feuer an der Figur (SW-414)
+
+Auf 0112. Wunsch des Users 5.12.: Glut nicht nur im eigenen Interface, sondern als Zauber-Effekt an der Figur, den
+alle sehen. SwLebensglut::Feuer legt ab Feuer.BrennendAb (75) die verborgene Aura Feuer.ZauberBrennend (45416 Feet of
+Flame) und ab Feuer.LoderndAb (90) Feuer.ZauberLodernd (16003 Immolate Visual Passive) an und nimmt die jeweils andere ab; tot,
+ohne Glut oder mit Feuer.Enable = 0 kommt beides weg. Beide Zauber sind reine Optik (Aura Dummy, Dauer unbegrenzt,
+nicht in der Buffleiste, kein Kanal – Kanal-Auren wie 34398/34223 hält und speichert der Kern nicht). Aufruf nach dem Bot-Takt (Feuer.Bots) und nach dem Spieler-Takt, jeweils außerhalb von
+g_mx (AddAura nicht unter der Sperre).
+
+diff --git a/src/Ai/World/Rpg/SwLebensglut.cpp b/src/Ai/World/Rpg/SwLebensglut.cpp
+index 7ba0df9..5246871 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.cpp
++++ b/src/Ai/World/Rpg/SwLebensglut.cpp
+@@ -27,6 +27,7 @@
+ #include "PlayerbotAI.h"
+ #include "Playerbots.h"
+ #include "Random.h"
++#include "SpellMgr.h"
+ #include "RandomPlayerbotMgr.h"
+ #include "ScriptMgr.h"
+ #include "World.h"
+@@ -1193,6 +1194,7 @@ namespace
+         uint32 online = 0, bettler = 0;
+         uint32 l[7] = {0, 0, 0, 0, 0, 0, 0};  // 0106: Lagen der Bots im Spiel (vorher alle bekannten)
+         double glutSumme = 0;
++        std::vector<std::pair<Player*, float>> feuer;  // 0113: nach der Schleife, nicht unter g_mx
+         for (auto const& [guid, bot] : sRandomPlayerbotMgr.GetAllBots())
+         {
+             if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported() || !sRandomPlayerbotMgr.IsRandomBot(bot))
+@@ -1202,11 +1204,14 @@ namespace
+             BotTakt(bot, z, now, zeilen, gold);
+             ++online;
+             glutSumme += z.glut;
++            feuer.emplace_back(bot, z.glut);
+             bettler += z.tagwerk == "bettelt" ? 1 : 0;
+             if (z.lage < 7)
+                 ++l[z.lage];
+         }
+         Schreiben(zeilen, gold);
++        for (auto const& [bot, glut] : feuer)
++            SwLebensglut::Feuer(bot, glut);
+ 
+         // Stundenwerte für die Website: Glut und Lagen der Bots im Spiel
+         uint32 const stunde = now / HOUR * HOUR;
+@@ -1365,6 +1370,28 @@ namespace SwLebensglut
+             Erinnerung(bot, text, wichtig);
+     }
+     void Zaehle(char const* art, uint32 n, uint64 kupfer) { Stat(art, n, kupfer); }
++
++    void Feuer(Player* p, float glut)
++    {
++        if (!p || !p->IsInWorld())
++            return;
++        // verborgene, unbegrenzte Optik-Auren ohne Kanal (Kanal-Auren wie 34398/34223 hält und speichert der Kern nicht)
++        uint32 const brennend = U("Feuer.ZauberBrennend", 45416);  // Feet of Flame: kleine Flammen an den Füßen
++        uint32 const lodernd = U("Feuer.ZauberLodernd", 16003);    // Immolate Visual Passive: Glut am Körper
++        uint32 soll = 0;
++        if (B("Feuer.Enable", true) && p->IsAlive() && (B("Feuer.Bots", true) || !sRandomPlayerbotMgr.IsRandomBot(p)))
++        {
++            if (glut >= float(U("Feuer.LoderndAb", 90)))
++                soll = lodernd;
++            else if (glut >= float(U("Feuer.BrennendAb", 75)))
++                soll = brennend;
++        }
++        for (uint32 id : {brennend, lodernd})
++            if (id && id != soll && p->HasAura(id))
++                p->RemoveAurasDueToSpell(id);
++        if (soll && !p->HasAura(soll) && sSpellMgr->GetSpellInfo(soll))
++            p->AddAura(soll, p);
++    }
+     uint64 TagesbedarfVon(Player* bot) { return Tagesbedarf(bot); }
+ 
+     bool An() { return SwBotAuction::FoodNeeds() && B("Enable", false); }
+diff --git a/src/Ai/World/Rpg/SwLebensglut.h b/src/Ai/World/Rpg/SwLebensglut.h
+index 3b1d6ee..ef10837 100644
+--- a/src/Ai/World/Rpg/SwLebensglut.h
++++ b/src/Ai/World/Rpg/SwLebensglut.h
+@@ -104,6 +104,10 @@ namespace SwLebensglut
+     void Chronik(Player* bot, char const* art, uint64 kupfer, Player* partner, std::string const& text);
+     void Erinnern(Player* bot, std::string const& text, uint8 wichtig);
+     void Zaehle(char const* art, uint32 n, uint64 kupfer);
++    // 0113 (SW-414): sichtbares Feuer an der Figur – ab Feuer.BrennendAb kleine Flammen an den Füßen, ab Feuer.LoderndAb
++    // Glut am Körper (reine Optik, verborgene Aura, für alle sichtbar). Ohne Glut, tot oder Schalter aus: weg.
++    // Nur im Welt-Thread und NICHT unter g_mx aufrufen (AddAura).
++    void Feuer(Player* p, float glut);
+     uint64 TagesbedarfVon(Player* bot);
+ 
+     // Konsole: „.playerbots rndbot lebensglut <Name> [glut <n>|pleite|tagwerk|takt|aussehen <0-2>]“ bzw.
+diff --git a/src/Ai/World/Rpg/SwLebensglutSpieler.cpp b/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
+index 69c2c89..622af92 100644
+--- a/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
++++ b/src/Ai/World/Rpg/SwLebensglutSpieler.cpp
+@@ -160,6 +160,8 @@ namespace
+             return;
+         g_naechsterTakt = now + std::max<uint32>(10, U("TaktSekunden", 60));
+         float const anteil = S("VerbrauchProzent", 60) / 100.0f;
++        std::vector<std::pair<Player*, float>> feuer;  // 0113: nach der Schleife, nicht unter g_mx
++        {
+         std::lock_guard<std::mutex> lock(g_mx);
+         for (auto& [guid, g] : g_sp)
+         {
+@@ -222,6 +224,7 @@ namespace
+                 PlusSenden(p, plus, "nickerchen");
+             }
+             BonusPruefen(p, g);
++            feuer.emplace_back(p, g.glut);
+             if (now >= g.loginZeit + 10 &&
+                 (int32(std::lround(g.glut)) != g.gesendet || g.geaendert || now >= g.gesendetZeit + 300))
+                 GlutSenden(p, g, now);
+@@ -233,6 +236,9 @@ namespace
+                 Schreiben(guid, g, 0);
+             }
+         }
++        }
++        for (auto const& [p, glut] : feuer)
++            SwLebensglut::Feuer(p, glut);
+     }
+ 
+     // Essen/Trinken aus der Tasche: Verbrauchsgut „Essen“ mit Zauberkategorie 11/59, kein Alkohol

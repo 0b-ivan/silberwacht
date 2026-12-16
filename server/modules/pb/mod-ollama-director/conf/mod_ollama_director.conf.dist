@@ -1,0 +1,177 @@
+[worldserver]
+
+########################################
+# mod-ollama-director
+#
+# Das LLM entscheidet in regelmäßigen Abständen, was die Bots in deiner Gruppe als Nächstes tun
+# (folgen, Mobs in der Nähe selbst jagen, warten, zum Händler gehen), übersetzt deine Anweisungen
+# im Gruppen-/Flüsterchat in Playerbots-Befehle und führt längere Aufträge aus (Quests abarbeiten,
+# an einen Ort reisen, sich treffen). Kämpfen und Laufen übernimmt weiterhin mod-playerbots.
+#
+# Im Spiel: .director (Status) | .director on | .director off | .director now | .director stop
+########################################
+
+#    OllamaDirector.Enable
+#        Modul an/aus.
+#        Default: 1
+
+OllamaDirector.Enable = 1
+
+#    OllamaDirector.DefaultOn
+#        Ob der Director für jeden Spieler nach dem Einloggen aktiv ist (sonst erst nach .director on).
+#        Default: 1
+
+OllamaDirector.DefaultOn = 1
+
+#    OllamaDirector.Provider
+#        ollama = Ollama-API (/api/chat, mit erzwungenem JSON-Schema)
+#        openai = OpenAI-kompatible API (/chat/completions), z. B. OpenRouter
+#        Default: "ollama"
+
+OllamaDirector.Provider = "ollama"
+
+#    OllamaDirector.Url
+#        Basis-URL ohne Endpunkt: Ollama "http://127.0.0.1:11434", OpenRouter "https://openrouter.ai/api/v1".
+#        Default: "http://127.0.0.1:11434"
+
+OllamaDirector.Url = "http://127.0.0.1:11434"
+
+#    OllamaDirector.ApiKey
+#        Bearer-Token für Provider openai (OpenRouter: sk-or-…). Leer für lokales Ollama.
+#        Default: ""
+
+OllamaDirector.ApiKey = ""
+
+#    OllamaDirector.Model
+#        Ollama-Modell. Kleine Modelle reichen, die Antwort ist ein kurzes JSON.
+#        Default: "gemma3:4b"
+
+OllamaDirector.Model = "gemma3:4b"
+
+#    OllamaDirector.Temperature
+#        Default: 0.4
+
+OllamaDirector.Temperature = 0.4
+
+#    OllamaDirector.NumCtx
+#        Kontextlänge (num_ctx) für Ollama, 0 = Standard des Servers. Nutzen mehrere Module dasselbe Modell,
+#        muss der Wert überall gleich sein, sonst lädt Ollama das Modell bei jedem Wechsel neu.
+#        Default: 0
+
+OllamaDirector.NumCtx = 0
+
+#    OllamaDirector.TimeoutSeconds
+#        Default: 30
+
+OllamaDirector.TimeoutSeconds = 30
+
+#    OllamaDirector.IntervalSeconds
+#        Abstand zwischen zwei Entscheidungen pro Gruppe.
+#        Default: 30
+
+OllamaDirector.IntervalSeconds = 30
+
+#    OllamaDirector.ReactSeconds
+#        Nach einer normalen Gruppen-Nachricht von dir wird nach so vielen Sekunden neu entschieden
+#        (deine Nachricht geht als Wunsch mit in die Entscheidung ein, z. B. "wartet hier kurz").
+#        Default: 2
+
+OllamaDirector.ReactSeconds = 2
+
+#    OllamaDirector.LeashDistance
+#        Entfernt sich ein Bot weiter als so viele Meter von dir, folgt er wieder (ohne Ollama).
+#        Default: 45
+
+OllamaDirector.LeashDistance = 45
+
+#    OllamaDirector.ScanRadius
+#        Radius für Gegner und Händler, die Ollama gemeldet werden.
+#        Default: 40
+
+OllamaDirector.ScanRadius = 40
+
+#    OllamaDirector.OverrideSeconds
+#        Gibst du einem Bot selbst einen Playerbots-Befehl (follow, stay, attack …), lässt der
+#        Director ihn so lange in Ruhe. Bei Befehlen im Gruppenchat gilt das für alle Bots.
+#        Default: 300
+
+OllamaDirector.OverrideSeconds = 300
+
+#    OllamaDirector.OverrideCommands
+#        Erste Wörter, die als Playerbots-Befehl gelten (kommagetrennt, Kleinschreibung). Solche Nachrichten
+#        gehen unverändert an die Bots, alles andere übersetzt das LLM. Leer = alle Playerbots-Chatbefehle.
+#        Default: "" (alle)
+
+OllamaDirector.OverrideCommands = ""
+
+#    OllamaDirector.Orders.Enable
+#        Anweisungen im Gruppenchat oder geflüstert an einen Bot ("heil mal Florianon", "geht eure Quests machen",
+#        "wir treffen uns in Unterstadt") übersetzt das LLM in Playerbots-Befehle bzw. Aufträge. Erlaubt sind nur
+#        Befehle aus einer festen Liste im Code; heikle (trade, invite, talents …) erst nach deinem "ja",
+#        gefährliche (destroy, drop, leave, guild …) nie. Erkennt das LLM keine Anweisung, geht die Nachricht
+#        wie bisher als Wunsch in die nächste Entscheidung ein.
+#        Default: 1
+
+OllamaDirector.Orders.Enable = 1
+
+#    OllamaDirector.Orders.MaxCommands
+#        Höchstens so viele Befehle pro Bot und Anweisung.
+#        Default: 6
+
+OllamaDirector.Orders.MaxCommands = 6
+
+#    OllamaDirector.Orders.ConfirmSeconds
+#        So lange wartet eine Rückfrage ("Soll ich wirklich …? ja/nein") auf deine Antwort.
+#        Default: 60
+
+OllamaDirector.Orders.ConfirmSeconds = 60
+
+#    OllamaDirector.Tasks.MaxMinutes
+#        Längste Dauer eines Auftrags (Quests abarbeiten, Weg zu einem Ort). Danach kommt der Bot zurück
+#        bzw. nimmt eine Abkürzung (siehe AllowTeleport).
+#        Default: 120
+
+OllamaDirector.Tasks.MaxMinutes = 120
+
+#    OllamaDirector.Tasks.StuckSeconds
+#        Kommt ein Bot so lange seinem Ziel nicht näher, gilt er als festgefahren.
+#        Default: 300
+
+OllamaDirector.Tasks.StuckSeconds = 300
+
+#    OllamaDirector.Tasks.MeetRadius
+#        Treffen: so nah musst du am wartenden Bot sein, damit er dir wieder folgt.
+#        Default: 30
+
+OllamaDirector.Tasks.MeetRadius = 30
+
+#    OllamaDirector.Tasks.AllowTeleport
+#        1 = ein Bot darf sich zum Ziel teleportieren, wenn es auf einem anderen Kontinent liegt (Schiff/Zeppelin
+#        können die Bots nicht) oder er festhängt. 0 = er wartet dann, wo er ist, und sagt Bescheid.
+#        Default: 1
+
+OllamaDirector.Tasks.AllowTeleport = 1
+
+#    OllamaDirector.SkipInstances
+#        In Dungeons, Raids und Schlachtfeldern nichts umschalten (dort bleiben die Bots bei dir).
+#        Default: 1
+
+OllamaDirector.SkipInstances = 1
+
+#    OllamaDirector.Announce
+#        Bots sagen bei einem Wechsel kurz im Gruppenchat, was sie vorhaben.
+#        Default: 1
+
+OllamaDirector.Announce = 1
+
+#    OllamaDirector.AnnounceChance
+#        Wahrscheinlichkeit (0–100), dass ein Bot einen Wechsel ansagt.
+#        Default: 60
+
+OllamaDirector.AnnounceChance = 60
+
+#    OllamaDirector.Debug
+#        Prompts und Antworten ins Server-Log schreiben.
+#        Default: 0
+
+OllamaDirector.Debug = 0

@@ -1,0 +1,160 @@
+/* Bildarchiv (/bildarchiv/, features/bildarchiv.php) und Leiste in der Wissensdatenbank.
+   Gestaltung wie der Rest der Website (SW-761): Kastenrahmen fürs Werkzeug und die Großansicht, schmaler Goldrahmen für Kacheln,
+   Herkunft als Pillen wie bei den Wochenaufgaben, Titel in Vollkorn. Farben und Rahmen nur über die Variablen des Zeitalters. */
+.sw-ba-galerie, .sw-ba-leiste, .ba-dialog {
+  --ba-gold: var(--sw-accent, var(--wp--preset--color--accent-1, #e2b04a));
+  --ba-titel: var(--sw-r-titel, #f1c463);
+  --ba-leise: var(--sw-muted, var(--wp--preset--color--accent-4, #cdbfa4));
+  --ba-line: rgba(var(--sw-akzent-rgb, 226, 176, 74), .28);
+  --ba-grund: rgba(var(--sw-grund-rgb, 20, 17, 14), .82);
+  --ba-kasten: var(--sw-r-kasten, url("/wp-content/themes/sw/assets/web/kasten.webp"));
+  --ba-schmal: var(--sw-r-schmal, url("/wp-content/themes/sw/assets/web/rahmen-schmal.webp"));
+  --ba-card: rgba(var(--sw-flaeche-rgb, 28, 24, 19), .9);
+}
+.sw-ba-galerie { font-variant-numeric: lining-nums; }
+
+/* Herkunft als Pillen mit Anzahl */
+.ba-herkunft { display: flex; flex-wrap: wrap; gap: .45rem; margin: 1.4rem 0 .9rem; }
+.ba-pille { cursor: pointer; font: inherit; font-size: .9rem; color: var(--wp--preset--color--contrast); }
+.ba-pille .ba-pille-n { font-size: .8em; font-weight: 700; color: var(--ba-gold); opacity: .85; }
+.ba-pille:hover { border-color: var(--ba-gold) !important; }
+.ba-pille[aria-pressed="true"] { border-color: var(--ba-gold) !important; color: var(--ba-gold) !important;
+  background: color-mix(in srgb, var(--ba-gold) 14%, rgba(var(--sw-bg-rgb, 23, 18, 14), .9)) !important; }
+.ba-pille:focus-visible { outline: 2px solid var(--ba-gold); outline-offset: 2px; }
+
+/* Werkzeug im Kastenrahmen: Suche, vier Filter + „Mehr Filter“, darunter Stand und aktive Filter */
+.ba-werkzeug { display: grid; gap: .65rem; margin: 0 0 1.2rem; padding: .35rem .45rem .25rem;
+  border: 16px solid transparent; border-image: var(--ba-kasten) 34 fill / 16px stretch; filter: drop-shadow(0 8px 18px rgba(0, 0, 0, .45)); }
+/* Lupe als Zeichen vor dem Feld: die allgemeinen Feldregeln des Themes (style.css „Rebrush“) löschen jeden Feld-Hintergrund */
+.ba-suche { position: relative; display: block; }
+.ba-suche::before { content: ""; position: absolute; z-index: 1; left: 1.05rem; top: 50%; width: 18px; height: 18px; margin-top: -9px; pointer-events: none; background: var(--ba-leise);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") center / contain no-repeat; }
+main .sw-ba-galerie .ba-werkzeug .ba-suche input[type="search"] { width: 100%; box-sizing: border-box; min-height: 46px; padding: .5rem .8rem .5rem 2.6rem !important; font: inherit; font-size: 1rem; }
+.sw-ba-galerie .ba-suche input::placeholder { font-family: var(--wp--preset--font-family--vollkorn); font-style: italic; color: var(--ba-leise); opacity: .8; }
+.ba-filter { display: grid; gap: .5rem; }
+.ba-haupt { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: .5rem; align-items: stretch; }
+/* :not(#sw-ba) = Spezifität über den allgemeinen Feldregeln des Themes, sonst fehlt der Pfeil */
+main .sw-ba-galerie .ba-werkzeug .ba-filter select[data-art]:not(#sw-ba) { width: 100%; min-width: 0; min-height: 42px; padding: .3rem 1.8rem .3rem .55rem; font: inherit; font-size: .92rem; cursor: pointer;
+  appearance: none; -webkit-appearance: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23b9a98a' stroke-width='1.6'/%3E%3C/svg%3E") right .6rem center / 11px no-repeat !important; }
+main .sw-ba-galerie .ba-werkzeug select[data-art]:not(.is-an) { color: var(--ba-leise); }
+main .sw-ba-galerie .ba-werkzeug select[data-art].is-an { color: var(--ba-gold); font-weight: 600; }
+.sw-ba-galerie .ba-filter select option { color: var(--wp--preset--color--contrast); background: rgb(var(--sw-flaeche-rgb, 28, 24, 19)); }
+.ba-mehrknopf { min-height: 42px; padding: 0 1rem; white-space: nowrap; cursor: pointer; background: none; color: var(--ba-gold);
+  font-family: var(--wp--preset--font-family--vollkorn); font-weight: 700; font-size: .95rem; text-shadow: 0 1px 2px rgba(0, 0, 0, .8);
+  border: solid transparent; border-width: 0 10px; border-image: var(--sw-r-dunkel, url("/wp-content/themes/sw/assets/portal/knopf-dunkel.webp")) 0 16 fill / 0 10px stretch; }
+body:is(.sw-era-tbc, .sw-era-wotlk):not(.sw-fest) .ba-mehrknopf { border-image-slice: 0 40 fill; border-width: 0 14px; border-image-width: 0 14px; }
+.ba-mehrknopf:hover, .ba-mehrknopf[aria-expanded="true"] { filter: brightness(1.18); }
+.ba-mehrknopf:focus-visible { outline: 2px solid var(--ba-gold); outline-offset: 2px; }
+.ba-mehrfilter { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: .5rem; padding-top: .6rem; border-top: 1px solid var(--ba-line); }
+.ba-mehrfilter[hidden] { display: none; }
+.ba-stand { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
+.ba-zahl { margin: 0; font-family: var(--wp--preset--font-family--vollkorn); font-size: 1.05rem; color: var(--ba-titel); }
+.ba-aktiv { display: flex; flex-wrap: wrap; gap: .35rem; }
+.ba-aktiv:empty { display: none; }
+@media (max-width: 760px) {
+  .ba-werkzeug { border-width: 12px; border-image-width: 12px; padding: .2rem; }
+  .ba-haupt { grid-template-columns: 1fr 1fr; }
+  .ba-mehrknopf { grid-column: 1 / -1; }
+}
+
+/* Schlagwort-Pillen (aktive Filter, Großansicht) */
+.ba-chip { display: inline-flex; align-items: baseline; gap: .35rem; padding: .22rem .7rem; font: inherit; font-size: .85rem; line-height: 1.3; color: var(--wp--preset--color--contrast);
+  cursor: pointer; background: var(--ba-card); border: 1px solid var(--ba-line); border-radius: 999px; }
+.ba-chip b { font-weight: 400; color: var(--ba-leise); }
+.ba-chip:hover, .ba-chip:focus-visible { border-color: var(--ba-gold); }
+.ba-aktiv .ba-chip { border-color: var(--ba-gold); background: color-mix(in srgb, var(--ba-gold) 14%, transparent); }
+.ba-chip.is-leer { background: transparent; border-style: dashed; }
+
+/* Raster: Kacheln im schmalen Goldrahmen, Bild 4:3, darunter Herkunft und Titel */
+.ba-raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 1rem; }
+.ba-kachel { display: flex; flex-direction: column; min-width: 0; padding: 0; margin: 0; cursor: zoom-in; text-align: left; color: inherit; font: inherit;
+  background: none; border: 8px solid transparent; border-image: var(--ba-schmal) 44 fill / 8px stretch; transition: filter .2s; }
+.ba-bild { position: relative; display: block; aspect-ratio: 4 / 3; overflow: hidden; background: rgba(0, 0, 0, .45); }
+.ba-bild img { position: absolute; inset: 0; width: 100% !important; height: 100% !important; max-width: none; object-fit: cover; display: block; transition: transform .35s ease; }
+.ba-unter { display: grid; gap: .05rem; padding: .5rem .35rem .2rem; min-width: 0; }
+.ba-unter em { font-family: var(--wp--preset--font-family--vollkorn); font-size: .8rem; color: var(--ba-leise); }
+.ba-unter b { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.25; min-height: 2.5em; font-family: var(--wp--preset--font-family--vollkorn); font-weight: 600; font-size: 1rem;
+  color: var(--ba-titel); text-shadow: 0 1px 2px rgba(0, 0, 0, .7); }
+.ba-kachel:hover, .ba-kachel:focus-visible { filter: brightness(1.12); }
+.ba-kachel:hover img, .ba-kachel:focus-visible img { transform: scale(1.04); }
+.ba-kachel:focus-visible { outline: 2px solid var(--ba-gold); outline-offset: 2px; }
+@media (max-width: 760px) { .ba-raster { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; } .ba-unter b { font-size: .9rem; } }
+@media (prefers-reduced-motion: reduce) { .ba-bild img, .ba-kachel { transition: none; } .ba-kachel:hover img { transform: none; } }
+.ba-fuss { font-size: .8rem; margin-top: 1.5rem; }
+
+/* Großansicht im Kastenrahmen: Bild links, rechts Herkunft, Titel, Schlagworte, Angaben, Wissensdatenbank, ähnliche und verwandte Bilder */
+.ba-dialog { box-sizing: border-box; width: min(1240px, 96vw); max-height: 94vh; padding: 0; color: var(--wp--preset--color--accent-4, inherit); background: none; overflow: hidden;
+  border: 16px solid transparent; border-image: var(--ba-kasten) 34 fill / 16px stretch; }
+.ba-dialog::backdrop { background: rgba(0, 0, 0, .82); }
+.ba-dialog figure { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; max-height: calc(94vh - 32px); }
+.ba-gross { display: flex; align-items: center; justify-content: center; min-height: 40vh; background: rgba(0, 0, 0, .55); cursor: zoom-in; }
+.ba-gross img { max-width: 100%; max-height: calc(94vh - 32px); object-fit: contain; display: block; }
+/* Die rechte Spalte scrollt selbst: ohne feste Höhe wuchs sie mit dem Inhalt, und der Dialog schnitt unten ab (SW-761) */
+.ba-dialog figcaption { box-sizing: border-box; min-width: 0; max-height: calc(94vh - 32px); padding: 1.1rem 1.2rem 1.3rem; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: rgba(var(--sw-akzent-rgb, 226, 176, 74), .5) transparent; }
+.ba-wer { margin: 0 2.6rem .15rem 0; font-family: var(--wp--preset--font-family--vollkorn); font-style: italic; font-size: .95rem; color: var(--ba-leise); }
+.ba-wer:empty, .ba-wer[hidden] { display: none; }
+.ba-dialog h3 { margin: 0 2.6rem .55rem 0; font-family: var(--wp--preset--font-family--vollkorn); font-weight: 600; font-size: 1.45rem; line-height: 1.25;
+  color: var(--ba-titel); text-shadow: 0 1px 3px rgba(0, 0, 0, .7); }
+.ba-zeigt { margin: 0 0 .9rem; font-size: .92rem; line-height: 1.5; }
+.ba-zeigt:empty { display: none; }
+.ba-tags { display: flex; flex-wrap: wrap; gap: .35rem; }
+.ba-tags .ba-chip { font-size: .8rem; }
+.ba-dialog h4 { margin: 0 0 .45rem; padding-bottom: .25rem; font-family: var(--wp--preset--font-family--vollkorn); font-weight: 600; font-size: 1rem;
+  color: var(--ba-titel); border-bottom: 1px solid var(--ba-line); }
+.ba-angaben { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem .8rem; margin: 1.1rem 0 0; font-size: .86rem; line-height: 1.4; }
+.ba-angaben:empty { display: none; }
+.ba-angaben dt { color: var(--ba-leise); }
+.ba-angaben dd { margin: 0; color: var(--wp--preset--color--contrast); overflow-wrap: anywhere; }
+.ba-wdb { margin-top: 1.1rem; font-size: .9rem; }
+.ba-wdb:empty { display: none; }
+.ba-wdb a { display: block; margin: .2rem 0; }
+.ba-bezug-teil { margin-top: 1.1rem; }
+.ba-bezug-reihe { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; }
+.ba-mini { display: block; padding: 0; aspect-ratio: 4 / 3; overflow: hidden; cursor: pointer; background: rgba(0, 0, 0, .45);
+  border: 5px solid transparent; border-image: var(--ba-schmal) 44 fill / 5px stretch; }
+.ba-mini img { width: 100% !important; height: 100% !important; max-width: none; object-fit: cover; display: block; }
+.ba-mini:hover, .ba-mini:focus-visible { filter: brightness(1.18); }
+.ba-mini:focus-visible { outline: 2px solid var(--ba-gold); outline-offset: 1px; }
+.ba-zu, .ba-nav { position: absolute; z-index: 2; display: grid; place-items: center; width: 2.4rem; height: 2.4rem; padding: 0; cursor: pointer;
+  font: 600 1.5rem/1 var(--wp--preset--font-family--vollkorn, serif); color: var(--ba-titel);
+  background: var(--ba-grund); border: 1px solid rgba(var(--sw-akzent-rgb, 226, 176, 74), .55); border-radius: 50%; box-shadow: 0 2px 8px rgba(0, 0, 0, .6); }
+.ba-zu:hover, .ba-nav:hover, .ba-zu:focus-visible, .ba-nav:focus-visible { border-color: var(--ba-gold); color: var(--ba-gold); }
+.ba-zu { top: .7rem; right: .7rem; }
+.ba-nav { top: calc(50% - 1.2rem); }
+.ba-nav[hidden] { display: none; }
+.ba-vor { left: .7rem; }
+.ba-nach { right: calc(340px + .7rem); }
+@media (max-width: 860px) {
+  .ba-dialog { max-height: 96vh; overflow-y: auto; border-width: 10px; border-image-width: 10px; }
+  .ba-dialog figure { grid-template-columns: minmax(0, 1fr); max-height: none; }
+  .ba-gross { min-height: 0; }
+  .ba-gross img { max-height: 60vh; }
+  .ba-dialog figcaption { max-height: none; overflow: visible; }   /* am Handy scrollt der ganze Dialog */
+  .ba-nav { top: .7rem; }   /* am Handy oben über dem Bild, neben dem Kreuz – in der Mitte lägen sie auf dem Text */
+  .ba-vor { left: .7rem; }
+  .ba-nach { right: 3.6rem; }
+}
+
+/* Leiste „Bilder aus dem Archiv“ auf den Seiten der Wissensdatenbank */
+.sw-ba-leiste { margin: 1.2rem 0 .4rem; }
+.sw-ba-leiste h3 { margin-bottom: .5rem; }
+.ba-leiste-reihe { display: flex; gap: .5rem; overflow-x: auto; padding-bottom: .3rem; scroll-snap-type: x proximity; }
+.ba-leiste-reihe a { flex: 0 0 auto; display: block; height: 140px; border: 1px solid var(--ba-line); border-radius: 5px; overflow: hidden; scroll-snap-align: start; }
+.ba-leiste-reihe img { height: 100%; width: auto; max-width: none; display: block; }
+.ba-leiste-reihe a:hover, .ba-leiste-reihe a:focus-visible { border-color: var(--ba-gold); }
+.ba-leiste-mehr { margin: .35rem 0 0; font-size: .9rem; }
+/* In Artikeln überschreiben Bildregeln der Wissensdatenbank sonst Höhe und Breite */
+.sw-ba-leiste .ba-leiste-reihe > a { height: 140px !important; width: auto !important; }
+.sw-ba-leiste .ba-leiste-reihe img { height: 140px !important; width: auto !important; max-width: none !important; margin: 0 !important; border-radius: 0 !important; object-fit: cover; }
+
+/* Großansicht der Leiste auf der Seite (bildarchiv-leiste.js) */
+.ba-dialog-leiste .ba-gross { cursor: default; }
+.ba-dialog-leiste .ba-stelle { margin: 0 0 .6rem; font-size: .85rem; opacity: .75; }
+.ba-dialog-leiste .ba-stelle:empty { display: none; }
+.ba-dialog-leiste .ba-archiv { margin: 0; font-size: .88rem; }
+
+.ba-dialog a.ba-chip { text-decoration: none; }
+.ba-dialog-leiste .ba-wdb { margin: .8rem 0; }

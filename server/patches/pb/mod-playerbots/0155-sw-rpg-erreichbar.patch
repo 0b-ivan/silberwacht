@@ -1,0 +1,231 @@
+Silberwacht SW-626: Bots wählen beim Umherziehen und bei Questgebern nur erreichbare Ziele (Schalter rpg-erreichbar)
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 00abd0a..0e20d99 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -843,6 +843,13 @@ bool NewRpgWanderNpcAction::Execute(Event /*event*/)
+     }
+     else
+     {
++        // SW-626: Ziel ohne Weg (z. B. Wache auf dem Dach) nicht ewig anlaufen
++        if (SwRpgZielAufgeben(object))
++        {
++            data.npcOrGo = ObjectGuid();
++            data.lastReach = 0;
++            return MoveRandomNear(15.0f);
++        }
+         if (MoveWorldObjectTo(data.npcOrGo))
+             return true;
+         // NPC pathing failed (random offset in a wall, mmap hiccup, etc).
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index 286f890..3ae9aed 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -36,6 +36,7 @@
+ #include "ObjectMgr.h"
+ #include "OutdoorPvPMgr.h"
+ #include "PathGenerator.h"
++#include "SwSchalter.h"
+ #include "Player.h"
+ #include "PlayerbotAI.h"
+ #include "PlayerbotAIConfig.h"
+@@ -1273,8 +1274,142 @@ bool NewRpgBaseAction::SearchQuestGiverAndAcceptOrReward()
+     return false;
+ }
+ 
++// ------------------------------------------------------------------------------------------- SW-626 RPG-Ziele erreichbar
++// Bots wählten beim Umherziehen (RPG_WANDER_NPC) und bei Questgebern auch NPCs, zu denen kein Weg führt (Wache auf dem
++// Dach in Dolanaar, z 1354,9 über dem Steg bei 1330,9). Sie liefen bis ans Ende des Teilwegs und blieben dort stehen,
++// Bot-Gruppen standen dann 15 min still und fanden sich am selben Punkt neu. Schalter „rpg-erreichbar“ (je Bot):
++// - Auswahl: nur Ziele, zu denen das Wegenetz einen vollständigen Weg bis in Reichweite findet.
++// - Sicherheitsnetz: wer ein Ziel nach WEG_MAX_SEK nicht erreicht, lässt es fallen.
++// Gemerkt wird je Bot und Ziel für SPERRE_SEK; bei „aus“ läuft hier nichts.
++namespace SwRpgErreichbar
++{
++    char const* const SCHALTER = "rpg-erreichbar";
++    constexpr uint32 SPERRE_SEK = 20 * MINUTE;
++    constexpr uint32 WEG_MAX_SEK = 90;
++    constexpr float REST_MAX = 6.0f;  // Wegende darf so weit vom Ziel liegen (Interaktionsreichweite ~5 yd)
++
++    struct Anflug
++    {
++        ObjectGuid ziel;
++        time_t seit = 0;
++        time_t zuletzt = 0;  // letzter Takt; Pause > 15 s (anderer Zustand) = neuer Anflug
++    };
++    std::mutex gMutex;
++    std::unordered_map<uint32, std::unordered_map<uint64, time_t>> gGesperrt;  // Bot → Ziel → gesperrt bis
++    std::unordered_map<uint32, Anflug> gAnflug;                                // Bot → laufendes Ziel
++
++    bool Gilt(Player* bot) { return bot && SwSchalter::Gilt(SCHALTER, bot); }
++
++    bool Gesperrt(Player* bot, ObjectGuid ziel)
++    {
++        time_t const jetzt = time(nullptr);
++        std::lock_guard<std::mutex> lock(gMutex);
++        auto b = gGesperrt.find(bot->GetGUID().GetCounter());
++        if (b == gGesperrt.end())
++            return false;
++        auto z = b->second.find(ziel.GetRawValue());
++        if (z == b->second.end())
++            return false;
++        if (z->second > jetzt)
++            return true;
++        b->second.erase(z);
++        if (b->second.empty())
++            gGesperrt.erase(b);
++        return false;
++    }
++
++    void Sperren(Player* bot, WorldObject* ziel, char const* grund)
++    {
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            auto& m = gGesperrt[bot->GetGUID().GetCounter()];
++            if (m.size() > 64)
++                m.clear();
++            m[ziel->GetGUID().GetRawValue()] = time(nullptr) + SPERRE_SEK;
++        }
++        LOG_INFO("playerbots", "[SW RPG] {} lässt {} aus ({}) bei ({:.1f}, {:.1f}, {:.1f}), Ziel ({:.1f}, {:.1f}, {:.1f})",
++                 bot->GetName(), ziel->GetName(), grund, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
++                 ziel->GetPositionX(), ziel->GetPositionY(), ziel->GetPositionZ());
++    }
++
++    // Weg vom Bot bis in Reichweite des Ziels? Ohne Wegenetz (Fliegen, Schwimmen, Karte ohne mmaps) nicht sperren.
++    bool Erreichbar(Player* bot, WorldObject* ziel)
++    {
++        if (bot->GetMapId() != ziel->GetMapId())
++            return false;
++        if (bot->GetExactDist(ziel) <= INTERACTION_DISTANCE)
++            return true;
++        PathGenerator path(bot);
++        path.CalculatePath(ziel->GetPositionX(), ziel->GetPositionY(), ziel->GetPositionZ(), false);
++        uint32 const typ = path.GetPathType();
++        if (typ & (PATHFIND_NOT_USING_PATH | PATHFIND_SHORTCUT))
++            return true;
++        if (typ & PATHFIND_NOPATH)
++            return false;
++        G3D::Vector3 const ende = path.GetActualEndPosition();
++        G3D::Vector3 const z(ziel->GetPositionX(), ziel->GetPositionY(), ziel->GetPositionZ());
++        return (ende - z).length() <= REST_MAX;
++    }
++
++    // Für die Auswahl: nicht gesperrt und erreichbar (sonst wird es jetzt gesperrt).
++    bool Pruefen(Player* bot, WorldObject* ziel)
++    {
++        if (Gesperrt(bot, ziel->GetGUID()))
++            return false;
++        if (Erreichbar(bot, ziel))
++            return true;
++        Sperren(bot, ziel, "kein Weg");
++        return false;
++    }
++
++    // Sicherheitsnetz beim Anlaufen: true = aufgeben (Ziel wurde gesperrt).
++    bool AnflugZuLang(Player* bot, WorldObject* ziel)
++    {
++        time_t const jetzt = time(nullptr);
++        bool zuLang = false;
++        {
++            std::lock_guard<std::mutex> lock(gMutex);
++            Anflug& a = gAnflug[bot->GetGUID().GetCounter()];
++            if (a.ziel != ziel->GetGUID() || jetzt - a.zuletzt > 15)
++            {
++                a.ziel = ziel->GetGUID();
++                a.seit = jetzt;
++            }
++            else if (jetzt - a.seit > time_t(WEG_MAX_SEK))
++            {
++                zuLang = true;
++                gAnflug.erase(bot->GetGUID().GetCounter());
++            }
++            if (!zuLang)
++                a.zuletzt = jetzt;
++        }
++        if (zuLang)
++            Sperren(bot, ziel, "nach 90 s nicht erreicht");
++        return zuLang;
++    }
++
++    void AnflugEnde(Player* bot)
++    {
++        std::lock_guard<std::mutex> lock(gMutex);
++        gAnflug.erase(bot->GetGUID().GetCounter());
++    }
++}
++
++bool NewRpgBaseAction::SwRpgZielAufgeben(WorldObject* object)
++{
++    if (!object || !SwRpgErreichbar::Gilt(bot))
++        return false;
++    if (IsWithinInteractionDist(object))
++    {
++        SwRpgErreichbar::AnflugEnde(bot);
++        return false;
++    }
++    return SwRpgErreichbar::AnflugZuLang(bot, object);
++}
++
+ ObjectGuid NewRpgBaseAction::ChooseNpcOrGameObjectToInteract(bool questgiverOnly, float distanceLimit)
+ {
++    bool const swErreichbar = SwRpgErreichbar::Gilt(bot);  // SW-626
+     GuidVector possibleTargets = AI_VALUE(GuidVector, "possible new rpg targets");
+     GuidVector possibleGameObjects = AI_VALUE(GuidVector, "possible new rpg game objects");
+ 
+@@ -1294,6 +1429,8 @@ ObjectGuid NewRpgBaseAction::ChooseNpcOrGameObjectToInteract(bool questgiverOnly
+ 
+         if (CanInteractWithQuestGiver(object) && HasQuestToAcceptOrReward(object))
+         {
++            if (swErreichbar && !SwRpgErreichbar::Pruefen(bot, object))  // SW-626
++                continue;
+             if (!nearestObject || bot->GetExactDist(nearestObject) > bot->GetExactDist(object))
+                 nearestObject = object;
+             break;
+@@ -1312,6 +1449,8 @@ ObjectGuid NewRpgBaseAction::ChooseNpcOrGameObjectToInteract(bool questgiverOnly
+ 
+         if (CanInteractWithQuestGiver(object) && HasQuestToAcceptOrReward(object))
+         {
++            if (swErreichbar && !SwRpgErreichbar::Pruefen(bot, object))  // SW-626
++                continue;
+             if (!nearestObject || bot->GetExactDist(nearestObject) > bot->GetExactDist(object))
+                 nearestObject = object;
+             break;
+@@ -1343,6 +1482,24 @@ ObjectGuid NewRpgBaseAction::ChooseNpcOrGameObjectToInteract(bool questgiverOnly
+             return auctioneers[urand(0, auctioneers.size() - 1)];
+     }
+ 
++    // SW-626: bis zu 4 zufällige Kandidaten, der erste erreichbare gewinnt
++    if (swErreichbar)
++    {
++        GuidVector kandidaten = possibleTargets;
++        for (uint32 versuch = 0; versuch < 4 && !kandidaten.empty(); ++versuch)
++        {
++            uint32 const i = urand(0, kandidaten.size() - 1);
++            ObjectGuid const g = kandidaten[i];
++            kandidaten.erase(kandidaten.begin() + i);
++            WorldObject* o = ObjectAccessor::GetCreatureOrPetOrVehicle(*bot, g);
++            if (!o)
++                o = ObjectAccessor::GetGameObject(*bot, g);
++            if (o && o->IsInWorld() && SwRpgErreichbar::Pruefen(bot, o))
++                return o->GetGUID();
++        }
++        return ObjectGuid();
++    }
++
+     int idx = urand(0, possibleTargets.size() - 1);
+     ObjectGuid guid = possibleTargets[idx];
+     WorldObject* object = ObjectAccessor::GetCreatureOrPetOrVehicle(*bot, guid);
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.h b/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
+index 6422f68..83f75ad 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.h
+@@ -53,6 +53,8 @@ protected:
+ 
+     /* QUEST RELATED CHECK */
+     ObjectGuid ChooseNpcOrGameObjectToInteract(bool questgiverOnly = false, float distanceLimit = 0.0f);
++    // SW-626 (Schalter rpg-erreichbar): true = Ziel zu lange nicht erreicht, aufgegeben und gesperrt
++    bool SwRpgZielAufgeben(WorldObject* object);
+     bool HasQuestToAcceptOrReward(WorldObject* object);
+     bool InteractWithNpcOrGameObjectForQuest(ObjectGuid guid);
+     bool CanInteractWithQuestGiver(Object* questGiver);

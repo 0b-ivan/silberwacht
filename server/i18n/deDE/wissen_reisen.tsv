@@ -1,0 +1,17 @@
+# SW-8 Wissenskarten: Reisewege (Schiffe, Zeppeline, Tiefenbahn) für die Bot-Suche, gelesen von tools/wissen_karten.py.
+# titel	zonen (AreaTable-Zonen beider Enden, Komma)	fraktion (0 beide, 1 Allianz, 2 Horde)	min_state (0 Classic, 8 TBC, 13 Nordend)	text	zweitnamen (|)
+# Jede Zeile wird je Zone eine Karte, damit der Ortsbonus von beiden Enden aus greift. Namen gegen wow_area_ids_deDE.json prüfen.
+Schiff Hafen von Menethil – Theramore	11,15	1	0	Vom Hafen von Menethil im Sumpfland fährt ein Schiff zur Insel Theramore in den Düstermarschen und zurück. So kommt die Allianz von den Östlichen Königreichen nach Kalimdor.	Boot|Fähre|Überfahrt|Kalimdor|Östliche Königreiche|Schiff
+Schiff Hafen von Menethil – Auberdine	11,148	1	0	Vom Hafen von Menethil im Sumpfland fährt ein Schiff nach Auberdine an der Dunkelküste und zurück.	Boot|Fähre|Überfahrt|Kalimdor|Östliche Königreiche|Schiff
+Schiff Auberdine – Rut'theran	148,141	1	0	Von Auberdine an der Dunkelküste fährt ein Schiff zum Dorf Rut'theran auf Teldrassil; von dort bringt ein Portal nach Darnassus.	Boot|Fähre|Überfahrt|Teldrassil|Darnassus|Schiff
+Schiff Beutebucht – Ratschet	33,17	0	0	Von der Beutebucht im Schlingendorntal fährt ein Schiff nach Ratschet an der Küste des Brachlands und zurück. Die Goblins lassen jeden mitfahren.	Boot|Fähre|Überfahrt|Kalimdor|Östliche Königreiche|Schiff
+Zeppelin Orgrimmar – Unterstadt	14,85	2	0	Vom Zeppelinturm vor Orgrimmar in Durotar fliegt ein Zeppelin zum Turm bei Unterstadt in Tirisfal und zurück.	Luftschiff|Überfahrt|Zeppelin
+Zeppelin Orgrimmar – Grom'gol	14,33	2	0	Vom Zeppelinturm vor Orgrimmar in Durotar fliegt ein Zeppelin zum Basislager von Grom'gol im Schlingendorntal und zurück.	Luftschiff|Überfahrt|Zeppelin
+Zeppelin Unterstadt – Grom'gol	85,33	2	0	Vom Zeppelinturm bei Unterstadt in Tirisfal fliegt ein Zeppelin zum Basislager von Grom'gol im Schlingendorntal und zurück.	Luftschiff|Überfahrt|Zeppelin
+Die Tiefenbahn	1519,1537	1	0	Die Tiefenbahn ist eine Untergrundbahn der Zwerge und Gnome. Sie verbindet Sturmwind und Eisenschmiede unter dem Meer hindurch.	Bahn|Tram|Zug|Deeprun Tram
+Schiff Auberdine – Azurmythosinsel	148,3524	1	8	Von Auberdine an der Dunkelküste fährt ein Schiff zur Azurmythosinsel, der Heimat der Draenei bei der Exodar.	Boot|Fähre|Überfahrt|Exodar|Schiff
+Schiff Hafen von Sturmwind – Valianzfeste	1519,3537	1	13	Vom Hafen von Sturmwind fährt ein Schiff nach Valianzfeste in der Boreanischen Tundra in Nordend.	Boot|Fähre|Überfahrt|Nordend|Schiff
+Schiff Hafen von Menethil – Valgarde	11,495	1	13	Vom Hafen von Menethil im Sumpfland fährt ein Schiff nach Valgarde im Heulenden Fjord in Nordend.	Boot|Fähre|Überfahrt|Nordend|Schiff
+Zeppelin Orgrimmar – Kriegshymnenfeste	14,3537	2	13	Vom Zeppelinturm vor Orgrimmar fliegt ein Zeppelin zur Kriegshymnenfeste in der Boreanischen Tundra in Nordend.	Luftschiff|Überfahrt|Nordend|Zeppelin
+Zeppelin Unterstadt – Hafen der Vergeltung	85,495	2	13	Vom Zeppelinturm bei Unterstadt fliegt ein Zeppelin zum Hafen der Vergeltung im Heulenden Fjord in Nordend.	Luftschiff|Überfahrt|Nordend|Zeppelin
+Schildkrötenboote von Hafen Moa'ki	65,3537,495	0	13	Von Hafen Moa'ki in der Drachenöde fahren die Schildkrötenboote der Tuskarr nach Unu'pe in der Boreanischen Tundra und nach Kamagua im Heulenden Fjord.	Boot|Schildkröte|Überfahrt|Schiff

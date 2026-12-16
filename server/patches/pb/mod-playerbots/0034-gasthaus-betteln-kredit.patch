@@ -1,0 +1,421 @@
+SW 0034: Feierabend im Gasthaus, Betteln und Goblin-Kredit bei Pleite, Hunger-Sätze
+
+Baut auf 0033 (Essen und Trinken kosten Gold) auf. Entscheidungen 19.11.: Zimmerpreis ja, Bots reden über Hunger,
+wer pleite ist, bettelt oder nimmt einen Kredit beim Goblin-Kartell.
+- Feierabend (Tagesablauf, Patch 0009): Mit Playerbots.BotAuction.Inn.Enable = 1 geht ein Bot vor dem Ausloggen zum
+  nächsten nicht feindlichen Gastwirt seiner Karte (höchstens Inn.MaxDistance m, nicht in Instanzen), loggt nach
+  30–90 s dort aus, zahlt ein Zimmer (Inn.ZimmerPercent % des Golds, höchstens Stufe × Inn.ZimmerMaxSilberProStufe
+  Silber), bekommt den Rastzustand (Ruhe-EP) und bindet seinen Ruhestein an dieses Gasthaus.
+- Pleite beim Vorratskauf: in der Stadt erst betteln – ein wohlhabender Bot derselben Fraktion in 40 m gibt ein
+  Almosen –, sonst Kredit beim Dampfdruckkartell (Bedarf × Kredit.Faktor, Zins Kredit.Zins %, höchstens
+  Kredit.MaxSchuldProStufe Silber Schuld je Stufe). Getilgt wird bei jedem Stadtbesuch (Kredit.TilgungPercent % des
+  Golds). Schulden in acore_characters.sw_bot_kredit.
+- Sätze im /sagen-Kanal (selten, je Bot höchstens alle Food.SayCooldown s): Betteln, Almosen, Kredit, Notration,
+  Gute Nacht im Gasthaus.
+- Statistik sw_bot_essen zusätzlich: almosen, kredit, tilgung, gasthaus, zimmer.
+
+diff --git a/src/Ai/Base/Actions/NonCombatActions.cpp b/src/Ai/Base/Actions/NonCombatActions.cpp
+index 3182e42..e2b4a75 100644
+--- a/src/Ai/Base/Actions/NonCombatActions.cpp
++++ b/src/Ai/Base/Actions/NonCombatActions.cpp
+@@ -39,7 +39,7 @@ bool DrinkAction::Execute(Event event)
+     // SW 0033: ohne Getränk in der Tasche eine Notration (wie die Schummelei), gezählt
+     bool const ration = !botAI->HasCheat(BotCheatMask::food) && !UseItemAction::isPossible() && SwBotAuction::EmergencyRation(bot);
+     if (ration)
+-        SwBotAuction::CountEmergencyRation(true);
++        SwBotAuction::CountEmergencyRation(bot, true);
+     if (botAI->HasCheat(BotCheatMask::food) || ration)
+     {
+         // if (bot->IsNonMeleeSpellCast(true))
+@@ -102,7 +102,7 @@ bool EatAction::Execute(Event event)
+     // SW 0033: ohne Essen in der Tasche eine Notration (wie die Schummelei), gezählt
+     bool const ration = !botAI->HasCheat(BotCheatMask::food) && !UseItemAction::isPossible() && SwBotAuction::EmergencyRation(bot);
+     if (ration)
+-        SwBotAuction::CountEmergencyRation(false);
++        SwBotAuction::CountEmergencyRation(bot, false);
+     if (botAI->HasCheat(BotCheatMask::food) || ration)
+     {
+         // if (bot->IsNonMeleeSpellCast(true))
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 33b810d..511cd6d 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -37,6 +37,7 @@
+ #include "Mail.h"
+ #include "NewRpgInfo.h"
+ #include "ObjectAccessor.h"
++#include "DBCStores.h"
+ #include "ObjectMgr.h"
+ #include "SpellInfo.h"
+ #include "SpellMgr.h"
+@@ -651,6 +652,60 @@ namespace
+ 
+     bool FoodLow(Player* bot, uint8 cat) { return FoodStock(bot, cat) < std::max<uint32>(1, Opt<uint32>("Food.Stock", 20) / 2); }
+ 
++    // ---------------------------------------------------------------- SW 0034: Feierabend im Gasthaus
++    struct Inn
++    {
++        uint32 map;
++        float x, y, z, o;
++        uint32 faction;
++        uint32 zone;
++    };
++    std::once_flag g_innOnce;
++    std::vector<Inn> g_inns;
++
++    std::vector<Inn> const& Inns()
++    {
++        std::call_once(g_innOnce, []()
++        {
++            for (auto const& [spawnId, d] : sObjectMgr->GetAllCreatureData())
++            {
++                if (d.mapid != 0 && d.mapid != 1 && d.mapid != 530 && d.mapid != 571)
++                    continue;
++                CreatureTemplate const* t = sObjectMgr->GetCreatureTemplate(d.id);
++                if (!t || !((t->npcflag | d.npcflag) & UNIT_NPC_FLAG_INNKEEPER))
++                    continue;
++                g_inns.push_back({d.mapid, d.posX, d.posY, d.posZ, d.orientation, t->faction, 0});
++            }
++        });
++        return g_inns;
++    }
++
++    // nächster nicht feindlicher Gastwirt auf derselben Karte (höchstens Inn.MaxDistance Meter)
++    Inn const* NearestInn(Player* bot)
++    {
++        FactionTemplateEntry const* me = bot->GetFactionTemplateEntry();
++        if (!me)
++            return nullptr;
++        float const maxD = float(Opt<uint32>("Inn.MaxDistance", 1500));
++        Inn const* best = nullptr;
++        float bestD = maxD * maxD;
++        for (Inn const& inn : Inns())
++        {
++            if (inn.map != bot->GetMapId())
++                continue;
++            float const dx = inn.x - bot->GetPositionX(), dy = inn.y - bot->GetPositionY();
++            float const d2 = dx * dx + dy * dy;
++            if (d2 >= bestD)
++                continue;
++            FactionTemplateEntry const* f = sFactionTemplateStore.LookupEntry(inn.faction);
++            if (!f || f->IsHostileTo(*me))
++                continue;
++            best = &inn;
++            bestD = d2;
++        }
++        return best;
++    }
++
+     // Statistik je Tag und Art (kauf_essen, kauf_trinken, ah_essen, notration_essen, notration_trinken, pleite):
+     // im Speicher sammeln, höchstens einmal je Minute schreiben (Notrationen kommen sehr oft)
+     std::mutex g_foodStatMx;
+@@ -684,6 +739,148 @@ namespace
+         g_foodStat.clear();
+     }
+ 
++    // ---------------------------------------------------------------- SW 0034: Hunger-Sätze, Betteln, Goblin-Kredit
++    // Sätze im /sagen-Kanal, selten und je Bot höchstens alle Food.SayCooldown Sekunden (nur Bots in der Nähe hören es).
++    std::mutex g_sayMx;
++    std::unordered_map<ObjectGuid::LowType, uint32> g_saidAt;
++
++    bool MaySay(Player* bot, uint32 chance)
++    {
++        if (!bot || !Opt<bool>("Food.Say", true) || !roll_chance_i(int32(chance)))
++            return false;
++        std::lock_guard<std::mutex> lock(g_sayMx);
++        uint32& last = g_saidAt[bot->GetGUID().GetCounter()];
++        uint32 const now = Now();
++        if (last && now < last + Opt<uint32>("Food.SayCooldown", 900))
++            return false;
++        last = now;
++        return true;
++    }
++
++    void SayOne(Player* bot, std::initializer_list<char const*> lines)
++    {
++        std::vector<char const*> v(lines);
++        bot->Say(v[urand(0, uint32(v.size()) - 1)], LANG_UNIVERSAL);
++    }
++
++    // Schulden beim Dampfdruckkartell: guid -> offene Schuld (Kupfer, mit Zins). Im Speicher, in sw_bot_kredit gespiegelt.
++    std::once_flag g_debtOnce;
++    std::mutex g_debtMx;
++    std::unordered_map<ObjectGuid::LowType, uint64> g_debt;
++
++    void EnsureDebt()
++    {
++        std::call_once(g_debtOnce, []()
++        {
++            CharacterDatabase.DirectExecute(
++                "CREATE TABLE IF NOT EXISTS sw_bot_kredit (guid INT UNSIGNED NOT NULL, schuld BIGINT UNSIGNED NOT NULL DEFAULT 0, "
++                "geliehen BIGINT UNSIGNED NOT NULL DEFAULT 0, getilgt BIGINT UNSIGNED NOT NULL DEFAULT 0, "
++                "seit INT UNSIGNED NOT NULL, zuletzt INT UNSIGNED NOT NULL, PRIMARY KEY (guid)) ENGINE=InnoDB");
++            if (QueryResult res = CharacterDatabase.Query("SELECT guid, schuld FROM sw_bot_kredit WHERE schuld > 0"))
++                do
++                    g_debt[res->Fetch()[0].Get<uint32>()] = res->Fetch()[1].Get<uint64>();
++                while (res->NextRow());
++        });
++    }
++
++    uint64 DebtOf(Player* bot)
++    {
++        EnsureDebt();
++        std::lock_guard<std::mutex> lock(g_debtMx);
++        auto it = g_debt.find(bot->GetGUID().GetCounter());
++        return it == g_debt.end() ? 0 : it->second;
++    }
++
++    // Kredit: so viel, wie der Vorrat kostet (mal Kredit.Faktor), höchstens bis die Schuld Kredit.MaxSchuldProStufe
++    // Silber je Stufe erreicht. Zurückzuzahlen mit Kredit.Zins %. Das Gold entsteht neu (Kartell), der Zins ist Senke.
++    bool TakeLoan(Player* bot, uint64 need, char const* anlass)
++    {
++        if (!Opt<bool>("Kredit.Enable", true) || !need)
++            return false;
++        uint64 const loan = need * Opt<uint32>("Kredit.Faktor", 2);
++        uint64 const debtNow = DebtOf(bot);
++        uint64 const owe = loan * (100 + Opt<uint32>("Kredit.Zins", 25)) / 100;
++        if (debtNow + owe > uint64(bot->GetLevel()) * Opt<uint32>("Kredit.MaxSchuldProStufe", 50) * 100)
++            return false;  // das Kartell leiht nicht mehr
++        {
++            std::lock_guard<std::mutex> lock(g_debtMx);
++            g_debt[bot->GetGUID().GetCounter()] = debtNow + owe;
++        }
++        bot->ModifyMoney(int32(loan));
++        CharacterDatabase.Execute("INSERT INTO sw_bot_kredit (guid, schuld, geliehen, seit, zuletzt) VALUES (" +
++                                  std::to_string(bot->GetGUID().GetCounter()) + ", " + std::to_string(owe) + ", " +
++                                  std::to_string(loan) + ", UNIX_TIMESTAMP(), UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE "
++                                  "schuld = schuld + VALUES(schuld), geliehen = geliehen + VALUES(geliehen), zuletzt = VALUES(zuletzt)");
++        FoodStat("kredit", 1, loan);
++        if (MaySay(bot, Opt<uint32>("Food.SayChance", 25)))
++            SayOne(bot, {"Na schön, dann eben zum Dampfdruckkartell … die Zinsen sind reiner Wucher.",
++                         "Ein Goblin hat mir Geld geliehen. Hoffentlich bereue ich das nicht.",
++                         "Leere Taschen, voller Magen – dank Goblin-Kredit. Fragt nicht nach den Zinsen.",
++                         "Das Kartell hat mir ausgeholfen. Jetzt gehöre ich wohl ein bisschen ihnen."});
++        if (Verbose())
++            LOG_INFO("playerbots", "SW Essen: {} nimmt {}c Kredit beim Dampfdruckkartell ({}), Schuld jetzt {}c", bot->GetName(),
++                     loan, anlass, debtNow + owe);
++        return true;
++    }
++
++    // Tilgung bei jedem Stadtbesuch: höchstens Kredit.TilgungPercent % des Golds
++    void RepayLoan(Player* bot)
++    {
++        uint64 const debt = DebtOf(bot);
++        if (!debt)
++            return;
++        uint64 const pay = std::min<uint64>(debt, uint64(bot->GetMoney()) * Opt<uint32>("Kredit.TilgungPercent", 30) / 100);
++        if (!pay)
++            return;
++        bot->ModifyMoney(-int32(pay));
++        {
++            std::lock_guard<std::mutex> lock(g_debtMx);
++            if (debt - pay)
++                g_debt[bot->GetGUID().GetCounter()] = debt - pay;
++            else
++                g_debt.erase(bot->GetGUID().GetCounter());
++        }
++        CharacterDatabase.Execute("UPDATE sw_bot_kredit SET schuld = " + std::to_string(debt - pay) + ", getilgt = getilgt + " +
++                                  std::to_string(pay) + ", zuletzt = UNIX_TIMESTAMP() WHERE guid = " +
++                                  std::to_string(bot->GetGUID().GetCounter()));
++        FoodStat("tilgung", 1, pay);
++    }
++
++    bool IsTraderBot(Player* bot);  // Wölfe (weiter unten)
++
++    // Betteln (nur im World-Thread, also beim Stadtbesuch): ein wohlhabender Bot in der Nähe gibt ein Almosen
++    bool Beg(Player* bot, uint64 need)
++    {
++        if (!Opt<bool>("Food.Beg", true) || !need)
++            return false;
++        Player* giver = nullptr;
++        for (auto const& [guid, other] : sRandomPlayerbotMgr.GetAllBots())
++            if (other && other != bot && other->IsInWorld() && other->GetMapId() == bot->GetMapId() &&
++                other->GetTeamId() == bot->GetTeamId() && !other->IsInCombat() && !IsTraderBot(other) &&
++                other->GetDistance(bot) < 40.0f && uint64(other->GetMoney()) > need * 50)
++            {
++                giver = other;
++                break;
++            }
++        if (MaySay(bot, 100))
++            SayOne(bot, {"Hat jemand ein paar Kupfer für ein Stück Brot?",
++                         "Mein Magen knurrt lauter als ein Kodo … hat wer was übrig?",
++                         "Seit Stunden nichts gegessen, und die Taschen sind leer. Eine kleine Spende?",
++                         "Wer leiht mir ein paar Münzen? Ich zahl's zurück, Ehrenwort!"});
++        if (!giver)
++            return false;
++        uint64 const gift = std::min<uint64>(need, uint64(giver->GetMoney()) / 100);
++        if (!gift)
++            return false;
++        giver->ModifyMoney(-int32(gift));
++        bot->ModifyMoney(int32(gift));
++        FoodStat("almosen", 1, gift);
++        if (MaySay(giver, 60))
++            SayOne(giver, {"Hier, kauf dir was Ordentliches.", "Nimm, aber versauf's nicht.",
++                           "Für einen hungrigen Kameraden – gern.", "Ich war auch mal blank. Hier."});
++        return true;
++    }
++
+     // Vorrat beim Händler auffüllen, sobald weniger als die Hälfte von Food.Stock da ist. Bezahlt wird der
+     // Händlerpreis je Stück, höchstens Food.MaxSpendPercent % des Golds. Rückgabe: gekaufte Stück.
+     uint32 RestockFoodNow(Player* bot, char const* anlass)
+@@ -704,8 +901,16 @@ namespace
+             uint32 n = uint32(std::min<uint64>(target - have, budget / w->unit));
+             if (!n)
+             {
++                // SW 0034: pleite – erst betteln (nur in der Stadt), sonst Kredit beim Dampfdruckkartell
+                 FoodStat("pleite", 1, 0);
+-                continue;
++                uint64 const need = uint64(w->unit) * std::max<uint32>(1, (target - have) / 2);
++                bool const city = std::string(anlass) == "stadt";
++                if (!(city && Beg(bot, need)) && !TakeLoan(bot, need, anlass))
++                    continue;
++                budget = std::max<uint64>(budget, std::min<uint64>(bot->GetMoney(), need));
++                n = uint32(std::min<uint64>(target - have, budget / w->unit));
++                if (!n)
++                    continue;
+             }
+             ItemPosCountVec dest;
+             uint32 noSpace = 0;
+@@ -3095,7 +3300,10 @@ namespace
+                 BuyItems(bot, botAI, auctioneer, house, market, r);
+                 ShopNeeds(bot, auctioneer, house, market, r);
+                 if (Opt<bool>("Food.Enable", false))
++                {
++                    RepayLoan(bot);
+                     RestockFoodNow(bot, "stadt");
++                }
+                 CraftForMarket(bot, auctioneer, house, market, r);
+             }
+             if (wolf)
+@@ -3294,7 +3502,56 @@ namespace SwBotAuction
+         return bot && FoodNeeds() && Opt<bool>("Food.EmergencyRation", true) && sRandomPlayerbotMgr.IsRandomBot(bot);
+     }
+ 
+-    void CountEmergencyRation(bool drink) { FoodStat(drink ? "notration_trinken" : "notration_essen", 1, 0); }
++    void CountEmergencyRation(Player* bot, bool drink)
++    {
++        FoodStat(drink ? "notration_trinken" : "notration_essen", 1, 0);
++        if (bot && MaySay(bot, Opt<uint32>("Food.SayChance", 25) / 5))
++            SayOne(bot, drink ? std::initializer_list<char const*>{"Mir klebt die Zunge am Gaumen. Ich brauch was zu trinken.",
++                                                                  "Kein Tropfen mehr in der Feldflasche … zum Glück ist da noch ein Bach."}
++                              : std::initializer_list<char const*>{"Zum Glück hatte ich noch einen alten Kanten Brot im Stiefel.",
++                                                                  "Ich hab nichts mehr zu essen. Ich muss dringend in die Stadt.",
++                                                                  "Mein Magen knurrt. Beeren vom Wegesrand müssen reichen."});
++    }
++
++    bool InnEnabled() { return Opt<bool>("Inn.Enable", false); }
++
++    bool InnRetreat(Player* bot)
++    {
++        if (!bot || !InnEnabled() || !bot->IsInWorld() || bot->GetMap()->Instanceable())
++            return false;
++        Inn const* inn = NearestInn(bot);
++        if (!inn)
++            return false;
++        float const a = inn->o;
++        // vor den Gastwirt, mit Blick zu ihm
++        if (!bot->TeleportTo(inn->map, inn->x + 2.0f * std::cos(a), inn->y + 2.0f * std::sin(a), inn->z + 0.2f,
++                             float(std::fmod(a + M_PI, 2 * M_PI))))
++            return false;
++        FoodStat("gasthaus", 1, 0);
++        return true;
++    }
++
++    void InnLogout(Player* bot)
++    {
++        if (!bot || !InnEnabled() || !bot->IsInWorld())
++            return;
++        Inn const* inn = NearestInn(bot);
++        if (!inn || bot->GetDistance(inn->x, inn->y, inn->z) > 40.0f)
++            return;
++        // Zimmer: Inn.ZimmerPercent % des Golds, höchstens Stufe × Inn.ZimmerMaxSilberProStufe Silber
++        uint64 const price = std::min<uint64>(uint64(bot->GetMoney()) * Opt<uint32>("Inn.ZimmerPercent", 1) / 100,
++                                              uint64(bot->GetLevel()) * Opt<uint32>("Inn.ZimmerMaxSilberProStufe", 5) * 100);
++        if (price)
++        {
++            bot->ModifyMoney(-int32(price));
++            FoodStat("zimmer", 1, price);
++        }
++        bot->SetRestFlag(REST_FLAG_IN_TAVERN);  // Ruhe-EP wie bei einem Spieler, der im Gasthaus ausloggt
++        bot->SetHomebind(WorldLocation(inn->map, inn->x, inn->y, inn->z, inn->o), bot->GetZoneId());
++        if (MaySay(bot, Opt<uint32>("Food.SayChance", 25)))
++            SayOne(bot, {"Ein Zimmer für die Nacht, bitte.", "So, genug für heute. Gute Nacht zusammen!",
++                         "Ein warmes Bett und ein Krug Milch – mehr brauch ich nicht.", "Ich hau mich aufs Ohr. Bis morgen!"});
++    }
+ 
+     bool KeepOnRefresh(Player* bot, Item* item, uint32& kept)
+     {
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+index 6c85bcf..1d79cf3 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -43,7 +43,11 @@ namespace SwBotAuction
+     bool FoodNeeds();
+     uint32 RestockFood(Player* bot, char const* anlass);
+     bool EmergencyRation(Player* bot);
+-    void CountEmergencyRation(bool drink);
++    void CountEmergencyRation(Player* bot, bool drink);
++    // SW 0034 Feierabend im Gasthaus (Playerbots.BotAuction.Inn.*): zum nächsten Gastwirt, Zimmer bezahlen, ausloggen
++    bool InnEnabled();
++    bool InnRetreat(Player* bot);  // true = zum Gasthaus gebracht, Ausloggen etwas später
++    void InnLogout(Player* bot);   // kurz vor dem Ausloggen: Zimmerpreis, Rastzustand, Ruhestein
+ 
+     // Random-Bot ohne echten Spieler als Meister, ab Playerbots.BotAuction.MinLevel
+     bool IsEligible(Player* bot, PlayerbotAI* botAI);
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index d4ed970..a1639d1 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -321,10 +321,35 @@ static uint32 SwDailyPopulationTarget()
+ // SW: Liegen deutlich mehr Bots als das Tagesziel im Spiel, machen ein paar pro Minute "Feierabend": nur Bots
+ // ohne Gruppe (also nie Begleiter echter Spieler), nicht in Kampf, Flug, Dungeon oder Schlachtfeld. Danach
+ // ruhen sie eine Weile (Event "logout"), damit später andere Gesichter kommen.
++// SW 0034: Bots, die für den Feierabend zum Gasthaus gebracht wurden, loggen nach kurzer Zeit dort aus
++static std::unordered_map<uint32, time_t> g_swInnPending;
++
+ void RandomPlayerbotMgr::ApplyDailyPopulation(uint32 target)
+ {
+     static time_t lastRun = 0;
+     time_t now = time(nullptr);
++    for (auto it = g_swInnPending.begin(); it != g_swInnPending.end();)
++    {
++        if (now < it->second)
++        {
++            ++it;
++            continue;
++        }
++        ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(it->first);
++        Player* player = GetPlayerBot(guid);
++        // im Kampf noch etwas warten (höchstens 3 Minuten über die Zeit), dann trotzdem gehen
++        if (player && (player->IsInCombat() || player->IsBeingTeleported()) && now < it->second + 3 * MINUTE)
++        {
++            ++it;
++            continue;
++        }
++        if (player)
++        {
++            SwBotAuction::InnLogout(player);
++            LogoutPlayerBot(guid);
++        }
++        it = g_swInnPending.erase(it);
++    }
+     if (now - lastRun < MINUTE)
+         return;
+ 
+@@ -369,8 +394,14 @@ void RandomPlayerbotMgr::ApplyDailyPopulation(uint32 target)
+                       SwRetire::Pause(bot, urand(sPlayerbotAIConfig.DailyPopulationRestMin,
+                                                   sPlayerbotAIConfig.DailyPopulationRestMax)));
+         currentBots.erase(bot);
+-        if (GetPlayerBot(guid))
+-            LogoutPlayerBot(guid);
++        if (Player* player = GetPlayerBot(guid))
++        {
++            // SW 0034: erst ins Gasthaus (Zimmer, Rastzustand), dann ausloggen
++            if (SwBotAuction::InnRetreat(player))
++                g_swInnPending[bot] = now + urand(30, 90);
++            else
++                LogoutPlayerBot(guid);
++        }
+     }
+     LOG_INFO("playerbots", "Tagesablauf: {} Bots machen Feierabend (eingeplant jetzt {}, Ziel {}).", count,
+              currentBots.size(), target);

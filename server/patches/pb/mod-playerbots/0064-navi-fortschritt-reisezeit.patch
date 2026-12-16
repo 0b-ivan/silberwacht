@@ -1,0 +1,147 @@
+SW 0064: Navi – Fortschrittswächter zählt nur echte Reisezeit
+
+Live 25.11. (4 h nach dem Start mit 0058): 2057 Reisen, davon 775 Neuplanungen „kein Fortschritt“ und 44 Reisen per
+Notfall-Teleport beendet. Ursache: Die Uhr des Fortschrittswächters lief weiter, während der Bot kämpfte, aß/trank
+(saß), zauberte, plünderte oder auf den Aufzug wartete – nach jedem längeren Kampf am Wegesrand galt die Kante sofort als
+blockiert, und nach fünf Neuplanungen wurde der Bot ans Ziel gesetzt.
+Jetzt: gezählt wird nur Zeit, in der die Reise-Aktion läuft und der Bot lebt, nicht kämpft, nicht sitzt, nicht zaubert,
+nicht fährt/fliegt und nicht am Aufzug ist (je Takt höchstens 2 s). „Pause“ (Neuplanung ohne Sprung) erst nach 300 s.
+
+Staging 25.11. (40 min nach dem ersten Teil): „kein Fortschritt“ je 100 Reisen 29 → 10. Dazu zwei Lücken geschlossen:
+- Auch der direkte Weg und die Anschlüsse von Start/Ziel ans Netz lassen sich für den Bot sperren (vorher Schlüssel 0:
+  der Planer nahm fünfmal denselben direkten Weg, Teldrassil).
+- Neuplanungen nach Unterbrechungen von außen (Tod → Friedhof, Teleport, Pause) zählen nicht gegen NeuplanenMax, nur
+  gegen eine weite Obergrenze (4 × NeuplanenMax) – Stufe-1/2-Bots starben unterwegs fünfmal und wurden dann ans Ziel gesetzt.
+
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index e7ddb02..725556d 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -424,13 +424,16 @@ namespace
+         // SW 0057 Navi: Fortschritt, Unterbrechungen, Neuplanung
+         bool ersatzLeer = false;             // true: am Ende den RPG-Status nicht auf Leerlauf setzen (Weg aus MoveFarTo)
+         std::unordered_set<uint64> gesperrt;  // Netzkanten, an denen dieser Bot gescheitert ist
+-        uint8 neu = 0;                       // Neuplanungen dieser Reise
++        uint8 neu = 0;                       // Neuplanungen dieser Reise (gescheiterte Wege)
++        uint8 unterbrochen = 0;              // Neuplanungen nach Unterbrechungen von außen
+         uint32 lastExec = 0;                 // letzter Schritt der Aktion (0 = Bezugspunkt neu setzen)
+         uint32 lastMap = 0;
+         float lastX = 0, lastY = 0;
+         float bestD = FLT_MAX;               // bester Abstand zum aktuellen Wegpunkt …
+         uint32 bestMs = 0;                   // … seit
+         uint32 karteMs = 0;                  // letzte Route für die Live-Karte
++        uint32 ohneMs = 0;                   // SW 0064: echte Reisezeit ohne Fortschritt (ohne Kampf, Essen …)
++        uint32 wachMs = 0;                   // letzter Takt des Fortschrittswächters
+     };
+     std::mutex gMutex;
+     std::unordered_map<uint32, Reise> gReisen;
+@@ -455,6 +458,8 @@ namespace
+         r.lastExec = 0;  // eigener Schritt (Teleport, Überfahrt …): kein „Sprung“ für die Unterbrechungserkennung
+         r.bestD = FLT_MAX;
+         r.bestMs = r.phaseMs;
++        r.ohneMs = 0;
++        r.wachMs = 0;
+     }
+ 
+     std::string Beschreibung(Reise const& r)
+@@ -1341,14 +1346,17 @@ namespace
+             if (u == S)
+             {
+                 for (auto const& [i, c] : vonStart)
+-                    entspannen(i, S, c, -1);
++                    if (!gesperrt.count(KantenSchluessel(S, i)))
++                        entspannen(i, S, c, -1);
+                 if (direkt >= 0)
+-                    entspannen(G, S, direkt, -1);
++                    if (!gesperrt.count(KantenSchluessel(S, G)))  // 0064: direkter Weg scheiterte → übers Netz
++                        entspannen(G, S, direkt, -1);
+                 continue;
+             }
+             auto zz = zumZiel.find(u);
+             if (zz != zumZiel.end())
+-                entspannen(G, u, zz->second, -1);
++                if (!gesperrt.count(KantenSchluessel(u, G)))
++                    entspannen(G, u, zz->second, -1);
+             for (size_t ki = 0; ki < gA[u].size(); ++ki)
+             {
+                 NKante const& e = gA[u][ki];
+@@ -1385,7 +1393,7 @@ namespace
+             geh.map = pm;
+             geh.x = px; geh.y = py; geh.z = pz;
+             geh.punkte.emplace_back(px, py, pz);
+-            geh.kanten.push_back(u < S && v < S ? KantenSchluessel(u, v) : 0);
++            geh.kanten.push_back(KantenSchluessel(u, v));  // 0064: auch Anschluss und direkter Weg sperrbar
+         };
+         auto gehSchliessen = [&](bool ziel)
+         {
+@@ -1806,11 +1814,15 @@ namespace
+     }
+ 
+     // vom aktuellen Ort neu planen (nach Tod, Schlachtfeld, Teleport von außen, gescheitertem Abschnitt …)
+-    bool Neuplanen(Player* bot, PlayerbotAI* botAI, Reise& r, char const* warum)
++    // fehler: der Weg scheiterte (kein Fortschritt, andere Karte) – zählt gegen NeuplanenMax. Unterbrechungen von außen
++    // (Tod → Friedhof, Teleport, Pause) sind kein Fehler der Route und zählen nur gegen eine weite Obergrenze (0064:
++    // Stufe-1/2-Bots starben unterwegs fünfmal und wurden dann ans Ziel gesetzt).
++    bool Neuplanen(Player* bot, PlayerbotAI* botAI, Reise& r, char const* warum, bool fehler = true)
+     {
+         uint32 const maxNeu = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Navi.NeuplanenMax", 5);
+         bool const gesehen = botAI && botAI->HasPlayerNearby(150.0f);
+-        if (++r.neu > maxNeu || !PlanBauen(bot, r, true))
++        bool const zuOft = fehler ? ++r.neu > maxNeu : ++r.unterbrochen > 4 * maxNeu;
++        if (zuOft || !PlanBauen(bot, r, true))
+         {
+             // Notlösung: kein Weg (mehr) – ankommen, als wäre er gereist, aber nie vor Spieleraugen
+             if (!gesehen)
+@@ -2322,11 +2334,11 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+         if (r.lastExec && !imFlug)
+         {
+             bool const sprung = r.lastMap != bot->GetMapId() || bot->GetExactDist2d(r.lastX, r.lastY) > 150.0f;
+-            bool const pause = GetMSTimeDiffToNow(r.lastExec) > 120 * IN_MILLISECONDS;
++            bool const pause = GetMSTimeDiffToNow(r.lastExec) > 300 * IN_MILLISECONDS;  // 0064: Kampf/Essen sind keine Pause
+             if (sprung || pause)
+             {
+                 r.lastExec = 0;
+-                Neuplanen(bot, botAI, r, sprung ? "nach einem Sprung" : "nach einer Pause");
++                Neuplanen(bot, botAI, r, sprung ? "nach einem Sprung" : "nach einer Pause", false);
+                 return true;
+             }
+         }
+@@ -2356,16 +2368,28 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+     }
+ 
+     // Fortschrittswächter: kommt der Bot dem aktuellen Wegpunkt nicht näher, gilt die Kante als blockiert
++    // SW 0064: Es zählt nur echte Reisezeit. Vorher lief die Uhr auch im Kampf, beim Essen/Trinken, beim Plündern und
++    // während anderer Aktionen weiter – nach jedem längeren Kampf galt die Kante sofort als blockiert (Live 25.11., 4 h:
++    // 775 Neuplanungen „kein Fortschritt“, 44 Reisen per Notfall-Teleport beendet).
+     auto keinFortschritt = [&](float d, uint64 kante) -> bool
+     {
+         uint32 const sek = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Navi.KeinFortschrittSek", 75);
++        uint32 const jetzt = getMSTime();
++        uint32 const dt = r.wachMs ? std::min<uint32>(getMSTimeDiff(r.wachMs, jetzt), 2 * IN_MILLISECONDS) : 0;
++        r.wachMs = jetzt;
+         if (d + 5.0f < r.bestD)
+         {
+             r.bestD = d;
+-            r.bestMs = getMSTime();
++            r.bestMs = jetzt;
++            r.ohneMs = 0;
+             return false;
+         }
+-        if (!sek || GetMSTimeDiffToNow(r.bestMs) < sek * IN_MILLISECONDS || bot->IsInCombat())
++        bool const reist = bot->IsAlive() && !bot->IsInCombat() && !bot->IsSitState() &&
++                           !bot->HasUnitState(UNIT_STATE_CASTING) && !bot->GetVehicle() && !bot->IsInFlight() &&
++                           botAI->rpgInfo.elevState == SwElevator::NONE;  // Warten auf den Aufzug/Fahrt ist kein Stillstand
++        if (reist)
++            r.ohneMs += dt;
++        if (!sek || r.ohneMs < sek * IN_MILLISECONDS)
+             return false;
+         if (kante)
+             r.gesperrt.insert(kante);
+@@ -2390,6 +2414,7 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+                     lg.pIdx++;
+                     r.bestD = FLT_MAX;
+                     r.bestMs = getMSTime();
++                    r.ohneMs = 0;
+                     continue;
+                 }
+                 break;

@@ -1,0 +1,62 @@
+diff -ru a/packages/client/components/common/lib/env.ts b/packages/client/components/common/lib/env.ts
+--- a/packages/client/components/common/lib/env.ts
++++ b/packages/client/components/common/lib/env.ts
+@@ -38,12 +38,30 @@
+     "canary-api.stoat.chat",
+   ].includes(api);
+ 
++/**
++ * Silberwacht (SW-782): Adressen auf 127.0.0.1/localhost gelten nur auf dem Rechner selbst. Läuft die Seite unter einer
++ * anderen Adresse (Staging im LAN, z. B. Handy über die LAN-Adresse), nimmt der Client die Adresse der Seite – für API,
++ * WebSocket, Dateien, Vorschau und LiveKit (ws:/wss: bzw. http:/https: nach der Seite).
++ */
++const SW_LOKAL = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
++export function swLokal(url: string): string {
++  if (!url || typeof location === "undefined" || SW_LOKAL.test(location.host))
++    return url;
++  const m = url.match(/^(https?|wss?):\/\/([^/]+)(.*)$/);
++  if (!m) return SW_LOKAL.test(url) ? location.host : url;
++  if (!SW_LOKAL.test(m[2])) return url;
++  const sicher = location.protocol === "https:";
++  const art = m[1].startsWith("ws") ? (sicher ? "wss" : "ws") : sicher ? "https" : "http";
++  return `${art}://${location.host}${m[3]}`;
++}
++
+ const DEFAULT_HOST = normalizeHost(
+-  getEnv("VITE_DEV_HOST", true) || getEnv("VITE_HOST") || STOAT_HOST,
++  swLokal(getEnv("VITE_DEV_HOST", true) || getEnv("VITE_HOST") || STOAT_HOST),
+ );
+ 
+-const DEFAULT_API_URL =
+-  getEnv("VITE_DEV_API_URL", true) || getEnv("VITE_API_URL") || STOAT_API;
++const DEFAULT_API_URL = swLokal(
++  getEnv("VITE_DEV_API_URL", true) || getEnv("VITE_API_URL") || STOAT_API,
++);
+ 
+ if (!isStoatOfficialAPI(DEFAULT_API_URL) && DEFAULT_HOST === STOAT_HOST)
+   console.error("VITE_HOST required when VITE_API_URL is set!");
+diff -ru a/packages/client/components/instance/Instance.ts b/packages/client/components/instance/Instance.ts
+--- a/packages/client/components/instance/Instance.ts
++++ b/packages/client/components/instance/Instance.ts
+@@ -2,7 +2,7 @@
+ import { Accessor, createMemo, createSignal } from "solid-js";
+ 
+ import { CONFIGURATION } from "@revolt/common";
+-import { AppConfig, STOAT_HOST } from "@revolt/common/lib/env";
++import { AppConfig, STOAT_HOST, swLokal } from "@revolt/common/lib/env";
+ import { Client, UserLimits } from "stoat.js";
+ 
+ import { DefaultHost } from ".";
+@@ -124,6 +124,12 @@
+ 
+   //Init client with env overrides
+   cli.initConfig((config) => {
++    // Silberwacht (SW-782): Backend-Adressen auf 127.0.0.1 → Adresse der Seite (Staging im LAN, Handy)
++    config.ws = swLokal(config.ws);
++    config.features.autumn.url = swLokal(config.features.autumn.url);
++    config.features.january.url = swLokal(config.features.january.url);
++    for (const node of config.features.livekit?.nodes ?? [])
++      node.public_url = swLokal(node.public_url);
+     if (cli.options.baseURL === CONFIGURATION.DEFAULT_API_URL) {
+       if (CONFIGURATION.DEV_WS_URL) config.ws = CONFIGURATION.DEV_WS_URL;
+       if (CONFIGURATION.DEV_MEDIA_URL)

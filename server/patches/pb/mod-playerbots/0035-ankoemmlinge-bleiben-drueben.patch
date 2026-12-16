@@ -1,0 +1,131 @@
+SW 0035: Ankömmlinge bleiben drüben (kein Schlachtfeld, kein Stadtleben gleich nach dem Portal)
+
+Staging 19.11. (TBC-Wechsel 23:26): 59 Bots kamen in 10 Minuten durchs Dunkle Portal (Vorhut 40), aber 15 Minuten
+später standen 21 davon im Arathibecken/in der Kriegshymnenschlucht (automatische Schlachtfeld-Anmeldung, Bracket
+60–69) und ~15 wieder in Sturmwind, Eisenschmiede, Orgrimmar & Co. (Stadtleben). Nur 13 waren auf der
+Höllenfeuerhalbinsel. Die Expedition zerfiel, bevor sie angekommen war.
+Jetzt: Wer unterwegs zum Portal ist, auf der Treppe auf den Flug wartet oder in den letzten
+Playerbots.Sw.Portal.BleibenStunden (6) Stunden durchs Portal kam (sw_bot_ankunft art = 1), meldet sich nicht
+automatisch für Schlachtfelder an (BGJoinAction::isUseful) und macht kein Stadtleben (NewRpgAction).
+
+diff --git a/src/Ai/Base/Actions/BattleGroundJoinAction.cpp b/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
+index 5a623c9..7b59cec 100644
+--- a/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
++++ b/src/Ai/Base/Actions/BattleGroundJoinAction.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "BattleGroundJoinAction.h"
++#include "SwPortal.h"
+ #include "ArenaTeam.h"
+ #include "ArenaTeamMgr.h"
+ #include "BattlegroundMgr.h"
+@@ -327,6 +328,10 @@ bool BGJoinAction::isUseful()
+     if (bot->InBattleground())
+         return false;
+ 
++    // SW 0035: frisch durchs Dunkle Portal (oder auf dem Weg dorthin) – erst die neue Welt, dann Schlachtfelder
++    if (SwPortal::FrischDrueben(bot))
++        return false;
++
+     // SW 0020: ein Schatzmeister mit offenen Aufträgen geht nicht aufs Schlachtfeld
+     if (SwGuildAdmin::WantsOnline(bot->GetGUID().GetCounter()))
+         return false;
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 65436e0..83a42eb 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -378,6 +378,9 @@ namespace
+             return false;
+         if (bot->GetLevel() < sConfigMgr->GetOption<uint32>("Playerbots.CityLife.MinLevel", 10))
+             return false;
++        // SW 0035: frisch durchs Dunkle Portal – nicht gleich zurück in die Hauptstädte der alten Welt
++        if (SwPortal::FrischDrueben(bot))
++            return false;
+         // SW 0030: Ruheständler zieht es öfter in die Stadt (Playerbots.Sw.Retire.CityChance)
+         if (!roll_chance_i(std::max<int32>(sConfigMgr->GetOption<int32>("Playerbots.CityLife.Chance", 20),
+                                            int32(SwRetire::StadtChance(bot)))))
+diff --git a/src/Mgr/Travel/SwPortal.cpp b/src/Mgr/Travel/SwPortal.cpp
+index 740c723..d58582c 100644
+--- a/src/Mgr/Travel/SwPortal.cpp
++++ b/src/Mgr/Travel/SwPortal.cpp
+@@ -9,6 +9,7 @@
+ #include <unordered_set>
+ #include <vector>
+ 
++#include "Config.h"
+ #include "Creature.h"
+ #include "DBCStores.h"
+ #include "DatabaseEnv.h"
+@@ -56,6 +57,7 @@ namespace
+     std::mutex gMutex;
+     bool gGeladen = false;
+     std::unordered_set<uint64> gAngekommen;            // (guid << 8) | welt
++    std::unordered_map<uint32, uint32> gDurchsPortal;  // guid -> letzte Ankunft durchs Portal (SW 0035)
+     std::unordered_map<uint32, Zustand> gZustand;
+     thread_local std::unordered_map<uint32, uint32> tLetzterTick;
+ 
+@@ -71,12 +73,17 @@ namespace
+             "CREATE TABLE IF NOT EXISTS sw_bot_ankunft (guid INT UNSIGNED NOT NULL, welt TINYINT UNSIGNED NOT NULL, "
+             "zeit INT UNSIGNED NOT NULL DEFAULT 0, art TINYINT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (guid, welt)) "
+             "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+-        if (QueryResult r = CharacterDatabase.Query("SELECT guid, welt FROM sw_bot_ankunft"))
++        if (QueryResult r = CharacterDatabase.Query("SELECT guid, welt, zeit, art FROM sw_bot_ankunft"))
+         {
+             do
+             {
+                 Field* f = r->Fetch();
+                 gAngekommen.insert(Schluessel(f[0].Get<uint32>(), f[1].Get<uint8>()));
++                if (f[3].Get<uint8>() == 1)
++                {
++                    uint32& t = gDurchsPortal[f[0].Get<uint32>()];
++                    t = std::max(t, f[2].Get<uint32>());
++                }
+             } while (r->NextRow());
+         }
+     }
+@@ -89,6 +96,8 @@ namespace
+             LadenUnterSperre();
+             if (!gAngekommen.insert(Schluessel(guid, welt)).second)
+                 return;
++            if (art == 1)
++                gDurchsPortal[guid] = Jetzt();
+         }
+         CharacterDatabase.Execute("REPLACE INTO sw_bot_ankunft (guid, welt, zeit, art) VALUES ({}, {}, {}, {})", guid,
+                                   welt, Jetzt(), art);
+@@ -209,6 +218,23 @@ namespace SwPortal
+         return false;
+     }
+ 
++    // SW 0035: Wer gerade durchs Portal kam, bleibt Playerbots.Sw.Portal.BleibenStunden drüben – kein automatisches
++    // Schlachtfeld, kein Stadtleben in Azeroth (Staging 19.11.: 15 min nach der Öffnung waren 21 von 59 Ankömmlingen im
++    // Arathibecken/in der Kriegshymnenschlucht und ~15 wieder in Sturmwind/Orgrimmar & Co.). Unterwegs zum Portal und
++    // wartend auf der Treppe gilt ebenso.
++    bool FrischDrueben(Player* bot)
++    {
++        if (!bot || !Aktiv() || !sRandomPlayerbotMgr.IsRandomBot(bot))
++            return false;
++        if (Unterwegs(bot) || FlugFaellig(bot))
++            return true;
++        uint32 const stunden = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Portal.BleibenStunden", 6);
++        std::lock_guard<std::mutex> lock(gMutex);
++        LadenUnterSperre();
++        auto it = gDurchsPortal.find(bot->GetGUID().GetCounter());
++        return it != gDurchsPortal.end() && Jetzt() < it->second + stunden * HOUR;
++    }
++
+     bool Unterwegs(Player* bot)
+     {
+         std::lock_guard<std::mutex> lock(gMutex);
+diff --git a/src/Mgr/Travel/SwPortal.h b/src/Mgr/Travel/SwPortal.h
+index 27bbdaf..6ccb684 100644
+--- a/src/Mgr/Travel/SwPortal.h
++++ b/src/Mgr/Travel/SwPortal.h
+@@ -39,6 +39,7 @@ namespace SwPortal
+     bool Gesperrt(Player* bot, uint32 mapId, uint32 zoneId);
+     bool Aufbruch(Player* bot);
+     bool Unterwegs(Player* bot);
++    bool FrischDrueben(Player* bot);  // SW 0035: frisch durchs Portal – drüben bleiben (kein BG, kein Stadtleben)
+     bool FlugFaellig(Player* bot);
+     void Tick(Player* bot, bool taxiCheat);
+     bool FlugpunktErlaubt(Player* bot, uint32 node);

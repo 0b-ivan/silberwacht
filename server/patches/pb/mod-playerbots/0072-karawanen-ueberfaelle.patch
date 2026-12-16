@@ -1,0 +1,543 @@
+SW 0072: Überfälle auf Karawanen – Karawanen Stufe 3 (SW-41, Epic SW-38)
+
+Aufbauend auf 0070 (Söldner, Tross). Playerbots.BotAuction.Fernhandel.* (auch über sw_bot_einstellung):
+- Unterwegs zu Fuß (nicht an Bord/am Kai, nicht näher als Fernhandel.UeberfallStadtAbstand 600 yd an Ziel oder Heimat)
+  prüft der Händler jede Minute: Fernhandel.UeberfallProMille 1500 (= 1,5 je Stunde Fußweg) × Räuberdichte der Gegend
+  (Spawns von Banditenfraktionen im Fernhandel.UeberfallRadius 1500, 10 = einfach, höchstens doppelt) × 1,5 nachts
+  (22–6 Uhr) × je Söldner −8 % (mind. 40 %). Höchstens Fernhandel.UeberfallMaxJeFahrt 2 je Hin-/Rückreise, Abstand
+  Fernhandel.UeberfallAbstand 900 s. Fernhandel.Ueberfall 0 schaltet ab.
+- Die Bande kommt aus der Gegend (Venture Co., Kolkar, Defias, Blutsegel, Wüstenwanderer, Worgen, Geißel …), Stufe
+  passend zum Tross, Fernhandel.UeberfallMin 2 … Max 8 Räuber je nach Größe der Karawane, tritt 25–40 yd voraus auf,
+  (schwächere Bande: je 3 Stufen Abstand ein Räuber mehr), Leichen bleiben bis zum Verwesen (Beute),
+  greift Händler und Söldner an (Fraktion 14, Ruf der Heimatfraktion der Räuber bleibt unberührt).
+- Abgewehrt (alle Räuber gefallen): der Händler zahlt jedem lebenden Söldner Fernhandel.UeberfallPraemieSilber 1 × Stufe
+  aus seiner Kasse, alle bekommen Fernhandel.UeberfallRuf 50 beim Kartell des Ziels (Beutebucht, Gadgetzan, Ewige Warte).
+- Verloren (Räuber entkommen nach Fernhandel.UeberfallDauer 300 s oder der Händler fällt): die Bande nimmt
+  Fernhandel.UeberfallBeuteProzent 30 % der Ware des laufenden Abschnitts mit, Ruf −Fernhandel.UeberfallRufVerlust 25.
+- Am Kai und an Bord (SwSchiff steuert, UpdateCaravan ruht) verlädt ein eigener Takt das Gespann und meldet die
+  Karawane weiter an die Live-Karte (vorher lief das Lasttier mit an Bord, die Karawane verschwand von der Karte).
+- Test: .playerbots rndbot fernhandel <Name> ueberfall  (nächste Prüfung des Führers löst einen Überfall aus)
+
+diff --git a/src/Ai/World/Rpg/SwBotAuction.cpp b/src/Ai/World/Rpg/SwBotAuction.cpp
+index 4fdd712..b2a1433 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.cpp
++++ b/src/Ai/World/Rpg/SwBotAuction.cpp
+@@ -11,6 +11,10 @@
+ #include "Group.h"
+ #include "GroupMgr.h"
+ #include "PlayerbotOperations.h"
++#include "Chat.h"
++#include "CreatureAI.h"
++#include "DBCStores.h"
++#include "ReputationMgr.h"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -4526,6 +4530,12 @@ namespace
+         uint8 zivilSoll = 0, zivilTot = 0, zivilFuer = 255;
+         uint32 naechsterZivil = 0;
+         bool gesammelt = false;                  // Führer: am Sammelplatz vor dem Tor gewesen (Hinreise)
++        // SW 0072 Überfälle
++        std::vector<ObjectGuid> raeuber;         // Führer: Bande des laufenden Überfalls
++        std::unordered_set<ObjectGuid::LowType> raeuberTot;  // davon gefallen (Leichen verschwinden später)
++        uint32 ueberfallSeit = 0, naechsterUeberfall = 0, naechsteUeberfallPruefung = 0;
++        uint8 ueberfaelle = 0, ueberfallZustand = 0;  // Überfälle auf diesem Abschnitt (Hin- bzw. Rückreise)
++        uint32 naechsterSchiffsTakt = 0;         // Führer: Takt am Kai/an Bord (Gespann verladen, Karte)
+     };
+ 
+     std::mutex g_fernMx;
+@@ -5438,6 +5448,428 @@ namespace
+         return 0;
+     }
+ 
++    // ------------------------------------------------------------------------------------------------------------------
++    // SW 0072 Karawanen Stufe 3 (SW-41): Überfälle durch Räuberbanden der Gegend
++    // Unterwegs (zu Fuß, außerhalb der Städte) prüft der Händler jede Minute, ob seine Karawane überfallen wird. Die Bande
++    // stammt aus der Umgebung: Spawns bekannter Räuber-/Banditenfraktionen (Venture Co., Defias, Zentauren, Blutsegel,
++    // Wüstenwanderer, Worgen, Geißel …) im Umkreis Fernhandel.UeberfallRadius. Wahrscheinlichkeit: Fernhandel.UeberfallProStunde
++    // je Stunde Fußweg × Räuberdichte der Gegend × Nacht (22–6 Uhr Spielzeit) × weniger bei mehr Wachen.
++    // Abgewehrt: der Händler zahlt den lebenden Söldnern eine Prämie aus seiner Kasse, alle bekommen Ruf beim Kartell des
++    // Ziels. Verloren (Räuber entkommen, Händler fällt): die Bande nimmt einen Teil der Fracht mit, der Ruf sinkt.
++    // Nichts wird geschenkt: Prämie aus dem Geld des Händlers, Beute der Räuber ist ihre normale Beute.
++    void EnsureAnimal(Player* bot, Karawane& k);  // unten (Gespann)
++
++    struct RaeuberSpawn
++    {
++        uint32 map;
++        float x, y;
++        uint32 entry;
++        uint8 minL, maxL;
++        uint32 faction;
++    };
++
++    std::once_flag g_raeuberOnce;
++    std::vector<RaeuberSpawn> g_raeuber;
++
++    // Räuber-, Banditen- und Plünderergruppen (Fraktionsvorlagen der Kreaturen, nur humanoid; Geißel untot)
++    bool RaeuberFraktion(uint32 faction, uint32 type)
++    {
++        static std::unordered_set<uint32> const humanoid = {
++            16,   // Grimmtotem, Wüstenwanderer
++            47,   // Venture Co.
++            17,   // Defias
++            54,   // Dunkeleisen
++            20,   // Flusspfoten
++            87,   // Syndikat
++            24,   // Worgen (Mondzorn, Nachtfluch)
++            40,   // Schwarzfels
++            130,  // Kolkar
++            131,  // Galak
++            132,  // Gelkis
++            133,  // Magram
++            82,   // Distelfell, Totenwald, Winterfell
++            109,  // Klingenmähnen
++            111,  // Borstennacken
++            795,  // Bösartige Zweig (Vilebranch)
++            654,  // Witherbark
++            554,  // Brennende Klinge
++            230,  // Südmeerfreibeuter
++            119,  // Blutsegel
++            61,   // Moosfell-/Holzpfotengnolle
++            28,   // Blutskalpe
++            30,   // Schädelspalter
++            46,   // Kurzen
++            45,   // Oger (Gordunni, Felsbrecher, Mo'grosh)
++            62,   // Drachenmal
++            122,  // Bael'dun
++            514,  // Staubwind-Harpyien
++            90,   // Schattenschwur
++            1434, // Jaedenar
++            128,  // Schattenhammer
++            95,   // Schlammschnauzen
++            14,   // Kronenschläger u. a. (nur humanoid)
++        };
++        if (type == CREATURE_TYPE_UNDEAD)
++            return faction == 21;  // Geißel
++        return type == CREATURE_TYPE_HUMANOID && humanoid.count(faction);
++    }
++
++    std::vector<RaeuberSpawn> const& Raeuber()
++    {
++        std::call_once(g_raeuberOnce, []()
++        {
++            for (auto const& [spawnId, d] : sObjectMgr->GetAllCreatureData())
++            {
++                if (d.mapid != 0 && d.mapid != 1)
++                    continue;
++                CreatureTemplate const* t = sObjectMgr->GetCreatureTemplate(d.id);
++                if (!t || t->rank != CREATURE_ELITE_NORMAL || t->npcflag || !RaeuberFraktion(t->faction, t->type))
++                    continue;
++                g_raeuber.push_back({d.mapid, d.posX, d.posY, t->Entry, t->minlevel, t->maxlevel, t->faction});
++            }
++            LOG_INFO("playerbots", "[Fernhandel] Überfälle: {} Räuber-Spawns als Banden der Gegend", g_raeuber.size());
++        });
++        return g_raeuber;
++    }
++
++    // Bande der Gegend: Räuber im Umkreis, Stufe passend (sonst die nächstliegende Stufe); dichte = Spawns im Umkreis
++    uint32 BandeDerGegend(Player* bot, uint8 stufe, uint32& dichte)
++    {
++        float const radius = float(Opt<uint32>("Fernhandel.UeberfallRadius", 1500));
++        std::vector<RaeuberSpawn const*> nah;
++        for (RaeuberSpawn const& r : Raeuber())
++            if (r.map == bot->GetMapId() && std::fabs(r.x - bot->GetPositionX()) < radius && std::fabs(r.y - bot->GetPositionY()) < radius &&
++                bot->GetExactDist2d(r.x, r.y) < radius)
++                nah.push_back(&r);
++        dichte = uint32(nah.size());
++        if (nah.empty())
++            return 0;
++        // erst Stufe −6 … +3, sonst die geringste Abweichung
++        std::vector<RaeuberSpawn const*> passend;
++        for (RaeuberSpawn const* r : nah)
++            if (r->maxL + 6 >= stufe && r->minL <= stufe + 3)
++                passend.push_back(r);
++        if (passend.empty())
++        {
++            int best = 1000;
++            for (RaeuberSpawn const* r : nah)
++            {
++                int const ab = r->maxL < stufe ? stufe - r->maxL : r->minL > stufe ? r->minL - stufe : 0;
++                if (ab < best)
++                {
++                    best = ab;
++                    passend.assign(1, r);
++                }
++            }
++        }
++        return passend[urand(0, uint32(passend.size()) - 1)]->entry;
++    }
++
++    // Ruf beim Kartell des Ziels (Dampfdruckkartell: Beutebucht, Gadgetzan, Ewige Warte)
++    uint32 KartellFuer(uint8 ziel)
++    {
++        static uint32 const fraktion[] = {21, 369, 577};
++        return ziel < 3 ? fraktion[ziel] : 169;
++    }
++
++    void KarawaneRuf(Player* p, uint8 ziel, int32 wert)
++    {
++        if (!p || !wert)
++            return;
++        if (FactionEntry const* f = sFactionStore.LookupEntry(KartellFuer(ziel)))
++            p->GetReputationMgr().ModifyReputation(f, float(wert));
++    }
++
++    bool EchterSpieler(Player* p) { return p && p->GetSession() && !GET_PLAYERBOT_AI(p); }
++
++    std::string GeldText(uint64 c)
++    {
++        std::string t;
++        if (c >= 10000)
++            t += std::to_string(c / 10000) + "g ";
++        if (c % 10000 >= 100)
++            t += std::to_string(c % 10000 / 100) + "s ";
++        if (c % 100 || t.empty())
++            t += std::to_string(c % 100) + "c ";
++        t.pop_back();
++        return t;
++    }
++
++    std::unordered_set<ObjectGuid::LowType> g_ueberfallJetzt;  // Test: nächste Prüfung löst einen Überfall aus (unter g_fernMx)
++
++    void UeberfallAusloesen(Player* bot, Karawane& k, uint32 now)
++    {
++        // Stärke der Karawane: Durchschnittsstufe des Gefolges, Bande wächst mit der Zahl der Wachen
++        uint32 stufen = bot->GetLevel(), koepfe = 1;
++        std::vector<Player*> schutz;
++        for (ObjectGuid::LowType g : k.gefolge)
++            if (Player* m = Spieler(g))
++                if (m->IsAlive() && m->GetMapId() == bot->GetMapId() && m->GetDistance(bot) < 80.0f)
++                {
++                    stufen += m->GetLevel();
++                    ++koepfe;
++                    schutz.push_back(m);
++                }
++        uint8 const stufe = uint8(stufen / koepfe);
++        uint32 dichte = 0;
++        uint32 const entry = BandeDerGegend(bot, stufe, dichte);
++        if (!entry)
++            return;
++        CreatureTemplate const* t = sObjectMgr->GetCreatureTemplate(entry);
++        // schwächere Bande der Gegend (Stufe unter dem Tross): je 3 Stufen Abstand ein Räuber mehr
++        uint32 const abstand = t && t->maxlevel < stufe ? uint32(stufe - t->maxlevel) / 3 : 0;
++        uint32 const anzahl = std::clamp<uint32>(1 + (koepfe + 1) / 2 + urand(0, 1) + abstand, Opt<uint32>("Fernhandel.UeberfallMin", 2),
++                                                 Opt<uint32>("Fernhandel.UeberfallMax", 8));
++        // die Bande tritt vor dem Tross aus dem Gelände: 25–40 yd voraus, seitlich verteilt
++        float const o = bot->GetOrientation();
++        Map* map = bot->GetMap();
++        k.raeuber.clear();
++        k.raeuberTot.clear();
++        for (uint32 i = 0; i < anzahl; ++i)
++        {
++            float const vor = frand(25.0f, 40.0f), seit = frand(-15.0f, 15.0f);
++            float x = bot->GetPositionX() + vor * std::cos(o) - seit * std::sin(o);
++            float y = bot->GetPositionY() + vor * std::sin(o) + seit * std::cos(o);
++            float z = map->GetHeight(bot->GetPhaseMask(), x, y, bot->GetPositionZ() + 10.0f, true, 30.0f);
++            if (z <= INVALID_HEIGHT || std::fabs(z - bot->GetPositionZ()) > 12.0f ||
++                map->IsInWater(bot->GetPhaseMask(), x, y, z + 0.5f, 2.0f))
++            {
++                // Hang oder Wasser: hinter dem Tross
++                x = bot->GetPositionX() - 25.0f * std::cos(o) + seit * std::sin(o);
++                y = bot->GetPositionY() - 25.0f * std::sin(o) - seit * std::cos(o);
++                z = map->GetHeight(bot->GetPhaseMask(), x, y, bot->GetPositionZ() + 10.0f, true, 30.0f);
++                if (z <= INVALID_HEIGHT || std::fabs(z - bot->GetPositionZ()) > 12.0f)
++                    z = bot->GetPositionZ();
++            }
++            TempSummon* s = bot->SummonCreature(entry, x, y, z + 0.1f, o + float(M_PI), TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
++                                                Opt<uint32>("Fernhandel.UeberfallDauer", 300) * IN_MILLISECONDS);
++            if (!s)
++                continue;
++            s->SetFaction(14);  // gegen jeden feindlich – die Bande greift jede Karawane an, eigener Ruf bleibt unberührt
++            Unit* ziel = schutz.empty() || !urand(0, 2) ? static_cast<Unit*>(bot) : schutz[urand(0, uint32(schutz.size()) - 1)];
++            if (s->AI())
++                s->AI()->AttackStart(ziel);
++            s->AddThreat(ziel, 1.0f);
++            k.raeuber.push_back(s->GetGUID());
++            if (i == 0)
++            {
++                static char const* const rufe[] = {"Eure Ware oder euer Leben!", "Da kommt die Beute – schnappt sie euch!",
++                                                   "Lasst das Gespann stehen, dann lassen wir euch laufen!",
++                                                   "Hier kommt keiner mit voller Ladung durch!"};
++                s->Yell(rufe[urand(0, 3)], LANG_UNIVERSAL);
++            }
++        }
++        if (k.raeuber.empty())
++            return;
++        k.ueberfallSeit = now;
++        ++k.ueberfaelle;
++        k.naechsterUeberfall = now + Opt<uint32>("Fernhandel.UeberfallAbstand", 900);
++        FoodStat("fern_ueberfall", 1, 0);
++        LOG_INFO("playerbots", "[Fernhandel] Überfall auf {} ({} Köpfe, Stufe {}): {}× {} (Stufe {}–{}, {} Räuber in der Gegend)",
++                 bot->GetName(), koepfe, uint32(stufe), k.raeuber.size(), t ? t->Name : std::string("?"), t ? uint32(t->minlevel) : 0u,
++                 t ? uint32(t->maxlevel) : 0u, dichte);
++    }
++
++    void UeberfallAbschliessen(Player* bot, Karawane& k, bool abgewehrt)
++    {
++        FernZiel const& z = FernZiele()[k.ziel];
++        std::vector<Player*> wachen;
++        for (ObjectGuid::LowType g : k.gefolge)
++        {
++            bool soeldner = false;
++            {
++                std::lock_guard<std::mutex> lock(g_fernMx);
++                auto it = g_fern.find(g);
++                soeldner = it != g_fern.end() && it->second.rolle == 1 && !it->second.ausgefallen;
++            }
++            Player* m = Spieler(g);
++            if (m && soeldner && m->IsAlive() && m->GetMapId() == bot->GetMapId() && m->GetDistance(bot) < 150.0f)
++                wachen.push_back(m);
++        }
++        if (abgewehrt)
++        {
++            int32 const ruf = int32(Opt<uint32>("Fernhandel.UeberfallRuf", 50));
++            uint64 gezahlt = 0;
++            for (Player* m : wachen)
++            {
++                // Prämie aus der Kasse des Händlers – reicht sie nicht, gibt es nur den Ruf
++                uint64 const praemie = uint64(Opt<uint32>("Fernhandel.UeberfallPraemieSilber", 1)) * 100 * m->GetLevel();
++                uint64 bezahlt = 0;
++                if (praemie && bot->GetMoney() >= praemie)
++                {
++                    bot->ModifyMoney(-int64(praemie));
++                    m->ModifyMoney(int64(praemie));
++                    gezahlt += praemie;
++                    bezahlt = praemie;
++                }
++                KarawaneRuf(m, k.ziel, ruf);
++                if (EchterSpieler(m))
++                    ChatHandler(m->GetSession()).SendSysMessage("Überfall abgewehrt! " +
++                                                                (bezahlt ? bot->GetName() + " zahlt dir " + GeldText(bezahlt) + " Prämie, d" : std::string("D")) +
++                                                                "ein Ruf bei " + z.name + " steigt.");
++            }
++            KarawaneRuf(bot, k.ziel, ruf);
++            bot->Say("Abgewehrt! Gut gekämpft – die Prämie habt ihr euch verdient.", LANG_UNIVERSAL);
++            FoodStat("fern_ueberfall_abgewehrt", 1, gezahlt);
++            LOG_INFO("playerbots", "[Fernhandel] {} hat den Überfall abgewehrt: {} Söldner, Prämie {}c, Ruf +{} ({})", bot->GetName(),
++                     wachen.size(), gezahlt, ruf, z.name);
++        }
++        else
++        {
++            int32 const verlust = int32(Opt<uint32>("Fernhandel.UeberfallRufVerlust", 25));
++            uint32 const anteil = std::min<uint32>(100, Opt<uint32>("Fernhandel.UeberfallBeuteProzent", 30));
++            uint32 weg = 0;
++            bool const hin = k.zustand != FERN_ZURUECK;
++            for (auto const& [entry, ausfuhr] : k.fracht)
++            {
++                if (ausfuhr != hin)
++                    continue;  // nur, was gerade unterwegs ist
++                uint32 const n = bot->GetItemCount(entry, false);
++                uint32 const raub = n * anteil / 100;
++                if (raub)
++                {
++                    bot->DestroyItemCount(entry, raub, true);
++                    weg += raub;
++                }
++            }
++            for (Player* m : wachen)
++            {
++                KarawaneRuf(m, k.ziel, -verlust);
++                if (EchterSpieler(m))
++                    ChatHandler(m->GetSession()).SendSysMessage("Der Überfall auf " + bot->GetName() +
++                                                                " ist gelungen – die Räuber sind mit Ware entkommen. Dein Ruf bei " + z.name + " sinkt.");
++            }
++            KarawaneRuf(bot, k.ziel, -verlust);
++            FoodStat("fern_ueberfall_verloren", 1, weg);
++            LOG_INFO("playerbots", "[Fernhandel] Überfall auf {} gelungen: die Räuber nehmen {} Stück Ware mit, Ruf −{} ({})", bot->GetName(),
++                     weg, verlust, z.name);
++        }
++        k.raeuber.clear();
++        k.raeuberTot.clear();
++        k.ueberfallSeit = 0;
++    }
++
++    // Führer, jeder Takt (auch im Kampf und tot): laufenden Überfall auswerten, ggf. einen neuen auslösen; true = k geändert
++    bool UeberfallPflege(Player* bot, Karawane& k)
++    {
++        uint32 const now = Now();
++        ObjectGuid::LowType const g = bot->GetGUID().GetCounter();
++        if (!k.raeuber.empty())
++        {
++            uint32 lebend = 0, weg = 0;
++            for (ObjectGuid const& r : k.raeuber)
++            {
++                Creature* c = ObjectAccessor::GetCreature(*bot, r);
++                if (c && c->IsAlive())
++                    ++lebend;
++                else if (c)
++                    k.raeuberTot.insert(r.GetCounter());
++                else if (!k.raeuberTot.count(r.GetCounter()))
++                    ++weg;  // verschwunden, ohne gefallen zu sein: entkommen
++            }
++            bool const tot = !bot->IsAlive();
++            if (!lebend && !tot)
++                UeberfallAbschliessen(bot, k, weg == 0);
++            else if ((tot && bot->HasPlayerFlag(PLAYER_FLAGS_GHOST)) || now > k.ueberfallSeit + Opt<uint32>("Fernhandel.UeberfallDauer", 300))
++            {
++                // Händler gefallen (als Geist) oder die Bande hält zu lange stand: sie zieht mit der Beute ab
++                for (ObjectGuid const& r : k.raeuber)
++                    if (Creature* c = ObjectAccessor::GetCreature(*bot, r))
++                        if (c->IsAlive())
++                            c->DespawnOrUnsummon(2s);
++                UeberfallAbschliessen(bot, k, false);
++            }
++            if (now >= k.naechsteKarte)  // im Kampf läuft die Karte weiter
++            {
++                k.naechsteKarte = now + 4;
++                KarawaneKarte(bot, k);
++            }
++            return true;
++        }
++        if (k.ueberfallZustand != k.zustand)
++        {
++            k.ueberfallZustand = k.zustand;
++            k.ueberfaelle = 0;
++        }
++        if (now < k.naechsteUeberfallPruefung || !bot->IsAlive() || bot->IsInCombat())
++            return false;
++        k.naechsteUeberfallPruefung = now + 60;
++        bool erzwungen = false;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            erzwungen = g_ueberfallJetzt.erase(g) > 0;
++        }
++        if (!erzwungen && !Opt<uint32>("Fernhandel.Ueberfall", 1))
++            return true;
++        // nur zu Fuß unterwegs, nicht im Hafen, an Bord oder in der Nähe der Städte
++        if (k.zustand != FERN_HIN && k.zustand != FERN_ZURUECK)
++            return true;
++        if (!erzwungen && (bot->GetTransport() || SwSchiff::Faehrt(bot) || SwSchiff::WartetAmKai(bot) || bot->IsInFlight() ||
++                           k.halt || k.abholen || now < k.naechsterUeberfall ||
++                           k.ueberfaelle >= Opt<uint32>("Fernhandel.UeberfallMaxJeFahrt", 2)))
++            return true;
++        float const stadt = float(Opt<uint32>("Fernhandel.UeberfallStadtAbstand", 600));
++        FernZiel const& z = FernZiele()[k.ziel];
++        if (!erzwungen && ((bot->GetMapId() == z.map && bot->GetExactDist2d(z.x, z.y) < stadt) ||
++                           (k.heim && bot->GetMapId() == k.heimMap && bot->GetExactDist2d(k.heimX, k.heimY) < stadt)))
++            return true;
++        if (!erzwungen)
++        {
++            uint32 dichte = 0;
++            BandeDerGegend(bot, uint8(bot->GetLevel()), dichte);
++            if (!dichte)
++                return true;
++            // je Minute: ProStunde/60 × Dichte (10 Spawns = 1, höchstens 2) × Nacht 1,5 × Wachen (je Söldner −8 %, mind. 40 %)
++            float p = float(Opt<uint32>("Fernhandel.UeberfallProMille", 1500)) / 1000.0f / 60.0f;
++            p *= std::min(2.0f, float(dichte) / 10.0f);
++            time_t const t = time_t(now);
++            tm lt{};
++            localtime_r(&t, &lt);
++            if (lt.tm_hour >= 22 || lt.tm_hour < 6)
++                p *= 1.5f;
++            p *= std::max(0.4f, 1.0f - 0.08f * float(k.gefolge.size()));
++            if (frand(0.0f, 1.0f) >= p)
++                return true;
++        }
++        UeberfallAusloesen(bot, k, now);
++        return true;
++    }
++
++    // SW 0072: am Kai und an Bord steuert SwSchiff den Bot (UpdateCaravan ruht) – das Gespann trotzdem verladen
++    // und die Live-Karte weiter melden; höchstens alle 2 s
++    void KarawaneSchiffsTaktIntern(Player* bot)
++    {
++        ObjectGuid::LowType const g = bot->GetGUID().GetCounter();
++        uint32 const now = Now();
++        Karawane k;
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(g);
++            if (it == g_fern.end() || it->second.rolle != 0 || (it->second.zustand != FERN_HIN && it->second.zustand != FERN_ZURUECK) ||
++                now < it->second.naechsterSchiffsTakt)
++                return;
++            it->second.naechsterSchiffsTakt = now + 2;
++            k = it->second;
++        }
++        ObjectGuid const tierVorher = k.tier;
++        EnsureAnimal(bot, k);
++        bool karte = false;
++        if (now >= k.naechsteKarte)
++        {
++            k.naechsteKarte = now + 4;
++            KarawaneKarte(bot, k);
++            karte = true;
++        }
++        std::lock_guard<std::mutex> lock(g_fernMx);
++        auto it = g_fern.find(g);
++        if (it == g_fern.end())
++            return;
++        if (k.tier != tierVorher)
++            it->second.tier = k.tier;  // nur die Felder dieses Takts zurückschreiben
++        if (karte)
++            it->second.naechsteKarte = k.naechsteKarte;
++    }
++
+     // Einkauf für die Fahrt: Angebote mit der größten Spanne zum erwarteten Erlös am anderen Ende (zielwert = Stückpreis
+     // dort, cutPct = was nach der Gebühr bleibt: 85 % im neutralen Haus, 95 % zu Hause)
+     template <typename ZielWert, typename Erlaubt>
+@@ -6435,6 +6867,8 @@ namespace SwBotAuction
+ 
+     bool KarawaneWillOnline(uint32 guid) { return OnCaravanIntern(guid); }
+ 
++    void KarawaneSchiffsTakt(Player* bot) { KarawaneSchiffsTaktIntern(bot); }
++
+     bool KarawaneHaelt(Player* bot)
+     {
+         std::lock_guard<std::mutex> lock(g_fernMx);
+@@ -6489,6 +6923,8 @@ namespace SwBotAuction
+             }
+             return false;
+         }
++        if (UeberfallPflege(bot, k))  // SW 0072: Überfälle auslösen und auswerten
++            speichern();
+         if (bot->IsInCombat() && bot->IsWalking())
+             bot->SetWalk(false);  // SW 0070: im Kampf wird gerannt
+         if (bot->IsInCombat() && !k.abholen && !k.tier.IsEmpty())
+@@ -6768,6 +7204,20 @@ namespace SwBotAuction
+             return true;
+         }
+         Player* bot = ObjectAccessor::FindPlayerByName(teile[0], true);
++        if (bot && teile.size() >= 2 && teile[1] == "ueberfall")  // SW 0072 Test: nächste Prüfung = Überfall
++        {
++            std::lock_guard<std::mutex> lock(g_fernMx);
++            auto it = g_fern.find(bot->GetGUID().GetCounter());
++            if (it == g_fern.end() || it->second.rolle != 0 || (it->second.zustand != FERN_HIN && it->second.zustand != FERN_ZURUECK))
++            {
++                LOG_INFO("playerbots", "SW 0072 Überfall: {} führt keine Karawane unterwegs", teile[0]);
++                return false;
++            }
++            g_ueberfallJetzt.insert(bot->GetGUID().GetCounter());
++            it->second.naechsteUeberfallPruefung = 0;
++            LOG_INFO("playerbots", "SW 0072 Überfall: {} wird bei der nächsten Prüfung überfallen", teile[0]);
++            return true;
++        }
+         bool const los = teile.size() >= 2 && (teile[1] == "los" || teile[1] == "heim");
+         // „los“/„heim“ geht im Test mit jedem Zufallsbot (Heimat = Ort des Aufbruchs), der Einkauf zu Hause nur mit Händlern
+         if (!bot || !sRandomPlayerbotMgr.IsRandomBot(bot) || (!los && (!IsTraderBot(bot) || !TraderGuildFor(bot))))
+diff --git a/src/Ai/World/Rpg/SwBotAuction.h b/src/Ai/World/Rpg/SwBotAuction.h
+index 08e4145..395393f 100644
+--- a/src/Ai/World/Rpg/SwBotAuction.h
++++ b/src/Ai/World/Rpg/SwBotAuction.h
+@@ -57,6 +57,7 @@ namespace SwBotAuction
+     bool KarawaneWillOnline(uint32 guid);  // SW 0070: nicht ausloggen, solange die Karawane unterwegs ist
+     bool KarawaneHaelt(Player* bot);  // SW 0070: Händler wartet auf sein Gefolge – die Navi-Reise ruht
+     bool KarawaneWartetAmKai(Player* bot);  // SW 0071: gemeinsames Einsteigen (true = dieses Schiff nicht nehmen)
++    void KarawaneSchiffsTakt(Player* bot);  // SW 0072: am Kai/an Bord – Gespann verladen, Live-Karte
+     uint32 RestockFood(Player* bot, char const* anlass);
+     bool EmergencyRation(Player* bot);
+     void CountEmergencyRation(Player* bot, bool drink);
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index 563a899..f7e6c3a 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -296,6 +296,10 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
+     if (rpgInfo.elevState != SwElevator::NONE && !bot->IsBeingTeleported())
+         SwElevator::Step(bot, this);
+ 
++    // SW 0072: Karawane am Kai/an Bord – das Gespann geht nicht mit an Bord, die Karte läuft weiter
++    if (SwSchiff::Unterwegs(bot))
++        SwBotAuction::KarawaneSchiffsTakt(bot);
++
+     // SW 0052: an Bord eines Schiffs/Zeppelins (Einsteigen, Überfahrt, Aussteigen) steuert SwSchiff – die KI ruht
+     if (SwSchiff::Step(bot, this))
+     {

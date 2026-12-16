@@ -1,0 +1,1049 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@silberwacht.invalid>
+Date: Wed, 25 Nov 2026 12:47:23 +0100
+Subject: [PATCH] Wissen nachschlagen und Erinnerungen nach der Nachricht
+ (SW-18)
+
+Silberwacht SW-18 (SW-8 Stufe 2b): Spieler-Gespraeche (Fluestern, /s,
+Gruppe) beantwortet mod-pbc. Beim Bau des Prompts auf dem
+Ereignis-Thread (nie auf dem Welt-Thread):
+
+- PBC.Wissen.Enable: MySQL-FULLTEXT ueber acore_world.sw_wissen wie
+  mod-ollama-chat 0008 (Kapitel-Filter, PBC.BlockedTerms, "davon hast
+  du noch nie gehoert"), Block [WISSEN] vor [CURRENT EVENT].
+- PBC.Wissen.Erinnerungen: Erinnerungen und Tagebuchkapitel nach den
+  Woertern der Nachricht statt alle bis PBC.MaxMemoriesCtx.
+- .chars wissen <name> <text> zeigt Block, Auswahl, ms und Token.
+
+SW-21: Wertung gedaempft (LN), Ort als Faktor (Zone x2, Zone 0/Kontinent
+x1,3, NPC-Karte woanders x0,8); Ortskarte und Zonen-Quest nur, wenn die
+Frage etwas traf - Smalltalk ohne Block.
+
+Beide Schalter Vorgabe 0.
+---
+ conf/playerbots_characters.conf.dist |  45 ++
+ src/character/pbc_character.cpp      |  44 +-
+ src/character/pbc_wissen.cpp         | 649 +++++++++++++++++++++++++++
+ src/character/pbc_wissen.h           |  62 +++
+ src/core/pbc_commands.cpp            |  39 ++
+ src/core/pbc_config.cpp              |   2 +
+ src/core/pbc_config.h                |  19 +
+ src/events/pbc_event_processor.cpp   |   4 +
+ 8 files changed, 857 insertions(+), 7 deletions(-)
+ create mode 100644 src/character/pbc_wissen.cpp
+ create mode 100644 src/character/pbc_wissen.h
+
+diff --git a/conf/playerbots_characters.conf.dist b/conf/playerbots_characters.conf.dist
+index 4999668..a90445c 100644
+--- a/conf/playerbots_characters.conf.dist
++++ b/conf/playerbots_characters.conf.dist
+@@ -182,6 +182,51 @@ PBC.LoreChronicleConnection =
+ #     Default:     "" (no filter)
+ PBC.BlockedTerms = ""
+ 
++# PBC.Wissen.Enable
++#     Description: Silberwacht (SW-18): before a reply to a chat line (whisper, say, party), look up
++#                  what fits it -- MySQL FULLTEXT over acore_world.sw_wissen (lore codex, quests,
++#                  NPC services, travel routes; sql/world/2026-11-25-sw-wissen*.sql), the zone and
++#                  sub zone and the open quests -- filtered by chapter (PBC.Wissen.State, level cap)
++#                  and PBC.BlockedTerms. A blocked name in the line gives "you never heard of it".
++#                  A few short entries go right before [CURRENT EVENT]. Runs on the event thread.
++#                  Check a line with ".chars wissen <name> <text>".
++#     Default:     0
++PBC.Wissen.Enable = 0
++
++# PBC.Wissen.Erinnerungen
++#     Description: Silberwacht (SW-18): for a chat line, put only the memories whose words fit it
++#                  into the prompt (up to PBC.Wissen.MemoryHits), filled up with the most important
++#                  ones to PBC.Wissen.MemoryTokens, instead of all memories up to PBC.MaxMemoriesCtx.
++#                  Diary chapters likewise: the newest one, then older ones that fit, then the next
++#                  newest (PBC.ChronicleChaptersInCard in all). Narrator events keep the old choice.
++#     Default:     0
++PBC.Wissen.Erinnerungen = 0
++
++# PBC.Wissen.State
++#     Description: Progression state (as mod_lore_codex_entry.RequiredState) of the current chapter.
++#                  -1 = from the level cap (<= 60: 0, <= 70: 8, else 13).
++#     Default:     -1
++PBC.Wissen.State = -1
++
++# PBC.Wissen.MaxEntries / PBC.Wissen.EntryChars
++#     Description: At most this many knowledge entries per prompt (plus one open quest), each cut
++#                  to EntryChars bytes at a sentence end.
++#     Default:     3 / 300
++PBC.Wissen.MaxEntries = 3
++PBC.Wissen.EntryChars = 300
++
++# PBC.Wissen.MemoryTokens / PBC.Wissen.MemoryHits
++#     Description: Token budget for the chosen memories, and how many of them may come from the
++#                  words of the chat line.
++#     Default:     800 / 8
++PBC.Wissen.MemoryTokens = 800
++PBC.Wissen.MemoryHits = 8
++
++# PBC.Wissen.Log
++#     Description: Log every lookup (words, hits, memories and tokens before/after, milliseconds).
++#     Default:     0
++PBC.Wissen.Log = 0
++
+ # PBC.BotBonds
+ #     Description: Relationships between random bots from game data, without any LLM call.
+ #                  Every PBC.BotBonds.IntervalSeconds the online random bots are checked: same
+diff --git a/src/character/pbc_character.cpp b/src/character/pbc_character.cpp
+index 28de32d..de98c88 100644
+--- a/src/character/pbc_character.cpp
++++ b/src/character/pbc_character.cpp
+@@ -9,6 +9,7 @@
+ #include "pbc_scene_helpers.h"
+ #include "pbc_equipment_helpers.h"
+ #include "pbc_log.h"
++#include "pbc_wissen.h"
+ #include "DatabaseEnv.h"
+ #include "Player.h"
+ #include "ObjectAccessor.h"
+@@ -781,20 +782,26 @@ PBC_HistoryResult PBC_DeleteMemory(uint64_t botGuid, uint64_t memoryId,
+ // some callers (condensation) don't need it.  Callers should invoke
+ // PBC_CleanUnknownTokens after all their substitutions are done.
+ static void ReplaceSnapshotVars(std::string& out, const PBC_CharacterSnapshot& snap,
+-                                const std::string& eventLine)
++                                const std::string& eventLine,
++                                const PBC_WissenErgebnis* wissen = nullptr)
+ {
+     PBC_VarMap vars = PBC_BuildVarMapFromSnapshot(snap, eventLine);
+     PBC_SubstituteFromMap(out, vars);
+ 
+-    // Composite vars from snapshot (need snapshot-specific data, not in the map)
+-    PBC_ReplaceToken(out, "character_card", snap.characterCard);
++    // Composite vars from snapshot (need snapshot-specific data, not in the map).
++    // SW-18: diary chapters chosen on this thread (by the chat line, else the newest).
++    std::string card = snap.characterCard;
++    if (snap.chronikNachSuche)
++        card += wissen ? wissen->chronik : PBC_Wissen_Chronik(snap.charGuidRaw, std::string()).text;
++    PBC_ReplaceToken(out, "character_card", card);
+     PBC_ReplaceToken(out, "context",        snap.context);
+ 
+     // Chat history from the snapshot's local (thread-local) copy
+     { std::ostringstream histOss; for (const auto& line : snap.history) histOss << line << "\n"; PBC_ReplaceToken(out, "chat_history", histOss.str()); }
+ 
+-    // Memories from DB (thread-safe)
+-    PBC_ReplaceToken(out, "memories", PBC_GetMemoriesBlock(snap.charGuidRaw));
++    // Memories (thread-safe): all by importance up to PBC.MaxMemoriesCtx, or (SW-18) the ones that fit the chat line
++    PBC_ReplaceToken(out, "memories", (wissen && wissen->erinnerungenGewaehlt)
++        ? wissen->erinnerungen : PBC_GetMemoriesBlock(snap.charGuidRaw));
+ }
+ 
+ 
+@@ -811,7 +818,10 @@ PBC_CharacterSnapshot PBC_SnapshotCharacter(Player* bot)
+     snap.context       = PBC_GetCharacterContext(bot);
+ 
+     // The newest diary chapters travel with the card so the character knows its own story
+-    if (g_PBC_Chronicle && g_PBC_ChronicleChaptersInCard)
++    // SW-18: with PBC.Wissen.Erinnerungen the event thread picks them by the chat line instead
++    if (g_PBC_Chronicle && g_PBC_ChronicleChaptersInCard && PBC_Wissen_ErinnerungenAn())
++        snap.chronikNachSuche = true;
++    else if (g_PBC_Chronicle && g_PBC_ChronicleChaptersInCard)
+     {
+         std::lock_guard<std::mutex> lk(g_PBC_ChronicleMutex);
+         auto it = g_PBC_ChronicleEntries.find(snap.charGuidRaw);
+@@ -854,6 +864,9 @@ PBC_CharacterSnapshot PBC_SnapshotCharacter(Player* bot)
+     // Line-of-sight
+     snap.charLos = PBC_BuildLosStr(bot);
+ 
++    // SW-18: zone, sub zone and open quests for the knowledge lookup (only when it is on)
++    PBC_Wissen_FillOrt(bot, snap.wissenOrt);
++
+     // Capture the current global history into the snapshot's local copy
+     // using pre-rendered strings so the event thread never needs name lookups.
+     snap.history = PBC_GetChatHistoryPreRendered(snap.charGuidRaw);
+@@ -972,13 +985,30 @@ std::string PBC_BuildUserPromptFromSnapshot(const PBC_CharacterSnapshot& snap,
+     std::string out = g_PBC_UserPrompt;
+     PBC_ExpandNewlineEscapes(out);
+ 
++    // SW-18: look up knowledge and pick memories/diary for the chat line (database queries:
++    // this runs on the event thread, never on the world thread)
++    PBC_WissenErgebnis wissen;
++    const bool mitWissen = !snap.wissenNachricht.empty() && (snap.wissenOrt.enabled || PBC_Wissen_ErinnerungenAn());
++    if (mitWissen)
++        wissen = PBC_Wissen_Auswerten(snap);
++
+     // Substitute all snapshot vars (composites, basic vars, event)
+-    ReplaceSnapshotVars(out, snap, eventLine);
++    ReplaceSnapshotVars(out, snap, eventLine, mitWissen ? &wissen : nullptr);
+ 
+     // Relationships block (only in the main user prompt, not condensation)
+     PBC_ReplaceToken(out, "relationships", PBC_GetRelationshipsBlock(snap));
+ 
+     PBC_CleanUnknownTokens(out);
++
++    // SW-18: the knowledge block goes right before the current event
++    if (!wissen.block.empty())
++    {
++        size_t pos = out.rfind("[CURRENT EVENT]");
++        if (pos == std::string::npos)
++            out += "\n" + wissen.block;
++        else
++            out.insert(pos, wissen.block + "\n");
++    }
+     return out;
+ }
+ 
+diff --git a/src/character/pbc_wissen.cpp b/src/character/pbc_wissen.cpp
+new file mode 100644
+index 0000000..22d42cc
+--- /dev/null
++++ b/src/character/pbc_wissen.cpp
+@@ -0,0 +1,649 @@
++// Silberwacht SW-18: Nachschlagen und Erinnerungen nach der Nachricht. See pbc_wissen.h.
++//
++// The knowledge search is the same as tools/wissen_rag.py (repo) and mod-ollama-chat 0008, so a line
++// can be checked there first:  python3 tools/wissen_rag.py suche --phase 1_19 --zone 40 "Wer sind die Defias?"
++
++#include "pbc_wissen.h"
++#include "pbc_character.h"
++#include "pbc_config.h"
++#include "pbc_llm.h"
++#include "pbc_locales.h"
++#include "pbc_log.h"
++#include "pbc_utils.h"
++
++#include "Config.h"
++#include "DatabaseEnv.h"
++#include "DBCStores.h"
++#include "Player.h"
++#include "QuestDef.h"
++#include "World.h"
++
++#include <algorithm>
++#include <cctype>
++#include <chrono>
++#include <cmath>
++#include <cstring>
++#include <mutex>
++#include <set>
++#include <sstream>
++#include <unordered_set>
++#include <fmt/core.h>
++
++namespace
++{
++    bool     g_Enable          = false;
++    bool     g_Erinnerungen    = false;
++    int32_t  g_State           = -1;    // -1: from the level cap (<= 60: 0, <= 70: 8, else 13)
++    uint32_t g_MaxEntries      = 3;
++    uint32_t g_EntryChars      = 300;
++    uint32_t g_MemoryTokens    = 800;
++    uint32_t g_MemoryHits      = 8;
++    bool     g_Log             = false;
++
++    // Words that say nothing about the topic. Anything under 4 letters is dropped anyway.
++    // Same list as STOPP in tools/wissen_rag.py.
++    const char* const STOPP_TEXT =
++        "aber alle allem allen aller alles also anders auch bald bist bitte dann darf dass davon dein deine deinen deiner "
++        "dem den denn der des dich dies diese diesem diesen dieser dieses doch dort drei dran durch eben eher euch euer eure "
++        "eurem euren eurer etwas ganz gehen geht gerade gerne gern gibt gibts grad habe haben habt hallo hast hatte heute hier "
++        "hört ihnen ihre ihrem ihren ihrer immer jetzt jemand jemanden kann kannst keine keinen kennst kennt komm komme kommen "
++        "kommt könnt könnte lass lasst leute lieber mach mache machen macht mal manche mehr mein meine meinem meinen meiner "
++        "mich mir mit morgen muss musst nach nein nicht nichts noch oder ohne schon sehr sein seid seine seinem seinen seiner "
++        "selbst sich sicher sind sollen soll sollte sonst sowas super uns unser unsere unter viel viele vielleicht von vom "
++        "wann warum warst weil weiß weißt welche welchem welchen welcher welches wenn werde werden wieder wird wirklich wisst "
++        "wohin woher wollt wollen worden wurde würde zwar zwei über eigentlich gesehen sagen sagt erzähl erzählt erzähle hey "
++        "moin servus grüß gruß danke freund freunde gestern zusammen jemals niemand irgendwo irgendwer irgendwas warte warten "
++        "wartet okay klar genau stimmt echt lust runde abend nacht finde finden findet suche suchen sucht komme kommen "
++        "einen einer eine einem eines lerne lernen lernt bekomme bekommen kriege kriegen brauche brauchen "
++        "denen reden redet redest steckt stecken steckst wissen wisst sieht sehen siehst gehört hören hört weiss frage fragen fragt sagen sagst gesagt einfach wohl ziemlich irgendwie "
++        "abenteuer abenteuern abenteurer abenteurerin abenteurern erlebt erlebnis erlebnisse nächste nächsten nächster "
++        "nächstes wieso weshalb schön toll";
++
++    const char* const ENDUNGEN[] = { "ern", "en", "er", "es", "em", "e", "s", "n" };
++
++    const std::unordered_set<std::string>& Stopp()
++    {
++        static const std::unordered_set<std::string> set = []
++        {
++            std::unordered_set<std::string> s;
++            std::string t(STOPP_TEXT), w;
++            for (char c : t)
++            {
++                if (c == ' ') { if (!w.empty()) s.insert(w); w.clear(); }
++                else w += c;
++            }
++            if (!w.empty())
++                s.insert(w);
++            return s;
++        }();
++        return set;
++    }
++
++    size_t Utf8Len(const std::string& s)
++    {
++        size_t n = 0;
++        for (unsigned char c : s)
++            if ((c & 0xC0) != 0x80)
++                ++n;
++        return n;
++    }
++
++    // Lower-case words (ASCII + ÄÖÜ), apostrophes and hyphens joined, everything else splits.
++    std::vector<std::string> Woerter(const std::string& in)
++    {
++        std::vector<std::string> out;
++        std::string w;
++        auto flush = [&]()
++        {
++            if (!w.empty())
++                out.push_back(w);
++            w.clear();
++        };
++        for (size_t i = 0; i < in.size(); ++i)
++        {
++            unsigned char c = static_cast<unsigned char>(in[i]);
++            if (c < 0x80)
++            {
++                if (std::isalpha(c))
++                    w += static_cast<char>(std::tolower(c));
++                else if (c == '\'' || c == '`' || c == '-')
++                    continue;
++                else
++                    flush();
++                continue;
++            }
++            if (c == 0xC3 && i + 1 < in.size())          // Latin-1 letters (ä ö ü ß é …)
++            {
++                unsigned char d = static_cast<unsigned char>(in[i + 1]);
++                if (d == 0x84 || d == 0x96 || d == 0x9C)
++                    d = static_cast<unsigned char>(d + 0x20);
++                w += static_cast<char>(c);
++                w += static_cast<char>(d);
++                ++i;
++                continue;
++            }
++            if (c == 0xE2 && i + 2 < in.size() && static_cast<unsigned char>(in[i + 1]) == 0x80 &&
++                (static_cast<unsigned char>(in[i + 2]) == 0x98 || static_cast<unsigned char>(in[i + 2]) == 0x99))
++            {
++                i += 2;                                   // ’ ‘
++                continue;
++            }
++            flush();                                      // „ “ – … and anything else
++            while (i + 1 < in.size() && (static_cast<unsigned char>(in[i + 1]) & 0xC0) == 0x80)
++                ++i;
++        }
++        flush();
++        return out;
++    }
++
++    // Kürzel (VC, BSF) stehen in sw_wissen.namen als kz<kürzel> (FULLTEXT nimmt erst ab 3 Zeichen auf).
++    bool Kurzwort(const std::string& w)
++    {
++        if (w.size() < 2 || w.size() > 3)
++            return false;
++        for (char c : w)
++            if (c < 'a' || c > 'z')
++                return false;
++        return true;
++    }
++
++    // Message → stems (German has no stemmer in MySQL: cut the ending, prefix search).
++    // stems: for the in-memory search too; kurz: kz<kürzel> for sw_wissen only.
++    void Suchwoerter(const std::string& text, std::vector<std::string>& out, std::vector<std::string>* kurz)
++    {
++        for (std::string w : Woerter(text))
++        {
++            if (Kurzwort(w))
++            {
++                if (kurz && kurz->size() < 6 && std::find(kurz->begin(), kurz->end(), "kz" + w) == kurz->end())
++                    kurz->push_back("kz" + w);
++                continue;
++            }
++            if (Utf8Len(w) < 4 || Stopp().count(w))
++                continue;
++            for (const char* e : ENDUNGEN)
++            {
++                const size_t el = std::char_traits<char>::length(e);
++                if (w.size() > el && Utf8Len(w) - el >= 4 && w.compare(w.size() - el, el, e) == 0)
++                {
++                    w.resize(w.size() - el);
++                    break;
++                }
++            }
++            if (Utf8Len(w) >= 3 && std::find(out.begin(), out.end(), w) == out.end())
++                out.push_back(w);
++            if (out.size() >= 8)
++                break;
++        }
++    }
++
++    std::string Clean(const std::string& t)
++    {
++        std::string out;
++        out.reserve(t.size());
++        for (size_t i = 0; i < t.size(); ++i)
++        {
++            char c = t[i];
++            if (c == '$' && i + 1 < t.size())
++            {
++                char d = t[i + 1];
++                if (d == 'B' || d == 'b') { out += ' '; ++i; continue; }
++                if (d && std::strchr("nNcCrR", d)) { out += "Abenteurer"; ++i; continue; }
++                if (d == 'g' || d == 'G')                 // $gmale:female; → male
++                {
++                    size_t colon = t.find(':', i), semi = t.find(';', i);
++                    if (colon != std::string::npos && semi != std::string::npos && colon < semi)
++                    {
++                        out += t.substr(i + 2, colon - i - 2);
++                        i = semi;
++                        continue;
++                    }
++                }
++            }
++            if (c == '\r' || c == '\n' || c == '\t')
++                c = ' ';
++            if (c == ' ' && !out.empty() && out.back() == ' ')
++                continue;
++            out += c;
++        }
++        while (!out.empty() && out.back() == ' ')
++            out.pop_back();
++        return out;
++    }
++
++    // Cut at a sentence end in the second half, else at a word (spaces are ASCII: UTF-8 safe).
++    std::string Kuerzen(const std::string& raw, size_t n)
++    {
++        std::string t = Clean(raw);
++        if (t.size() <= n)
++            return t;
++        std::string cut = t.substr(0, n);
++        size_t p = std::string::npos;
++        for (const char* end : { ". ", "! ", "? " })
++        {
++            size_t q = cut.rfind(end);
++            if (q != std::string::npos && (p == std::string::npos || q > p))
++                p = q;
++        }
++        if (p != std::string::npos && p > n / 2)
++            return cut.substr(0, p + 1);
++        size_t sp = cut.rfind(' ');
++        return (sp == std::string::npos ? cut : cut.substr(0, sp)) + " …";
++    }
++
++    uint32_t State(uint32_t cap)
++    {
++        if (g_State >= 0)
++            return static_cast<uint32_t>(g_State);
++        return cap <= 60 ? 0 : cap <= 70 ? 8 : 13;
++    }
++
++    struct Hit
++    {
++        uint8_t     quelle = 0;
++        uint32_t    ref    = 0;
++        std::string titel, text;
++        int64_t     score  = 0;
++    };
++
++    // In-memory full text: each stem counts by how rare it is among the character's own entries
++    // (idf), a word matches when it starts with the stem (same as stem* in BOOLEAN MODE).
++    std::vector<double> Punkte(const std::vector<std::string>& texte, const std::vector<std::string>& stems)
++    {
++        std::vector<double> punkte(texte.size(), 0.0);
++        if (stems.empty() || texte.empty())
++            return punkte;
++        std::vector<std::vector<bool>> hat(texte.size(), std::vector<bool>(stems.size(), false));
++        std::vector<uint32_t> df(stems.size(), 0);
++        for (size_t i = 0; i < texte.size(); ++i)
++        {
++            for (const std::string& w : Woerter(texte[i]))
++                for (size_t s = 0; s < stems.size(); ++s)
++                    if (!hat[i][s] && w.size() >= stems[s].size() && w.compare(0, stems[s].size(), stems[s]) == 0)
++                        hat[i][s] = true;
++            for (size_t s = 0; s < stems.size(); ++s)
++                if (hat[i][s])
++                    ++df[s];
++        }
++        const double n = static_cast<double>(texte.size());
++        for (size_t i = 0; i < texte.size(); ++i)
++            for (size_t s = 0; s < stems.size(); ++s)
++                if (hat[i][s])
++                    punkte[i] += std::log(1.0 + n / df[s]);
++        return punkte;
++    }
++
++    std::string Wortliste(const std::vector<std::string>& w)
++    {
++        std::string s;
++        for (const std::string& x : w)
++            s += (s.empty() ? "" : " ") + x;
++        return s.empty() ? std::string("–") : s;
++    }
++
++    // The knowledge block (database queries). summary gets the hits for the log.
++    std::string WissenBlock(const PBC_WissenOrt& fr, const std::string& message, std::string& summary)
++    {
++        const uint32_t cap   = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
++        const uint32_t state = State(cap);
++        const std::string filter = fmt::format(
++            "min_state <= {0} AND max_state >= {0} AND min_stufe <= {1} AND (fraktion = 0 OR {2} = 3 OR fraktion = {2})",
++            state, cap, fr.fraktion);
++
++        // A name of a later chapter in the message: no knowledge about it, say so instead (SW-1).
++        const std::string unbekannt = PBC_FindBlockedTerm(message);
++        std::vector<std::string> woerter, kurz;
++        if (unbekannt.empty())
++            Suchwoerter(message, woerter, &kurz);
++        woerter.insert(woerter.end(), kurz.begin(), kurz.end());
++        std::string q;
++        for (const std::string& w : woerter)
++            q += (q.empty() ? "" : " ") + w + "*";
++        WorldDatabase.EscapeString(q);
++
++        // Place factor (SW-21): own zone x2, valid everywhere (zone 0, not for quests: there 0 means holiday/class/
++        // profession) or same continent x1.3, NPC cards outside the
++        // own zone x0.8. Full-text relevance is damped (LN) so word frequency does not beat the place: otherwise three
++        // innkeepers in the Barrens come before Gryshka in Orgrimmar ("Gastwirtin" scores lower as a prefix match).
++        uint32_t karte = fr.karte;
++        if (karte == 0xFFFF)
++        {
++            karte = 0xFFFE;
++            if (QueryResult r = WorldDatabase.Query(fmt::format("SELECT karte FROM sw_wissen_zonen WHERE zone = {}", fr.zone)))
++                karte = r->Fetch()[0].Get<uint16>();
++        }
++
++        std::vector<Hit> frage, ort, quest;
++        if (!q.empty())
++        {
++            if (QueryResult r = WorldDatabase.Query(fmt::format(
++                    "SELECT quelle, ref, titel, text, CAST(ROUND((1 + LN(1 + (MATCH(titel, namen) AGAINST('{0}' IN BOOLEAN MODE) * 3 "
++                    "+ MATCH(titel, namen, text) AGAINST('{0}' IN BOOLEAN MODE)) * IF(quelle = 3, 0.5, 1))) "
++                    "* IF(zone = {1}, 2, IF((zone = 0 AND quelle <> 3) OR karte = {3}, 1.3, 1) * IF(quelle = 4, 0.8, 1)) * 1000) AS SIGNED) "
++                    "FROM sw_wissen WHERE MATCH(titel, namen, text) AGAINST('{0}' IN BOOLEAN MODE) AND {2} "
++                    "AND (quelle <> 3 OR MATCH(titel, namen) AGAINST('{0}' IN BOOLEAN MODE)) "   // quests only by their title
++                    "ORDER BY 5 DESC LIMIT 15",
++                    q, fr.zone, filter, karte)))
++            {
++                do
++                {
++                    Field* f = r->Fetch();
++                    frage.push_back({ f[0].Get<uint8>(), f[1].Get<uint32>(), f[2].Get<std::string>(), f[3].Get<std::string>(),
++                                      f[4].Get<int64>() });
++                } while (r->NextRow());
++            }
++        }
++
++        std::string area = fr.area;
++        WorldDatabase.EscapeString(area);
++        if (QueryResult r = WorldDatabase.Query(fmt::format(
++                "SELECT quelle, ref, titel, text, IF(titel = '{0}', 2, 1) FROM sw_wissen WHERE quelle = 1 AND zone = {1} "
++                "AND (art = 0 OR titel = '{0}') AND {2} ORDER BY 5 DESC LIMIT 2", area, fr.zone, filter)))
++        {
++            do
++            {
++                Field* f = r->Fetch();
++                ort.push_back({ f[0].Get<uint8>(), f[1].Get<uint32>(), f[2].Get<std::string>(), f[3].Get<std::string>(), 0 });
++            } while (r->NextRow());
++        }
++
++        if (!fr.quests.empty())
++        {
++            std::string ids;
++            for (uint32_t id : fr.quests)
++                ids += (ids.empty() ? "" : ",") + std::to_string(id);
++            const std::string sc = q.empty() ? std::string("0")
++                : fmt::format("CAST(ROUND(MATCH(titel, namen, text) AGAINST('{}' IN BOOLEAN MODE) * 1000) AS SIGNED)", q);
++            // Only a quest of the zone the character is in, or one the message is about: bots carry
++            // old starter quests around, and "your quest right now" must not be one from far away.
++            if (QueryResult r = WorldDatabase.Query(fmt::format(
++                    "SELECT quelle, ref, titel, text, {0} AS s, zone FROM sw_wissen WHERE quelle = 3 AND ref IN ({1}) AND {2} "
++                    "HAVING s > 0 OR zone = {3} ORDER BY 5 DESC, zone = {3} DESC, min_stufe DESC, ref LIMIT 1",
++                    sc, ids, filter, fr.zone)))
++            {
++                Field* f = r->Fetch();
++                quest.push_back({ f[0].Get<uint8>(), f[1].Get<uint32>(), f[2].Get<std::string>(), f[3].Get<std::string>(),
++                                  f[4].Get<int64>() });
++            }
++        }
++
++        // Pick: question hits close to the best one, without duplicates (entry + its parts, same quest title)
++        // and without anything that names content of a later chapter.
++        std::set<std::string> seen;
++        std::vector<std::string> verworfen;
++        auto take = [&](const Hit& h) -> bool
++        {
++            const std::string key = h.quelle < 3 ? "k" + std::to_string(h.ref) : "q" + h.titel;
++            if (seen.count(key) || seen.count("t" + h.titel))
++                return false;
++            const std::string blocked = PBC_FindBlockedTerm(h.titel + " " + h.text);
++            if (!blocked.empty())
++            {
++                verworfen.push_back(h.titel + " (" + blocked + ")");
++                return false;
++            }
++            seen.insert(key);
++            seen.insert("t" + h.titel);
++            return true;
++        };
++
++        const int64_t beste = frage.empty() ? 0 : frage.front().score;
++        const int64_t schwelle = beste * 6 / 10;   // same as SCHWELLE in tools/wissen_rag.py (damped scale)
++        std::vector<const Hit*> wahl;
++        for (const Hit& h : frage)
++            if (wahl.size() < g_MaxEntries && h.score >= schwelle && take(h))
++                wahl.push_back(&h);
++        const size_t nFrage = wahl.size();
++        // At most one place card, only in a free slot and only when the question found something; a quest
++        // only when the message is about it (SW-21). Small talk gets no block - the bot knows its place
++        // from [CONTEXT] anyway.
++        if (nFrage > 0)
++            for (const Hit& h : ort)
++                if (wahl.size() < g_MaxEntries && take(h))
++                {
++                    wahl.push_back(&h);
++                    break;
++                }
++        for (const Hit& h : quest)
++            if (h.score > 0 && take(h))
++                wahl.push_back(&h);
++
++        std::string out;
++        if (!unbekannt.empty())
++            out += "- „" + unbekannt + "“: davon hast du noch nie gehört. Sag das ehrlich, rate nicht und erfinde nichts dazu.\n";
++        for (const Hit* h : wahl)
++        {
++            std::string label = h->titel;
++            if (h->quelle == 3)
++                label += (!quest.empty() && h == &quest.front()) ? " (deine Quest gerade)" : " (Quest)";
++            out += "- " + label + ": " + Kuerzen(h->text, g_EntryChars) + "\n";
++        }
++        if (!out.empty())
++            out = "[WISSEN] – was du darüber weißt (nur nutzen, wenn es zum Gespräch passt, nicht vorlesen):\n" + out;
++
++        std::string titel;
++        for (const Hit* h : wahl)
++            titel += (titel.empty() ? "" : " | ") + h->titel;
++        std::string vw;
++        for (const std::string& v : verworfen)
++            vw += (vw.empty() ? "" : ", ") + v;
++        summary = fmt::format("Zone {} Zustand {} Stufe {} | Wörter: {} | Frage {} Ort {} Quest {} | {}{}{} | Block {} Token",
++            fr.zone, state, cap, q.empty() ? std::string("–") : q, nFrage, ort.size(), quest.size(),
++            titel.empty() ? std::string("–") : titel, unbekannt.empty() ? "" : " | unbekannt: " + unbekannt,
++            vw.empty() ? "" : " | verworfen: " + vw, PBC_EstimateTokens(out));
++        return out;
++    }
++}
++
++void PBC_Wissen_LoadConfig()
++{
++    g_Enable       = sConfigMgr->GetOption<bool>("PBC.Wissen.Enable", false);
++    g_Erinnerungen = sConfigMgr->GetOption<bool>("PBC.Wissen.Erinnerungen", false);
++    g_State        = sConfigMgr->GetOption<int32_t>("PBC.Wissen.State", -1);
++    g_MaxEntries   = sConfigMgr->GetOption<uint32_t>("PBC.Wissen.MaxEntries", 3);
++    g_EntryChars   = sConfigMgr->GetOption<uint32_t>("PBC.Wissen.EntryChars", 300);
++    g_MemoryTokens = sConfigMgr->GetOption<uint32_t>("PBC.Wissen.MemoryTokens", 800);
++    g_MemoryHits   = sConfigMgr->GetOption<uint32_t>("PBC.Wissen.MemoryHits", 8);
++    g_Log          = sConfigMgr->GetOption<bool>("PBC.Wissen.Log", false);
++    if (g_Enable || g_Erinnerungen)
++        PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Wissen (SW-18): Nachschlagen {}, Erinnerungen nach Nachricht {} (bis {} Token), Zustand {}",
++                g_Enable ? "an" : "aus", g_Erinnerungen ? "an" : "aus", g_MemoryTokens,
++                g_State < 0 ? std::string("aus Höchststufe") : std::to_string(g_State));
++}
++
++bool PBC_Wissen_Enabled()        { return g_Enable; }
++bool PBC_Wissen_ErinnerungenAn() { return g_Erinnerungen; }
++
++void PBC_Wissen_FillOrt(Player* bot, PBC_WissenOrt& f, bool force)
++{
++    f = PBC_WissenOrt();
++    if ((!g_Enable && !force) || !bot)
++        return;
++    f.enabled  = true;
++    f.zone     = bot->GetZoneId();
++    f.karte    = bot->GetMapId();
++    f.fraktion = bot->GetTeamId() == TEAM_ALLIANCE ? 1 : 2;
++    if (AreaTableEntry const* area = sAreaTableStore.LookupEntry(bot->GetAreaId()))
++        if (area->ID != f.zone)
++            f.area = std::string(PBC_DbcString(area->area_name));
++    for (auto const& [questId, status] : bot->getQuestStatusMap())
++        if (status.Status == QUEST_STATUS_INCOMPLETE && f.quests.size() < 20)
++            f.quests.push_back(questId);
++}
++
++PBC_WissenAuswahl PBC_Wissen_Erinnerungen(uint64_t botGuid, const std::string& message)
++{
++    PBC_WissenAuswahl a;
++    std::vector<PBC_MemoryEntry> mem;
++    {
++        std::lock_guard<std::mutex> lock(g_PBC_MemoriesMutex);
++        auto it = g_PBC_Memories.find(botGuid);
++        if (it != g_PBC_Memories.end())
++            mem = it->second;   // chronological (id ASC)
++    }
++    a.gesamt   = static_cast<uint32_t>(mem.size());
++    if (mem.empty())
++        return a;
++    a.tokenAlt = PBC_EstimateTokens(PBC_GetMemoriesBlock(botGuid));
++
++    std::vector<std::string> stems;
++    Suchwoerter(message, stems, nullptr);
++    std::vector<std::string> texte;
++    texte.reserve(mem.size());
++    for (const auto& m : mem)
++        texte.push_back(m.text);
++    const std::vector<double> punkte = Punkte(texte, stems);
++
++    // Order of choice: hits (score, then importance), then the most important, newer first.
++    std::vector<size_t> idx(mem.size());
++    for (size_t i = 0; i < idx.size(); ++i)
++        idx[i] = i;
++    std::sort(idx.begin(), idx.end(), [&](size_t x, size_t y)
++    {
++        const bool hx = punkte[x] > 0, hy = punkte[y] > 0;
++        if (hx != hy) return hx;
++        if (hx && punkte[x] != punkte[y]) return punkte[x] > punkte[y];
++        if (mem[x].importance != mem[y].importance) return mem[x].importance > mem[y].importance;
++        return x > y;
++    });
++
++    std::vector<size_t> wahl;
++    int used = 0;
++    uint32_t hits = 0;
++    for (size_t i : idx)
++    {
++        const bool hit = punkte[i] > 0;
++        if (hit && hits >= g_MemoryHits)
++            continue;
++        const int t = PBC_EstimateTokens(mem[i].text);
++        if (used + t > static_cast<int>(g_MemoryTokens))
++            continue;   // a shorter one may still fit
++        used += t;
++        wahl.push_back(i);
++        if (hit)
++            ++hits;
++    }
++    std::sort(wahl.begin(), wahl.end());   // back to chronological order
++
++    std::ostringstream oss;
++    for (size_t i : wahl)
++        oss << mem[i].text << "\n";
++    a.text = oss.str();
++    if (!a.text.empty() && a.text.back() == '\n')
++        a.text.pop_back();
++    a.gewaehlt = static_cast<uint32_t>(wahl.size());
++    a.treffer  = hits;
++    a.tokenNeu = a.text.empty() ? 0 : PBC_EstimateTokens(a.text);
++    return a;
++}
++
++PBC_WissenAuswahl PBC_Wissen_Chronik(uint64_t botGuid, const std::string& message)
++{
++    PBC_WissenAuswahl a;
++    std::vector<PBC_ChronicleEntry> kap;
++    {
++        std::lock_guard<std::mutex> lk(g_PBC_ChronicleMutex);
++        auto it = g_PBC_ChronicleEntries.find(botGuid);
++        if (it != g_PBC_ChronicleEntries.end())
++            kap = it->second;
++    }
++    a.gesamt = static_cast<uint32_t>(kap.size());
++    const size_t n = g_PBC_ChronicleChaptersInCard;
++    if (kap.empty() || n == 0)
++        return a;
++
++    auto render = [&](const std::vector<size_t>& wahl)
++    {
++        std::ostringstream oss;
++        oss << "\n\n" << PBC_Localize("Your diary so far (newest chapter last):");
++        for (size_t i : wahl)
++            oss << "\n\n" << PBC_Localize("Chapter {0}: {1}", std::to_string(kap[i].chapter), kap[i].title)
++                << "\n" << kap[i].text;
++        return oss.str();
++    };
++
++    // The old way: the newest n chapters
++    std::vector<size_t> neueste;
++    for (size_t i = kap.size() > n ? kap.size() - n : 0; i < kap.size(); ++i)
++        neueste.push_back(i);
++    a.tokenAlt = PBC_EstimateTokens(render(neueste));
++
++    std::vector<size_t> wahl{ kap.size() - 1 };   // the newest chapter always
++    std::vector<std::string> stems;
++    Suchwoerter(message, stems, nullptr);
++    if (!stems.empty() && kap.size() > 1)
++    {
++        std::vector<std::string> texte;
++        for (const auto& k : kap)
++            texte.push_back(k.title + " " + k.text);
++        const std::vector<double> punkte = Punkte(texte, stems);
++        std::vector<size_t> idx;
++        for (size_t i = 0; i + 1 < kap.size(); ++i)
++            if (punkte[i] > 0)
++                idx.push_back(i);
++        std::sort(idx.begin(), idx.end(), [&](size_t x, size_t y)
++        {
++            return punkte[x] != punkte[y] ? punkte[x] > punkte[y] : x > y;
++        });
++        for (size_t i : idx)
++            if (wahl.size() < n)
++            {
++                wahl.push_back(i);
++                ++a.treffer;
++            }
++    }
++    // Remaining places: the next newest, as before
++    for (size_t i = kap.size() - 1; i-- > 0 && wahl.size() < n;)
++        if (std::find(wahl.begin(), wahl.end(), i) == wahl.end())
++            wahl.push_back(i);
++    std::sort(wahl.begin(), wahl.end());
++
++    a.text     = render(wahl);
++    a.gewaehlt = static_cast<uint32_t>(wahl.size());
++    a.tokenNeu = PBC_EstimateTokens(a.text);
++    return a;
++}
++
++PBC_WissenErgebnis PBC_Wissen_Auswerten(const PBC_CharacterSnapshot& snap, bool force)
++{
++    PBC_WissenErgebnis e;
++    const auto t0 = std::chrono::steady_clock::now();
++
++    std::string wissenZeile;
++    if (snap.wissenOrt.enabled && !snap.wissenNachricht.empty())
++        e.block = WissenBlock(snap.wissenOrt, snap.wissenNachricht, wissenZeile);
++    const auto t1 = std::chrono::steady_clock::now();
++
++    std::string erinnerungZeile;
++    if ((g_Erinnerungen || force) && !snap.wissenNachricht.empty())
++    {
++        PBC_WissenAuswahl m = PBC_Wissen_Erinnerungen(snap.charGuidRaw, snap.wissenNachricht);
++        e.erinnerungenGewaehlt = true;
++        e.erinnerungen = m.text;
++        std::vector<std::string> stems;
++        Suchwoerter(snap.wissenNachricht, stems, nullptr);
++        erinnerungZeile = fmt::format("Stämme: {} | Erinnerungen {}/{} ({} Treffer, {} statt {} Token)",
++            Wortliste(stems), m.gewaehlt, m.gesamt, m.treffer, m.tokenNeu, m.tokenAlt);
++        if (snap.chronikNachSuche || force)
++        {
++            PBC_WissenAuswahl c = PBC_Wissen_Chronik(snap.charGuidRaw, snap.wissenNachricht);
++            e.chronik = snap.chronikNachSuche ? c.text : std::string();
++            erinnerungZeile += fmt::format(" | Chronik {}/{} ({} Treffer, {} statt {} Token)",
++                c.gewaehlt, c.gesamt, c.treffer, c.tokenNeu, c.tokenAlt);
++        }
++    }
++    else if (snap.chronikNachSuche)
++        e.chronik = PBC_Wissen_Chronik(snap.charGuidRaw, std::string()).text;
++    const auto t2 = std::chrono::steady_clock::now();
++
++    auto ms = [](auto a, auto b)
++    {
++        return std::chrono::duration_cast<std::chrono::microseconds>(b - a).count() / 1000.0;
++    };
++    e.zeile = fmt::format("{}{}{} | Suche {:.1f} ms, Auswahl {:.1f} ms",
++        wissenZeile.empty() ? std::string("Nachschlagen aus") : wissenZeile,
++        erinnerungZeile.empty() ? "" : " | ", erinnerungZeile, ms(t0, t1), ms(t1, t2));
++    if (g_Log)
++        PBC_Log(PBC_LogLevel::PBC_DEFAULT, "Wissen: {} '{}' → {}", snap.charName, snap.wissenNachricht, e.zeile);
++    return e;
++}
+diff --git a/src/character/pbc_wissen.h b/src/character/pbc_wissen.h
+new file mode 100644
+index 0000000..737ca1c
+--- /dev/null
++++ b/src/character/pbc_wissen.h
+@@ -0,0 +1,62 @@
++#ifndef MOD_PBC_WISSEN_H
++#define MOD_PBC_WISSEN_H
++
++// Silberwacht SW-18 (SW-8 Stufe 2b): Nachschlagen statt fester Prompts, für die Gespräche
++// mit Spielern (Flüstern, /s, Gruppe), die mod-pbc beantwortet.
++//
++// 1. PBC.Wissen.Enable: je Chatzeile sucht der Server in acore_world.sw_wissen (Kodex,
++//    Quests, NPC-Dienste, Reisewege; sql/world/2026-11-25-sw-wissen*.sql) per MySQL-FULLTEXT,
++//    was zur Nachricht und zum Ort passt, filtert nach dem Kapitel (Zustand, Höchststufe,
++//    PBC.BlockedTerms) und setzt wenige kurze Einträge vor [CURRENT EVENT]. Nennt die
++//    Nachricht etwas Gesperrtes, steht dort „davon hast du noch nie gehört“. Gleiche Suche wie
++//    mod-ollama-chat 0008 und tools/wissen_rag.py.
++// 2. PBC.Wissen.Erinnerungen: statt aller Erinnerungen bis PBC.MaxMemoriesCtx nur die, deren
++//    Wörter zur Nachricht passen, aufgefüllt mit den wichtigsten bis PBC.Wissen.MemoryTokens.
++//    Tagebuchkapitel (mod_pbc_chronicle) ebenso: das neueste, dazu passende ältere.
++//    Gesucht wird im Speicher (g_PBC_Memories, g_PBC_ChronicleEntries spiegeln die Tabellen),
++//    mit denselben Wortstämmen wie die FULLTEXT-Suche, gewichtet nach Seltenheit des Worts.
++//
++// Ablauf: PBC_Wissen_FillOrt() beim Snapshot auf dem Welt-Thread, PBC_Wissen_Auswerten() beim
++// Bau des Prompts auf dem Ereignis-Thread (Datenbank-Abfragen, nie auf dem Welt-Thread).
++
++#include <cstdint>
++#include <string>
++
++class Player;
++struct PBC_CharacterSnapshot;
++struct PBC_WissenOrt;
++
++struct PBC_WissenErgebnis
++{
++    std::string block;                  // knowledge block, empty if nothing fits
++    bool        erinnerungenGewaehlt = false;
++    std::string erinnerungen;           // replaces {memories} when erinnerungenGewaehlt
++    std::string chronik;                // appended to the character card when snap.chronikNachSuche
++    std::string zeile;                  // one line for the log / .chars wissen
++};
++
++struct PBC_WissenAuswahl
++{
++    std::string text;
++    uint32_t    gesamt   = 0;   // entries of the character
++    uint32_t    gewaehlt = 0;   // entries in the prompt
++    uint32_t    treffer  = 0;   // of these, found by the words of the message
++    int         tokenAlt = 0;   // tokens the old way (all memories / newest chapters)
++    int         tokenNeu = 0;
++};
++
++void PBC_Wissen_LoadConfig();
++bool PBC_Wissen_Enabled();
++bool PBC_Wissen_ErinnerungenAn();
++
++// Main thread only. Fills ort when PBC.Wissen.Enable is on (or force).
++void PBC_Wissen_FillOrt(Player* bot, PBC_WissenOrt& ort, bool force = false);
++
++// Event thread (blocking database queries). Uses snap.wissenNachricht and snap.wissenOrt.
++PBC_WissenErgebnis PBC_Wissen_Auswerten(const PBC_CharacterSnapshot& snap, bool force = false);
++
++// Thread-safe, in memory. Empty message: the old choice (all memories / newest chapters).
++PBC_WissenAuswahl PBC_Wissen_Erinnerungen(uint64_t botGuid, const std::string& message);
++PBC_WissenAuswahl PBC_Wissen_Chronik(uint64_t botGuid, const std::string& message);
++
++#endif // MOD_PBC_WISSEN_H
+diff --git a/src/core/pbc_commands.cpp b/src/core/pbc_commands.cpp
+index 2696b3a..2e6c580 100644
+--- a/src/core/pbc_commands.cpp
++++ b/src/core/pbc_commands.cpp
+@@ -7,6 +7,7 @@
+ #include "pbc_utils.h"
+ #include "pbc_bot_helpers.h"
+ #include "pbc_event_dispatch.h"
++#include "pbc_wissen.h"
+ #include "Chat.h"
+ #include "Config.h"
+ #include "Player.h"
+@@ -552,6 +553,43 @@ static bool HandleCharsContext(ChatHandler* handler, Optional<std::string_view>
+     return true;
+ }
+ 
++// ---------------------------------------------------------------------------
++// .chars wissen <char_name> <text>   (Silberwacht SW-18)
++// What the knowledge lookup and the memory choice would add for <text> to this
++// character's prompt, with milliseconds and tokens. Runs the queries right here
++// (one-off GM command), unlike chat, where the event thread does it.
++// ---------------------------------------------------------------------------
++static bool HandleCharsWissen(ChatHandler* handler, std::string_view charNameArg, Tail text)
++{
++    if (!g_PBC_Enable) { handler->PSendSysMessage("[PBC] Module is disabled."); return false; }
++    Player* target = charNameArg.empty() ? nullptr : ObjectAccessor::FindPlayerByName(std::string(charNameArg));
++    if (!target)
++    {
++        handler->PSendSysMessage("[PBC] Usage: chars wissen <char_name> <text> (character must be online)");
++        return false;
++    }
++    PBC_CharacterSnapshot snap = PBC_SnapshotCharacter(target);
++    PBC_Wissen_FillOrt(target, snap.wissenOrt, true);
++    snap.wissenNachricht = std::string(text);
++    PBC_WissenErgebnis e = PBC_Wissen_Auswerten(snap, true);
++    handler->PSendSysMessage("[Wissen] {}: {}", target->GetName(), e.zeile);
++    std::string all = e.block + (e.erinnerungen.empty() ? "" : "[ERINNERUNGEN]\n" + e.erinnerungen + "\n");
++    size_t start = 0;
++    while (start < all.size())
++    {
++        size_t end = all.find('\n', start);
++        if (end == std::string::npos)
++            end = all.size();
++        if (end > start)
++            handler->SendSysMessage(all.substr(start, end - start));
++        start = end + 1;
++    }
++    if (!PBC_Wissen_Enabled() || !PBC_Wissen_ErinnerungenAn())
++        handler->PSendSysMessage("[Wissen] PBC.Wissen.Enable = {}, PBC.Wissen.Erinnerungen = {} – im Chat wirkt nur, was an ist.",
++                                 PBC_Wissen_Enabled() ? 1 : 0, PBC_Wissen_ErinnerungenAn() ? 1 : 0);
++    return true;
++}
++
+ // ---------------------------------------------------------------------------
+ // .chars web
+ // ---------------------------------------------------------------------------
+@@ -866,6 +904,7 @@ ChatCommandTable PBC_CommandScript::GetCommands() const
+         { "relationship-update",      HandleCharsRelationshipUpdate,      SEC_PLAYER,    Console::Yes },
+         { "roll-modifier",            HandleCharsRollModifier,            SEC_PLAYER,    Console::Yes },
+         { "context",                  HandleCharsContext,                 SEC_PLAYER,    Console::Yes },
++        { "wissen",                   HandleCharsWissen,                  SEC_GAMEMASTER, Console::Yes },
+         { "connection-test",          HandleCharsConnectionTest,          SEC_GAMEMASTER, Console::Yes },
+         { "web",                      HandleCharsWeb,                     SEC_PLAYER,    Console::No  },
+         { "narrate",                  HandleCharsNarrate,                 SEC_PLAYER,    Console::No  },
+diff --git a/src/core/pbc_config.cpp b/src/core/pbc_config.cpp
+index d22aa28..e366d71 100644
+--- a/src/core/pbc_config.cpp
++++ b/src/core/pbc_config.cpp
+@@ -1,4 +1,5 @@
+ #include "pbc_config.h"
++#include "pbc_wissen.h"
+ #include "pbc_character.h"
+ #include "pbc_database.h"
+ #include "pbc_llm.h"
+@@ -482,6 +483,7 @@ void PBC_LoadConfig(bool /*isStartup*/)
+     g_PBC_LoreChronicleMinGapMinutes = sConfigMgr->GetOption<uint32_t>("PBC.LoreChronicleMinGapMinutes", 60);
+     g_PBC_LoreChronicleLoreChars     = sConfigMgr->GetOption<uint32_t>("PBC.LoreChronicleLoreChars", 500);
+     PBC_SetBlockedTerms(sConfigMgr->GetOption<std::string>("PBC.BlockedTerms", ""));
++    PBC_Wissen_LoadConfig();   // SW-18
+ 
+     {
+         // PBC.Locale: overrides the DBC locale (e.g. enUS DBCs with German client/DB locales)
+diff --git a/src/core/pbc_config.h b/src/core/pbc_config.h
+index 363525c..7157dd3 100644
+--- a/src/core/pbc_config.h
++++ b/src/core/pbc_config.h
+@@ -120,6 +120,18 @@ extern std::mutex g_PBC_DataMutex;
+ 
+ // Snapshot of a single character's state, captured on the main thread.
+ // The event thread works exclusively with these — never touches live Player*.
++// Silberwacht SW-18: where a character stands, for the knowledge lookup (pbc_wissen.h).
++// Filled on the main thread, read on the event thread.
++struct PBC_WissenOrt
++{
++    bool                  enabled  = false;
++    uint32_t              zone     = 0;
++    uint32_t              karte    = 0xFFFF;  // map (continent) of the character; 0xFFFF: look up in sw_wissen_zonen
++    uint8_t               fraktion = 0;       // 1 Alliance, 2 Horde, 3 both
++    std::string           area;               // sub zone in the server language
++    std::vector<uint32_t> quests;             // open quests
++};
++
+ struct PBC_CharacterSnapshot
+ {
+     ObjectGuid  charObjGuid;
+@@ -158,6 +170,13 @@ struct PBC_CharacterSnapshot
+ 
+     // True if at least one group member is a real (non-bot) player.
+     bool hasRealPlayerInGroup = false;
++
++    // Silberwacht SW-18 (pbc_wissen.h): place for the knowledge lookup, whether the diary
++    // chapters are chosen on the event thread instead of travelling in characterCard, and
++    // the chat line (set by the event thread) that memories and knowledge are chosen for.
++    PBC_WissenOrt wissenOrt;
++    bool          chronikNachSuche = false;
++    std::string   wissenNachricht;
+ };
+ 
+ // Event types
+diff --git a/src/events/pbc_event_processor.cpp b/src/events/pbc_event_processor.cpp
+index 476e398..15d1022 100644
+--- a/src/events/pbc_event_processor.cpp
++++ b/src/events/pbc_event_processor.cpp
+@@ -636,6 +636,10 @@ void ProcessNormal(PBC_EventItem& ev,
+             snap.history.push_back(rendered);
+         }
+ 
++        // SW-18: memories and knowledge are chosen for the chat line that started the event
++        if (ev.source.IsChat())
++            snap.wissenNachricht = ev.source.message;
++
+         // Build user prompt from snapshot
+         std::string userPrompt = PBC_BuildUserPromptFromSnapshot(snap, currentEvent);
+ 
+-- 
+2.56.0
+

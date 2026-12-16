@@ -1,0 +1,45 @@
+diff -ru a/src/Hooks/WooCommerce/FieldElements.php b/src/Hooks/WooCommerce/FieldElements.php
+--- a/src/Hooks/WooCommerce/FieldElements.php	2026-12-03 16:49:32
++++ b/src/Hooks/WooCommerce/FieldElements.php	2026-12-03 16:49:45
+@@ -7,6 +7,10 @@
+ class FieldElements {
+ 
+     public static function charList($username, $deleted = false): void {
++        // Silberwacht: eigene, aufgeräumte Charakterwahl (sw-shop.php) – nur passende Charaktere, Stufe/Volk/Klasse im Eintrag
++        if (\function_exists('sw_shop_char_list') && \sw_shop_char_list((string) $username, (bool) $deleted)) {
++            return;
++        }
+         $ACoreSrv = ACoreServices::I();
+         $accRepo = $ACoreSrv->getAccountRepo();
+         $charRepo = $ACoreSrv->getCharactersRepo();
+diff -ru a/src/Hooks/WooCommerce/ItemSend.php b/src/Hooks/WooCommerce/ItemSend.php
+--- a/src/Hooks/WooCommerce/ItemSend.php	2026-12-03 16:49:32
++++ b/src/Hooks/WooCommerce/ItemSend.php	2026-12-03 16:49:45
+@@ -80,19 +80,16 @@
+ 
+         if ($current_user) {
+             FieldElements::charList($current_user->user_login);
++            // Silberwacht: Geschenk und Nachricht nur für Angemeldete, ohne Leerzeilen und ohne Fremdlink (Wissensdatenbank steht oben)
++            if (!\is_user_logged_in()) {
++                return;
++            }
+             ?>
+-            <br>
+-            <?php
+-            FieldElements::destCharacter(__("Or send it as a present for: ", 'acore-wp-plugin'));
+-            ?>
+-            <br>
++            <div class="sw-geschenk">
++            <?php FieldElements::destCharacter(__("Or send it as a present for: ", 'acore-wp-plugin')); ?>
+             <label for="acore_msg_dest">Nachricht (optional):</label>
+-            <textarea maxlength="200" id="acore_msg_dest" class="acore_msg_dest" name="acore_msg_dest"></textarea>
+-            <br>
+-            <br>
+-            <a target="_blank" href='https://wowgaming.altervista.org/aowow/?item=<?= $sku->itemId ?>'><?=__('Show details', 'acore-wp-plugin')?> </a>
+-            <br>
+-            <br>
++            <textarea maxlength="200" rows="2" id="acore_msg_dest" class="acore_msg_dest" name="acore_msg_dest"></textarea>
++            </div>
+             <?php
+         }
+     }

@@ -1,0 +1,245 @@
+diff --git a/src/Ai/Base/Actions/ChangeTalentsAction.cpp b/src/Ai/Base/Actions/ChangeTalentsAction.cpp
+index 0a8a522..39c9baa 100644
+--- a/src/Ai/Base/Actions/ChangeTalentsAction.cpp
++++ b/src/Ai/Base/Actions/ChangeTalentsAction.cpp
+@@ -84,7 +84,7 @@ bool ChangeTalentsAction::Execute(Event event)
+     else
+     {
+         uint32 tab = AiFactory::GetPlayerSpecTab(bot);
+-        out << "My current talent spec is: "
++        out << "Meine aktuelle Skillung ist: "
+             << "|h|cffffffff";
+         out << chat->FormatClass(bot, tab) << "\n";
+         out << TalentsHelp();
+@@ -98,8 +98,9 @@ bool ChangeTalentsAction::Execute(Event event)
+ std::string ChangeTalentsAction::TalentsHelp()
+ {
+     std::ostringstream out;
+-    out << "Talents usage: talents switch <1/2>, talents autopick, talents spec list, "
+-           "talents spec <specName>, talents apply <link>.";
++    // SW: deutsch (die Befehlswörter bleiben englisch)
++    out << "Benutzung: talents switch <1/2>, talents autopick, talents spec list, "
++           "talents spec <Skillungsname>, talents apply <Link>.";
+     return out.str();
+ }
+ 
+diff --git a/src/Ai/Base/Actions/ListSpellsAction.cpp b/src/Ai/Base/Actions/ListSpellsAction.cpp
+index 247f8ea..b95c42c 100644
+--- a/src/Ai/Base/Actions/ListSpellsAction.cpp
++++ b/src/Ai/Base/Actions/ListSpellsAction.cpp
+@@ -186,7 +186,7 @@ std::vector<std::pair<uint32, std::string>> ListSpellsAction::GetSpellList(std::
+                     if (reagentsInInventory)
+                         materials << "|cffffff00(x" << reagentsInInventory << ")|r ";
+                     else if (buyable)
+-                        materials << "|cffffff00(buy)|r ";
++                        materials << "|cffffff00(kaufen)|r ";
+                 }
+             }
+         }
+diff --git a/src/Ai/Base/Actions/RtiAction.cpp b/src/Ai/Base/Actions/RtiAction.cpp
+index 46efb91..c8e728b 100644
+--- a/src/Ai/Base/Actions/RtiAction.cpp
++++ b/src/Ai/Base/Actions/RtiAction.cpp
+@@ -10,6 +10,47 @@
+ #include "RtiTargetValue.h"
+ #include "Strategy.h"
+ 
++#include <algorithm>
++#include <cctype>
++
++// SW: Zeichennamen wie im deDE-Client. Intern bleiben die englischen Werte (skull, moon …), die alle Raid-Skripte
++// benutzen; deutsche Namen werden auch als Eingabe angenommen („rti Totenschädel“, „rti cc mond“).
++namespace
++{
++    struct RtiName
++    {
++        char const* en;
++        char const* de;
++        char const* deLower;
++    };
++
++    RtiName const RtiNames[] = {
++        {"star", "Stern", "stern"},          {"circle", "Kreis", "kreis"},   {"diamond", "Diamant", "diamant"},
++        {"triangle", "Dreieck", "dreieck"},  {"moon", "Mond", "mond"},       {"square", "Quadrat", "quadrat"},
++        {"cross", "Kreuz", "kreuz"},         {"skull", "Totenschädel", "totenschädel"},
++    };
++
++    std::string RtiDisplay(std::string const& value)
++    {
++        for (RtiName const& n : RtiNames)
++            if (value == n.en)
++                return n.de;
++        return value;
++    }
++
++    std::string RtiFromInput(std::string const& text)
++    {
++        std::string lower = text;
++        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
++        if (lower == "totenkopf")
++            return "skull";
++        for (RtiName const& n : RtiNames)
++            if (lower == n.deLower || lower == n.en)
++                return n.en;
++        return text;
++    }
++}
++
+ bool RtiAction::Execute(Event event)
+ {
+     std::string text = event.getParam();
+@@ -36,10 +77,10 @@ bool RtiAction::Execute(Event event)
+         return true;
+     }
+ 
+-    context->GetValue<std::string>(type)->Set(text);
++    context->GetValue<std::string>(type)->Set(RtiFromInput(text));
+ 
+     std::ostringstream out;
+-    out << type << " set to: ";
++    out << type << " gesetzt auf: ";
+     AppendRti(out, type);
+     botAI->TellMaster(out);
+     return true;
+@@ -47,7 +88,7 @@ bool RtiAction::Execute(Event event)
+ 
+ void RtiAction::AppendRti(std::ostringstream& out, std::string const type)
+ {
+-    out << AI_VALUE(std::string, type);
++    out << RtiDisplay(AI_VALUE(std::string, type));
+ 
+     std::ostringstream n;
+     n << type << " target";
+diff --git a/src/Ai/Base/Actions/TellReputationAction.cpp b/src/Ai/Base/Actions/TellReputationAction.cpp
+index 27dd03a..3ed4d01 100644
+--- a/src/Ai/Base/Actions/TellReputationAction.cpp
++++ b/src/Ai/Base/Actions/TellReputationAction.cpp
+@@ -9,6 +9,7 @@
+ #include "PlayerbotAI.h"
+ #include "ReputationMgr.h"
+ #include "SharedDefines.h"
++#include "World.h"
+ #include <algorithm>
+ 
+ std::string TellReputationAction::BuildReputationLine(FactionEntry const* entry)
+@@ -18,36 +19,40 @@ std::string TellReputationAction::BuildReputationLine(FactionEntry const* entry)
+     int32 reputation = repMgr.GetReputation(entry->ID);
+ 
+     std::ostringstream out;
+-    out << entry->name[0] << ": |cff";
++    // SW: Fraktionsname in der Serversprache (deDE-DBCs), Rufstufen deutsch
++    char const* name = entry->name[sWorld->GetDefaultDbcLocale()];
++    if (!name || !*name)
++        name = entry->name[LOCALE_enUS];
++    out << (name ? name : "") << ": |cff";
+ 
+     switch (rank)
+     {
+         case REP_HATED:
+-            out << "cc2222hated";
++            out << "cc2222Hasserfüllt";
+             break;
+         case REP_HOSTILE:
+-            out << "ff0000hostile";
++            out << "ff0000Feindselig";
+             break;
+         case REP_UNFRIENDLY:
+-            out << "ee6622unfriendly";
++            out << "ee6622Unfreundlich";
+             break;
+         case REP_NEUTRAL:
+-            out << "ffff00neutral";
++            out << "ffff00Neutral";
+             break;
+         case REP_FRIENDLY:
+-            out << "00ff00friendly";
++            out << "00ff00Freundlich";
+             break;
+         case REP_HONORED:
+-            out << "00ff88honored";
++            out << "00ff88Wohlwollend";
+             break;
+         case REP_REVERED:
+-            out << "00ffccrevered";
++            out << "00ffccRespektvoll";
+             break;
+         case REP_EXALTED:
+-            out << "00ffffexalted";
++            out << "00ffffEhrfürchtig";
+             break;
+         default:
+-            out << "808080unknown";
++            out << "808080Unbekannt";
+             break;
+     }
+ 
+@@ -91,7 +96,7 @@ bool TellReputationAction::Execute(Event event)
+ 
+         std::sort(lines.begin(), lines.end());
+ 
+-        botAI->TellMaster("=== Reputations ===");
++        botAI->TellMaster("=== Ruf ===");
+         for (auto const& line : lines)
+             botAI->TellMaster(line);
+ 
+diff --git a/src/Bot/Cmd/ChatHelper.cpp b/src/Bot/Cmd/ChatHelper.cpp
+index dc8c017..ec5a196 100644
+--- a/src/Bot/Cmd/ChatHelper.cpp
++++ b/src/Bot/Cmd/ChatHelper.cpp
+@@ -638,12 +638,43 @@ bool ChatHelper::parseableItem(std::string const text)
+            substrContainsInMap<uint32>(text, skills) || parseMoney(text) > 0;
+ }
+ 
++// SW: Talentbäume wie im deDE-Client (Anzeige; die englischen specs[] bleiben für Befehle)
++namespace
++{
++    char const* const SpecNamesDe[MAX_CLASSES][3] = {
++        {"", "", ""},
++        {"Waffen", "Furor", "Schutz"},                        // Krieger
++        {"Heilig", "Schutz", "Vergeltung"},                   // Paladin
++        {"Tierherrschaft", "Treffsicherheit", "Überleben"},   // Jäger
++        {"Meucheln", "Kampf", "Täuschung"},                   // Schurke
++        {"Disziplin", "Heilig", "Schatten"},                  // Priester
++        {"Blut", "Frost", "Unheilig"},                        // Todesritter
++        {"Elementar", "Verstärkung", "Wiederherstellung"},    // Schamane
++        {"Arkan", "Feuer", "Frost"},                          // Magier
++        {"Gebrechen", "Dämonologie", "Zerstörung"},           // Hexenmeister
++        {"", "", ""},
++        {"Gleichgewicht", "Wilder Kampf", "Wiederherstellung"} // Druide
++    };
++
++    // Name aus den DBCs in der Serversprache, sonst enUS
++    std::string DbcNameDe(char const* const* names)
++    {
++        char const* name = names[sWorld->GetDefaultDbcLocale()];
++        if (!name || !*name)
++            name = names[LOCALE_enUS];
++        return name ? name : "";
++    }
++}
++
+ std::string const ChatHelper::FormatClass(Player* player, int8 spec)
+ {
+     uint8 cls = player->getClass();
+ 
+     std::ostringstream out;
+-    out << specs[cls][spec] << " (";
++    if (cls < MAX_CLASSES && spec >= 0 && spec < 3 && *SpecNamesDe[cls][spec])
++        out << SpecNamesDe[cls][spec] << " (";
++    else
++        out << specs[cls][spec] << " (";
+ 
+     std::map<uint8, uint32> tabs = AiFactory::GetPlayerSpecTabs(player);
+     uint32 c0 = tabs[0];
+@@ -654,7 +685,10 @@ std::string const ChatHelper::FormatClass(Player* player, int8 spec)
+     out << (c1 ? "|h|cff00ff00" : "") << c1 << "|h|cffffffff/";
+     out << (c2 ? "|h|cff00ff00" : "") << c2 << "|h|cffffffff";
+ 
+-    out << ")|r " << classes[cls];
++    std::string className;
++    if (ChrClassesEntry const* entry = sChrClassesStore.LookupEntry(cls))
++        className = DbcNameDe(entry->name);
++    out << ")|r " << (className.empty() ? classes[cls] : className);
+     return out.str();
+ }
+ 

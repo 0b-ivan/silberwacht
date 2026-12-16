@@ -1,0 +1,443 @@
+diff --git a/src/mod-ollama-chat_config.cpp b/src/mod-ollama-chat_config.cpp
+index 9d1aec8..0b95be5 100644
+--- a/src/mod-ollama-chat_config.cpp
++++ b/src/mod-ollama-chat_config.cpp
+@@ -468,6 +468,13 @@ bool g_ChatterUseTradeChannel             = true;
+ bool g_ChatterUseLfgChannel               = false;
+ bool g_ChatterUseGuildRecruitmentChannel  = false;
+ 
++bool        g_CityChatterEnable               = true;
++uint32_t    g_CityChatterMinSecondsPerChannel = 45;
++uint32_t    g_CityChatterChance               = 100;
++std::string g_CityChatterContextTemplate;
++std::vector<std::string> g_CityChatterTradeVariations;
++std::vector<std::string> g_CityChatterGeneralVariations;
++
+ // --------------------------------------------
+ // Typing Simulation Settings
+ // --------------------------------------------
+@@ -722,6 +729,43 @@ void LoadOllamaChatConfig()
+     g_ChatterUseLfgChannel              = sConfigMgr->GetOption<bool>("OllamaChat.Chatter.UseLookingForGroupChannel", false);
+     g_ChatterUseGuildRecruitmentChannel = sConfigMgr->GetOption<bool>("OllamaChat.Chatter.UseGuildRecruitmentChannel", false);
+ 
++    // SW Stadt-Chatter (0003). Platzhalter in den Variationen: {city}, {channel}, {bag_item}, {item_count},
++    // {ah_price}, {wtb_item}, {wtb_price}, {dungeon}, {profession}, {skill}. Eine Variation wird nur
++    // gewählt, wenn der Bot alle ihre Platzhalter füllen kann (z. B. passender Dungeon für seine Stufe).
++    g_CityChatterEnable               = sConfigMgr->GetOption<bool>("OllamaChat.CityChatter.Enable", true);
++    g_CityChatterMinSecondsPerChannel = sConfigMgr->GetOption<uint32_t>("OllamaChat.CityChatter.MinSecondsPerChannel", 45);
++    g_CityChatterChance               = sConfigMgr->GetOption<uint32_t>("OllamaChat.CityChatter.Chance", 100);
++    g_CityChatterContextTemplate      = sConfigMgr->GetOption<std::string>("OllamaChat.CityChatter.ContextTemplate",
++        "Du stehst gerade in {city} und schreibst in den Channel {channel} der Stadt, den alle Spieler in der Stadt lesen. "
++        "Schreib wie ein echter Spieler im Stadtchat: kurz, locker, mit typischen Chat-Abkürzungen. "
++        "Gegenstände schreibst du in eckigen Klammern, Preise mit g/s/k.");
++    {
++        auto parseList = [](std::string const& key, std::string const& def, std::vector<std::string>& out)
++        {
++            out.clear();
++            std::stringstream ss(sConfigMgr->GetOption<std::string>(key, def));
++            std::string item;
++            while (std::getline(ss, item, '|'))
++                if (!item.empty())
++                    out.push_back(item);
++        };
++        parseList("OllamaChat.CityChatter.TradeVariations",
++            "Verkaufe {item_count}x [{bag_item}], im Auktionshaus kostet das gerade etwa {ah_price}. Schreib eine typische WTS-Anzeige mit Preis und /w.|"
++            "Biete [{bag_item}] günstiger als im Auktionshaus an (dort etwa {ah_price}). Schreib eine kurze VK-Anzeige.|"
++            "Du suchst [{wtb_item}] und zahlst bis zu {wtb_price} pro Stück. Schreib eine kurze WTB-/Kaufe-Anzeige.|"
++            "Biete deine Dienste als {profession} an (Fertigkeit {skill}): Herstellen gegen Trinkgeld, eigenes Material mitbringen.|"
++            "Frag in die Runde, ob jemand weiß, was [{bag_item}] wert ist – im Auktionshaus siehst du etwa {ah_price}.",
++            g_CityChatterTradeVariations);
++        parseList("OllamaChat.CityChatter.GeneralVariations",
++            "Such Mitspieler für {dungeon}. Nenn deine Rolle und was der Gruppe noch fehlt (LFM/LFG-Stil).|"
++            "Frag, ob jemand Lust hat, mit dir {dungeon} zu laufen.|"
++            "Erzähl kurz Stadtklatsch aus {city}: etwas, das du gerade an der Bank, im Auktionshaus, im Gasthaus oder bei den Wachen gesehen oder gehört hast.|"
++            "Mach eine beiläufige Bemerkung über das Gedränge und Treiben in {city}.|"
++            "Biete als {profession} deine Hilfe an, z. B. Sachen herstellen gegen ein kleines Trinkgeld.|"
++            "Frag, wo man in {city} am besten etwas Bestimmtes findet (Lehrer, Händler, Bank, Flugmeister).",
++            g_CityChatterGeneralVariations);
++    }
++
+     // --- Long-term memory and relationships ------------------------------
+     g_MemoryEnable                 = sConfigMgr->GetOption<bool>("OllamaChat.Memory.Enable", true);
+     g_MemoryHistoryTokenLimit      = sConfigMgr->GetOption<uint32_t>("OllamaChat.Memory.HistoryTokenLimit", 1500);
+diff --git a/src/mod-ollama-chat_config.h b/src/mod-ollama-chat_config.h
+index 3ec90f0..ef91e5d 100644
+--- a/src/mod-ollama-chat_config.h
++++ b/src/mod-ollama-chat_config.h
+@@ -471,6 +471,17 @@ extern bool g_ChatterUseTradeChannel;
+ extern bool g_ChatterUseLfgChannel;
+ extern bool g_ChatterUseGuildRecruitmentChannel;
+ 
++// SW Stadt-Chatter (patches/pb/mod-ollama-chat/0003): Bots in einer eigenen Hauptstadt reden in
++// Handel/Allgemein über Stadtthemen (WTS/WTB mit echten Taschen-Gegenständen und AH-Preisen,
++// Gruppensuche, Berufsangebote, Klatsch). Höchstens eine Nachricht pro Channel alle
++// MinSecondsPerChannel Sekunden.
++extern bool        g_CityChatterEnable;
++extern uint32_t    g_CityChatterMinSecondsPerChannel;
++extern uint32_t    g_CityChatterChance;
++extern std::string g_CityChatterContextTemplate;
++extern std::vector<std::string> g_CityChatterTradeVariations;
++extern std::vector<std::string> g_CityChatterGeneralVariations;
++
+ // --------------------------------------------
+ // Typing Simulation Settings
+ // --------------------------------------------
+diff --git a/src/mod-ollama-chat_random.cpp b/src/mod-ollama-chat_random.cpp
+index 710070b..cb34678 100644
+--- a/src/mod-ollama-chat_random.cpp
++++ b/src/mod-ollama-chat_random.cpp
+@@ -11,6 +11,7 @@
+ #include "mod-ollama-chat_world.h"
+ #include "mod-ollama-chat_expression.h"
+ #include "mod-ollama-chat-utilities.h"
++#include "mod-ollama-chat_locale.h"
+ 
+ #include "Channel.h"
+ #include "ChannelMgr.h"
+@@ -19,6 +20,9 @@
+ #include "Map.h"
+ #include "ObjectAccessor.h"
+ #include "Player.h"
++#include "AuctionHouseMgr.h"
++#include "Bag.h"
++#include "DBCStores.h"
+ 
+ #include "AiFactory.h"
+ #include "PlayerbotAI.h"
+@@ -129,7 +133,230 @@ namespace
+         return true;
+     }
+ 
+-    std::string BuildRandomChatterPrompt(Player* bot, const std::string& environmentInfo)
++    // ------------------------------------------------------------------
++    // SW Stadt-Chatter (Patch 0003)
++    // ------------------------------------------------------------------
++
++    // Hauptstadt der eigenen Fraktion (team: 2 = Allianz, 4 = Horde, 0 = neutral)
++    bool InOwnCapital(Player* bot)
++    {
++        AreaTableEntry const* zone = sAreaTableStore.LookupEntry(bot->GetZoneId());
++        if (!zone || !(zone->flags & AREA_FLAG_CAPITAL))
++            return false;
++        if (zone->team == 4 && bot->GetTeamId() == TEAM_ALLIANCE)
++            return false;
++        if (zone->team == 2 && bot->GetTeamId() == TEAM_HORDE)
++            return false;
++        return true;
++    }
++
++    // Letzte Stadt-Chatter-Zeile pro Channel. Allgemein heißt pro Stadt anders ("Allgemein - Orgrimmar"),
++    // Handel ist für alle Städte einer Fraktion derselbe Channel -> Schlüssel Fraktion + Channelname.
++    // Nur im Welt-Thread benutzt (WorldScript::OnUpdate).
++    std::unordered_map<std::string, time_t> g_cityChannelLast;
++
++    std::string CityChannelKey(Player* bot, std::string const& channelName)
++    {
++        return std::to_string(uint32(bot->GetTeamId())) + ":" + channelName;
++    }
++
++    bool CityChannelThrottled(Player* bot, std::string const& channelName, time_t now)
++    {
++        auto it = g_cityChannelLast.find(CityChannelKey(bot, channelName));
++        return it != g_cityChannelLast.end() && now < it->second + time_t(g_CityChatterMinSecondsPerChannel);
++    }
++
++    std::string FormatMoneyDe(uint64 copper)
++    {
++        uint64 g = copper / 10000, sv = (copper / 100) % 100, k = copper % 100;
++        std::string out;
++        if (g)
++            out += std::to_string(g) + "g";
++        if (sv)
++            out += (out.empty() ? "" : " ") + std::to_string(sv) + "s";
++        if (k && !g)
++            out += (out.empty() ? "" : " ") + std::to_string(k) + "k";
++        return out.empty() ? "1k" : out;
++    }
++
++    // Günstigster Sofortkaufpreis pro Stück im Auktionshaus der Fraktion des Bots (0 = nicht im Angebot).
++    uint64 LowestBuyoutPerUnit(Player* bot, uint32 itemId)
++    {
++        AuctionHouseObject* ah = sAuctionMgr->GetAuctionsMap(bot->GetFaction());
++        if (!ah)
++            return 0;
++        uint64 best = 0;
++        for (auto const& [id, entry] : ah->GetAuctions())
++        {
++            if (!entry || entry->item_template != itemId || !entry->buyout || !entry->itemCount)
++                continue;
++            uint64 unit = entry->buyout / entry->itemCount;
++            if (!best || unit < best)
++                best = unit;
++        }
++        return best;
++    }
++
++    struct CityChatterFacts
++    {
++        std::string city, channel;
++        std::string bagItem, itemCount, ahPrice;
++        std::string wtbItem, wtbPrice;
++        std::string dungeon;
++        std::string profession, skill;
++    };
++
++    // Handelbares aus den Taschen: Handwerkswaren, Rüstung, Waffen, Rezepte, Edelsteine
++    Item* PickBagItem(Player* bot)
++    {
++        std::vector<Item*> items;
++        auto consider = [&](Item* item)
++        {
++            if (!item || item->IsSoulBound() || !item->CanBeTraded())
++                return;
++            ItemTemplate const* t = item->GetTemplate();
++            if (!t || !t->SellPrice || t->Quality < ITEM_QUALITY_NORMAL || t->Quality > ITEM_QUALITY_EPIC)
++                return;
++            if (t->Class == ITEM_CLASS_TRADE_GOODS || t->Class == ITEM_CLASS_ARMOR || t->Class == ITEM_CLASS_WEAPON ||
++                t->Class == ITEM_CLASS_RECIPE || t->Class == ITEM_CLASS_GEM)
++                items.push_back(item);
++        };
++        for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
++            consider(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
++        for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
++            if (Bag* bag = bot->GetBagByPos(bagSlot))
++                for (uint32 slot = 0; slot < bag->GetBagSize(); ++slot)
++                    consider(bag->GetItemByPos(slot));
++        return items.empty() ? nullptr : items[PickIndex(items.size())];
++    }
++
++    // Etwas, das gerade im Auktionshaus liegt (Handwerkswaren), als Suche "WTB"
++    bool PickWantedItem(Player* bot, std::string& name, uint64& unitPrice)
++    {
++        AuctionHouseObject* ah = sAuctionMgr->GetAuctionsMap(bot->GetFaction());
++        if (!ah || ah->GetAuctions().empty())
++            return false;
++        std::vector<AuctionEntry*> pool;
++        for (auto const& [id, entry] : ah->GetAuctions())
++        {
++            if (!entry || !entry->buyout || !entry->itemCount)
++                continue;
++            ItemTemplate const* t = sObjectMgr->GetItemTemplate(entry->item_template);
++            if (t && t->Class == ITEM_CLASS_TRADE_GOODS && t->ItemLevel <= bot->GetLevel() + 10)
++                pool.push_back(entry);
++        }
++        if (pool.empty())
++            return false;
++        AuctionEntry* e = pool[PickIndex(pool.size())];
++        name = OllamaItemName(sObjectMgr->GetItemTemplate(e->item_template));
++        unitPrice = std::max<uint64>(1, uint64(e->buyout / e->itemCount) * urand(80, 100) / 100);
++        return !name.empty();
++    }
++
++    std::string PickDungeon(Player* bot)
++    {
++        struct Dungeon { char const* name; uint8 min, max; };
++        static Dungeon const dungeons[] = {
++            { "Flammenschlund", 13, 18 }, { "die Todesminen", 17, 26 }, { "die Höhlen des Wehklagens", 17, 24 },
++            { "Burg Schattenfang", 22, 30 }, { "die Tiefschwarze Grotte", 24, 32 }, { "das Verlies", 24, 32 },
++            { "Gnomeregan", 29, 38 }, { "den Kral der Klingenhauer", 29, 38 }, { "das Scharlachrote Kloster", 34, 45 },
++            { "die Hügel der Klingenhauer", 37, 46 }, { "Uldaman", 41, 51 }, { "Zul'Farrak", 44, 54 },
++            { "Maraudon", 46, 55 }, { "den Tempel von Atal'Hakkar", 50, 56 }, { "die Schwarzfelstiefen", 52, 60 },
++            { "die Untere Schwarzfelsspitze", 55, 60 }, { "den Düsterbruch", 55, 60 }, { "Stratholme", 58, 60 },
++            { "die Scholomance", 58, 60 }, { "die Obere Schwarzfelsspitze", 58, 60 },
++        };
++        std::vector<char const*> fit;
++        uint32 const lvl = bot->GetLevel();
++        for (Dungeon const& d : dungeons)
++            if (lvl >= d.min && lvl <= uint32(d.max) + 2)
++                fit.push_back(d.name);
++        return fit.empty() ? std::string() : std::string(fit[PickIndex(fit.size())]);
++    }
++
++    bool PickProfession(Player* bot, std::string& name, std::string& skill)
++    {
++        struct Prof { uint32 skill; char const* name; };
++        static Prof const profs[] = {
++            { SKILL_ALCHEMY, "Alchemist" }, { SKILL_BLACKSMITHING, "Schmied" }, { SKILL_ENCHANTING, "Verzauberer" },
++            { SKILL_ENGINEERING, "Ingenieur" }, { SKILL_LEATHERWORKING, "Lederer" }, { SKILL_TAILORING, "Schneider" },
++            { SKILL_COOKING, "Koch" },
++        };
++        std::vector<Prof const*> have;
++        for (Prof const& p : profs)
++            if (bot->HasSkill(p.skill) && bot->GetSkillValue(p.skill) >= 25)
++                have.push_back(&p);
++        if (have.empty())
++            return false;
++        Prof const* p = have[PickIndex(have.size())];
++        name = p->name;
++        skill = std::to_string(bot->GetSkillValue(p->skill));
++        return true;
++    }
++
++    // Wählt eine Stadt-Variation für Handel (trade = true) oder Allgemein, deren Platzhalter alle
++    // gefüllt werden können, und liefert den fertigen Zusatz für den Prompt ("" = keine passt).
++    std::string BuildCityVariation(Player* bot, bool trade, CityChatterFacts& f)
++    {
++        std::vector<std::string> const& list = trade ? g_CityChatterTradeVariations : g_CityChatterGeneralVariations;
++        if (list.empty())
++            return "";
++
++        // Fakten nur ermitteln, wenn eine Variation sie braucht
++        auto anyNeeds = [&](char const* ph)
++        {
++            for (std::string const& v : list)
++                if (v.find(ph) != std::string::npos)
++                    return true;
++            return false;
++        };
++        if (anyNeeds("{bag_item}") || anyNeeds("{ah_price}") || anyNeeds("{item_count}"))
++            if (Item* item = PickBagItem(bot))
++            {
++                ItemTemplate const* t = item->GetTemplate();
++                f.bagItem = OllamaItemName(t);
++                f.itemCount = std::to_string(item->GetCount());
++                uint64 unit = LowestBuyoutPerUnit(bot, t->ItemId);
++                if (!unit)   // nicht im Angebot: grob nach Händlerpreis schätzen
++                    unit = std::max<uint64>(t->SellPrice * 3, t->BuyPrice);
++                f.ahPrice = FormatMoneyDe(unit * item->GetCount());
++            }
++        if (anyNeeds("{wtb_item}") || anyNeeds("{wtb_price}"))
++        {
++            uint64 unit = 0;
++            if (PickWantedItem(bot, f.wtbItem, unit))
++                f.wtbPrice = FormatMoneyDe(unit);
++        }
++        if (anyNeeds("{dungeon}"))
++            f.dungeon = PickDungeon(bot);
++        if (anyNeeds("{profession}") || anyNeeds("{skill}"))
++            PickProfession(bot, f.profession, f.skill);
++
++        std::vector<std::string const*> usable;
++        for (std::string const& v : list)
++        {
++            auto needs = [&](char const* ph) { return v.find(ph) != std::string::npos; };
++            if ((needs("{bag_item}") || needs("{ah_price}") || needs("{item_count}")) && f.bagItem.empty())
++                continue;
++            if ((needs("{wtb_item}") || needs("{wtb_price}")) && f.wtbItem.empty())
++                continue;
++            if (needs("{dungeon}") && f.dungeon.empty())
++                continue;
++            if ((needs("{profession}") || needs("{skill}")) && f.profession.empty())
++                continue;
++            usable.push_back(&v);
++        }
++        if (usable.empty())
++            return "";
++
++        return SafeFormat(*usable[PickIndex(usable.size())],
++            fmt::arg("city", f.city), fmt::arg("channel", f.channel),
++            fmt::arg("bag_item", f.bagItem), fmt::arg("item_count", f.itemCount), fmt::arg("ah_price", f.ahPrice),
++            fmt::arg("wtb_item", f.wtbItem), fmt::arg("wtb_price", f.wtbPrice),
++            fmt::arg("dungeon", f.dungeon), fmt::arg("profession", f.profession), fmt::arg("skill", f.skill));
++    }
++
++    std::string BuildRandomChatterPrompt(Player* bot, const std::string& environmentInfo,
++                                         const std::string& cityVariation = std::string())
+     {
+         PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
+         if (!botAI || !botAI->GetChatHelper())
+@@ -170,7 +397,12 @@ namespace
+         const bool haveStatements = !statements.empty();
+         const bool haveQuestions  = !questions.empty();
+ 
+-        if (haveStatements && haveQuestions)
++        if (!cityVariation.empty())
++        {
++            // SW Stadt-Chatter: die Stadt-Variation ersetzt die allgemeinen Aussagen/Fragen
++            prompt += " " + cityVariation;
++        }
++        else if (haveStatements && haveQuestions)
+         {
+             const std::vector<std::string>& list =
+                 (urand(0, 99) < g_RandomChatterQuestionChance) ? questions : statements;
+@@ -305,7 +537,13 @@ void OllamaBotRandomChatter::HandleRandomChatter()
+         const bool nearRealPlayer =
+             world.RealPlayerWithin(bot, g_RandomChatterRealPlayerDistance);
+ 
+-        if (!guildAudience && !nearRealPlayer)
++        // SW Stadt-Chatter: in einer eigenen Hauptstadt reicht ein echter Spieler derselben Fraktion
++        // irgendwo in der Stadt (Handel/Allgemein liest die ganze Stadt); die Drossel pro Channel
++        // hält die Menge klein.
++        const bool cityBot = g_CityChatterEnable && InOwnCapital(bot);
++        const bool cityAudience = cityBot && world.RealPlayerInZoneAndFaction(bot);
++
++        if (!guildAudience && !nearRealPlayer && !cityAudience)
+             continue;
+ 
+         // Schedule.
+@@ -336,7 +574,7 @@ void OllamaBotRandomChatter::HandleRandomChatter()
+         // Pick what to talk about. Weighted toward the people and the world
+         // around the bot rather than its own inventory.
+         TopicPick topic = Topics_Pick(bot, world);
+-        if (!topic.valid)
++        if (!topic.valid && !cityAudience)
+         {
+             reschedule();
+             continue;
+@@ -345,7 +583,7 @@ void OllamaBotRandomChatter::HandleRandomChatter()
+         ChatChannelSourceLocal source = SRC_SAY_LOCAL;
+         std::string channelName;
+         uint32_t channelId = 0;
+-        if (!ChooseDestination(bot, world, topic.isGuildTopic, source, channelName, channelId))
++        if (!ChooseDestination(bot, world, topic.valid && topic.isGuildTopic, source, channelName, channelId))
+         {
+             if (g_DebugEnabled)
+                 LOG_INFO("module.ollamachat",
+@@ -369,7 +607,37 @@ void OllamaBotRandomChatter::HandleRandomChatter()
+             continue;
+         }
+ 
+-        std::string prompt = BuildRandomChatterPrompt(bot, topic.text);
++        // SW Stadt-Chatter: Handel/Allgemein in der eigenen Hauptstadt -> Drossel pro Channel und
++        // stadtbezogene Variation (WTS/WTB, Gruppensuche, Berufe, Klatsch).
++        const bool cityChannel = cityBot && source == SRC_GENERAL_LOCAL &&
++            (channelId == ChatChannelId::TRADE || channelId == ChatChannelId::GENERAL);
++        if (cityChannel && CityChannelThrottled(bot, channelName, now))
++        {
++            reschedule();
++            continue;
++        }
++
++        std::string environment = topic.valid ? topic.text : std::string();
++        std::string cityVariation;
++        if (cityChannel && urand(0, 99) < g_CityChatterChance)
++        {
++            PlayerbotAI* cityAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
++            AreaTableEntry const* zone = cityAI ? cityAI->GetCurrentZone() : nullptr;
++            CityChatterFacts facts;
++            facts.city = zone ? PlayerbotAI::GetLocalizedAreaName(zone) : "der Stadt";
++            facts.channel = channelId == ChatChannelId::TRADE ? "Handel" : "Allgemein";
++            cityVariation = BuildCityVariation(bot, channelId == ChatChannelId::TRADE, facts);
++            if (!cityVariation.empty())
++                environment = SafeFormat(g_CityChatterContextTemplate,
++                    fmt::arg("city", facts.city), fmt::arg("channel", facts.channel));
++        }
++        if (cityVariation.empty() && !topic.valid)
++        {
++            reschedule();
++            continue;
++        }
++
++        std::string prompt = BuildRandomChatterPrompt(bot, environment, cityVariation);
+         if (prompt.empty())
+         {
+             reschedule();
+@@ -390,7 +658,17 @@ void OllamaBotRandomChatter::HandleRandomChatter()
+         request.triggerBotReplies = true;
+ 
+         if (OllamaDispatch_Submit(std::move(request)))
+-            Topics_NoteUsed(bot->GetGUID(), topic.key);
++        {
++            if (topic.valid && cityVariation.empty())
++                Topics_NoteUsed(bot->GetGUID(), topic.key);
++            if (cityChannel)
++            {
++                g_cityChannelLast[CityChannelKey(bot, channelName)] = now;
++                if (g_DebugEnabled)
++                    LOG_INFO("module.ollamachat", "[Ollama Chat] Stadt-Chatter: {} in {} ({})", bot->GetName(),
++                             channelName, cityVariation.empty() ? "allgemein" : cityVariation);
++            }
++        }
+ 
+         reschedule();
+     }

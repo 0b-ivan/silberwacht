@@ -1,0 +1,164 @@
+SW 0082: Navi – Hänger-Diagnose, RoadTravel nicht auf Navi-Fußwegen, kurzer Sprung aus dem Gelände (SW-108)
+
+Live 28.11. (2 h): 1907 Reisen am Ziel, 516 Neuplanungen „kein Fortschritt“ (27 je 100 Ankünfte), fast alle auf
+Lauf-Abschnitten. Positionen der Hänger auf Live (72 Fälle, 40 Bots) und Diagnosezeilen auf Staging zeigen drei Muster:
+vor Orgrimmar/bei Brill laufen Bots vom Wegpunkt weg (RoadTravel), ein Viertel bewegt sich gar nicht (steckt im
+Gelände), einige Ziele liegen auf Berggipfeln (Dun Morogh, z 520 über dem Bot).
+
+1. Diagnose: Vor jeder Neuplanung „kein Fortschritt“ eine Zeile „[SW Navi] <Name> haengt: …“ mit Karte/Zone/Gebiet,
+   eigener Position, Wegpunkt, Abstand (jetzt/bester), Abschnitt/Art/Punkt der Route, gesperrter Kante, Bewegung
+   (bewegt, MotionMaster-Art), Fortschritt auf der Straßenroute (RoadTravel), RPG-Status, Gruppe, Spieler in der Nähe.
+   Schalter Playerbots.Sw.Navi.HaengerLog (Standard 1).
+2. Auf den Fußwegen des Navis plante RoadTravel (Playerbots.RoadTravel.*) zu jedem Wegpunkt eine eigene Straßenroute
+   (50–109 Knoten) und führte den Bot am Wegpunkt vorbei und davon weg (16 yd vor dem Wegpunkt, danach 200 yd entfernt;
+   vor Orgrimmar 232 → 318 yd). Seit 0068 kennt das Navi die Straßen selbst. Jetzt schaltet SwSchiff::NaviFuehrt(bot)
+   – aktueller Abschnitt ist ein Fußweg mit Navi-Wegpunkten – RoadTravel für diesen Bot ab. Fußwege ohne Wegpunkte und
+   alle anderen Wege nutzen RoadTravel wie bisher.
+3. Steckt der Bot fest (während der ganzen Frist weniger als 3 yd vom Ort des letzten Fortschritts), springt er kurz
+   zu dem Wegpunkt, den er erreichen wollte (≤ 600 yd, nie vor Spieleraugen, höchstens Playerbots.Sw.Navi.FestMax = 2
+   je Reise) – statt fünfmal vom selben Fleck neu zu planen und am Ende ans Ziel gesetzt zu werden.
+
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index 55b2f32..1b8c7e0 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -467,8 +467,12 @@ bool NewRpgBaseAction::TryFlyTravel(WorldPosition const& dest, bool& result)
+ bool NewRpgBaseAction::TryRoadTravel(WorldPosition const& dest, bool& result)
+ {
+     NewRpgInfo& info = botAI->rpgInfo;
++    // SW 0082: Auf einem Fußweg des Navis führt das Navi (es kennt die Straßen seit 0068 selbst). Vorher plante RoadTravel zu
++    // jedem Wegpunkt des Navis eine eigene Straßenroute (bis 109 Knoten) und führte den Bot am Wegpunkt vorbei und
++    // davon weg – der Fortschrittswächter sperrte dann die Kante und plante neu (Staging 28.11.: 16 yd vor dem
++    // Wegpunkt, danach 200 yd entfernt).
+     if (!sPlayerbotAIConfig.RoadTravelEnabled || dest.GetMapId() != bot->GetMapId() || bot->IsFlying() ||
+-        bot->isSwimming() || bot->GetVehicle() || bot->GetTransport())
++        bot->isSwimming() || bot->GetVehicle() || bot->GetTransport() || SwSchiff::NaviFuehrt(bot))
+     {
+         if (!info.roadRoute.empty())
+             info.ClearRoad();
+diff --git a/src/Mgr/Travel/SwSchiff.cpp b/src/Mgr/Travel/SwSchiff.cpp
+index 6ff5f32..488e565 100644
+--- a/src/Mgr/Travel/SwSchiff.cpp
++++ b/src/Mgr/Travel/SwSchiff.cpp
+@@ -523,6 +523,8 @@ namespace
+         uint32 karteMs = 0;                  // letzte Route für die Live-Karte
+         uint32 ohneMs = 0;                   // SW 0064: echte Reisezeit ohne Fortschritt (ohne Kampf, Essen …)
+         uint32 wachMs = 0;                   // letzter Takt des Fortschrittswächters
++        float festX = 0.0f, festY = 0.0f;    // SW 0082: Ort beim letzten Fortschritt (steckt der Bot fest?)
++        uint8 fest = 0;                      // SW 0082: kurze Sprünge aus dem Gelände auf dieser Reise
+         // SW 0074 Tiefenbahn
+         uint32 bahnWagen = 0;                // Wagen (Eintrag), in den der Bot steigt bzw. in dem er fährt
+         uint32 bahnBis = 0;                  // verweilt am Bahnsteig bis (getMSTime, 0 = nicht)
+@@ -2779,6 +2781,12 @@ namespace SwSchiff
+ 
+     bool Unterwegs(Player* bot) { return bot && Unterwegs(bot->GetGUID().GetCounter()); }
+ 
++    bool NaviFuehrt(Player* bot)
++    {
++        Reise* r = bot ? Finde(bot->GetGUID().GetCounter()) : nullptr;
++        return r && r->idx < r->legs.size() && r->legs[r->idx].art == GEHEN && !r->legs[r->idx].punkte.empty();
++    }
++
+     bool Faehrt(Player* bot)
+     {
+         Reise* r = bot ? Finde(bot->GetGUID().GetCounter()) : nullptr;
+@@ -3455,7 +3463,7 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+     // SW 0064: Es zählt nur echte Reisezeit. Vorher lief die Uhr auch im Kampf, beim Essen/Trinken, beim Plündern und
+     // während anderer Aktionen weiter – nach jedem längeren Kampf galt die Kante sofort als blockiert (Live 25.11., 4 h:
+     // 775 Neuplanungen „kein Fortschritt“, 44 Reisen per Notfall-Teleport beendet).
+-    auto keinFortschritt = [&](float d, uint64 kante) -> bool
++    auto keinFortschritt = [&](float d, uint64 kante, float zx = 0.0f, float zy = 0.0f, float zz = 0.0f) -> bool
+     {
+         uint32 const sek = sConfigMgr->GetOption<uint32>("Playerbots.Sw.Navi.KeinFortschrittSek", 75);
+         uint32 const jetzt = getMSTime();
+@@ -3466,6 +3474,8 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+             r.bestD = d;
+             r.bestMs = jetzt;
+             r.ohneMs = 0;
++            r.festX = bot->GetPositionX();
++            r.festY = bot->GetPositionY();
+             return false;
+         }
+         bool const reist = bot->IsAlive() && !bot->IsInCombat() && !bot->IsSitState() &&
+@@ -3475,8 +3485,42 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+             r.ohneMs += dt;
+         if (!sek || r.ohneMs < sek * IN_MILLISECONDS)
+             return false;
++        // SW 0082: Der Bot hat sich die ganze Zeit kaum vom Fleck bewegt – er steckt im Gelände fest (Spalte, Felsen, unter
++        // der Welt; Live 28.11.: ein Viertel aller Fälle, je Bot fünf Neuplanungen vom selben Fleck und dann der Sprung
++        // ans Ziel). Neu planen hilft dort nicht: kurzer Sprung zum Wegpunkt, den er erreichen wollte – nie vor
++        // Spieleraugen, höchstens FestMax-mal je Reise; danach wie bisher sperren und neu planen.
++        if (zx != 0.0f && bot->GetExactDist2d(r.festX, r.festY) < 3.0f &&
++            r.fest < sConfigMgr->GetOption<uint32>("Playerbots.Sw.Navi.FestMax", 2) && !botAI->HasPlayerNearby(150.0f) &&
++            std::hypot(zx - bot->GetPositionX(), zy - bot->GetPositionY()) < 600.0f)
++        {
++            ++r.fest;
++            LOG_INFO("playerbots", "[SW Navi] {} steckt fest bei ({:.1f}, {:.1f}, {:.1f}) – kurzer Sprung zum Wegpunkt "
++                     "({:.1f}, {:.1f}, {:.1f}, {:.0f} yd)", bot->GetName(), bot->GetPositionX(), bot->GetPositionY(),
++                     bot->GetPositionZ(), zx, zy, zz, d);
++            Springen(bot, bot->GetMapId(), zx, zy, zz);
++            r.bestD = FLT_MAX;
++            r.ohneMs = 0;
++            r.wachMs = 0;
++            return true;
++        }
+         if (kante)
+             r.gesperrt.insert(kante);
++        // SW 0082: Diagnose – wo und warum hängt der Bot? (Live 28.11.: 27 Neuplanungen je 100 Ankünfte, fast alle
++        // beim Laufen; die Meldung „plant neu“ allein sagt nicht, an welcher Stelle und in welchem Zustand)
++        if (sConfigMgr->GetOption<bool>("Playerbots.Sw.Navi.HaengerLog", true))
++        {
++            Leg const& hl = r.legs[r.idx];
++            LOG_INFO("playerbots",
++                     "[SW Navi] {} haengt: Karte {} Zone {} Gebiet {} bei ({:.1f}, {:.1f}, {:.1f}) -> ({:.1f}, {:.1f}, {:.1f}) "
++                     "{:.0f} yd, bester {:.0f} yd, Abschnitt {}/{} Art {} Punkt {}/{}, Kante {}, bewegt {}, Bewegung {}, "
++                     "Strasse {}/{}, Status {}, Gruppe {}, Spieler nah {}",
++                     bot->GetName(), bot->GetMapId(), bot->GetZoneId(), bot->GetAreaId(), bot->GetPositionX(),
++                     bot->GetPositionY(), bot->GetPositionZ(), zx, zy, zz, d, r.bestD == FLT_MAX ? -1.0f : r.bestD,
++                     r.idx + 1, r.legs.size(), uint32(hl.art), hl.pIdx + 1, hl.punkte.size(), kante,
++                     bot->isMoving() ? 1 : 0, uint32(bot->GetMotionMaster()->GetCurrentMovementGeneratorType()),
++                     botAI->rpgInfo.roadIdx, botAI->rpgInfo.roadRoute.size(), uint32(botAI->rpgInfo.GetStatus()),
++                     bot->GetGroup() ? 1 : 0, botAI->HasPlayerNearby(150.0f) ? 1 : 0);
++        }
+         Neuplanen(bot, botAI, r, "kein Fortschritt");
+         return true;
+     };
+@@ -3506,13 +3550,14 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+             if (lg.pIdx + 1 < lg.punkte.size())
+             {
+                 G3D::Vector3 const& p = lg.punkte[lg.pIdx];
+-                if (keinFortschritt(bot->GetExactDist2d(p.x, p.y), lg.pIdx < lg.kanten.size() ? lg.kanten[lg.pIdx] : 0))
++                if (keinFortschritt(bot->GetExactDist2d(p.x, p.y), lg.pIdx < lg.kanten.size() ? lg.kanten[lg.pIdx] : 0,
++                                    p.x, p.y, p.z))
+                     return true;
+                 return MoveFarTo(WorldPosition(lg.map, p.x, p.y, p.z));
+             }
+             float const d = bot->GetExactDist(leg.x, leg.y, leg.z);
+             if (!lg.punkte.empty() &&
+-                keinFortschritt(d, lg.pIdx < lg.kanten.size() ? lg.kanten[lg.pIdx] : 0))
++                keinFortschritt(d, lg.pIdx < lg.kanten.size() ? lg.kanten[lg.pIdx] : 0, leg.x, leg.y, leg.z))
+                 return true;
+             if (d < (leg.ziel ? 25.0f : 4.0f))
+             {
+@@ -3666,7 +3711,7 @@ bool SwSchiffReiseAction::Execute(Event /*event*/)
+                     Setze(r, P_LAUF);
+                     return durchTrigger(BAHNHOEFE[von].ein, "geht in die Tiefenbahn");
+                 }
+-                if (keinFortschritt(d, 0))
++                if (keinFortschritt(d, 0, ex, ey, ez))
+                     return true;
+                 if (d < 40.0f && std::fabs(bot->GetPositionZ() - ez) < 10.0f)
+                     return MoveTo(0, ex, ey, ez, false, false, false, true);
+diff --git a/src/Mgr/Travel/SwSchiff.h b/src/Mgr/Travel/SwSchiff.h
+index b625e90..9a640bb 100644
+--- a/src/Mgr/Travel/SwSchiff.h
++++ b/src/Mgr/Travel/SwSchiff.h
+@@ -35,6 +35,8 @@ namespace SwSchiff
+     // Bot hat eine Reise (Weg zum Kai, Warten, Überfahrt …) – keine Zufalls-Teleports, kein Ausloggen
+     bool Unterwegs(Player* bot);
+     bool Unterwegs(uint32 guid);
++    // SW 0082: aktueller Abschnitt ist ein Fußweg mit Wegpunkten des Navis – dann keine eigene Straßenroute (RoadTravel)
++    bool NaviFuehrt(Player* bot);
+     // Bot läuft gerade an Bord, fährt oder steigt aus: die KI ruht, die Transport-Prüfung von PlayerbotAI ebenso
+     bool Faehrt(Player* bot);
+     // SW 0071 Karawane: aktueller Abschnitt ist Schiff/Zeppelin; wartet am Kai; laufende Reise beenden (nicht an Bord)

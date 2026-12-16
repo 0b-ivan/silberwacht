@@ -1,0 +1,8 @@
+Die Basisdatei des Moduls sortiert nach Dateiname hinter den datierten Updates. AzerothCore wendet Modul-SQL in
+Dateinamen-Reihenfolge an, also lief das erste Update vor dem Anlegen der Tabelle character_nemesis und brach den
+Import auf einer leeren Datenbank ab. Mit führendem Datum steht die Basis vor allen Updates.
+
+diff --git a/data/sql/db-characters/base/nemesis_system.sql b/data/sql/db-characters/base/2026_01_01_00_nemesis_system.sql
+similarity index 100%
+rename from data/sql/db-characters/base/nemesis_system.sql
+rename to data/sql/db-characters/base/2026_01_01_00_nemesis_system.sql

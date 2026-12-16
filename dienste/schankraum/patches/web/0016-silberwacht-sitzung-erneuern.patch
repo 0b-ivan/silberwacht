@@ -1,0 +1,156 @@
+diff --git a/packages/client/components/auth/src/flows/FlowLogin.tsx b/packages/client/components/auth/src/flows/FlowLogin.tsx
+--- a/packages/client/components/auth/src/flows/FlowLogin.tsx
++++ b/packages/client/components/auth/src/flows/FlowLogin.tsx
+@@ -1,4 +1,4 @@
+-import { Match, Show, Switch, createSignal, onMount } from "solid-js";
++import { Match, Show, Switch, createEffect, createSignal, onMount } from "solid-js";
+ 
+ import { Trans } from "@lingui/solid/macro";
+ 
+@@ -77,6 +77,25 @@
+   const invalSession = () =>
+     (lifecycle.permanentError as { type: string })?.type === "InvalidSession";
+ 
++  /**
++   * Silberwacht: Ist die Chat-Sitzung ungültig (abgelaufen, auf einem anderen Gerät abgemeldet, Server neu aufgesetzt),
++   * wird still über das Website-Konto neu angemeldet statt „Du wurdest abgemeldet“ zu zeigen. Höchstens einmal je
++   * 60 s (sessionStorage), damit ein dauerhafter Fehler keine Schleife wird; dann bleibt der Knopf.
++   */
++  async function neuAnmelden() {
++    sessionStorage.setItem("sw-neu-anmelden", String(Date.now()));
++    logout();
++    for (let i = 0; i < 30 && lifecycle.state() !== State.Ready; i++) {
++      await new Promise((r) => setTimeout(r, 100));
++    }
++    await silberwacht();
++  }
++  createEffect(() => {
++    if (!isError() || !invalSession()) return;
++    const zuletzt = Number(sessionStorage.getItem("sw-neu-anmelden") || 0);
++    if (Date.now() - zuletzt > 60_000) neuAnmelden();
++  });
++
+   return (
+     <>
+       <Switch
+@@ -107,21 +126,34 @@
+           <Navigate href={state.auth.popNextPath()} />
+         </Match>
+         <Match when={isError()}>
+-          <FlowTitle subtitle={error(lifecycle.permanentError)}>
++          <FlowTitle
++            subtitle={
++              invalSession() ? (
++                <>Deine Chat-Sitzung wird über dein Silberwacht-Konto erneuert …</>
++              ) : (
++                error(lifecycle.permanentError)
++              )
++            }
++          >
+             <Show
+               when={invalSession()}
+               fallback={<Trans>Something went wrong</Trans>}
+             >
+-              <Trans>You've been logged out</Trans>
++              <>Einen Moment</>
+             </Show>
+           </FlowTitle>
+ 
+           <Show
+             when={!invalSession()}
+             fallback={
+-              <Button variant="filled" onPress={logout}>
+-                <Trans>Log in</Trans>
+-              </Button>
++              <Column gap="md" align>
++                <Show when={swFehler()}>
++                  <Text>{swFehler()}</Text>
++                </Show>
++                <Button variant="filled" onPress={neuAnmelden}>
++                  Mit Silberwacht anmelden
++                </Button>
++              </Column>
+             }
+           >
+             <Button
+diff --git a/packages/client/components/auth/src/AuthPage.tsx b/packages/client/components/auth/src/AuthPage.tsx
+--- a/packages/client/components/auth/src/AuthPage.tsx
++++ b/packages/client/components/auth/src/AuthPage.tsx
+@@ -30,8 +30,6 @@
+ import { AppUpsell } from "./AppUpsell";
+ import { BubbleMood, BubbleProvider, FlowBase, FlowBubble } from "./flows/Flow";
+ 
+-import Bluesky from "./flows/bluesky.svg?component-solid";
+-import GitHub from "./flows/github.svg?component-solid";
+ 
+ const root = css({
+   width: "100%",
+@@ -536,26 +534,7 @@
+             </Brand>
+ 
+             <AccountSwitch>
+-              <Show
+-                when={isCreate()}
+-                fallback={
+-                  <>
+-                    <span>
+-                      <Trans>New to Stoat?</Trans>
+-                    </span>
+-                    <A href="/login/create">
+-                      <Trans>Create account</Trans>
+-                    </A>
+-                  </>
+-                }
+-              >
+-                <span>
+-                  <Trans>Already have an account?</Trans>
+-                </span>
+-                <A href="/login/auth">
+-                  <Trans>Log in</Trans>
+-                </A>
+-              </Show>
++              {/* Silberwacht: kein eigenes Konto anlegen – Anmeldung nur über das Website-Konto */}
+ 
+               <IconButton
+                 variant="tonal"
+@@ -632,33 +611,18 @@
+           </div>
+ 
+           <Footer>
++            {/* Silberwacht: eigene Seiten statt Stoat-Bedingungen, keine fremden Social-Links */}
+             <nav aria-label="Legal">
+-              <a href="https://stoat.chat/terms" target="_blank">
+-                <Trans>Terms</Trans>
++              <a href="/regeln/" target="_top">
++                Serverregeln
+               </a>
+-              <a href="https://stoat.chat/privacy" target="_blank">
+-                <Trans>Privacy</Trans>
++              <a href="/datenschutz/" target="_top">
++                Datenschutz
+               </a>
+-              <a href="https://support.stoat.chat/" target="_blank">
+-                <Trans>Help</Trans>
++              <a href="/" target="_top">
++                Zur Website
+               </a>
+             </nav>
+-            <Socials aria-label="Social links">
+-              <a
+-                href="https://github.com/stoatchat"
+-                target="_blank"
+-                aria-label="GitHub"
+-              >
+-                <GitHub width={20} height={20} />
+-              </a>
+-              <a
+-                href="https://bsky.app/profile/stoat.chat"
+-                target="_blank"
+-                aria-label="Bluesky"
+-              >
+-                <Bluesky width={20} height={20} />
+-              </a>
+-            </Socials>
+           </Footer>
+         </Content>
+       </Page>

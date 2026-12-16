@@ -1,0 +1,18 @@
+/* Silberwacht – Kleinanzeigen (/inserieren/) */
+.sw-in-form { display: grid; gap: .8rem; max-width: 40rem; margin: 1rem 0 1.5rem; }
+.sw-in-form label { display: block; font-weight: 600; }
+.sw-in-form label .sw-muted { font-weight: 400; }
+.sw-in-form label > input, .sw-in-form label > textarea, .sw-in-form label > select { display: block; margin-top: .3rem; }
+.sw-in-form input[type="text"], .sw-in-form textarea, .sw-in-form select {
+  font: inherit; font-weight: 400; width: 100%; box-sizing: border-box; padding: .55rem .7rem; border-radius: 6px;
+  color: inherit; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .18); }
+.sw-in-form textarea { resize: vertical; min-height: 5rem; }
+.sw-in-form input:focus, .sw-in-form textarea:focus, .sw-in-form select:focus { outline: 2px solid var(--wp--preset--color--accent-1); outline-offset: 1px; }
+.sw-in-meine { padding-left: 1.2rem; }
+.sw-in-raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: .8rem; margin-top: .6rem; }
+.sw-in-anz { background: #f1e2bb; color: #2b1d12; border: 1px solid #8a3b2e; box-shadow: inset 0 0 0 2px #f1e2bb, inset 0 0 0 3px #8a3b2e;
+  padding: .8rem .9rem; font-family: "Crimson Pro", Georgia, serif; }
+.sw-in-anz h3 { margin: 0 0 .25rem; font-family: "Anton", Impact, sans-serif; font-weight: 400; text-transform: uppercase; color: #8a3b2e; font-size: 1.05rem; letter-spacing: .02em; }
+.sw-in-anz p { margin: 0; line-height: 1.3; }
+.sw-in-anz .sw-in-von { margin-top: .35rem; font-size: .85rem; font-variant: small-caps; letter-spacing: .04em; }
+.sw-in-anz .sw-in-von::before { content: "☞ "; }

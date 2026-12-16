@@ -1,0 +1,1478 @@
+#!/usr/bin/env bash
+# German Unity Core – nativer macOS-Build (Apple Silicon) + Runtime
+# Kompatibel mit dem macOS-System-Bash 3.2 (keine assoziativen Arrays etc.).
+set -Eeuo pipefail
+trap 'rc=$?; printf "\033[31m[x]\033[0m Abbruch in Zeile %s (Exit %s): %s\n" "$LINENO" "$rc" "$BASH_COMMAND" >&2' ERR
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Docker setzt SW_NO_ENV=1: dort kommen die Einstellungen aus .env/compose, nicht aus der lokalen sw.env
+[ -f "$REPO_DIR/sw.env" ] && [ "${SW_NO_ENV:-0}" != 1 ] && . "$REPO_DIR/sw.env"
+
+# ---------------------------------------------------------------- Einstellungen
+: "${SW_SERVER_DIR:=$(cd "$REPO_DIR/.." && pwd)}"  # Repack-Ordner: configs/, lua_scripts/, _Logs/, _Server/
+: "${SW_VARIANT:=npcbots}"                         # npcbots (Repack-Original) | pb (mod-playerbots, via ./sw-pb)
+case "$SW_VARIANT" in
+  npcbots) : "${SW_HOME:=$HOME/GermanUnityCore}";    : "${SW_TMUX:=sw}";    LOCK="$REPO_DIR/modules.lock" ;;
+  pb)      : "${SW_HOME:=$HOME/GermanUnityCore-pb}"; : "${SW_TMUX:=sw-pb}"; LOCK="$REPO_DIR/modules.playerbots.lock" ;;
+  *)       echo "Unbekannte SW_VARIANT: $SW_VARIANT" >&2; exit 1 ;;
+esac
+: "${SW_PB_BOTS:=200}"
+: "${SW_LLM:=1}"                  # pb: mod-ollama-chat aktiv (0 = aus)
+: "${SW_LLM_MODEL:=gemma3:4b}"     # Ollama-Modell, muss Deutsch können
+: "${SW_DIRECTOR:=1}"             # pb: mod-ollama-director (Ollama lenkt die Gruppen-Bots), braucht SW_LLM=1
+: "${SW_DIRECTOR_MODEL:=$SW_LLM_MODEL}"
+: "${SW_PBC:=1}"                                      # pb: mod-pbc (Begleiter) aktiv, sobald ein OpenRouter-Key da ist
+: "${SW_PBC_MODEL:=deepseek/deepseek-v4-flash}"       # OpenRouter-Modell für Antworten + Zusammenfassungen
+: "${SW_PBC_MODEL_MEMORY:=deepseek/deepseek-v4-pro}"  # für Erinnerungen + Beziehungen (bleiben dauerhaft)
+: "${SW_PBC_WEB_PORT:=8501}"                          # mod-pbc-Weboberfläche (nur localhost), 0 = aus
+: "${SW_PBC_PROVIDER:=openrouter}"                    # openrouter | ollama (Begleiter komplett lokal)
+: "${SW_PBC_OLLAMA_MODEL:=gemma3:12b}"                # Modell für SW_PBC_PROVIDER=ollama
+: "${SW_PBC_OLLAMA_CTX:=16384}"                       # num_ctx dafür; Verlauf/Erinnerungen werden daraus begrenzt
+: "${SW_LLM_PROVIDER:=ollama}"                        # ollama-chat + Director: ollama | openrouter (Key aus pbc/openrouter.key)
+: "${SW_LLM_OR_MODEL:=$SW_PBC_MODEL}"                # OpenRouter-Modell für ollama-chat + Director
+: "${SW_OPENROUTER_BASE:=https://openrouter.ai/api/v1}"       # OpenAI-kompatible Adresse für alle OpenRouter-Wege (Staging: lokales Ollama)
+: "${SW_VOICE:=1}"                                     # pb: mod-voicechat, eingebauter Voice-Chat des Clients (0 = aus)
+: "${SW_VOICE_ADDRESS:=127.0.0.1}"                    # IPv4, an die die Clients ihre Sprache schicken (wie die Realm-Adresse)
+: "${SW_VOICE_PORT:=3724}"                            # UDP-Port dafür
+: "${SW_VOICE_DEBUG:=0}"                               # 1 = Kanal-Ereignisse ins Worldserver-Log
+: "${SW_VOICE_CAPTURE:=0}"                             # 1 = erste UDP-Sprachpakete nach logs/voice-capture.txt (Codec-Analyse)
+: "${SW_VOICE_WHISPER_URL:=}"                          # whisper-server für die Spracherkennung (leer = aus), Docker: http://host.docker.internal:8178/inference
+: "${SW_CLIENT_DIR:=/Volumes/Offline/Games/wow_Client_3.3.5}"  # pb: WoW-Client für vmaps/mmaps-Extraktion                             # pb: Anzahl Random-Bots (Min = Max)
+: "${SW_DB_USER:=root}"
+: "${SW_DB_PASS:=ascent}"
+: "${SW_DB_PORT:=3306}"
+: "${SW_BUILD_TYPE:=RelWithDebInfo}"
+: "${SW_BOOST:=boost}"                             # z.B. boost@1.85, falls aktuelles Homebrew-Boost bricht
+: "${SW_MYSQL:=mysql@8.4}"                         # 8.4 LTS: einzige Version mit In-Place-Upgrade von 8.0.30
+: "${SW_INNODB_POOL:=1G}"
+
+SRC="$SW_HOME/src/azerothcore"
+BUILD="$SW_HOME/build"
+DIST="$SW_HOME/dist"
+MYSQL_HOME="$SW_HOME/mysql"
+DATADIR="$MYSQL_HOME/data"
+# Arbeitsverzeichnis der Server: npcbots = Repack-Ordner selbst (Configs unverändert geteilt),
+# pb = eigener Runtime-Ordner mit eigenen Configs + Symlinks auf Lua/Daten des Repacks.
+if [ "$SW_VARIANT" = pb ]; then RUN_DIR="$SW_HOME/server"; else RUN_DIR="$SW_SERVER_DIR"; fi
+
+# ---------------------------------------------------------------- Helfer
+c_red=$'\033[31m'; c_grn=$'\033[32m'; c_ylw=$'\033[33m'; c_rst=$'\033[0m'
+log()  { printf '%s==>%s %s\n' "$c_grn" "$c_rst" "$*"; }
+warn() { printf '%s[!]%s %s\n' "$c_ylw" "$c_rst" "$*" >&2; }
+die()  { printf '%s[x]%s %s\n' "$c_red" "$c_rst" "$*" >&2; exit 1; }
+
+need_brew() {
+  if ! command -v brew >/dev/null 2>&1; then
+    [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)" \
+      || die "Homebrew fehlt. Installieren: https://brew.sh"
+  fi
+}
+bp() { brew --prefix "$1"; }
+
+mysql_bin() { echo "$(bp "$SW_MYSQL")/bin/$1"; }
+
+client_cnf() {
+  local f="$MYSQL_HOME/client.cnf"
+  if [ ! -f "$f" ]; then
+    mkdir -p "$MYSQL_HOME"
+    ( umask 077
+      printf '[client]\nuser=%s\npassword=%s\nhost=127.0.0.1\nport=%s\n' \
+        "$SW_DB_USER" "$SW_DB_PASS" "$SW_DB_PORT" > "$f" )
+  fi
+  echo "$f"
+}
+
+db_ping() { "$(mysql_bin mysqladmin)" --defaults-extra-file="$(client_cnf)" ping >/dev/null 2>&1; }
+
+# lsof liefert Exit 1, wenn der Port frei ist – mit pipefail + set -e würde das das Skript still beenden.
+port_owner() { { lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null || true; } | awk 'NR==2{print $1" (PID "$2")"}'; }
+
+lock_entries() { grep -E '^(core|module|extern) ' "$LOCK"; }
+
+# macOS-Default sind 256 offene Dateien – zu wenig für worldserver/mysqld.
+UL='ulimit -n 10240 2>/dev/null || ulimit -n 4096 2>/dev/null; exec'
+
+tmux_has() { tmux has-session -t "$SW_TMUX" 2>/dev/null; }
+tmux_win() { tmux list-windows -t "$SW_TMUX" -F '#W' 2>/dev/null | grep -qx "$1"; }
+
+# ---------------------------------------------------------------- deps
+cmd_deps() {
+  [ "$(uname -s)" = Darwin ] || die "Nur für macOS."
+  [ "$(uname -m)" = arm64 ] || warn "Kein Apple Silicon – Pfade unter /usr/local statt /opt/homebrew, sollte trotzdem gehen."
+  if ! xcode-select -p >/dev/null 2>&1; then
+    xcode-select --install || true
+    die "Xcode Command Line Tools werden installiert – danach '$0 deps' erneut ausführen."
+  fi
+  need_brew
+  log "Homebrew-Pakete installieren …"
+  brew install git cmake ninja ccache "$SW_BOOST" openssl@3 readline "$SW_MYSQL" tmux
+  log "Fertig. Compiler: $(clang --version | head -1)"
+}
+
+# ---------------------------------------------------------------- sources
+git_pin() { # <dir> <url> <commit>  – holt NUR diesen Commit (shallow), keine ganze History
+  local dir="$1" url="$2" commit="$3"
+  case "$dir" in "$SW_HOME"/src/*) ;; *) die "Unerwarteter Pfad: $dir" ;; esac
+  # Reste eines abgebrochenen Clones wegräumen
+  if [ -d "$dir" ] && [ ! -d "$dir/.git" ]; then
+    warn "Unvollständiges $dir – wird neu geholt"; rm -rf "$dir"
+  fi
+  if [ ! -d "$dir/.git" ]; then
+    git init -q "$dir"
+    git -C "$dir" remote add origin "$url"
+  fi
+  git -C "$dir" remote set-url origin "$url"
+  if ! git -C "$dir" cat-file -e "$commit^{commit}" 2>/dev/null; then
+    log "hole $(basename "$dir") @ ${commit:0:12}"
+    git -C "$dir" fetch --depth 1 --progress origin "$commit" \
+      || git -C "$dir" fetch --progress origin \
+      || die "Fetch fehlgeschlagen: $url"
+  fi
+  git -C "$dir" -c advice.detachedHead=false checkout --quiet --force "$commit"
+  # Reste früherer Patches (neu angelegte Dateien) entfernen – die Quellen bleiben im Docker-Bau zwischen den Bauten
+  # liegen (Cache „guc-quellen“). Verschachtelte Repos (Module mit eigenem .git) lässt ein einfaches -f stehen.
+  git -C "$dir" clean -fdq
+  printf '    %-34s %s\n' "$(basename "$dir")" "$(git -C "$dir" log -1 --format='%h %cs' HEAD)"
+  # macOS-Fixes aus patches/<name>/*.patch (checkout --force setzt vorher zurück -> idempotent)
+  local p
+  # patches/<modul>/ gilt für alle Varianten, patches/<variante>/<modul>/ nur für diese
+  for p in "$REPO_DIR/patches/$(basename "$dir")"/*.patch "$REPO_DIR/patches/$SW_VARIANT/$(basename "$dir")"/*.patch; do
+    [ -f "$p" ] || continue
+    if git -C "$dir" apply --whitespace=nowarn "$p" 2>/dev/null; then
+      printf '    %-34s + %s\n' "" "$(basename "$p")"
+    elif git -C "$dir" apply --reverse --check "$p" 2>/dev/null; then
+      printf '    %-34s = %s (upstream schon drin)\n' "" "$(basename "$p")"
+    else
+      die "Patch schlägt fehl: $p"
+    fi
+  done
+}
+
+cmd_sources() {
+  mkdir -p "$SW_HOME/src"
+  local typ name url commit
+  while read -r typ name url commit; do
+    case "$typ" in
+      core)   git_pin "$SRC" "$url" "$commit" ;;
+      module) git_pin "$SRC/modules/$name" "$url" "$commit" ;;
+      # SW 0141 (SW-469): Fremdbibliotheken unter deps/ – nicht unter modules/, sonst übersetzt der Modul-Sammler
+      # von AzerothCore ihre Beispiele und Tests mit (BehaviorTree.CPP für den Seelenfaden-Willen)
+      extern) git_pin "$SRC/deps/$name" "$url" "$commit" ;;
+    esac
+  done < <(lock_entries)
+  # eigene Module ohne Upstream-Repo: modules/<variante>/<modul>/ wird 1:1 in den Quellbaum gespiegelt
+  local d
+  for d in "$REPO_DIR/modules/$SW_VARIANT"/*/; do
+    [ -d "$d" ] || continue
+    rsync -a --delete "$d" "$SRC/modules/$(basename "$d")/"
+    printf '    %-34s %s\n' "$(basename "$d")" "(lokal)"
+  done
+}
+
+# ---------------------------------------------------------------- build
+cmd_build() {
+  need_brew
+  cmd_sources
+  local ossl mysql rl boost
+  ossl="$(bp openssl@3)"; mysql="$(bp "$SW_MYSQL")"; rl="$(bp readline)"; boost="$(bp "$SW_BOOST")"
+  [ -f "$mysql/lib/libmysqlclient.dylib" ] || die "libmysqlclient fehlt – '$0 deps' ausführen."
+
+  local tools=none; [ "$SW_VARIANT" = pb ] && tools=maps-only   # pb braucht neue vmaps/mmaps
+  log "CMake konfigurieren …"
+  cmake -S "$SRC" -B "$BUILD" -G Ninja \
+    -DCMAKE_BUILD_TYPE="$SW_BUILD_TYPE" \
+    -DCMAKE_INSTALL_PREFIX="$DIST" \
+    -DCONF_DIR=configs \
+    -DAPPS_BUILD=all -DTOOLS_BUILD="$tools" \
+    -DSCRIPTS=static -DMODULES=static \
+    -DWITH_WARNINGS=0 -DBUILD_TESTING=0 \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+    -DBOOST_ROOT="$boost" \
+    -DMYSQL_ADD_INCLUDE_PATH="$mysql/include/mysql" \
+    -DMYSQL_LIBRARY="$mysql/lib/libmysqlclient.dylib" \
+    -DREADLINE_INCLUDE_DIR="$rl/include" \
+    -DREADLINE_LIBRARY="$rl/lib/libreadline.dylib" \
+    -DOPENSSL_ROOT_DIR="$ossl" \
+    -DOPENSSL_INCLUDE_DIR="$ossl/include" \
+    -DOPENSSL_SSL_LIBRARIES="$ossl/lib/libssl.dylib" \
+    -DOPENSSL_CRYPTO_LIBRARIES="$ossl/lib/libcrypto.dylib"
+
+  log "Kompilieren (das dauert) …"
+  cmake --build "$BUILD" --parallel "$(sysctl -n hw.ncpu)"
+  cmake --install "$BUILD" >/dev/null
+  log "Binaries: $DIST/bin"
+  "$DIST/bin/worldserver" --version 2>/dev/null | head -1 || true
+}
+
+# ---------------------------------------------------------------- Runtime (pb)
+conf_set() { # <datei> <key> <wert>  – ersetzt "key = ..." oder hängt an
+  local f="$1" k="$2" v="$3" tmp; tmp="$(mktemp)"
+  awk -v k="$k" -v v="$v" '
+    !done && index($0, k) == 1 && substr($0, length(k) + 1) ~ /^[ \t]*=/ { print k " = " v; done = 1; next }
+    { print }
+    END { if (!done) print k " = " v }' "$f" > "$tmp" && cat "$tmp" > "$f" && rm -f "$tmp"
+}
+
+setup_runtime() {
+  [ "$SW_VARIANT" = pb ] || return 0
+  local r="$RUN_DIR" c="$RUN_DIR/configs" l
+  mkdir -p "$c/modules" "$r/logs"
+  for l in lua_scripts version.html; do [ -e "$r/$l" ] || ln -sfn "$SW_SERVER_DIR/$l" "$r/$l"; done
+  # Basis-Configs einmal anlegen – danach gehören sie dir. Generierte Modul-Configs (LLM, Progression)
+  # und Overrides dagegen bei jedem Start, sonst greifen SW_LLM und 'phase' nie.
+  [ -f "$c/worldserver.conf" ] || init_runtime_configs "$c"
+  conf_set "$c/worldserver.conf" DataDir "\"$SW_HOME/data\""
+  # deutsche DBC-Strings (dbc/deDE/, erzeugt mit werkzeuge/dbc_deDE/gen.py): Zonen, Channels, Zauber, Titel …
+  # auf Deutsch. Slot 0 bleibt Englisch – Playerbots sucht Zauber intern über die englischen Namen.
+  [ -d "$SW_HOME/data/dbc/deDE" ] && conf_set "$c/worldserver.conf" DBC.Locale "${SW_DBC_LOCALE:-3}"
+  # deutsche Playerbots-Antworten (Tabelle für patches/pb/mod-playerbots/0002; ohne Patch wirkungslos)
+  [ "${SW_I18N:-deDE}" = deDE ] && [ -f "$REPO_DIR/i18n/deDE/playerbots.tsv" ] && [ -f "$c/modules/playerbots.conf" ] &&
+    conf_set "$c/modules/playerbots.conf" Playerbots.TranslationFile "\"$REPO_DIR/i18n/deDE/playerbots.tsv\""
+  setup_llm_conf "$c"
+  setup_pbc_conf "$c"
+  setup_director_conf "$c"
+  setup_voice_conf "$c"
+  setup_progression_conf "$c"
+  apply_overrides "$c"
+  setup_phase_extras "$c"   # nach den Overrides: ab Stufe 61 gewinnt die Phase
+  setup_weltwissen "$c"     # danach: Themen je Kapitel, Weltstand im Prompt, Sperrliste (SW-1)
+  setup_konten_plus "$c"    # neue Völker: zusätzliche Bot-Konten einmal je Zeitalterwechsel (Verwalter: SW_BOT_KONTEN_PLUS)
+  setup_retire_conf "$c"    # Ruhestand statt Verjüngung: Neulings-Höchststufe je Phase, Vorrat an Bot-Konten
+  spiegel_configs "$c"      # zuletzt: so, wie die Welt gleich startet (SW-296)
+}
+
+# Verwaltung › Konfiguration (SW-296): die wirksame Laufzeit-Konfiguration ohne Geheimnisse ins Log-Volume spiegeln
+# (<server>/logs/laufzeit-configs, im Dashboard lesend unter /sw/logs). Passwörter, Schlüssel, Tokens und DatabaseInfo
+# werden schon hier ersetzt – sie verlassen den Container nicht. Fehler hier halten den Start nie auf.
+spiegel_configs() {
+  local c="$1" z f r
+  z="$(dirname "$c")/logs/laufzeit-configs"
+  mkdir -p "$z/modules" 2>/dev/null || return 0
+  find "$z" -name '*.conf' -delete 2>/dev/null
+  for f in "$c"/*.conf "$c"/modules/*.conf; do
+    [ -f "$f" ] || continue
+    r="${f#"$c"/}"
+    sed -E -e 's/^([#[:space:]]*[A-Za-z0-9_.]*(Pass|Passwort|Password|Secret|Token|ApiKey|Api\.Key|Key|DatabaseInfo|Webhook)[A-Za-z0-9_.]*[[:space:]]*=[[:space:]]*).*/\1"*** (geheim)"/I' \
+      -e 's/sk-[A-Za-z0-9_-]{6,}/sk-***/g' -e 's#(://)[^/@ "]+:[^/@ "]+@#\1***@#g' "$f" > "$z/$r.tmp" 2>/dev/null \
+      && mv "$z/$r.tmp" "$z/$r" || rm -f "$z/$r.tmp"
+  done
+  date +%s > "$z/STAND" 2>/dev/null
+  log "Laufzeit-Konfiguration gespiegelt (ohne Geheimnisse): $z"
+  return 0
+}
+
+init_runtime_configs() {
+  local c="$1" l
+  log "Runtime-Configs anlegen: $c (Basis: Repack-Configs, Repack bleibt unangetastet)"
+  cp "$SW_SERVER_DIR/configs/worldserver.conf" "$SW_SERVER_DIR/configs/authserver.conf" "$c/"
+  cp "$SW_SERVER_DIR"/configs/modules/*.conf "$c/modules/"
+  [ -f "$DIST/configs/modules/playerbots.conf.dist" ] || die "playerbots.conf.dist fehlt – erst '$0 build'."
+  cp "$DIST/configs/modules/playerbots.conf.dist" "$c/modules/playerbots.conf"
+  local mysqlcli; mysqlcli="$(mysql_bin mysql)"
+  # Daten bleiben im Repack, Logs lokal; DB-Updater an (Repack-DB 11/2025 -> Core 10/2026)
+  conf_set "$c/worldserver.conf" DataDir "\"$SW_HOME/data\""
+  conf_set "$c/worldserver.conf" TempDir "\"logs\""
+  conf_set "$c/worldserver.conf" LogsDir "\"logs\""
+  for l in worldserver authserver; do
+    conf_set "$c/$l.conf" SourceDirectory "\"$SRC\""
+    conf_set "$c/$l.conf" MySQLExecutable "\"$mysqlcli\""
+    conf_set "$c/$l.conf" Updates.AutoSetup 1
+    conf_set "$c/$l.conf" Updates.CleanDeadRefMaxCount -1
+    conf_set "$c/$l.conf" Updates.Redundancy 0     # keine schon angewendeten Updates wegen Hash-Abweichung erneut ausführen
+  done
+  conf_set "$c/authserver.conf"  LogsDir "\"logs\""
+  conf_set "$c/authserver.conf"  Updates.EnableDatabases 1
+  conf_set "$c/authserver.conf"  Network.UseSocketActivation 0   # neuer Core, sonst Warnung
+  conf_set "$c/worldserver.conf" Updates.EnableDatabases 7
+  conf_set "$c/worldserver.conf" Logger.playerbots "4,Console Server Welt"   # sonst sieht man nichts vom Bot-Init; Welt = welt.jsonl (SW-433)
+  conf_set "$c/modules/playerbots.conf" PlayerbotsDatabaseInfo "\"127.0.0.1;$SW_DB_PORT;$SW_DB_USER;$SW_DB_PASS;acore_playerbots\""
+  conf_set "$c/modules/playerbots.conf" Playerbots.MinRandomBots "$SW_PB_BOTS"
+  conf_set "$c/modules/playerbots.conf" Playerbots.MaxRandomBots "$SW_PB_BOTS"
+}
+
+apply_conf_lines() { # <quelle> <ziel>  – "Key = Wert"-Zeilen per conf_set übernehmen
+  local l
+  while IFS= read -r l; do
+    case "$l" in ''|'#'*) continue ;; esac
+    conf_set "$2" "$(echo "${l%%=*}" | xargs)" "$(echo "${l#*=}" | sed 's/^ *//')"
+  done < "$1"
+}
+
+apply_overrides() {
+  # eigene Einstellungen: overrides/<variante>/<datei>.conf mit "Key = Wert" – wird nie überschrieben
+  local c="$1" o f
+  for o in "$REPO_DIR/overrides/$SW_VARIANT"/*.conf; do
+    [ -f "$o" ] || continue
+    f="$c/$(basename "$o")"; [ -f "$f" ] || f="$c/modules/$(basename "$o")"
+    [ -f "$f" ] || { warn "Override ohne Ziel: $(basename "$o")"; continue; }
+    apply_conf_lines "$o" "$f"
+    log "Override: $(basename "$o")"
+  done
+}
+
+# Deutsche Texte, die in der characters-DB stehen (i18n/deDE/*.sql, z. B. ollama-chat-Persönlichkeiten).
+# Vor dem allerersten Start fehlen die Tabellen noch – dann nur eine Warnung, beim nächsten Start klappt es.
+i18n_sql() { # <mysql-befehl …>
+  [ "$SW_VARIANT" = pb ] && [ "${SW_I18N:-deDE}" = deDE ] || return 0
+  local f
+  for f in "$REPO_DIR/i18n/deDE"/*.sql; do
+    [ -f "$f" ] || continue
+    "$@" acore_characters < "$f" 2>/dev/null || warn "i18n: $(basename "$f") nicht eingespielt (Tabelle fehlt noch?)"
+  done
+}
+
+# Korrekturen an der Welt-DB (sql/world/*.sql) und der Charakter-DB (sql/characters/*.sql):
+# bei jedem Start, müssen idempotent sein. Überlebt so auch den Nullpunkt-Reset/Tag-1-Neuaufbau.
+world_sql() { # <mysql-befehl …>
+  local f d
+  for d in world characters; do
+    for f in "$REPO_DIR/sql/$d"/*.sql; do
+      [ -f "$f" ] || continue
+      "$@" "acore_$d" < "$f" 2>/dev/null || warn "sql/$d: $(basename "$f") nicht eingespielt"
+    done
+  done
+  phase_sql "$@"
+}
+
+# Welt-Korrekturen, die der Höchststufe folgen (nach sql/world, die den Classic-Stand 60 schreibt).
+# Bis Stufe 60 nichts. Wachsoldaten (9510000–9510007) = Höchststufe, Heerscharen (9510010/11) = Höchststufe − 2.
+phase_sql() { # <mysql-befehl …>
+  local ph cap exp
+  ph="$(ps_phase)"; [ "$ph" = off ] && return 0
+  cap="$(ps_cap "$ph")"
+  # TBC-Vorposten vor dem Dunklen Portal (Kriegsherr Dar'toon, Wachkommandant Relthorn, Berater Sevel – mit ihnen die Quests
+  # „Durch das Dunkle Portal“, dazu die Scherbenwelt-Karte auf ihrem Tisch) gibt es erst ab Stufe 61; bis dahin stehen sie in
+  # Phase 15 (16384), die kein Spieler sieht. Zelte/Kisten des Lagers und der Portal-Wirbel stecken in den Client-Karten.
+  # Ebenso die Portale zu den Verwüsteten Landen in den Hauptstädten (Allianz 195141: Sturmwind, Eisenschmiede, Darnassus,
+  # Exodar; Horde 195142: Unterstadt, Orgrimmar, Donnerfels, Silbermond) – sie führen zum Dunklen Portal (Arbeitsbrett SW-2).
+  local pm=16384; [ "$cap" -gt 60 ] && pm=1
+  printf '%s\n' "UPDATE creature SET phaseMask = $pm WHERE guid IN (2723, 2724, 2725) AND id IN (16840, 16841, 19254);" \
+    "UPDATE gameobject SET phaseMask = $pm WHERE guid = 42457 AND id = 181310;" \
+    "UPDATE gameobject SET phaseMask = $pm WHERE guid IN (151100, 151157, 151158, 151159, 151160, 151161, 151162, 151163) AND id IN (195141, 195142);" \
+    | "$@" acore_world 2>/dev/null || warn "phase_sql: TBC-Vorposten und Portale nicht umgestellt"
+  # NPCs aus TBC und WotLK in Kalimdor und den Östlichen Königreichen (Arbeitsbrett SW-113: Blutelfen-Botschafter bei
+  # Sylvanas, Inschriftenkunde- und Todesritter-Lehrer, Dämmermarschen 2.3, Fest-NPCs späterer Fassungen, König Varian).
+  # Liste mit erster Höchststufe in sw_zeitalter_npc (sql/world/2026-11-29-zeitalter-npcs.sql, aus Wowhead). Bis dahin
+  # Phase 16384; die alte Phase merkt sich sw_zeitalter_ruhe, beim Wechsel kommt sie zurück (beim Rücksprung samt Tabelle).
+  # Spawns, die schon unsichtbar sind (16384, etwa vom Fortschritts-Modul), bleiben außen vor.
+  printf '%s\n' "CREATE TABLE IF NOT EXISTS sw_zeitalter_ruhe (guid INT UNSIGNED NOT NULL, id INT UNSIGNED NOT NULL,
+      phaseMask INT UNSIGNED NOT NULL, PRIMARY KEY (guid)
+    ) ENGINE=InnoDB COMMENT='Spawns späterer Zeitalter, bis dahin in Phase 16384 (sw phase_sql, SW-113)';" \
+    "UPDATE creature c JOIN sw_zeitalter_ruhe r ON r.guid = c.guid AND r.id = c.id LEFT JOIN sw_zeitalter_npc n ON n.entry = c.id
+      SET c.phaseMask = r.phaseMask WHERE n.entry IS NULL OR n.ab <= $cap;" \
+    "DELETE r FROM sw_zeitalter_ruhe r LEFT JOIN creature c ON c.guid = r.guid AND c.id = r.id
+      LEFT JOIN sw_zeitalter_npc n ON n.entry = r.id WHERE c.guid IS NULL OR n.entry IS NULL OR n.ab <= $cap;" \
+    "INSERT IGNORE INTO sw_zeitalter_ruhe (guid, id, phaseMask) SELECT c.guid, c.id, c.phaseMask FROM creature c
+      JOIN sw_zeitalter_npc n ON n.entry = c.id WHERE c.map IN (0, 1) AND n.ab > $cap AND c.phaseMask <> 16384;" \
+    "UPDATE creature c JOIN sw_zeitalter_ruhe r ON r.guid = c.guid AND r.id = c.id SET c.phaseMask = 16384;" \
+    | "$@" acore_world 2>/dev/null || warn "phase_sql: NPCs späterer Zeitalter nicht umgestellt"
+  log "Phase $ph: NPCs späterer Zeitalter ruhen ($(echo "SELECT COUNT(*) FROM sw_zeitalter_ruhe;" | "$@" -N acore_world 2>/dev/null || echo '?'))"
+  # Quests späterer Zeitalter (Arbeitsbrett SW-233): Classic-NPCs boten sie an, ihr Abgeber ruht aber (s. o.) – annehmen ging,
+  # abgeben nicht. Liste sw_zeitalter_quest (sql/world/2026-12-01-zeitalter-quests.sql, aus Wowhead, ohne Zwillinge von
+  # Classic-Quests). Bis zu ihrem Zeitalter in disables (sourceType 1, Kommentar „sw_zeitalter …“); nur eigene Zeilen
+  # werden gelöscht, fremde Sperren bleiben. Nicht gesperrt: Quests, deren Geber nur außerhalb von Kalimdor und den
+  # Östlichen Königreichen und ihren Classic-Instanzen stehen (Startgebiete Blutelfen/Draenei, Scherbenwelt, Nordend) – die
+  # erreicht vor ihrem Zeitalter ohnehin niemand. Classic-Instanzen zählen mit (Braufest: Coren Düsterbräu in den
+  # Schwarzfelstiefen, Karte 230). Quests, die echte Spieler gerade im Questlog haben, bleiben offen – sonst ließen sich auch
+  # abgebbare nicht mehr abgeben (Krelor, 9431 bei Wizlo); die Sperre greift für sie beim nächsten Start danach.
+  local cm="0, 1, 30, 33, 34, 36, 43, 47, 48, 70, 90, 109, 129, 189, 209, 229, 230, 249, 289, 309, 329, 349, 369, 389, 409, 429, 469, 489, 509, 529, 531, 533"
+  printf '%s\n' "DELETE FROM disables WHERE sourceType = 1 AND comment LIKE 'sw_zeitalter%';" \
+    "DROP TABLE IF EXISTS sw_zq_geber;" \
+    "CREATE TABLE sw_zq_geber (quest INT UNSIGNED NOT NULL PRIMARY KEY, innen TINYINT NOT NULL, aussen TINYINT NOT NULL)
+      SELECT quest, MAX(innen) innen, MAX(aussen) aussen FROM (
+        SELECT s.quest, c.map IN ($cm) innen, c.map NOT IN ($cm) aussen FROM creature_queststarter s JOIN creature c ON c.id = s.id
+        UNION ALL SELECT s.quest, g.map IN ($cm), g.map NOT IN ($cm) FROM gameobject_queststarter s JOIN gameobject g ON g.id = s.id
+      ) x GROUP BY quest;" \
+    "INSERT IGNORE INTO disables (sourceType, entry, flags, comment) SELECT 1, z.id, 0, CONCAT('sw_zeitalter ab Stufe ', z.ab)
+      FROM sw_zeitalter_quest z LEFT JOIN sw_zq_geber g ON g.quest = z.id
+      WHERE z.ab > $cap AND NOT (COALESCE(g.aussen, 0) = 1 AND COALESCE(g.innen, 0) = 0)
+      AND z.id NOT IN (SELECT q.quest FROM acore_characters.character_queststatus q
+        JOIN acore_characters.characters c ON c.guid = q.guid JOIN acore_auth.account a ON a.id = c.account
+        WHERE q.status IN (1, 3) AND a.username NOT LIKE 'RNDBOT%');" \
+    "DROP TABLE sw_zq_geber;" \
+    | "$@" acore_world 2>/dev/null || warn "phase_sql: Quests späterer Zeitalter nicht gesperrt"
+  log "Phase $ph: Quests späterer Zeitalter gesperrt ($(echo "SELECT COUNT(*) FROM disables WHERE sourceType = 1 AND comment LIKE 'sw_zeitalter%';" | "$@" -N acore_world 2>/dev/null || echo '?'))"
+  # Von Hand gesetzte Instanz-Sperren mit dem Vermerk „erst ab <Phase>“ (Arbeitsbrett SW-236: Burg Schattenfang, Höhlen des
+  # Wehklagens, Tiefschwarze Grotte „– erst ab 20_29“) fallen von selbst, sobald die Welt in dieser Phase oder später startet
+  # (SW-302). Beim Rücksprung kommen sie mit der Sicherung zurück. Ebenso Quest-Sperren (sourceType 1) mit diesem Vermerk
+  # (SW-574: Quests, die nur in diesen Instanzen erfüllbar sind, z. B. 1014 „Arugal muss sterben“).
+  local is ie ip pi ci; ci="$(ps_index "$ph")"
+  while IFS=$'\t' read -r is ie ip; do
+    [ -n "$is" ] && [ -n "$ie" ] && [ -n "$ip" ] || continue
+    pi="$(ps_index "$ip")"; [ -n "$pi" ] && [ -n "$ci" ] && [ "$pi" -le "$ci" ] || continue
+    echo "DELETE FROM disables WHERE sourceType = $is AND entry = $ie AND comment LIKE '%erst ab $ip%';" | "$@" acore_world 2>/dev/null \
+      && log "Phase $ph: $([ "$is" = 1 ] && echo Quest || echo Instanz) $ie freigegeben (Sperre „erst ab $ip“)" \
+      || warn "phase_sql: Sperre $is/$ie nicht aufgehoben"
+  done < <(echo "SELECT sourceType, entry, TRIM(SUBSTRING_INDEX(comment, 'erst ab ', -1)) FROM disables WHERE sourceType IN (1, 2) AND comment LIKE '%erst ab %';" \
+    | "$@" -N acore_world 2>/dev/null)
+  # Die Waage der Chronik (Arbeitsbrett SW-304, sql/world/2026-12-02-chronik.sql, lua_scripts/SW_Chronik.lua): Texte, Zeugen
+  # und Gold der Quests 95201–95206 aus sw_chronik_kapitel für das laufende Kapitel. Beginnt eine neue Phase, werden die
+  # Chronik-Quests aller Charaktere zurückgesetzt (jedes Konto darf je Kapitel einmal entscheiden). SW-540: Briefe und
+  # Brief-Quests der Horde, die noch als 952001/95201 (früher für beide Fraktionen) unterwegs sind, gehen auf 952004/95206.
+  printf '%s\n' "SET NAMES utf8mb4;" "UPDATE quest_template_locale l JOIN sw_chronik_kapitel k ON k.phase = '$ph'
+      SET l.Details = CASE l.ID WHEN 95201 THEN REPLACE(REPLACE(REPLACE(k.brief, '%s', '\$N'), '%o', 'in der Königlichen Bibliothek von Sturmwind'), '\n', '\$B')
+          WHEN 95206 THEN REPLACE(REPLACE(REPLACE(k.brief, '%s', '\$N'), '%o', 'in der Feste Grommash in Orgrimmar'), '\n', '\$B') WHEN 95202 THEN k.a_details WHEN 95203 THEN k.h_details
+          WHEN 95204 THEN CONCAT(k.waage, k.vor_details) ELSE CONCAT(k.waage, k.bleib_details) END,
+        l.Title = CASE l.ID WHEN 95202 THEN k.a_titel WHEN 95203 THEN k.h_titel ELSE l.Title END,
+        l.Objectives = CASE l.ID WHEN 95202 THEN k.a_ziel WHEN 95203 THEN k.h_ziel ELSE l.Objectives END
+      WHERE l.ID BETWEEN 95201 AND 95206 AND l.locale = 'deDE';" \
+    "UPDATE quest_template q JOIN sw_chronik_kapitel k ON k.phase = '$ph'
+      SET q.QuestDescription = CASE q.ID WHEN 95201 THEN REPLACE(REPLACE(REPLACE(k.brief, '%s', '\$N'), '%o', 'in der Königlichen Bibliothek von Sturmwind'), '\n', '\$B')
+          WHEN 95206 THEN REPLACE(REPLACE(REPLACE(k.brief, '%s', '\$N'), '%o', 'in der Feste Grommash in Orgrimmar'), '\n', '\$B') WHEN 95202 THEN k.a_details WHEN 95203 THEN k.h_details
+          WHEN 95204 THEN CONCAT(k.waage, k.vor_details) ELSE CONCAT(k.waage, k.bleib_details) END,
+        q.LogTitle = CASE q.ID WHEN 95202 THEN k.a_titel WHEN 95203 THEN k.h_titel ELSE q.LogTitle END,
+        q.LogDescription = CASE q.ID WHEN 95202 THEN k.a_ziel WHEN 95203 THEN k.h_ziel ELSE q.LogDescription END,
+        q.RewardMoney = CASE WHEN q.ID IN (95204, 95205) THEN k.gold ELSE 0 END
+      WHERE q.ID BETWEEN 95201 AND 95206;" \
+    "UPDATE quest_offer_reward_locale r JOIN sw_chronik_kapitel k ON k.phase = '$ph'
+      SET r.RewardText = CASE r.ID WHEN 95201 THEN k.empfang WHEN 95206 THEN k.empfang
+          WHEN 95202 THEN k.a_abschluss WHEN 95203 THEN k.h_abschluss WHEN 95204 THEN k.vor_abschluss ELSE k.bleib_abschluss END
+      WHERE r.ID BETWEEN 95201 AND 95206 AND r.locale = 'deDE';" \
+    "UPDATE quest_offer_reward r JOIN sw_chronik_kapitel k ON k.phase = '$ph'
+      SET r.RewardText = CASE r.ID WHEN 95201 THEN k.empfang WHEN 95206 THEN k.empfang
+          WHEN 95202 THEN k.a_abschluss WHEN 95203 THEN k.h_abschluss WHEN 95204 THEN k.vor_abschluss ELSE k.bleib_abschluss END
+      WHERE r.ID BETWEEN 95201 AND 95206;" \
+    "UPDATE npc_text n JOIN sw_chronik_kapitel k ON k.phase = '$ph'
+      SET n.text0_0 = CASE n.ID WHEN 95200 THEN k.cain_gruss WHEN 95203 THEN k.kapitel_lore ELSE k.ziel_lore END,
+          n.text0_1 = CASE n.ID WHEN 95200 THEN k.cain_gruss WHEN 95203 THEN k.kapitel_lore ELSE k.ziel_lore END
+      WHERE n.ID IN (95200, 95203, 95204);" \
+    "DELETE s FROM acore_characters.character_queststatus_rewarded s JOIN acore_characters.sw_chronik_runde g ON g.id = 1 AND g.phase <> '$ph'
+      WHERE s.quest BETWEEN 95201 AND 95206;" \
+    "DELETE s FROM acore_characters.character_queststatus s JOIN acore_characters.sw_chronik_runde g ON g.id = 1 AND g.phase <> '$ph'
+      WHERE s.quest BETWEEN 95201 AND 95206;" \
+    "INSERT INTO acore_characters.sw_chronik_runde (id, phase) VALUES (1, '$ph') ON DUPLICATE KEY UPDATE phase = VALUES(phase);" \
+    "UPDATE acore_characters.item_instance i JOIN acore_characters.characters c ON c.guid = i.owner_guid
+      SET i.itemEntry = 952004 WHERE i.itemEntry = 952001 AND c.race IN (2, 5, 6, 8, 10);" \
+    "UPDATE IGNORE acore_characters.character_queststatus s JOIN acore_characters.characters c ON c.guid = s.guid
+      SET s.quest = 95206 WHERE s.quest = 95201 AND c.race IN (2, 5, 6, 8, 10);" \
+    "UPDATE IGNORE acore_characters.character_queststatus_rewarded s JOIN acore_characters.characters c ON c.guid = s.guid
+      SET s.quest = 95206 WHERE s.quest = 95201 AND c.race IN (2, 5, 6, 8, 10);" \
+    | "$@" acore_world 2>/dev/null || warn "phase_sql: Texte der Waage der Chronik nicht gesetzt"
+  # Umgekehrt: Hochlord Bolvar Fordragon und Lady Katrana Prestor regieren Sturmwind nur bis TBC, ab WotLK ist Varian zurück
+  # (Arbeitsbrett SW-135, Spawns 9510100/9510101 aus sql/world/2026-11-29-sturmwind-bolvar.sql; mod-city-siege 0014).
+  local pmb=1; [ "$cap" -gt 70 ] && pmb=16384
+  echo "UPDATE creature SET phaseMask = $pmb WHERE guid IN (9510100, 9510101) AND id IN (1748, 1749);" \
+    | "$@" acore_world 2>/dev/null || warn "phase_sql: Bolvar und Prestor nicht nach Zeitalter umgestellt"
+  # Gegenstände aus späteren Zeitaltern (Stufenanforderung über der Höchststufe) aus den Taschen der Bots und des
+  # Handelskontors nehmen – sie kamen vor allem über die Spielzeit-Belohnung (Abyssrune, Fischfest, Runentränke; Arbeitsbrett
+  # SW-4, Patch mod-reward-played-time-improved/0002). Läuft vor dem Worldserver, sonst überschriebe er es aus dem Speicher.
+  # Im Prolog (Höchststufe unter 60) zählt dazu auch Ware ohne Stufenanforderung über Gegenstandsstufe Höchststufe + 6 –
+  # dieselbe Grenze wie das Handelskontor (lua_scripts/AHBot.lua). Nach dem Big Bang (21.11.2026, Prolog 1_19) behielten
+  # Bots bis Stufe 19 Runenstoff, Magiestoff, Echtsilber u. a. und stellten sie ins Auktionshaus. Ab Classic nicht: dort
+  # haben echte Classic-Waren ohne Stufenanforderung Stufe 66 und mehr (Naxxramas-Rezepte 80).
+  # Ohne Stufenanforderung nur handelbare Marktklassen (Verbrauchbares, Behälter, Edelsteine, Handwerkswaren, Rezepte;
+  # nicht beim Aufheben gebunden): Verschiedenes (15) trägt Hilfsgegenstände wie den Smartstone (32547, Stufe 70) und
+  # Klassenreagenzien, Reagenzien (5) das Ankh der Schamanen, und Playerbots gibt Verzauberern die gebundene Runenverzierte
+  # Arkanitrute (16207, Stufe 58) – die gingen sonst bei jedem Start weg und kämen wieder.
+  # Erfasst Taschen, Bank, Post und Auktionen ohne Gebot; nicht angelegte Ausrüstung und Taschen in Taschenplätzen (die
+  # könnten Inhalt haben). Echte Spieler bleiben unberührt. Jeder entfernte
+  # Gegenstand steht in acore_characters.sw_phase_entfernt (Wiederherstellung per Post möglich).
+  local zu="t.RequiredLevel > $cap"
+  [ "$cap" -lt 60 ] && zu="($zu OR (t.RequiredLevel = 0 AND t.ItemLevel > $((cap + 6)) AND t.class IN (0, 1, 3, 7, 9) AND t.bonding <> 1))"
+  local bot="(a.username LIKE 'RNDBOT%' OR a.username = 'AHBOT')"
+  local ci_von="FROM acore_characters.character_inventory ci
+      JOIN acore_characters.item_instance ii ON ii.guid = ci.item
+      JOIN acore_world.item_template t ON t.entry = ii.itemEntry
+      JOIN acore_characters.characters c ON c.guid = ci.guid
+      JOIN acore_auth.account a ON a.id = c.account
+      WHERE $zu AND $bot AND NOT (ci.bag = 0 AND (ci.slot < 23 OR ci.slot BETWEEN 67 AND 73))
+        AND NOT EXISTS (SELECT 1 FROM acore_characters.auctionhouse ah WHERE ah.itemguid = ii.guid)"
+  local mi_von="FROM acore_characters.mail_items mi
+      JOIN acore_characters.item_instance ii ON ii.guid = mi.item_guid
+      JOIN acore_world.item_template t ON t.entry = ii.itemEntry
+      JOIN acore_characters.characters c ON c.guid = mi.receiver
+      JOIN acore_auth.account a ON a.id = c.account
+      WHERE $zu AND $bot"
+  local ah_von="FROM acore_characters.auctionhouse ah
+      JOIN acore_characters.item_instance ii ON ii.guid = ah.itemguid
+      JOIN acore_world.item_template t ON t.entry = ii.itemEntry
+      JOIN acore_characters.characters c ON c.guid = ah.itemowner
+      JOIN acore_auth.account a ON a.id = c.account
+      WHERE $zu AND $bot AND ah.buyguid = 0"
+  local spalten="UNIX_TIMESTAMP(), '$ph', c.guid, ii.guid, ii.itemEntry, ii.count"
+  printf '%s\n' "CREATE TABLE IF NOT EXISTS acore_characters.sw_phase_entfernt (id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      zeit INT UNSIGNED NOT NULL, phase VARCHAR(16) NOT NULL, ort VARCHAR(8) NOT NULL, besitzer INT UNSIGNED NOT NULL,
+      item INT UNSIGNED NOT NULL, entry INT UNSIGNED NOT NULL, menge INT UNSIGNED NOT NULL, PRIMARY KEY (id), KEY (zeit)
+    ) ENGINE=InnoDB COMMENT='Gegenstände über der Phase, beim Weltstart bei Bots entfernt (sw phase_sql)';" \
+    "INSERT INTO acore_characters.sw_phase_entfernt (zeit, phase, besitzer, item, entry, menge, ort)
+      SELECT $spalten, 'inventar' $ci_von;" \
+    "DELETE ci, ii $ci_von;" \
+    "INSERT INTO acore_characters.sw_phase_entfernt (zeit, phase, besitzer, item, entry, menge, ort)
+      SELECT $spalten, 'post' $mi_von;" \
+    "DELETE mi, ii $mi_von;" \
+    "UPDATE acore_characters.mail m SET m.has_items = 0
+      WHERE m.has_items = 1 AND NOT EXISTS (SELECT 1 FROM acore_characters.mail_items x WHERE x.mail_id = m.id);" \
+    "INSERT INTO acore_characters.sw_phase_entfernt (zeit, phase, besitzer, item, entry, menge, ort)
+      SELECT $spalten, 'auktion' $ah_von;" \
+    "DELETE ah, ii $ah_von;" \
+    | "$@" acore_world 2>/dev/null || warn "phase_sql: Gegenstände späterer Zeitalter bei Bots nicht entfernt"
+  # Schiffe und Zeppeline erst ab ihrem Zeitalter (Arbeitsbrett SW-32). Der Worldserver lädt die Transporter beim Start aus
+  # acore_world.transports; Linien späterer Zeitalter ruhen bis dahin in sw_transports_ruhe und kommen beim Wechsel zurück
+  # (beim Rücksprung wieder hinein). TBC: Elune's Blessing (Auberdine ↔ Azurmythosinsel). WotLK: alle Linien nach und in
+  # Nordend (Northspear, Kraken, Cloudkisser, Mighty Wind, Westwacht-Zeppelin, Sister Mercy, Schildkröten, Kanonenboote) und
+  # der Zephyr (Orgrimmar ↔ Donnerfels, kam mit 3.x) – dieselbe Einteilung wie die Bot-Linien in Playerbots 0052.
+  local tr_tbc="181646" tr_wotlk="181688, 181689, 186238, 186371, 187038, 187568, 188511, 190536, 190549, 192241, 192242"
+  local tr_an="0" tr_aus="$tr_tbc, $tr_wotlk"
+  if [ "$cap" -gt 70 ]; then tr_an="$tr_tbc, $tr_wotlk"; tr_aus="0"
+  elif [ "$cap" -gt 60 ]; then tr_an="$tr_tbc"; tr_aus="$tr_wotlk"; fi
+  printf '%s\n' "CREATE TABLE IF NOT EXISTS sw_transports_ruhe LIKE transports;" \
+    "INSERT IGNORE INTO transports SELECT * FROM sw_transports_ruhe WHERE entry IN ($tr_an);" \
+    "DELETE r FROM sw_transports_ruhe r JOIN transports t ON t.guid = r.guid AND t.entry = r.entry WHERE r.entry IN ($tr_an);" \
+    "REPLACE INTO sw_transports_ruhe SELECT * FROM transports WHERE entry IN ($tr_aus);" \
+    "DELETE FROM transports WHERE entry IN ($tr_aus);" \
+    | "$@" acore_world 2>/dev/null || warn "phase_sql: Transporter nicht nach Zeitalter umgestellt"
+  log "Phase $ph: Transporter späterer Zeitalter ruhen ($(echo "SELECT COUNT(*) FROM sw_transports_ruhe;" | "$@" -N acore_world 2>/dev/null || echo '?'))"
+  [ "$cap" -gt 60 ] || return 0
+  if [ "$cap" -le 70 ]; then exp=1; else exp=2; fi
+  printf '%s\n' \
+    "UPDATE creature_template SET minlevel = $cap, maxlevel = $cap, exp = $exp WHERE entry BETWEEN 9510000 AND 9510007;" \
+    "UPDATE creature_template SET minlevel = $((cap - 2)), maxlevel = $((cap - 2)), exp = $exp WHERE entry IN (9510010, 9510011);" \
+    | "$@" acore_world 2>/dev/null || warn "phase_sql: Wachsoldaten-Stufe nicht gesetzt"
+  log "Phase $ph: Wachsoldaten auf Stufe $cap"
+}
+
+# ---------------------------------------------------------------- progression (mod-progression-system, nur pb)
+# Phase = Bracket-Name (z. B. 60_1_1). Aktiv sind kumulativ alle Brackets bis einschließlich der Phase.
+PS_DIST() { echo "$DIST/configs/modules/progression_system.conf.dist"; }
+ps_brackets() { # Reihenfolge wie im Modul-Code (die conf.dist kennt z. B. 70_6_3 nicht)
+  sed -n '/ProgressionBracketsNames/,/};/p' "$SRC/modules/mod-progression-system/src/ProgressionSystem.h" | grep -oE '"[0-9_]+"' | tr -d '"'
+}
+ps_phase() { cat "$SW_HOME/phase" 2>/dev/null || echo off; }
+ps_index() { ps_brackets | grep -nx "$1" | cut -d: -f1; }
+ps_cap() { # Levelgrenze aus dem Bracket-Namen
+  local a="${1%%_*}" r="${1#*_}"; local b="${r%%_*}"
+  case "$a" in 60|70|80) echo "$a" ;; *) echo "$b" ;; esac
+}
+
+# ---------------------------------------------------------------- Folge-Einstellungen der Phase (ab Stufe 61)
+# Was an der Höchststufe hängt, aber nicht vom Fortschritts-Modul kommt: Stufenverteilung der Bots, Arena/Schlachtfelder,
+# Turnier, Hauptstädte der neuen Völker, Todesritter, Stadtbelagerung, Chat-Themen. Bis Stufe 60 greift hier NICHTS –
+# dort gelten die festen Werte aus overrides/pb (Classic-Stand). Läuft nach apply_overrides und gewinnt deshalb.
+# Arena-/Schlachtfeld-Nummern aus PvpDifficulty.dbc: Arena in 5er-Stufen ab 10 (10 = 60–64, 11 = 65–69, 12 = 70–74,
+# 13 = 75–79, 14 = 80), Kriegshymnenschlucht ab 10 in 10er-Stufen (5 = 60–69, 6 = 70–79, 7 = 80), Arathibecken ab 20 (4/5/6).
+ps_level_ranges() { # <cap> → "unten oben anteil" je Zeile, Summe 100
+  case "$1" in
+    # Prolog (Stufe 1 bis 59, Phasen 1_19 … 50_59_2, 21.11.2026): nur Bereiche bis zur Höchststufe
+    19)       echo "1 5 30|6 10 30|11 19 40" ;;
+    29)       echo "1 5 15|6 10 15|11 19 30|20 29 40" ;;
+    39)       echo "1 5 10|6 10 10|11 19 20|20 29 25|30 39 35" ;;
+    49)       echo "1 5 8|6 10 9|11 19 16|20 29 18|30 39 20|40 49 29" ;;
+    59)       echo "1 5 8|6 10 9|11 19 14|20 29 15|30 39 16|40 49 17|50 59 21" ;;
+    6[1-4])   echo "1 5 7|6 10 8|11 19 12|20 29 13|30 39 12|40 49 12|50 59 12|60 $(($1 - 1)) 14|$1 $1 10" ;;
+    6[5-9])   echo "1 5 7|6 10 7|11 19 11|20 29 12|30 39 11|40 49 11|50 59 11|60 64 12|65 $(($1 - 1)) 10|$1 $1 8" ;;
+    70)       echo "1 5 6|6 10 7|11 19 11|20 29 11|30 39 11|40 49 11|50 59 11|60 64 11|65 69 9|70 70 12" ;;
+    7[1-4])   echo "1 5 6|6 10 6|11 19 10|20 29 10|30 39 10|40 49 10|50 59 10|60 69 13|70 $(($1 - 1)) 15|$1 $1 10" ;;
+    7[5-9])   echo "1 5 6|6 10 6|11 19 10|20 29 10|30 39 9|40 49 9|50 59 9|60 69 12|70 74 11|75 $(($1 - 1)) 10|$1 $1 8" ;;
+    *)        echo "1 5 6|6 10 6|11 19 9|20 29 9|30 39 9|40 49 9|50 59 9|60 69 11|70 74 10|75 79 10|80 80 12" ;;
+  esac
+}
+# Tage seit dem letzten Erweiterungswechsel (SW_PHASE_SEIT in .env, schreibt docker/sw-erweiterung.sh) – ohne Angabe 99
+ps_tage_seit() {
+  local s="${SW_PHASE_SEIT:-0}"
+  [ "$s" -gt 0 ] 2>/dev/null || { echo 99; return; }
+  echo $(( ($(date +%s) - s) / 86400 ))
+}
+# Stufenverteilung nach Tagen seit der Öffnung (18.11.2026, Entscheidung: „langsam, ~1 Woche“): Tag 0–6 gibt es über der
+# alten Grenze (60 bzw. 70) keine Bereiche – Bots steigen nur durch eigenes Spielen (ProtectAboveLevel schützt sie vor dem
+# Zurückwürfeln). Tag 7–13 wächst der Anteil der neuen Stufen in Achteln, ab Tag 14 gilt ps_level_ranges unverändert.
+# Die Welt rechnet das bei jedem Start neu (Nachtneustart → einmal am Tag).
+ps_level_ranges_zeit() { # <cap> → wie ps_level_ranges
+  local cap="$1" tage base
+  tage="$(ps_tage_seit)"
+  if [ "$cap" -le 70 ]; then base=60; else base=70; fi
+  if [ "$tage" -ge 14 ]; then ps_level_ranges "$cap"; return; fi
+  ps_level_ranges "$cap" | awk -v base="$base" -v tage="$tage" '
+    BEGIN { RS = "|"; f = (tage < 7) ? 0 : (tage - 6) / 8; n = 0; summe = 0; bi = 0 }
+    { gsub(/\n/, ""); if (NF < 3) next; lo = $1; hi = $2; p = $3
+      if (hi <= base) { n++; L[n] = lo; H[n] = hi; P[n] = p; if (hi == base) bi = n; next }
+      if (lo <= base) { n++; L[n] = lo; H[n] = base; P[n] = int(p * (1 - f) + 0.5); bi = n
+                        if (f > 0) { n++; L[n] = base + 1; H[n] = hi; P[n] = p - P[bi] } ; next }
+      if (f > 0) { n++; L[n] = lo; H[n] = hi; P[n] = int(p * f + 0.5) } }
+    END { for (i = 1; i <= n; i++) summe += P[i]; if (bi) P[bi] += 100 - summe
+          s = ""; for (i = 1; i <= n; i++) if (P[i] > 0) s = s (s == "" ? "" : "|") L[i] " " H[i] " " P[i]; print s }'
+}
+setup_pvp_stufen() { # <confdir> <cap> – Arena, Schlachtfelder, Turnier: die Stufe der Höchststufe (jede Phase, auch Prolog und Classic)
+  local c="$1" pb="$1/modules/playerbots.conf" cap="$2" arena amin ws ab tmin tmax
+  # PvpDifficulty.dbc (3.3.5): Arena in 5er-Stufen ab 10 (Bracket 0 = 10–14 … 10 = 60–64 … 14 = 80–84),
+  # Kriegshymnenschlucht in 10er-Stufen ab 10 (0 = 10–19 … 5 = 60–69), Arathibecken ab 20 (0 = 20–29 … 4 = 60–69).
+  # Seit dem Prolog (21.11.2026) aus der Höchststufe berechnet statt fest ab 60 – sonst gründet Playerbots unter 60
+  # keine Arena-Teams und das Turnier findet nie Mannschaften.
+  arena=$(( (cap - 10) / 5 )); [ "$arena" -lt 0 ] && arena=0
+  amin=$(( 10 + 5 * arena )); tmin=$amin; tmax=$(( amin + 4 )); [ "$tmax" -gt "$cap" ] && tmax=$cap
+  ws=$(( (cap - 10) / 10 )); [ "$ws" -lt 0 ] && ws=0
+  ab=$(( (cap - 20) / 10 )); [ "$ab" -lt 0 ] && ab=0   # unter 20 gibt es kein Arathibecken – Bracket 0 erreicht dann keiner
+  conf_set "$pb" Playerbots.RandomBotArenaTeamMinLevel "$amin"
+  conf_set "$pb" Playerbots.RandomBotAutoJoinArenaBracket "$arena"
+  conf_set "$pb" Playerbots.RandomBotAutoJoinWSBrackets "$ws"
+  conf_set "$pb" Playerbots.RandomBotAutoJoinABBrackets "$ab"
+  [ -f "$c/modules/mod_sw_turnier.conf" ] && { conf_set "$c/modules/mod_sw_turnier.conf" Turnier.MinStufe "$tmin"; conf_set "$c/modules/mod_sw_turnier.conf" Turnier.MaxStufe "$tmax"; }
+  return 0
+}
+
+setup_phase_extras() {
+  local c="$1" pb="$1/modules/playerbots.conf" ph cap n=0 r lo hi pct f tage
+  [ "$SW_VARIANT" = pb ] && [ -f "$pb" ] || return 0
+  ph="$(ps_phase)"; [ "$ph" = off ] && return 0
+  cap="$(ps_cap "$ph")"
+  setup_pvp_stufen "$c" "$cap"
+  # Belagerungen: Exodar und Silbermond gibt es erst ab TBC (Höchststufe über 60) – vorher nicht auslosen
+  if [ -f "$c/modules/mod_city_siege.conf" ]; then
+    if [ "$cap" -gt 60 ]; then f=1; else f=0; fi
+    conf_set "$c/modules/mod_city_siege.conf" CitySiege.Exodar.Enabled "$f"
+    conf_set "$c/modules/mod_city_siege.conf" CitySiege.Silvermoon.Enabled "$f"
+    log "Phase $ph: Belagerung von Exodar/Silbermond $([ "$f" = 1 ] && echo an || echo aus)"
+  fi
+  # Prolog (Höchststufe unter 60): die festen Classic-Bereiche aus overrides/pb reichen bis 60 – hier nur bis zur Grenze
+  if [ "$cap" -lt 60 ]; then
+    IFS='|'; for r in $(ps_level_ranges "$cap"); do
+      unset IFS; n=$((n + 1)); set -- $r
+      for f in Alliance Horde; do
+        conf_set "$pb" "Playerbots.LevelBrackets.$f.Range$n.Lower" "$1"
+        conf_set "$pb" "Playerbots.LevelBrackets.$f.Range$n.Upper" "$2"
+        conf_set "$pb" "Playerbots.LevelBrackets.$f.Range$n.Pct" "$3"
+      done
+      IFS='|'
+    done; unset IFS
+    conf_set "$pb" Playerbots.LevelBrackets.NumRanges "$n"
+    log "Phase $ph (Prolog): Stufenverteilung bis $cap: $(ps_level_ranges "$cap" | tr '|' ' ')"
+    return 0
+  fi
+  [ "$cap" -gt 60 ] || return 0
+  # Stufenverteilung bis zur neuen Höchststufe – seit Patch 0042 (NieHoeher) nur noch Soll für Ruhestand und Neulings-Bedarf:
+  # niemand wird hochgewürfelt, die Bereiche über der alten Grenze füllen sich durch Spielen. Darum gilt die volle Verteilung
+  # vom ersten Tag an (die Zeitregel ps_level_ranges_zeit wird nicht mehr benutzt). Davor (bis 20.11.): In der ersten Woche über der
+  # alten Grenze keine Bereiche, selbst erspielte Stufen schützt ProtectAboveLevel (Patch mod-playerbots 0021).
+  tage="$(ps_tage_seit)"
+  conf_set "$pb" Playerbots.LevelBrackets.ProtectAboveLevel 0
+  log "Phase $ph: Stufenverteilung (Soll, Tag $tage seit dem Wechsel, nichts wird hochgewürfelt): $(ps_level_ranges "$cap" | tr '|' ' ' | awk '{for(i=1;i<=NF;i+=3) if ($i>=60) printf "%s-%s:%s%% ", $i, $(i+1), $(i+2)}')"
+  # Ankunft durchs Dunkle Portal (Patch 0021), Gebiete der Scherbenwelt der Reihe nach (engere Stufenbereiche)
+  conf_set "$pb" Playerbots.Sw.Portal.Enable 1
+  conf_set "$pb" Playerbots.ZoneBracket.3483 "58,62"   # Höllenfeuerhalbinsel
+  conf_set "$pb" Playerbots.ZoneBracket.3521 "61,64"   # Zangarmarschen
+  conf_set "$pb" Playerbots.ZoneBracket.3519 "63,66"   # Wald von Terokkar
+  conf_set "$pb" Playerbots.ZoneBracket.3518 "65,68"   # Nagrand
+  conf_set "$pb" Playerbots.ZoneBracket.3522 "67,70"   # Schergrat
+  conf_set "$pb" Playerbots.ZoneBracket.3523 "68,70"   # Nethersturm
+  conf_set "$pb" Playerbots.ZoneBracket.3520 "69,70"   # Schattenmondtal
+  # Nordend erst nach der Überfahrt (Patch 0045: Häfen) – ab Höchststufe 71
+  if [ "$cap" -gt 70 ]; then conf_set "$pb" Playerbots.Sw.Nordend.Gate 1; else conf_set "$pb" Playerbots.Sw.Nordend.Gate 0; fi
+  # Nordend der Reihe nach wie bei Blizzard (vorher breite Spannen aus der Grundkonfiguration, z. B. Tundra 68–75)
+  if [ "$cap" -gt 70 ]; then
+    conf_set "$pb" Playerbots.ZoneBracket.3537 "68,72"   # Boreanische Tundra
+    conf_set "$pb" Playerbots.ZoneBracket.495 "68,72"    # Heulender Fjord
+    conf_set "$pb" Playerbots.ZoneBracket.65 "71,75"     # Drachenöde
+    conf_set "$pb" Playerbots.ZoneBracket.394 "73,75"    # Grizzlyhügel
+    conf_set "$pb" Playerbots.ZoneBracket.66 "74,77"     # Zul'Drak
+    conf_set "$pb" Playerbots.ZoneBracket.3711 "76,78"   # Sholazarbecken
+    conf_set "$pb" Playerbots.ZoneBracket.2817 "77,80"   # Kristallsangwald
+    conf_set "$pb" Playerbots.ZoneBracket.67 "77,80"     # Sturmgipfel
+    conf_set "$pb" Playerbots.ZoneBracket.210 "77,80"    # Eiskrone
+  fi
+  # Fliegen: im TBC-Zeitalter erst ab 70 wie im Original (Expertenreiten), ab WotLK wie in 3.3.5 ab 60 (Patch 0042)
+  if [ "$cap" -le 70 ]; then conf_set "$pb" Playerbots.UseFlyMountAtMinLevel 70; else conf_set "$pb" Playerbots.UseFlyMountAtMinLevel 60; fi
+  IFS='|'; for r in $(ps_level_ranges "$cap"); do
+    unset IFS; n=$((n + 1)); set -- $r; lo=$1 hi=$2 pct=$3
+    for f in Alliance Horde; do
+      conf_set "$pb" "Playerbots.LevelBrackets.$f.Range$n.Lower" "$lo"
+      conf_set "$pb" "Playerbots.LevelBrackets.$f.Range$n.Upper" "$hi"
+      conf_set "$pb" "Playerbots.LevelBrackets.$f.Range$n.Pct" "$pct"
+    done
+    IFS='|'
+  done; unset IFS
+  conf_set "$pb" Playerbots.LevelBrackets.NumRanges "$n"
+  # Hauptstädte der Draenei und Blutelfen (Scherbenwelt-Karte 530) für Stadtleben/Reisen freigeben
+  conf_set "$pb" Playerbots.TeleToExodarWeight 1
+  conf_set "$pb" Playerbots.TeleToSilvermoonCityWeight 1
+  # Todesritter erst mit Wrath of the Lich King – auf alten Konten mit einem Charakter ab 55 (Patch 0043): am Wechseltag
+  # 25 % der berechtigten Konten, jeden Tag 5 Punkte mehr bis 60 % (jeder Weltstart, also der Nachtneustart, legt nach)
+  if [ "$cap" -gt 70 ]; then
+    conf_set "$pb" Playerbots.DisableDeathKnightLogin 0
+    conf_set "$pb" Playerbots.Sw.Todesritter.Anteil "$(( 25 + 5 * tage > 60 ? 60 : 25 + 5 * tage ))"
+  else
+    conf_set "$pb" Playerbots.Sw.Todesritter.Anteil 0
+  fi
+  # Stadtbelagerung: Angreifer und Verteidiger wachsen mit
+  if [ -f "$c/modules/mod_city_siege.conf" ]; then
+    conf_set "$c/modules/mod_city_siege.conf" CitySiege.Level.Leader $((cap + 3))
+    conf_set "$c/modules/mod_city_siege.conf" CitySiege.Level.MiniBoss $((cap + 2))
+    conf_set "$c/modules/mod_city_siege.conf" CitySiege.Level.Elite $((cap + 1))
+    conf_set "$c/modules/mod_city_siege.conf" CitySiege.Level.Minion $((cap - 2))
+    conf_set "$c/modules/mod_city_siege.conf" CitySiege.Level.Defender "$cap"
+    conf_set "$c/modules/mod_city_siege.conf" CitySiege.Playerbots.MinLevel $((cap - 10))
+  fi
+  # Chat-Themen der Bots: TBC-Satz bis 70, darüber die WotLK-Themen der .dist
+  if [ "$cap" -le 70 ] && [ -f "$c/modules/mod_ollama_chat.conf" ]; then
+    conf_set "$c/modules/mod_ollama_chat.conf" OllamaChat.RandomChatterPromptVariations "\"$OLLAMA_TOPICS_TBC\""
+    conf_set "$c/modules/mod_ollama_chat.conf" OllamaChat.RandomChatterQuestionVariations "\"$OLLAMA_QUESTIONS_TBC\""
+  fi
+  log "Phase $ph: Folge-Einstellungen für Stufe $cap ($n Stufenbereiche)"
+}
+
+# ---------------------------------------------------------------- Ruhestand statt Verjüngung (mod-playerbots 0027–0030)
+conf_get() { # <datei> <key> → Wert ohne Anführungszeichen (erstes Vorkommen, wie conf_set), leer wenn nicht gesetzt
+  awk -v k="$2" 'index($0, k) == 1 && substr($0, length(k) + 1) ~ /^[ \t]*=/ {
+    v = substr($0, length(k) + 1); sub(/^[ \t]*=[ \t]*/, "", v); sub(/[ \t\r]+$/, "", v); gsub(/"/, "", v); print v; exit }' "$1"
+}
+retire_sql() { "$(mysql_bin mysql)" --defaults-extra-file="$(client_cnf)" -N -B -e "$1" 2>/dev/null; }
+# Folgt der Höchststufe: Neulinge höchstens bis zur alten Höchststufe − 1 (Classic 59, TBC 59, WotLK 69 – obere Bereiche
+# einer neuen Erweiterung füllen sich nur durch Spielen); Ruheständler unter der Höchststufe kehren beim Start zurück;
+# Vorrat unbeschriebener Charaktere auffüllen (Playerbots legt neue Konten samt Charakteren beim Start an, 0029 macht
+# sie zu Zufallsbot-Konten). Ohne Playerbots.Sw.Retire.Enable = 1 passiert hier nichts.
+# Zeitalterwechsel nach TBC: der Verwalter legt SW_BOT_KONTEN_PLUS und SW_PHASE_SEIT in /einstellungen/env ab (server/ darf er nicht schreiben).
+# Je neuem SW_PHASE_SEIT wird RandomBotAccountCount einmal um so viele Konten über die vorhandenen angehoben (Playerbots legt sie beim Start an).
+setup_konten_plus() {
+  local c="$1" pb="$1/modules/playerbots.conf" plus="${SW_BOT_KONTEN_PLUS:-0}" seit="${SW_PHASE_SEIT:-0}" marker konten ist soll
+  [ "$SW_VARIANT" = pb ] && [ -f "$pb" ] || return 0
+  [[ "$plus" =~ ^[0-9]+$ ]] && [ "$plus" -gt 0 ] && [ "$seit" != 0 ] || return 0
+  marker="${SW_HOME:-/sw}/pbc/konten-plus-$seit.erledigt"
+  [ ! -e "$marker" ] || return 0
+  konten="$(retire_sql "SELECT COUNT(*) FROM acore_auth.account WHERE username LIKE 'RNDBOT%'" || true)"
+  [[ "$konten" =~ ^[0-9]+$ ]] || { warn "Bot-Konten +$plus: Konten nicht gezählt (Datenbank nicht erreichbar?) – beim nächsten Start erneut"; return 0; }
+  ist="$(conf_get "$pb" Playerbots.RandomBotAccountCount)"; ist="${ist:-0}"; soll=$((konten + plus))
+  [ "$ist" -ge "$soll" ] || conf_set "$pb" Playerbots.RandomBotAccountCount "$soll"
+  : > "$marker" 2>/dev/null || warn "Bot-Konten: Marker $marker nicht schreibbar – würde bei jedem Start wiederholt"
+  log "Zeitalterwechsel: RandomBotAccountCount $soll (+$plus Konten für neue Völker, legt Playerbots jetzt an)"
+}
+
+setup_retire_conf() {
+  local c="$1" pb="$1/modules/playerbots.conf" cap nmax fresh q frei min maxneu konten neu soll ist pro=9
+  [ "$SW_VARIANT" = pb ] && [ -f "$pb" ] || return 0
+  [ "$(conf_get "$pb" Playerbots.Sw.Retire.Enable)" = 1 ] || return 0
+  cap="$(conf_get "$pb" Playerbots.RandomBotMaxLevel)"; cap="${cap:-60}"
+  if [ "$cap" -le 60 ]; then nmax=$((cap - 1)); elif [ "$cap" -le 70 ]; then nmax=59; else nmax=69; fi
+  conf_set "$pb" Playerbots.Sw.Neuling.MaxLevel "$nmax"
+  # Spieler (Patch 0046): Rückkehr-Welle einmal je Erweiterungswechsel
+  conf_set "$pb" Playerbots.Sw.Spieler.Wechsel "${SW_PHASE_SEIT:-0}"
+  conf_set "$pb" Playerbots.Sw.Retire.UnretireBelowCap 1
+  # Vorrat: Charaktere auf RNDBOT-Konten außer AddClass (Typ 2), Stufe 1, kaum Spielzeit, keine Todesritter, nicht vorgemerkt
+  fresh="$(conf_get "$pb" Playerbots.Sw.Retire.FreshMaxPlayed)"; fresh="${fresh:-1800}"
+  q="SELECT COUNT(*) FROM acore_characters.characters c JOIN acore_auth.account a ON a.id = c.account
+     LEFT JOIN acore_playerbots.playerbots_account_type t ON t.account_id = a.id
+     WHERE a.username LIKE 'RNDBOT%' AND COALESCE(t.account_type, 0) <> 2 AND c.level <= 1 AND c.class <> 6 AND c.totaltime <= $fresh"
+  frei="$(retire_sql "$q AND c.guid NOT IN (SELECT guid FROM acore_characters.sw_bot_neuling)" || retire_sql "$q" || true)"
+  if [ -z "$frei" ]; then
+    warn "Ruhestand: Vorrat nicht gezählt (Datenbank nicht erreichbar?) – Neulinge bis Stufe $nmax"
+    return 0
+  fi
+  min="$(conf_get "$pb" Playerbots.Sw.Retire.Vorrat.Min)"; min="${min:-60}"
+  maxneu="$(conf_get "$pb" Playerbots.Sw.Retire.Vorrat.MaxNewAccounts)"; maxneu="${maxneu:-10}"
+  if [ "$frei" -ge "$min" ]; then
+    log "Ruhestand: Vorrat $frei unbeschriebene Charaktere, Neulinge bis Stufe $nmax"
+    return 0
+  fi
+  # Konten heißen RNDBOT0 … RNDBOT<n-1>; RandomBotAccountCount = n + neue (Muster docker/sw-erweiterung.sh, Phase 5)
+  konten="$(retire_sql "SELECT COUNT(*) FROM acore_auth.account WHERE username LIKE 'RNDBOT%'" || true)"; konten="${konten:-0}"
+  neu=$(( (min - frei + pro - 1) / pro )); [ "$neu" -le "$maxneu" ] || neu="$maxneu"
+  soll=$((konten + neu)); ist="$(conf_get "$pb" Playerbots.RandomBotAccountCount)"; ist="${ist:-0}"
+  if [ "$ist" -lt "$soll" ]; then
+    conf_set "$pb" Playerbots.RandomBotAccountCount "$soll"
+    log "Ruhestand: Vorrat $frei < $min unbeschriebene Charaktere → RandomBotAccountCount $soll (+$neu Konten, legt Playerbots jetzt an), Neulinge bis Stufe $nmax"
+  else
+    log "Ruhestand: Vorrat $frei < $min, RandomBotAccountCount bleibt $ist (≥ $soll), Neulinge bis Stufe $nmax"
+  fi
+}
+
+setup_progression_conf() {
+  local c="$1"; local m="$c/modules/progression_system.conf" ph cap exp maps i n=0 br
+  [ -f "$(PS_DIST)" ] || { rm -f "$m"; return 0; }
+  cp "$(PS_DIST)" "$m"
+  ph="$(ps_phase)"; [ "$ph" = off ] && return 0
+  i="$(ps_index "$ph")"; [ -n "$i" ] || die "Unbekannte Phase '$ph' – '$0 phase' zeigt die Liste."
+  # alle Brackets explizit setzen (0/1) – die conf.dist kennt nicht jedes, sonst warnt der Server bei jedem Start
+  for br in $(ps_brackets); do n=$((n+1)); if [ "$n" -le "$i" ]; then conf_set "$m" "ProgressionSystem.Bracket_$br" 1; else conf_set "$m" "ProgressionSystem.Bracket_$br" 0; fi; done
+  cap="$(ps_cap "$ph")"
+  if [ "$cap" -le 60 ]; then exp=0; maps="0,1"; elif [ "$cap" -le 70 ]; then exp=1; maps="0,1,530"; else exp=2; maps="0,1,530,571"; fi
+  conf_set "$c/worldserver.conf" MaxPlayerLevel "$cap"
+  # Werte über der Höchststufe verwirft der Core mit Warnung (Prolog 1_19 …) – hier gleich passend setzen (SW-403).
+  # Todesritter gibt es erst ab Expansion 2, die Startstufe ist darunter also ohne Wirkung.
+  [ "$cap" -lt 55 ] && conf_set "$c/worldserver.conf" StartHeroicPlayerLevel "$cap"
+  [ "$cap" -lt 60 ] && conf_set "$c/worldserver.conf" RecruitAFriend.MaxLevel "$cap"
+  conf_set "$c/worldserver.conf" Expansion "$exp"
+  conf_set "$c/modules/playerbots.conf" Playerbots.RandomBotMaxLevel "$cap"
+  conf_set "$c/modules/playerbots.conf" Playerbots.RandomBotMaps "$maps"
+  if [ "$exp" -lt 2 ]; then conf_set "$c/modules/playerbots.conf" Playerbots.DisableDeathKnightLogin 1; fi
+  log "Progression: Phase $ph → Level $cap, Expansion $exp, Bot-Karten $maps"
+}
+
+cmd_phase() {
+  [ "$SW_VARIANT" = pb ] || die "Progression gibt es nur in der Variante pb ('./sw-pb phase')."
+  [ -f "$(PS_DIST)" ] || die "mod-progression-system nicht gebaut – erst '$0 build'."
+  local want="${1:-}" cur; cur="$(ps_phase)"
+  if [ -z "$want" ]; then
+    echo "Aktuelle Phase: $cur   (setzen: $0 phase <bracket> | off)"; echo
+    local desc br; desc="$(awk '/^ProgressionSystem\.Bracket_[0-9_]+/{b=$1; sub(/.*Bracket_/,"",b); print b "|" d; d=""; next} /^# [^ ]/{d=substr($0,3); next} {d=""}' "$(PS_DIST)")"
+    for br in $(ps_brackets); do
+      [ "$br" = 0 ] && continue
+      printf '  %-8s Lvl %-3s %s\n' "$br" "$(ps_cap "$br")" "$(echo "$desc" | awk -F'|' -v b="$br" '$1==b{print $2}')"
+    done
+    return 0
+  fi
+  if [ "$want" = off ]; then
+    [ "$cur" = off ] || warn "SQL-Änderungen bleiben in der DB! Zurück auf den Ausgangszustand nur mit '$0 db-restore-world'."
+    echo off > "$SW_HOME/phase"; log "Progression aus (wirkt ab nächstem start)."; return 0
+  fi
+  [ -n "$(ps_index "$want")" ] && [ "$want" != 0 ] || die "Unbekannte Phase '$want' – '$0 phase' zeigt die Liste."
+  if [ "$cur" != off ] && [ "$(ps_index "$want")" -lt "$(ps_index "$cur")" ]; then
+    die "Zurück von $cur auf $want geht nicht (SQL ist schon drin). Nur über '$0 db-restore-world' und danach neu wählen."
+  fi
+  ps_snapshot
+  echo "$want" > "$SW_HOME/phase"
+  log "Phase $want gesetzt. Jetzt: '$0 stop && $0 start'. Danach in der Konsole: 'playerbots rndbot init' (Bots auf neue Levelgrenze würfeln)."
+}
+
+ps_snapshot() { # einmalig: World-DB sichern, bevor das erste Bracket SQL einspielt
+  local f="$SW_HOME/backup/acore_world-vor-progression.sql.gz"
+  [ -f "$f" ] && return 0
+  db_ping || die "MySQL läuft nicht – für die Sicherung erst '$0 start'."
+  mkdir -p "$SW_HOME/backup"
+  log "Sichere acore_world vor der ersten Progression-Phase …"
+  "$(mysql_bin mysqldump)" --defaults-extra-file="$(client_cnf)" --single-transaction --routines --triggers --set-gtid-purged=OFF acore_world | gzip > "$f.tmp"
+  mv "$f.tmp" "$f"; log "Sicherung: $f ($(du -h "$f" | cut -f1))"
+}
+
+cmd_db_restore_world() {
+  local f="$SW_HOME/backup/acore_world-vor-progression.sql.gz"
+  [ -f "$f" ] || die "Keine Sicherung vorhanden: $f"
+  pgrep -qf "$DIST/bin/worldserver" && die "Erst '$0 stop', dann dieses Kommando."
+  local started=0
+  if ! db_ping; then
+    log "MySQL kurz starten …"; "$(mysql_bin mysqld)" --defaults-file="$MYSQL_HOME/my.cnf" >/dev/null 2>&1 &
+    local i; for i in $(seq 1 60); do db_ping && break; sleep 1; done; db_ping || die "MySQL startet nicht."; started=1
+  fi
+  log "acore_world zurücksetzen (Stand vor Progression) …"
+  "$(mysql_bin mysql)" --defaults-extra-file="$(client_cnf)" -e "DROP DATABASE acore_world; CREATE DATABASE acore_world DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;"
+  gunzip -c "$f" | "$(mysql_bin mysql)" --defaults-extra-file="$(client_cnf)" acore_world
+  echo off > "$SW_HOME/phase"
+  [ "$started" = 1 ] && "$(mysql_bin mysqladmin)" --defaults-extra-file="$(client_cnf)" shutdown
+  log "Fertig – Progression ist aus. Neue Phase mit '$0 phase <bracket>'."
+}
+
+# Vanilla-Themen für ollama-chat (die .dist-Themen sind WotLK: Lichkönig, Nordend, Todesritter …)
+# Marken je Thema (SW-1, ausgewertet in setup_weltwissen): „[ab 60_1_2] …“ erst ab dieser Phase, „[bis 50_59_2] …“ nur bis
+# dahin; %DUNGEONS% = die neuesten offenen Dungeons, %SCHLACHTZUEGE% = offene Schlachtzüge (i18n/deDE/weltwissen.tsv).
+OLLAMA_TOPICS_VANILLA="Beschwer dich über etwas, worüber sich Spieler in Classic typischerweise beschweren.|Mach eine beiläufige Bemerkung übers Leveln oder Grinden.|Sag deine Meinung zu Horde gegen Allianz.|Kommentiere, wie schwer oder leicht sich das Gebiet anfühlt.|Mach einen Witz oder eine sarkastische Bemerkung über WoW.|Sprich darüber, dass du für dein erstes Reittier auf Level 40 sparst.|Sprich über bessere Ausrüstung oder Beute.|Beschwer dich über Reparaturkosten oder Goldmangel.|Mach eine Bemerkung über deine Klasse.|Sprich über Dungeons wie %DUNGEONS%.|Sprich über Ruf-Farmen oder Berufe.|[ab 60_1_2] Erwähne den Geschmolzenen Kern oder Ragnaros.|[ab 60_2_1] Sprich über Schlachtzüge wie %SCHLACHTZUEGE%.|Sprich über lange Laufwege oder Greifenflüge.|Beschwer dich über Mobs, die zu schnell respawnen.|Mach eine Bemerkung über Questgegenstände, die nie droppen."
+# Themen für The Burning Crusade (Phasen 61–70)
+OLLAMA_TOPICS_TBC="Sprich darüber, wie es sich anfühlt, zum ersten Mal durch das Dunkle Portal zu gehen.|Mach eine Bemerkung über die Höllenfeuerhalbinsel oder die Zitadelle.|Sag deine Meinung zu Horde gegen Allianz.|Kommentiere, wie schwer oder leicht sich das Gebiet anfühlt.|Mach einen Witz oder eine sarkastische Bemerkung über WoW.|Sprich über die neuen Quests in der Scherbenwelt und die besseren Belohnungen.|Sprich über bessere Ausrüstung oder Beute.|Beschwer dich über Reparaturkosten oder Goldmangel.|Mach eine Bemerkung über deine Klasse.|Sprich über Dungeons wie %DUNGEONS%.|Sprich über Ruf bei den Aldor, den Sehern oder dem Cenarius-Zirkel.|Erwähne Shattrath und die Naaru.|Sprich darüber, dass du für das Fliegen sparst.|Mach eine Bemerkung über die Draenei oder die Blutelfen.|Erwähne Illidan oder die Brennende Legion."
+OLLAMA_QUESTIONS_TBC="Frag, ob andere das Gebiet schwer finden.|Frag nach Lieblingsdungeons in der Scherbenwelt.|Frag, wer mit in die Höllenfeuerbollwerke oder die Sklavenunterkünfte will.|Frag, welche Skillung die Leute spielen.|Frag, ob jemand schon in Shattrath war.|Frag, ob man besser zu den Aldor oder zu den Sehern geht.|[ab 65_69] Frag, wo man in Nagrand gut Gold verdient.|[ab 70_1_1] Frag, ob sich das Fliegen schon lohnt."
+OLLAMA_QUESTIONS_VANILLA="Frag, ob andere das Gebiet schwer finden.|Frag nach Lieblingsdungeons.|Frag, wer mit in einen Dungeon will, etwa %DUNGEONS%.|Frag, welche Skillung die Leute spielen.|Frag nach Tipps, wie man Gold verdient.|Frag, welcher Beruf sich am meisten lohnt.|[ab 60_1_2] Frag, ob schon jemand im Geschmolzenen Kern war.|Frag, wie lange man für das Reittier auf 40 sparen muss.|Frag, wo man in diesem Levelbereich am besten questet.|Frag, welche Klasse sich am schnellsten levelt.|Frag, ob jemand eine Gilde sucht."
+
+setup_llm_conf() { # mod-ollama-chat: Config; Playerbots-Sprüche nur dort aus, wo sie doppelt reden würden
+  local c="$1"; local m="$c/modules/mod_ollama_chat.conf" k
+  [ -f "$DIST/configs/modules/mod_ollama_chat.conf.dist" ] || { rm -f "$m"; return 0; }
+  cp "$DIST/configs/modules/mod_ollama_chat.conf.dist" "$m"
+  if [ "$SW_LLM" != 1 ]; then conf_set "$m" OllamaChat.Enable 0; return 0; fi
+  # deutsche Prompt-Vorlagen (alle englischen Templates der .dist); Vanilla-Themen weiter unten gehen vor
+  [ "${SW_I18N:-deDE}" = deDE ] && [ -f "$REPO_DIR/i18n/deDE/mod_ollama_chat.conf" ] && apply_conf_lines "$REPO_DIR/i18n/deDE/mod_ollama_chat.conf" "$m"
+  if [ "$SW_LLM_PROVIDER" = openrouter ]; then
+    chmod 600 "$m"   # enthält den API-Key
+    conf_set "$m" OllamaChat.Provider openai
+    conf_set "$m" OllamaChat.Url "$SW_OPENROUTER_BASE/chat/completions"
+    conf_set "$m" OllamaChat.Model "$SW_LLM_OR_MODEL"
+    conf_set "$m" OllamaChat.ApiKey "$(llm_or_key)"
+  else
+    conf_set "$m" OllamaChat.Url "http://127.0.0.1:11434/api/generate"
+    conf_set "$m" OllamaChat.Model "$SW_LLM_MODEL"
+  fi
+  conf_set "$m" OllamaChat.MaxConcurrentQueries 2
+  conf_set "$m" OllamaChat.NumPredict 80
+  conf_set "$m" OllamaChat.SystemPrompt "\"Du bist ein Spieler in World of Warcraft 3.3.5 auf einem deutschen Server. Antworte IMMER auf Deutsch, locker und kurz wie im Spielchat (höchstens 2 Sätze). Nenne Orte nur mit ihren deutschen Namen (Eschental, Sturmwind, Eisenschmiede, Dunkelküste, Brachland, Rotkammgebirge), nie mit den englischen. Keine Emojis, kein Markdown, erwähne nie, dass du eine KI oder ein Bot bist.\""
+  conf_set "$m" OllamaChat.RandomChatterBotCommentChance 15
+  conf_set "$m" OllamaChat.EnableRPPersonalities 1   # jeder Bot bekommt dauerhaft eine der 33 Persönlichkeiten (zufällig)
+  # alles lokal: gleiche Kontextlänge wie mod-pbc, sonst lädt Ollama das gemeinsame Modell bei jedem Wechsel neu
+  [ "$SW_PBC_PROVIDER" = ollama ] && conf_set "$m" OllamaChat.NumCtx "$SW_PBC_OLLAMA_CTX"
+  if [ "$(ps_phase)" != off ] && [ "$(ps_cap "$(ps_phase)")" -le 60 ]; then
+    conf_set "$m" OllamaChat.RandomChatterPromptVariations "\"$OLLAMA_TOPICS_VANILLA\""
+    conf_set "$m" OllamaChat.RandomChatterQuestionVariations "\"$OLLAMA_QUESTIONS_VANILLA\""
+  fi
+  for k in EnableBroadcasts RandomBotEmote EnableGreet RandomBotSayWithoutMaster; do
+    conf_set "$c/modules/playerbots.conf" "Playerbots.$k" 0
+  done
+  # Channel-Gequatsche (Allgemein/Handel/LFG, deutsche Texte aus ai_playerbot_texts) bleibt an –
+  # ollama-chat antwortet gelegentlich darauf. Abschalten per overrides/pb/playerbots.conf.
+  for k in RandomBotTalk RandomBotSuggestDungeons; do
+    conf_set "$c/modules/playerbots.conf" "Playerbots.$k" 1
+  done
+}
+
+# mod-pbc: Begleiter mit Charakterkarte, LLM über OpenRouter. Key einmal in $SW_HOME/pbc/openrouter.key,
+# die Verbindungsdateien werden daraus bei jedem Start erzeugt (nur für dich lesbar).
+pbc_connection() { # <datei> <modell> <key>
+  ( umask 077; cat > "$1" <<EOF
+// generiert von sw – Änderungen über SW_PBC_MODEL / SW_PBC_MODEL_MEMORY
+{
+    "apiType": "openai",
+    "baseUrl": "$SW_OPENROUTER_BASE",
+    "apiKey": "$3",
+    "requestTimeoutSec": 30,
+    "model": "$2",
+    "requestParameters": { "temperature": 1.0, "reasoning": { "enabled": false } }
+}
+EOF
+  )
+}
+
+# SW_PBC_PROVIDER=ollama: Begleiter laufen lokal. num_ctx gilt nur für dieses Modell (eigener Runner),
+# ollama-chat/Director mit gemma3:4b bleiben beim Standardkontext.
+pbc_connection_ollama() { # <datei> <modell>
+  ( umask 077; cat > "$1" <<EOF
+// generiert von sw – SW_PBC_PROVIDER=ollama, Modell über SW_PBC_OLLAMA_MODEL
+{
+    "apiType": "ollama",
+    "baseUrl": "http://127.0.0.1:11434",
+    "apiKey": "",
+    "requestTimeoutSec": 120,
+    "model": "$2",
+    "requestParameters": { "keep_alive": "24h", "options": { "temperature": 0.9, "num_ctx": $SW_PBC_OLLAMA_CTX } }
+}
+EOF
+  )
+}
+
+setup_pbc_conf() {
+  local c="$1"; local m="$c/modules/playerbots_characters.conf" d="$SW_HOME/pbc" key k
+  [ -f "$DIST/configs/modules/playerbots_characters.conf.dist" ] || { rm -f "$m"; return 0; }
+  cp "$DIST/configs/modules/playerbots_characters.conf.dist" "$m"
+  mkdir -p "$d/connections" "$d/characters"; chmod 700 "$d" "$d/connections"
+  [ -f "$d/openrouter.key" ] || ( umask 077; : > "$d/openrouter.key" )
+  [ -f "$d/characters/Beispielkarte.txt" ] || cp "$SRC/modules/mod-pbc/characters/Example.card.txt" "$d/characters/Beispielkarte.txt"
+  key="$(tr -d ' \t\r\n' < "$d/openrouter.key")"
+  if [ "$SW_PBC" != 1 ] || { [ -z "$key" ] && [ "$SW_PBC_PROVIDER" != ollama ]; }; then
+    conf_set "$m" PBC.Enable 0
+    [ "$SW_PBC" = 1 ] && warn "mod-pbc aus: OpenRouter-Key fehlt in $d/openrouter.key"
+    return 0
+  fi
+  if [ "$SW_PBC_PROVIDER" = ollama ]; then
+    pbc_connection_ollama "$d/connections/chat.jsonc" "$SW_PBC_OLLAMA_MODEL"
+    pbc_connection_ollama "$d/connections/memory.jsonc" "$SW_PBC_OLLAMA_MODEL"
+    # Verlauf + Erinnerungen müssen samt Karte und Kontext in num_ctx passen, sonst schneidet Ollama den Anfang ab
+    conf_set "$m" PBC.MaxHistoryCtx $((SW_PBC_OLLAMA_CTX * 3 / 8))
+    conf_set "$m" PBC.MaxMemoriesCtx $((SW_PBC_OLLAMA_CTX / 8))
+  else
+    pbc_connection "$d/connections/chat.jsonc" "$SW_PBC_MODEL" "$key"
+    pbc_connection "$d/connections/memory.jsonc" "$SW_PBC_MODEL_MEMORY" "$key"
+  fi
+  conf_set "$m" PBC.DefaultConnection "$d/connections/chat.jsonc"
+  conf_set "$m" PBC.CondensationConnection "$d/connections/memory.jsonc"
+  conf_set "$m" PBC.RelationshipUpdateConnection "$d/connections/memory.jsonc"
+  conf_set "$m" PBC.Locale "${SW_PBC_LOCALE:-deDE}"   # Repack-DBCs sind enUS, Realm/Client deutsch (Patch 0002)
+  # Gruppen-Bots merken sich ihre Abenteuer früher und schreiben Tagebuch (Patch 0004): Verdichten bei
+  # SW_PBC_PARTY_CTX Tokens bzw. beim Verlassen der Gruppe, danach ein Chronik-Kapitel in Ich-Form
+  conf_set "$m" PBC.PartyMaxHistoryCtx "${SW_PBC_PARTY_CTX:-4096}"
+  conf_set "$m" PBC.CondenseOnPartyLeave "${SW_PBC_LEAVE_CTX:-1024}"
+  conf_set "$m" PBC.Chronicle "${SW_PBC_CHRONICLE:-1}"
+  conf_set "$m" PBC.PromptsPath "$SRC/modules/mod-pbc/prompts"
+  conf_set "$m" PBC.CharacterCardsPath "$d/characters"
+  # Weboberfläche: Login per Einmalpasswort aus '.chars web' im Spiel; Token-Schlüssel einmalig erzeugen
+  if [ "$SW_PBC_WEB_PORT" != 0 ]; then
+    [ -s "$d/http.key" ] || ( umask 077; openssl rand -hex 32 > "$d/http.key" )
+    conf_set "$m" PBC.HttpServerPort "$SW_PBC_WEB_PORT"
+    conf_set "$m" PBC.HttpServerBind 127.0.0.1
+    conf_set "$m" PBC.HttpServerBaseUrl "${SW_PBC_WEB_URL:-http://${SW_REALM_ADDRESS:-127.0.0.1}:$SW_PBC_WEB_PORT}"
+    conf_set "$m" PBC.HttpServerPrivateKey "$(cat "$d/http.key")"
+    conf_set "$m" PBC.HttpServerFrontendPath "$SRC/modules/mod-pbc/frontend/dist"
+  fi
+  # Empfehlung aus dem mod-pbc-README, soweit es die Begleiter in der Gruppe betrifft (sonst reden sie doppelt).
+  # RandomBotTalk/SuggestDungeons (Channel-Chat der übrigen Random-Bots) bleiben an, siehe setup_llm_conf.
+  for k in EnableBroadcasts RandomBotEmote EnableGreet RandomBotSayWithoutMaster EnableAutoTradeOnItemMention; do
+    conf_set "$c/modules/playerbots.conf" "Playerbots.$k" 0
+  done
+  # Arbeitsteilung: was ein echter Spieler sagt (Gruppe, Flüstern, Sagen/Schreien) beantwortet mod-pbc,
+  # mod-ollama-chat macht Channels, Gilde, Bot-zu-Bot-Gerede und Ereignisse – sonst kommen zwei Antworten.
+  # IgnorePlayerSayYell braucht patches/pb/mod-ollama-chat/0001 (ab dem nächsten Build); bis dahin
+  # verhindert Say = 0 die Doppelantwort auf unbenannte Sätze.
+  if [ -f "$c/modules/mod_ollama_chat.conf" ]; then
+    conf_set "$c/modules/mod_ollama_chat.conf" OllamaChat.DisableForParty 1
+    conf_set "$c/modules/mod_ollama_chat.conf" OllamaChat.IgnorePlayerSayYell 1
+    conf_set "$c/modules/mod_ollama_chat.conf" OllamaChat.PlayerReplyChance.Say 0
+  fi
+  if [ "$SW_PBC_PROVIDER" = ollama ]; then
+    log "mod-pbc: Ollama $SW_PBC_OLLAMA_MODEL (num_ctx $SW_PBC_OLLAMA_CTX), Karten: $d/characters"
+  else
+    log "mod-pbc: OpenRouter $SW_PBC_MODEL / $SW_PBC_MODEL_MEMORY, Karten: $d/characters"
+  fi
+}
+
+# ---------------------------------------------------------------- Weltwissen der Bots je Kapitel (SW-1)
+# Bots sollen nur kennen, was die Welt im aktuellen Kapitel hergibt. Quelle: i18n/deDE/weltwissen.tsv (werkzeuge/weltwissen.py
+# aus Kapitel.lua + weltwissen_namen.tsv). Drei Wege:
+#   1. Themen/Sprüche in mod_ollama_chat.conf mit „[ab PHASE]“/„[bis PHASE]“ werden je Kapitel gefiltert,
+#      %DUNGEONS%/%SCHLACHTZUEGE% durch die offenen Namen ersetzt.
+#   2. Der Weltstand (Höchststufe, offene Dungeons/Schlachtzüge, „was später kommt, kennt niemand“) hängt am SystemPrompt
+#      von ollama-chat und – als .custom.txt – an Main.system/Chronicle.system von mod-pbc (dort auch die Epoche statt
+#      „Krieg gegen den Lichkönig“).
+#   3. Sperrliste: Namen späterer Kapitel. Antworten mit Treffer verwerfen die Module (patches/pb/mod-ollama-chat/0007,
+#      patches/pb/mod-pbc/0010).
+weltwissen_themen() { # <conf> <phase|off> <tsv>  – Marken auswerten, Platzhalter ersetzen (in place)
+  local f="$1" tmp; tmp="$(mktemp)"
+  awk -F'\t' -v ph="$2" '
+    function liste(s, wort,   n, a, i, r) { n = split(s, a, "|"); r = ""
+      for (i = 1; i <= n; i++) r = r (i == 1 ? "" : (i == n ? " " wort " " : ", ")) a[i]; return r }
+    FILENAME == ARGV[1] { if ($0 !~ /^#/ && NF >= 8) { pos[$1] = ++np; if ($1 == ph) { dung = liste($6, "oder"); raids = liste($7, "oder") } } next }
+    /^OllamaChat\./ && (/\[(ab|bis) [0-9_]+\]/ || /%DUNGEONS%|%SCHLACHTZUEGE%/) {
+      i = index($0, "="); key = substr($0, 1, i - 1); v = substr($0, i + 1); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
+      q = (v ~ /^".*"$/); if (q) v = substr(v, 2, length(v) - 2)
+      n = split(v, it, "|"); out = ""; cur = (ph in pos) ? pos[ph] : 0
+      for (j = 1; j <= n; j++) { t = it[j]; ok = 1
+        while (match(t, /^\[(ab|bis) [0-9_]+\][ \t]*/)) {
+          tag = substr(t, 2, RLENGTH); sub(/\].*/, "", tag); split(tag, tp, " "); t = substr(t, RLENGTH + 1)
+          if (ph == "off") continue
+          if (!(tp[2] in pos)) { ok = 0; continue }
+          if (tp[1] == "ab" && cur < pos[tp[2]]) ok = 0
+          if (tp[1] == "bis" && cur > pos[tp[2]]) ok = 0 }
+        if (t ~ /%DUNGEONS%/ && dung == "") ok = 0
+        if (t ~ /%SCHLACHTZUEGE%/ && raids == "") ok = 0
+        if (!ok) continue
+        gsub(/%DUNGEONS%/, dung, t); gsub(/%SCHLACHTZUEGE%/, raids, t)
+        out = out (out == "" ? "" : "|") t }
+      if (out == "") { print "Weltwissen: " key " bleibt leer – Fallback-Thema" > "/dev/stderr"; out = "Mach eine beiläufige Bemerkung übers Leveln oder Grinden." }
+      sub(/[ \t]+$/, "", key); print key " = " (q ? "\"" out "\"" : out); next }
+    { print }' "$3" "$f" > "$tmp" && cat "$tmp" > "$f"; rm -f "$tmp"
+}
+
+setup_weltwissen() {
+  local c="$1" t="$REPO_DIR/i18n/deDE/weltwissen.tsv" ph z ws ep sperr sp n
+  local m="$c/modules/mod_ollama_chat.conf" p="$c/modules/playerbots_characters.conf" pd="$SRC/modules/mod-pbc/prompts/deDE"
+  ph="$(ps_phase)"; z=""
+  [ -f "$t" ] || { warn "Weltwissen: $t fehlt (werkzeuge/weltwissen.py) – Bots kennen alles"; t=/dev/null; }
+  [ "$ph" != off ] && z="$(awk -F'\t' -v p="$ph" '$1 == p' "$t")"
+  [ "$ph" != off ] && [ -z "$z" ] && warn "Weltwissen: Phase $ph fehlt in weltwissen.tsv – werkzeuge/weltwissen.py ausführen"
+  ws="$(printf '%s' "$z" | cut -f9)"; ep="$(printf '%s' "$z" | cut -f10)"; sperr="$(printf '%s' "$z" | cut -f8)"
+  [ -n "$z" ] || ph=off
+  if [ -f "$m" ]; then
+    weltwissen_themen "$m" "$ph" "$t"
+    if [ -n "$ws" ]; then
+      sp="$(awk 'index($0, "OllamaChat.SystemPrompt") == 1 { sub(/^[^=]*=[ \t]*/, ""); gsub(/^"|"$/, ""); print; exit }' "$m")"
+      conf_set "$m" OllamaChat.SystemPrompt "\"$sp $ws\""
+    fi
+    conf_set "$m" OllamaChat.WorldState.BlockedTerms "\"$sperr\""
+  fi
+  if [ -d "$pd" ]; then
+    rm -f "$pd/Main.system.custom.txt" "$pd/Chronicle.system.custom.txt"
+    if [ -n "$ws" ] && [ -f "$pd/Main.system.default.txt" ]; then
+      { EP="$ep" perl -pe 's/^Du bist ein Charakter in Azeroth, der während der Zeit des Krieges gegen den Lichkönig lebt\./$ENV{EP}/ if $. == 1' \
+          "$pd/Main.system.default.txt"; printf '\n\n%s\n' "$ws"; } > "$pd/Main.system.custom.txt"
+      { cat "$pd/Chronicle.system.default.txt"; printf '\n\n%s\n' "$ws"; } > "$pd/Chronicle.system.custom.txt"
+    fi
+  fi
+  [ -f "$p" ] && conf_set "$p" PBC.BlockedTerms "\"$sperr\""
+  n=0; [ -n "$sperr" ] && n=$(printf '%s' "$sperr" | awk -F'|' '{ print NF }')
+  log "Weltwissen: Phase $ph – Weltstand $([ -n "$ws" ] && echo im Prompt || echo aus), $n gesperrte Namen"
+}
+
+# mod-ollama-director (modules/pb/): Ollama entscheidet, ob die Gruppen-Bots folgen, selbst jagen, warten oder verkaufen
+setup_director_conf() {
+  local c="$1"; local m="$c/modules/mod_ollama_director.conf"
+  [ -f "$DIST/configs/modules/mod_ollama_director.conf.dist" ] || { rm -f "$m"; return 0; }
+  cp "$DIST/configs/modules/mod_ollama_director.conf.dist" "$m"
+  if [ "$SW_DIRECTOR" != 1 ] || [ "$SW_LLM" != 1 ]; then conf_set "$m" OllamaDirector.Enable 0; return 0; fi
+  if [ "$SW_LLM_PROVIDER" = openrouter ]; then
+    chmod 600 "$m"   # enthält den API-Key
+    conf_set "$m" OllamaDirector.Provider "\"openai\""
+    conf_set "$m" OllamaDirector.Url "\"$SW_OPENROUTER_BASE\""
+    conf_set "$m" OllamaDirector.Model "\"${SW_DIRECTOR_OR_MODEL:-$SW_LLM_OR_MODEL}\""
+    conf_set "$m" OllamaDirector.ApiKey "\"$(llm_or_key)\""
+    log "Director: OpenRouter ${SW_DIRECTOR_OR_MODEL:-$SW_LLM_OR_MODEL} lenkt die Gruppen-Bots (.director im Spiel)"
+    return 0
+  fi
+  conf_set "$m" OllamaDirector.Url "\"http://127.0.0.1:11434\""
+  conf_set "$m" OllamaDirector.Model "\"$SW_DIRECTOR_MODEL\""
+  [ "$SW_PBC_PROVIDER" = ollama ] && conf_set "$m" OllamaDirector.NumCtx "$SW_PBC_OLLAMA_CTX"
+  log "Director: Ollama $SW_DIRECTOR_MODEL lenkt die Gruppen-Bots (.director im Spiel)"
+}
+
+# mod-voicechat (modules/pb/): Voice-Chat für Gruppe/Schlachtzug/Schlachtfeld, Relay per UDP im Worldserver
+setup_voice_conf() {
+  local c="$1"; local m="$c/modules/mod_voicechat.conf"
+  [ -f "$DIST/configs/modules/mod_voicechat.conf.dist" ] || { rm -f "$m"; return 0; }
+  cp "$DIST/configs/modules/mod_voicechat.conf.dist" "$m"
+  [ "$SW_VOICE" = 1 ] || { conf_set "$m" VoiceChat.Enable 0; return 0; }
+  conf_set "$m" VoiceChat.Enable 1
+  conf_set "$m" VoiceChat.PublicAddress "\"$SW_VOICE_ADDRESS\""
+  if [ -n "${SW_VOICE_EXTERNAL_ADDRESS:-}" ] && [ -n "${SW_VOICE_EXTERNAL_PEERS:-}" ]; then
+    conf_set "$m" VoiceChat.ExternalAddress "\"$SW_VOICE_EXTERNAL_ADDRESS\""
+    conf_set "$m" VoiceChat.ExternalPeers "\"$SW_VOICE_EXTERNAL_PEERS\""
+    log "Voice-Chat: Spieler über $SW_VOICE_EXTERNAL_PEERS sprechen an $SW_VOICE_EXTERNAL_ADDRESS"
+  fi
+  conf_set "$m" VoiceChat.Port "$SW_VOICE_PORT"
+  conf_set "$m" VoiceChat.Debug "$SW_VOICE_DEBUG"
+  [ "$SW_VOICE_CAPTURE" = 1 ] && conf_set "$m" VoiceChat.CaptureFile "\"$RUN_DIR/logs/voice-capture.txt\""
+  if [ -n "$SW_VOICE_WHISPER_URL" ]; then
+    conf_set "$m" VoiceChat.Transcribe 1
+    conf_set "$m" VoiceChat.WhisperUrl "\"$SW_VOICE_WHISPER_URL\""
+    log "Voice-Chat: Spracherkennung über $SW_VOICE_WHISPER_URL"
+  fi
+  log "Voice-Chat: UDP $SW_VOICE_ADDRESS:$SW_VOICE_PORT (.voice im Spiel)"
+}
+
+llm_or_key() { tr -d ' \t\r\n' < "$SW_HOME/pbc/openrouter.key" 2>/dev/null; }
+
+ensure_llm() { # Ollama-Server im tmux-Fenster "llm" + Modell
+  [ "$SW_VARIANT" = pb ] && [ "$SW_LLM" = 1 ] && [ -f "$DIST/configs/modules/mod_ollama_chat.conf.dist" ] || return 0
+  # alles über OpenRouter -> Ollama wird nicht gebraucht
+  [ "$SW_LLM_PROVIDER" = openrouter ] && [ "$SW_PBC_PROVIDER" != ollama ] && { log "LLM: alles über OpenRouter, Ollama nicht nötig"; return 0; }
+  command -v ollama >/dev/null || { log "Ollama installieren …"; brew install ollama; }
+  if ! curl -sf http://127.0.0.1:11434/api/version >/dev/null; then
+    log "Ollama starten …"
+    tmux_win llm && tmux kill-window -t "$SW_TMUX:llm"
+    tmux new-window -d -t "$SW_TMUX" -n llm "OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NUM_PARALLEL=2 OLLAMA_KEEP_ALIVE=24h exec ollama serve"
+    local i; for i in $(seq 1 30); do curl -sf http://127.0.0.1:11434/api/version >/dev/null && break; sleep 1; done
+    curl -sf http://127.0.0.1:11434/api/version >/dev/null || die "Ollama startet nicht – Fenster 'llm' prüfen."
+  fi
+  local mdl
+  for mdl in "$SW_LLM_MODEL" "$SW_DIRECTOR_MODEL" $([ "$SW_PBC_PROVIDER" = ollama ] && echo "$SW_PBC_OLLAMA_MODEL"); do
+    ollama list | awk 'NR>1{print $1}' | grep -qx "$mdl" || { log "Modell $mdl laden (einmalig, einige GB) …"; ollama pull "$mdl"; }
+  done
+  log "LLM bereit: $SW_LLM_MODEL"
+}
+
+# ---------------------------------------------------------------- extract (pb)
+# Der Core 10/2026 nutzt VMAP_4.8 / MMAP 20 (Repack: VMAP_4.7 / MMAP 17). maps/ (v9) und die
+# deutschen dbc/ bleiben aus dem Repack (Symlink), vmaps/ und mmaps/ werden neu erzeugt.
+cmd_extract() {
+  [ "$SW_VARIANT" = pb ] || die "Nur für ./sw-pb nötig – NPCBots nutzt die Repack-Daten unverändert."
+  [ -f "$SW_CLIENT_DIR/Data/common.MPQ" ] || die "WoW-Client nicht gefunden: $SW_CLIENT_DIR (SW_CLIENT_DIR setzen)"
+  [ -x "$DIST/bin/vmap4_extractor" ] && [ -x "$DIST/bin/mmaps_generator" ] || die "Map-Tools fehlen – erst '$0 build'."
+  local d="$SW_HOME/data" x
+  mkdir -p "$d"; cd "$d"
+  for x in maps dbc Cameras; do [ -e "$x" ] || ln -s "$SW_SERVER_DIR/_Logs/_Serverdateien/$x" "$x"; done
+  if [ -f vmaps/000.vmtree ] && [ "${1:-}" != "--force" ]; then
+    log "vmaps schon vorhanden (neu: '$0 extract --force')."
+  else
+    log "vmaps extrahieren aus $SW_CLIENT_DIR (ca. 5–15 min) …"
+    rm -rf Buildings vmaps; mkdir -p vmaps
+    "$DIST/bin/vmap4_extractor" -d "$SW_CLIENT_DIR/Data/"
+    "$DIST/bin/vmap4_assembler" Buildings vmaps
+    rm -rf Buildings
+  fi
+  log "mmaps generieren mit $(sysctl -n hw.ncpu) Threads (dauert – 30 min bis mehrere Stunden) …"
+  mkdir -p mmaps
+  # Eigene Konfiguration (SW-138): maxSimplificationError 1.0, sonst verwirft der Generator 33 schwere Kacheln (> 65535 Eckpunkte)
+  ( ulimit -n 10240 2>/dev/null || true; "$DIST/bin/mmaps_generator" --config "$REPO_DIR/konfig/mmaps-config.yaml" --threads "$(sysctl -n hw.ncpu)" )
+  log "Fertig: $d (vmaps $(ls vmaps | wc -l | tr -d ' ') Dateien, mmaps $(ls mmaps | wc -l | tr -d ' ') Dateien)"
+}
+
+# ---------------------------------------------------------------- db-migrate
+write_my_cnf() {
+  cat > "$MYSQL_HOME/my.cnf" <<EOF
+# generiert von sw – Windows-Datadir (MySQL 8.0.30) unter MySQL 8.4 auf macOS
+[mysqld]
+datadir                 = $DATADIR
+socket                  = $MYSQL_HOME/mysql.sock
+pid-file                = $MYSQL_HOME/mysqld.pid
+log-error               = $MYSQL_HOME/mysqld.err
+port                    = $SW_DB_PORT
+bind-address            = 127.0.0.1
+mysqlx                  = OFF
+# Pflicht: die Datenbank wurde unter Windows initialisiert (=1).
+lower_case_table_names  = 1
+# binlog.index enthält Windows-Pfade (.\binlog.0000xx) und wird nicht gebraucht.
+disable-log-bin
+innodb_buffer_pool_size = $SW_INNODB_POOL
+max_allowed_packet      = 64M
+EOF
+}
+
+cmd_db_migrate() {
+  need_brew
+  local srcdata="$SW_SERVER_DIR/_Server/mysql/data"
+  [ -d "$srcdata/acore_world" ] || die "Keine Windows-Datenbank unter $srcdata"
+  if [ -d "$DATADIR" ]; then
+    [ "${1:-}" = "--force" ] || die "$DATADIR existiert schon. Mit '--force' wird sie zur Seite gelegt."
+    db_ping && die "MySQL läuft noch – erst '$0 stop'."
+    local bak="$DATADIR.bak-$(date +%Y%m%d-%H%M%S)"
+    warn "Alte Datadir -> $bak"; mv "$DATADIR" "$bak"
+  fi
+  local owner; owner="$(port_owner "$SW_DB_PORT")"
+  [ -z "$owner" ] || die "Port $SW_DB_PORT belegt von $owner (brew services stop mysql?)."
+
+  mkdir -p "$MYSQL_HOME"
+  log "Datadir kopieren (Original bleibt unangetastet) …"
+  rsync -a \
+    --exclude='*.pid' --exclude='binlog.*' --exclude='ibtmp1' --exclude='#innodb_temp/' \
+    --exclude='._*' --exclude='.DS_Store' \
+    "$srcdata/" "$DATADIR/"
+  chmod -R u+rwX,go-rwx "$DATADIR"
+  write_my_cnf
+
+  log "Erststart: Upgrade 8.0.30 -> $SW_MYSQL (Data Dictionary + Systemtabellen) …"
+  : > "$MYSQL_HOME/mysqld.err"
+  "$(mysql_bin mysqld)" --defaults-file="$MYSQL_HOME/my.cnf" &
+  local pid=$! i
+  for i in $(seq 1 120); do
+    db_ping && break
+    kill -0 "$pid" 2>/dev/null || { tail -30 "$MYSQL_HOME/mysqld.err"; die "mysqld ist abgestürzt (Log oben)."; }
+    sleep 1
+  done
+  db_ping || die "mysqld antwortet nicht – siehe $MYSQL_HOME/mysqld.err"
+  grep -E 'upgrade|Upgrade' "$MYSQL_HOME/mysqld.err" | sed 's/^/    /' || true
+
+  if [ "$SW_VARIANT" = pb ]; then
+    log "Leere Datenbank acore_playerbots anlegen (Tabellen erzeugt der worldserver beim Start) …"
+    "$(mysql_bin mysql)" --defaults-extra-file="$(client_cnf)" -e \
+      "CREATE DATABASE IF NOT EXISTS acore_playerbots DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
+  fi
+  log "Prüfung:"
+  "$(mysql_bin mysql)" --defaults-extra-file="$(client_cnf)" -t -e "
+    SELECT @@version AS mysql, @@lower_case_table_names AS lctn;
+    SELECT table_schema AS db, COUNT(*) AS tabellen FROM information_schema.tables
+      WHERE table_schema LIKE 'acore%' GROUP BY 1;
+    SELECT id, name, address, port FROM acore_auth.realmlist;
+    SELECT core_revision, db_version FROM acore_world.version;"
+  "$(mysql_bin mysqladmin)" --defaults-extra-file="$(client_cnf)" shutdown
+  wait "$pid" || true
+  log "Datenbank migriert: $DATADIR"
+}
+
+# ---------------------------------------------------------------- start/stop
+cmd_start() {
+  need_brew
+  [ -x "$DIST/bin/worldserver" ] || die "Kein Build – erst '$0 build'."
+  [ -f "$MYSQL_HOME/my.cnf" ]     || die "Keine Datenbank – erst '$0 db-migrate'."
+  [ -d "$SW_SERVER_DIR/_Logs/_Serverdateien/maps" ] || die "Server-Ordner nicht gefunden/gemountet: $SW_SERVER_DIR"
+  command -v tmux >/dev/null || die "tmux fehlt – '$0 deps'."
+  if [ "$SW_VARIANT" = pb ] && [ ! -f "$SW_HOME/data/vmaps/000.vmtree" ]; then
+    die "Neue vmaps/mmaps fehlen – erst '$0 extract' (Core 10/2026 liest die Repack-vmaps nicht mehr)."
+  fi
+  setup_runtime
+  if [ -n "$(port_owner 8085)" ] && ! pgrep -qf "$DIST/bin/worldserver"; then
+    die "Ein anderer worldserver läuft (andere Variante?) – erst dort stoppen: ./sw stop bzw. ./sw-pb stop"
+  fi
+
+  tmux_has || { tmux new-session -d -s "$SW_TMUX" -n ctl -c "$RUN_DIR"; }
+  # remain-on-exit ist eine Fenster-Option -> global setzen, sonst verschwindet ein abgestürztes world-Fenster samt Ausgabe
+  tmux set-option -g -w remain-on-exit on >/dev/null
+
+  if db_ping; then
+    log "MySQL läuft bereits."
+  else
+    if pgrep -qf "$MYSQL_HOME/my.cnf"; then
+      log "mysqld fährt noch herunter – warte …"
+      local k; for k in $(seq 1 90); do pgrep -qf "$MYSQL_HOME/my.cnf" || break; sleep 1; done
+    fi
+    local owner; owner="$(port_owner "$SW_DB_PORT")"
+    [ -z "$owner" ] || die "Port $SW_DB_PORT belegt von $owner."
+    log "MySQL starten …"
+    tmux_win mysql && tmux kill-window -t "$SW_TMUX:mysql"
+    tmux new-window -d -t "$SW_TMUX" -n mysql "$UL '$(mysql_bin mysqld)' --defaults-file='$MYSQL_HOME/my.cnf'"
+    local i; for i in $(seq 1 60); do db_ping && break; sleep 1; done
+    db_ping || { tail -15 "$MYSQL_HOME/mysqld.err" >&2; die "MySQL startet nicht (Log oben, komplett: $MYSQL_HOME/mysqld.err)"; }
+  fi
+
+  ensure_llm
+
+  # Flag 3 (Version-Mismatch|Offline) lässt neuere authserver mit "No valid realms" sterben
+  local sql="UPDATE acore_auth.realmlist SET flag = flag & ~3, gamebuild = 12340;"
+  [ "$SW_VARIANT" = pb ] && sql="$sql DELETE FROM acore_world.command WHERE name LIKE 'npcbot%';"
+  "$(mysql_bin mysql)" --defaults-extra-file="$(client_cnf)" -e "$sql" || warn "realmlist-Reset fehlgeschlagen."
+  i18n_sql "$(mysql_bin mysql)" --defaults-extra-file="$(client_cnf)"
+  world_sql "$(mysql_bin mysql)" --defaults-extra-file="$(client_cnf)"
+
+  if [ -z "$(port_owner 3724)" ]; then
+    log "authserver starten …"
+    tmux_win auth && tmux kill-window -t "$SW_TMUX:auth"
+    tmux new-window -d -t "$SW_TMUX" -n auth -c "$RUN_DIR" "$UL '$DIST/bin/authserver' -c configs/authserver.conf"
+    tmux pipe-pane -t "$SW_TMUX:auth" -o "cat >> '$SW_HOME/auth-console.log'"
+    # erst Auth-DB-Updates fertig werden lassen, sonst laufen auth + world parallel auf dieselbe DB
+    local a; for a in $(seq 1 60); do [ -n "$(port_owner 3724)" ] && break; sleep 1; done
+    [ -n "$(port_owner 3724)" ] || warn "authserver lauscht noch nicht auf 3724 – Fenster 'auth' prüfen ('$0 console auth')."
+  elif ! pgrep -qf "$DIST/bin/authserver"; then
+    die "Ein anderer authserver läuft (andere Variante?) – erst dort stoppen."
+  else
+    log "authserver läuft bereits."
+  fi
+
+  if pgrep -qf "$DIST/bin/worldserver"; then
+    tmux_win world || warn "worldserver-Prozess läuft, aber ohne tmux-Fenster (verwaist) – '$0 stop' und neu starten."
+    log "worldserver läuft bereits."
+  else
+    log "worldserver starten …"
+    tmux_win world && tmux kill-window -t "$SW_TMUX:world"
+    local wcmd="'$DIST/bin/worldserver' -c configs/worldserver.conf"
+    # SW_LLDB=1: unter lldb starten, bei Crash Backtrace ins Fenster/Log
+    [ "${SW_LLDB:-0}" = 1 ] && wcmd="lldb --batch -o run -k 'bt 40' -k 'quit 1' -- $wcmd"
+    tmux new-window -d -t "$SW_TMUX" -n world -c "$RUN_DIR" "$UL $wcmd"
+    # Konsolenausgabe mitschreiben (Asserts/Crashes landen nicht in Server.log)
+    tmux pipe-pane -t "$SW_TMUX:world" -o "cat >> '$SW_HOME/world-console.log'"
+  fi
+  ensure_map
+  log "Konsole: '$0 console'  (tmux verlassen: Ctrl-b d)"
+}
+
+cmd_stop() {
+  if pgrep -qf "$DIST/bin/worldserver"; then
+    log "worldserver: saveall + shutdown …"
+    tmux send-keys -t "$SW_TMUX:world" "saveall" Enter 2>/dev/null || true
+    sleep 2
+    tmux send-keys -t "$SW_TMUX:world" "server shutdown 3" Enter 2>/dev/null || true
+    local i n=90; tmux_win world || n=0   # kein Fenster -> Konsole unerreichbar, nicht warten
+    for i in $(seq 1 $n); do pgrep -qf "$DIST/bin/worldserver" || break; sleep 1; done
+    pgrep -qf "$DIST/bin/worldserver" && { warn "worldserver hängt – SIGTERM"; pkill -f "$DIST/bin/worldserver" || true; sleep 5; }
+    # angehaltener Prozess (z. B. unter lldb gestoppt) reagiert nicht auf SIGTERM
+    pgrep -qf "$DIST/bin/worldserver" && { warn "worldserver reagiert nicht – SIGKILL"; pkill -9 -f "$DIST/bin/worldserver" || true; sleep 2; }
+  fi
+  if pgrep -qf "$DIST/bin/authserver"; then
+    log "authserver stoppen …"; pkill -INT -f "$DIST/bin/authserver" || true; sleep 2
+  fi
+  if db_ping; then
+    log "MySQL sauber herunterfahren …"
+    "$(mysql_bin mysqladmin)" --defaults-extra-file="$(client_cnf)" shutdown
+  fi
+  local j; for j in $(seq 1 90); do pgrep -qf "$MYSQL_HOME/my.cnf" || break; sleep 1; done
+  pgrep -qf "$MYSQL_HOME/my.cnf" && warn "mysqld läuft noch (fährt evtl. noch herunter) – vor dem nächsten start '$0 status' prüfen."
+  tmux_has && tmux kill-session -t "$SW_TMUX"
+  log "Alles gestoppt."
+}
+
+cmd_status() {
+  need_brew
+  printf '  %-12s %s\n' MySQL  "$(db_ping && echo "läuft (Port $SW_DB_PORT)" || echo aus)"
+  printf '  %-12s %s\n' auth   "$(port_owner 3724 | grep -q . && echo 'läuft (Port 3724)' || echo aus)"
+  printf '  %-12s %s\n' world  "$(port_owner 8085 | grep -q . && echo 'läuft (Port 8085)' || { pgrep -qf "$DIST/bin/worldserver" && echo 'lädt …' || echo aus; })"
+  printf '  %-12s %s\n' map    "$(port_owner "$SW_MAP_PORT" | grep -q . && echo "läuft (http://127.0.0.1:$SW_MAP_PORT/)" || echo aus)"
+  [ "$SW_VARIANT" = pb ] && printf '  %-12s %s\n' pbc-web "$(port_owner "$SW_PBC_WEB_PORT" | grep -q . && echo "läuft (http://127.0.0.1:$SW_PBC_WEB_PORT/, Login: '.chars web' im Spiel)" || echo aus)"
+  return 0
+}
+
+cmd_console() { tmux_has || die "Nichts gestartet."; tmux select-window -t "$SW_TMUX:${1:-world}"; exec tmux attach -t "$SW_TMUX"; }
+
+# ---------------------------------------------------------------- playermap (Web-Karte der Online-Spieler)
+PM_URL=https://github.com/azerothcore/playermap.git
+PM_SHA=7faa67d2ab64fe85166451117d0043b9c207f831
+PM_DIR="$SW_HOME/playermap"
+: "${SW_MAP:=1}"           # Playermap bei 'start' mitstarten (0 = aus)
+: "${SW_MAP_PORT:=8090}"
+
+# Klonen, Config schreiben, eigenen MySQL-User nur mit SELECT anlegen (Karte braucht kein root).
+map_setup() {
+  [ -d "$PM_DIR/.git" ] || git clone -q "$PM_URL" "$PM_DIR"
+  git -C "$PM_DIR" cat-file -e "$PM_SHA^{commit}" 2>/dev/null || git -C "$PM_DIR" fetch -q origin
+  git -C "$PM_DIR" -c advice.detachedHead=false checkout -q --force "$PM_SHA"
+  local cfg="$PM_DIR/config/playermap_config.php" pw=""
+  [ -f "$cfg" ] && pw="$(sed -n "s/^\$realm_db\['pass'\] *= '\([0-9a-f]*\)'.*/\1/p" "$cfg")"
+  [ -n "$pw" ] || pw="$(openssl rand -hex 12)"
+  "$(mysql_bin mysql)" --defaults-extra-file="$(client_cnf)" -e "
+    CREATE USER IF NOT EXISTS 'playermap'@'127.0.0.1' IDENTIFIED BY '$pw';
+    ALTER USER 'playermap'@'127.0.0.1' IDENTIFIED BY '$pw';
+    GRANT SELECT ON acore_auth.realmlist TO 'playermap'@'127.0.0.1';
+    GRANT SELECT ON acore_auth.account_access TO 'playermap'@'127.0.0.1';
+    GRANT SELECT ON acore_auth.uptime TO 'playermap'@'127.0.0.1';
+    GRANT SELECT ON acore_characters.* TO 'playermap'@'127.0.0.1';" || return 1
+  ( umask 077
+    sed -e 's/^\$language *= "english"/$language = "german"/' \
+        -e "s/'PASSWORD'/'$pw'/g" -e "s/= 'root'/= 'playermap'/g" \
+        -e "s/127\.0\.0\.1:3306/127.0.0.1:$SW_DB_PORT/g" \
+        -e "s/= 'auth'/= 'acore_auth'/" -e "s/= 'world'/= 'acore_world'/" -e "s/= 'characters'/= 'acore_characters'/" \
+        "$PM_DIR/config/playermap_config.php.conf" > "$cfg" )
+}
+
+# PHP-Webserver im tmux-Fenster "map". display_errors=0: PHP-8.5-Deprecations landen sonst in den JS-Antworten.
+map_serve() {
+  tmux_win map && tmux kill-window -t "$SW_TMUX:map"
+  tmux new-window -d -t "$SW_TMUX" -n map -c "$PM_DIR" "exec php -d display_errors=0 -d log_errors=1 -S 127.0.0.1:$SW_MAP_PORT"
+  tmux pipe-pane -t "$SW_TMUX:map" -o "cat >> '$SW_HOME/map-console.log'"
+}
+
+# grep ohne -q: sonst SIGPIPE für php -m und pipefail meldet Fehler
+php_mysqli() { php -m 2>/dev/null | grep -ix mysqli >/dev/null; }
+
+ensure_map() { # von cmd_start: nie den Serverstart abbrechen, nur warnen
+  [ "$SW_MAP" = 1 ] || return 0
+  command -v php >/dev/null && php_mysqli || { warn "Playermap übersprungen: PHP fehlt – einmalig '$0 map'."; return 0; }
+  local owner; owner="$(port_owner "$SW_MAP_PORT")"
+  if [ -n "$owner" ]; then
+    tmux_win map && { log "Playermap läuft bereits."; return 0; }
+    warn "Playermap übersprungen: Port $SW_MAP_PORT belegt von $owner."; return 0
+  fi
+  map_setup || { warn "Playermap-Einrichtung fehlgeschlagen."; return 0; }
+  map_serve
+  log "Playermap: http://127.0.0.1:$SW_MAP_PORT/"
+}
+
+cmd_map() {
+  need_brew
+  command -v php >/dev/null || { log "PHP installieren …"; brew install php; }
+  php_mysqli || die "PHP ohne mysqli – 'brew reinstall php'."
+  tmux_has && db_ping || die "Server läuft nicht – erst '$0 start'."
+  map_setup || die "Playermap-Einrichtung fehlgeschlagen."
+  map_serve
+  sleep 1
+  log "Playermap: http://127.0.0.1:$SW_MAP_PORT/  (stoppt mit '$0 stop')"
+  open "http://127.0.0.1:$SW_MAP_PORT/" 2>/dev/null || true
+}
+
+cmd_mysql() { need_brew; exec "$(mysql_bin mysql)" --defaults-extra-file="$(client_cnf)" "$@"; }
+
+cmd_env() {
+  cat <<EOF
+SW_VARIANT    = $SW_VARIANT   (Lock: $(basename "$LOCK"), tmux: $SW_TMUX)
+SW_SERVER_DIR = $SW_SERVER_DIR
+SW_HOME       = $SW_HOME
+  Laufzeit     = $RUN_DIR
+  Quellcode    = $SRC
+  Build        = $BUILD
+  Binaries     = $DIST/bin
+  MySQL-Daten  = $DATADIR
+SW_MYSQL      = $SW_MYSQL
+SW_BOOST      = $SW_BOOST
+EOF
+}
+
+# Charakterkarten für alle Random-Bots (werkzeuge/pbc_cards.py); danach im laufenden Server neu laden
+cmd_cards() {
+  [ "$SW_VARIANT" = pb ] || die "Karten gibt es nur in der Variante pb ('./sw-pb cards')."
+  db_ping || die "MySQL läuft nicht – erst '$0 start'."
+  python3 -I "$REPO_DIR/werkzeuge/pbc_cards.py" --home "$SW_HOME" --mysql "$(mysql_bin mysql)" --cnf "$(client_cnf)" \
+    --model "$SW_PBC_MODEL" "$@" || warn "Nicht alle Karten erzeugt – '$0 cards' nochmal ausführen holt die fehlenden nach."
+  if pgrep -qf "$DIST/bin/worldserver"; then
+    tmux send-keys -t "$SW_TMUX:world" "ollama reload" Enter
+    tmux send-keys -t "$SW_TMUX:world" "chars reload" Enter
+    log "Karten und Persönlichkeiten im laufenden Server neu geladen."
+  fi
+}
+
+usage() {
+  cat <<EOF
+German Unity Core – macOS   (Variante: $SW_VARIANT – NPCBots: ./sw, Playerbots: ./sw-pb)
+
+  $0 deps             Xcode CLT + Homebrew-Pakete installieren
+  $0 build            Quellen exakt nach modules.lock holen und bauen
+  $0 extract          (nur pb) vmaps/mmaps aus dem WoW-Client neu erzeugen   [--force]
+  $0 db-migrate       Windows-MySQL-Datadir kopieren und auf MySQL 8.4 heben  [--force]
+  $0 start            MySQL, authserver, worldserver (+ Playermap) in tmux starten
+  $0 stop             sauber herunterfahren (saveall, shutdown)
+  $0 status           läuft was?
+  $0 console [win]    worldserver-Konsole (oder: auth, mysql)
+  $0 mysql [args]     MySQL-Client
+  $0 map              Playermap einrichten/neu starten + im Browser öffnen (http://127.0.0.1:8090)
+  $0 phase [bracket]  pb: Progression-Phase anzeigen/setzen (off = aus)
+  $0 cards [opts]     pb: mod-pbc-Charakterkarten für alle Bots ohne Karte erzeugen (OpenRouter)
+                      [--limit N] [--names A,B] [--force] [--model M]
+  $0 db-restore-world pb: World-DB auf Stand vor der ersten Progression-Phase zurücksetzen
+  $0 env              Pfade anzeigen
+  $0 all              deps + build + db-migrate
+EOF
+}
+
+# Docker (docker/build.sh, entrypoint.sh) lädt nur die Funktionen
+[ "${SW_LIB_ONLY:-0}" = 1 ] && return 0
+
+case "${1:-}" in
+  deps)       cmd_deps ;;
+  sources)    cmd_sources ;;
+  build)      cmd_build ;;
+  db-migrate) shift; cmd_db_migrate "${1:-}" ;;
+  extract)    shift; cmd_extract "${1:-}" ;;
+  start)      cmd_start ;;
+  stop)       cmd_stop ;;
+  status)     cmd_status ;;
+  console)    shift; cmd_console "${1:-}" ;;
+  mysql)      shift; cmd_mysql "$@" ;;
+  map)        cmd_map ;;
+  phase)      shift; cmd_phase "${1:-}" ;;
+  cards)      shift; cmd_cards "$@" ;;
+  db-restore-world) cmd_db_restore_world ;;
+  env)        cmd_env ;;
+  all)        cmd_deps; cmd_build; cmd_db_migrate ;;
+  *)          usage ;;
+esac

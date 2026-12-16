@@ -1,0 +1,14 @@
+diff -ru a/packages/client/components/client/NotificationsController.ts b/packages/client/components/client/NotificationsController.ts
+--- a/packages/client/components/client/NotificationsController.ts
++++ b/packages/client/components/client/NotificationsController.ts
+@@ -159,7 +159,9 @@
+ 
+   const worker = await navigator.serviceWorker.register(pushWorker, {
+     scope: pwPath + client.user.id,
+-    type: "module",
++    // Silberwacht (SW-808): klassisch statt "module" – Modul-Service-Worker holt der Browser ohne Cookies, hinter dem
++    // Hetzner-Schutz („Privat“) kommt dann 401 statt des Skripts. Der Push-Worker ist ein IIFE ohne import.
++    type: "classic",
+   });
+ 
+   if (!worker) {

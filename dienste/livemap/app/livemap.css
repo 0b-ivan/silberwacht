@@ -1,0 +1,897 @@
+:root {
+  --bg: #14110e; --surface: #1c1813; --surface-2: #2a231b; --line: #f1e6cf22;
+  --text: #cdbfa4; --strong: #f1e6cf; --gold: #e2b04a; --red: #c0392b; --green: #4caf50;
+  --sea: #021c28;
+  font-family: "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+#app { position: relative; height: 100%; overflow: hidden; }
+#map { position: absolute; inset: 0; background: var(--sea); }
+.leaflet-container { background: var(--sea); font: inherit; }
+
+/* Kontinente */
+#continents {
+  position: absolute; top: 12px; left: 56px; z-index: 1000;
+  display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 380px);
+}
+#continents button {
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  background: rgba(20, 17, 14, .88); color: var(--strong);
+  border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px;
+}
+#continents button[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
+#continents button .n { color: var(--text); font-weight: 400; margin-left: 4px; }
+
+/* Seitenleiste */
+#panel {
+  position: absolute; top: 12px; right: 12px; bottom: 44px; width: 300px; z-index: 1000;
+  display: flex; flex-direction: column;
+  background: rgba(20, 17, 14, .92); border: 1px solid var(--line); border-radius: 6px;
+}
+#panel-toggle {
+  position: absolute; top: 6px; left: -46px; width: 38px; height: 34px;
+  font-size: 18px; cursor: pointer; color: var(--strong);
+  background: rgba(20, 17, 14, .92); border: 1px solid var(--line); border-radius: 4px;
+}
+#panel.closed { width: 0; border: 0; }
+#panel.closed #panel-body { display: none; }
+#panel-body { display: flex; flex-direction: column; min-height: 0; height: 100%; padding: 12px; gap: 10px; }
+#summary { font-size: 14px; line-height: 1.4; }
+#summary strong { color: var(--gold); }
+#summary .hint { display: block; font-size: 12px; margin-top: 4px; }
+#search {
+  font: inherit; font-size: 14px; width: 100%; padding: 7px 10px; border-radius: 4px;
+  background: var(--bg); color: var(--strong); border: 1px solid #f1e6cf33;
+}
+#search:focus { outline: none; border-color: var(--gold); }
+#filters { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; }
+#filters input { accent-color: var(--gold); }
+#list { overflow-y: auto; min-height: 0; flex: 1; margin: 0 -12px; padding: 0 12px; }
+#list h3 {
+  font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--gold);
+  margin: 12px 0 4px; font-weight: 600;
+}
+#list button {
+  display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; cursor: pointer;
+  font: inherit; font-size: 13px; color: var(--text); background: none; border: 0;
+  border-radius: 4px; padding: 4px 6px;
+}
+#list button:hover, #list button.following { background: var(--surface-2); color: var(--strong); }
+#list .name { color: var(--strong); font-weight: 600; }
+#list .meta { margin-left: auto; font-size: 12px; white-space: nowrap; }
+#list .empty { font-size: 13px; padding: 4px 6px; }
+.swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+
+/* Statuszeile */
+#status {
+  position: absolute; left: 12px; bottom: 12px; z-index: 1000; font-size: 12px;
+  background: rgba(20, 17, 14, .88); border: 1px solid var(--line); border-radius: 4px; padding: 5px 10px;
+}
+#status.stale { color: #ffb4a8; border-color: #c0392b88; }
+
+/* Marker */
+.lm-dot { border-radius: 50%; border: 1px solid rgba(0, 0, 0, .7); }
+.lm-bot .lm-dot { width: 8px; height: 8px; opacity: .85; }
+.lm-player .lm-dot { width: 14px; height: 14px; border: 2px solid var(--gold); box-shadow: 0 0 8px var(--gold); }
+.lm-dead .lm-dot { opacity: .35; }
+/* Nachtspuk-Geister: blass, durchscheinend, flackernd */
+.lm-ghost .lm-dot { width: 14px; height: 14px; background: rgba(205, 232, 255, .55); border: 2px solid rgba(225, 242, 255, .9);
+  box-shadow: 0 0 12px 3px rgba(170, 215, 255, .8); animation: lm-spuk 3.2s ease-in-out infinite; }
+.lm-ghost .lm-label { color: #d6ecff; font-style: italic; text-shadow: 0 0 6px rgba(150, 200, 255, .9); }
+.lm-ghost-swatch { background: rgba(205, 232, 255, .6) !important; box-shadow: 0 0 6px rgba(170, 215, 255, .9); }
+@keyframes lm-spuk { 0%, 100% { opacity: .35; transform: scale(.9); } 50% { opacity: .95; transform: scale(1.1); } }
+.lm-combat .lm-dot { box-shadow: 0 0 0 3px rgba(192, 57, 43, .7); }
+.lm-label {
+  position: absolute; left: 50%; top: -18px; transform: translateX(-50%);
+  white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--strong);
+  text-shadow: 0 0 3px #000, 0 0 3px #000; pointer-events: none;
+}
+.lm-zone {
+  white-space: nowrap; font-family: Vollkorn, Georgia, serif; font-size: 15px; font-weight: 600;
+  color: #f1e6cfcc; text-shadow: 0 0 4px #000, 0 0 2px #000; pointer-events: none;
+  transform: translate(-50%, -50%); display: inline-block;
+}
+.zones-off .lm-zone { display: none; }
+/* Gebietskarte: Schaltknopf mit Abstand zu den Kontinenten, Karte weich einblenden */
+#continents .lm-zonemap-btn { margin-left: 10px; }
+.lm-zonemap { animation: lm-zonemap-in .35s ease-out; }
+@keyframes lm-zonemap-in { from { opacity: 0; } }
+
+/* Popup */
+.leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--surface); color: var(--text); }
+.leaflet-popup-content-wrapper { border: 1px solid var(--line); border-radius: 6px; }
+.leaflet-popup-content { margin: 10px 14px; font-size: 13px; line-height: 1.5; }
+.leaflet-popup-content b { color: var(--strong); font-size: 15px; }
+.leaflet-popup-content .tag {
+  display: inline-block; font-size: 11px; border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; margin-left: 4px;
+}
+.leaflet-popup-content button {
+  margin-top: 6px; font: inherit; font-size: 12px; cursor: pointer; color: var(--gold);
+  background: none; border: 1px solid var(--gold); border-radius: 3px; padding: 2px 8px;
+}
+.leaflet-container a.leaflet-popup-close-button { color: var(--text); }
+.leaflet-bar a { background: var(--surface); color: var(--strong); border-bottom-color: var(--line); }
+.leaflet-bar a:hover { background: var(--surface-2); }
+.leaflet-control-attribution { display: none; }
+
+#continents .kurz { display: none; }
+/* Handy (seit 2026-11-20): Reiter oben in einer wischbaren Zeile, Zoom unten rechts, Seitenleiste als Blatt von unten */
+@media (max-width: 700px) {
+  #continents { left: 0; right: 0; top: 0; bottom: auto; max-width: none; flex-wrap: nowrap; overflow-x: auto; gap: 6px;
+    padding: 10px 10px 8px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    background: linear-gradient(rgba(14, 18, 26, .92), rgba(14, 18, 26, 0)); }
+  #continents::-webkit-scrollbar { display: none; }
+  #continents button { flex: none; padding: 7px 11px; border-radius: 999px; font-size: 13px; }
+  #continents .lang { display: none; }
+  #continents .kurz { display: inline; }
+  .leaflet-top.leaflet-left { top: auto; bottom: 64px; left: auto; right: 10px; }
+  .leaflet-top.leaflet-left .leaflet-control { margin: 0; }
+  #status { display: none; }
+  #panel { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: 62%; border-radius: 14px 14px 0 0;
+    border-bottom: 0; box-shadow: 0 -8px 24px rgba(0, 0, 0, .5); }
+  #panel.closed { width: auto; height: 48px; border: 1px solid var(--line); border-bottom: 0; }
+  #panel-body { padding-top: 46px; }
+  #panel-toggle { position: absolute; top: 0; left: 0; right: 0; width: 100%; height: 46px; border: 0; border-radius: 14px 14px 0 0;
+    background: transparent; font-size: 0; color: var(--strong); }
+  #panel-toggle::before { content: ''; position: absolute; top: 7px; left: 50%; width: 38px; height: 4px; margin-left: -19px;
+    border-radius: 2px; background: rgba(241, 230, 207, .35); }
+  #panel-toggle::after { content: 'Liste & Filter  ▴'; font-size: 14px; font-weight: 600; letter-spacing: .02em; line-height: 52px; }
+  #panel-toggle[aria-expanded="true"]::after { content: 'Karte  ▾'; }
+}
+
+/* SW-198: Instanzen, Schlachtfelder, Arenen – Portal-Abzeichen am Eingang, nur wenn jemand drin ist */
+.lm-inst-icon { overflow: visible; }
+.lm-inst {
+  position: absolute; left: 0; top: 0; transform: translate(-50%, -50%);
+  display: flex; align-items: center; gap: 3px; padding: 1px 6px 1px 4px; border-radius: 10px; cursor: pointer;
+  background: rgba(20, 17, 14, .88); border: 1px solid #9b6bd699; box-shadow: 0 1px 5px #000a; white-space: nowrap;
+}
+.lm-inst-raid { border-color: #e67e2299; }
+.lm-inst-schlachtfeld { border-color: #d9534f99; }
+.lm-inst-arena { border-color: #e2b04a99; }
+.lm-inst-spieler { box-shadow: 0 0 0 2px #f4d68c66, 0 1px 5px #000a; }   /* echte Spieler drin */
+.lm-inst svg { display: block; }
+.lm-inst-n { font-size: 11px; font-weight: 700; color: var(--strong); line-height: 16px; }
+.lm-inst-stufe { color: #9a9a9a; }
+.lm-inst-hinweis { font-size: 11px; color: #b9b2a6; }
+/* SW-694: Schlachtfelder und Arenen im Infofenster */
+.lm-bg { margin-top: 6px; min-width: 300px; }
+.lm-bg + .lm-bg { border-top: 1px solid rgba(255,255,255,.12); padding-top: 6px; }
+.lm-bg-runde { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #b9b2a6; }
+.lm-bg-status { font-size: 13px; }
+.lm-bg-stand { font-size: 22px; font-weight: 700; line-height: 1.3; }
+.lm-bg-stand small { font-size: 12px; font-weight: 400; color: #b9b2a6; }
+.lm-bg-a { color: #6fa8ff; }
+.lm-bg-h { color: #ff7a6a; }
+.lm-bg-seiten { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; margin-top: 4px; font-size: 12px; }
+.lm-bg-kopf { font-weight: 700; border-bottom: 1px solid rgba(255,255,255,.12); margin-bottom: 2px; }
+.lm-bg-kopf small { font-weight: 400; color: #b9b2a6; }
+.lm-bg-zeile { display: flex; gap: 4px; white-space: nowrap; }
+.lm-bg-zeile .lm-bg-wert { margin-left: auto; color: #d8d2c6; font-variant-numeric: tabular-nums; }
+.lm-bg-tot { opacity: .5; }
+.lm-bg-fuss { font-size: 10px; color: #8f887c; margin-top: 3px; }
+
+/* Hauptstädte und Belagerungen */
+.lm-city-icon { overflow: visible; }
+.lm-city {
+  position: absolute; left: 0; bottom: 10px; transform: translateX(-50%);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 6px;
+  white-space: nowrap; cursor: pointer; padding: 3px 8px; border-radius: 4px;
+  background: rgba(20, 17, 14, .85); border: 1px solid var(--line); box-shadow: 0 2px 6px #0008;
+}
+.lm-city::after {
+  content: ''; position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%);
+  border: 6px solid transparent; border-bottom: 0; border-top-color: rgba(20, 17, 14, .85);
+}
+.lm-alliance { border-color: #3b7dd899; }
+.lm-horde { border-color: #c0392b99; }
+.lm-city-name { font-family: Vollkorn, Georgia, serif; font-weight: 700; font-size: 13px; color: var(--strong); }
+.lm-city-n {
+  font-size: 11px; font-weight: 700; color: var(--bg); background: var(--gold);
+  border-radius: 9px; padding: 0 6px; line-height: 16px;
+}
+.lm-city-siege { flex-basis: 100%; text-align: center; font-size: 11px; font-weight: 700; color: #ffb4a8; }
+.lm-siege { border-color: #c0392b; animation: lm-pulse 1.6s ease-in-out infinite; }
+@keyframes lm-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(192, 57, 43, .7); }
+  50% { box-shadow: 0 0 0 8px rgba(192, 57, 43, 0); }
+}
+@media (prefers-reduced-motion: reduce) { .lm-siege { animation: none; } }
+.siege-banner {
+  display: block; width: 100%; margin-top: 8px; text-align: left; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 600; color: #ffb4a8;
+  background: #c0392b22; border: 1px solid #c0392b88; border-radius: 4px; padding: 6px 8px;
+}
+
+/* Tabs */
+#tabs { display: flex; flex-wrap: wrap; gap: 0 2px; border-bottom: 1px solid var(--line); }
+#tabs[hidden] { display: none; }
+#tabs button {
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; color: var(--text);
+  background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 7px; margin-bottom: -1px;
+}
+#tabs button[aria-selected="true"] { color: var(--gold); border-bottom-color: var(--gold); }
+#view-list, #view-stats, #view-profile, #view-feed, #view-top, #view-guilds { display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1; overflow-y: auto; }
+#view-list { overflow: hidden; }
+#view-list[hidden], #view-stats[hidden], #view-profile[hidden], #view-feed[hidden], #view-top[hidden], #view-guilds[hidden] { display: none; }
+#view-stats, #view-profile, #view-feed, #view-top, #view-guilds { margin: 0 -12px; padding: 0 12px 8px; }
+
+/* Statistik */
+.st-h { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); margin: 10px 0 6px; font-weight: 600; }
+.st-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.st-kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; }
+.st-kpi b { display: block; color: var(--strong); font-size: 18px; font-variant-numeric: tabular-nums; }
+.st-kpi span { font-size: 11px; }
+.st-row { display: grid; grid-template-columns: 92px 1fr 34px; align-items: center; gap: 6px; font-size: 12px; margin: 3px 0; }
+.st-row .bar { height: 8px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
+.st-row .bar i { display: block; height: 100%; border-radius: 2px; }
+.st-row .n { text-align: right; font-variant-numeric: tabular-nums; color: var(--strong); }
+.st-faction { display: flex; height: 22px; border-radius: 4px; overflow: hidden; font-size: 12px; font-weight: 600; color: #fff; }
+.st-faction div { display: flex; align-items: center; padding: 0 8px; white-space: nowrap; min-width: 0; }
+.st-zone { all: unset; cursor: pointer; display: grid; grid-template-columns: 1fr 34px; gap: 6px; width: 100%; font-size: 12px; padding: 3px 4px; border-radius: 3px; }
+.st-zone:hover { background: var(--surface-2); color: var(--strong); }
+.st-zone .n { text-align: right; color: var(--strong); }
+
+/* Profil */
+.pf-back { align-self: flex-start; font: inherit; font-size: 12px; cursor: pointer; color: var(--gold); background: none; border: 0; padding: 0; }
+.pf-head h2 { font-family: Vollkorn, Georgia, serif; font-size: 22px; margin: 2px 0 0; line-height: 1.2; }
+.pf-head p { margin: 2px 0; font-size: 13px; }
+.pf-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.pf-actions button {
+  font: inherit; font-size: 12px; cursor: pointer; color: var(--gold);
+  background: none; border: 1px solid var(--gold); border-radius: 3px; padding: 3px 9px;
+}
+.pf-actions button:hover { background: var(--gold); color: var(--bg); }
+.pf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.pf-grid div { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 5px 8px; font-size: 11px; }
+.pf-grid b { display: block; color: var(--strong); font-size: 15px; font-variant-numeric: tabular-nums; }
+.pf-sec { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); margin: 6px 0 -4px; font-weight: 600; }
+.pf-quote { font-style: italic; font-size: 13px; border-left: 2px solid var(--gold); padding-left: 8px; margin: 0; }
+.pf-eq { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+.pf-eq li { display: grid; grid-template-columns: 76px 1fr 26px; gap: 6px; padding: 2px 0; border-bottom: 1px solid var(--line); }
+.pf-eq .slot { color: var(--text); opacity: .8; }
+.pf-eq .il { text-align: right; font-variant-numeric: tabular-nums; }
+.pf-chron h4 { margin: 0 0 4px; font-family: Vollkorn, Georgia, serif; font-size: 15px; color: var(--strong); }
+.pf-chron p { margin: 0; font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; }
+.pf-chron small { display: block; margin-top: 4px; font-size: 11px; }
+.pf-muted { font-size: 12px; opacity: .8; }
+
+/* Nemesis */
+.lm-nemesis {
+  display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
+  font-size: 13px; background: #2a0d0b; border: 2px solid #c0392b; box-shadow: 0 0 10px #c0392b; color: #ffb4a8;
+}
+.nem-far .lm-nemesis { transform: scale(.4); font-size: 0; background: #c0392b; border-color: #2a0d0b; box-shadow: none; }
+
+/* Einbettung (kleine Karte auf der Startseite) */
+.embed #panel, .embed #continents, .embed .leaflet-control-zoom { display: none; }
+.embed #map { cursor: pointer; }
+.embed #status { bottom: 8px; left: 8px; }
+#embed-open {
+  position: absolute; right: 8px; top: 8px; z-index: 1000; font-size: 12px; font-weight: 600; text-decoration: none;
+  color: var(--bg); background: var(--gold); border-radius: 4px; padding: 5px 10px;
+}
+#embed-open[hidden] { display: none; }
+#view-stats > *, #view-profile > *, #view-feed > *, #view-top > *, #view-guilds > * { flex-shrink: 0; }
+
+/* Live-Ereignisse */
+#feed-badge {
+  display: inline-block; min-width: 16px; margin-left: 4px; padding: 0 4px; border-radius: 8px;
+  font-size: 10px; line-height: 16px; text-align: center; color: var(--bg); background: var(--gold);
+}
+#feed-badge[hidden] { display: none; }
+.fd { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 22px 1fr; gap: 2px 8px;
+  width: 100%; padding: 6px 4px; border-bottom: 1px solid var(--line); font-size: 12.5px; line-height: 1.4; }
+.fd:hover { background: var(--surface-2); }
+.fd .ic { grid-row: span 2; display: flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+  border-radius: 50%; background: var(--surface-2); font-size: 12px; }
+.fd .tx b { color: var(--strong); font-weight: 600; }
+.fd .tm { font-size: 11px; opacity: .75; }
+.fd.new { animation: fd-new 2.5s ease-out; }
+@keyframes fd-new { from { background: #e2b04a33; } to { background: transparent; } }
+.fd-filter { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; }
+.fd-filter input { accent-color: var(--gold); }
+
+/* Ping auf der Karte */
+.lm-ping { position: relative; width: 0; height: 0; pointer-events: none; }
+.lm-ping::before, .lm-ping::after {
+  content: ''; position: absolute; left: -16px; top: -16px; width: 32px; height: 32px; border-radius: 50%;
+  border: 3px solid var(--ping, #e2b04a); animation: lm-ping 1.6s ease-out 3; opacity: 0;
+}
+.lm-ping::after { animation-delay: .5s; }
+.lm-ping span {
+  position: absolute; left: 50%; top: -38px; transform: translateX(-50%); white-space: nowrap; font-size: 12px; font-weight: 600;
+  color: var(--strong); background: rgba(20, 17, 14, .9); border: 1px solid var(--ping, #e2b04a); border-radius: 4px; padding: 1px 6px;
+}
+@keyframes lm-ping { 0% { transform: scale(.3); opacity: 1; } 100% { transform: scale(2.2); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .lm-ping::before, .lm-ping::after { animation: none; opacity: 1; } }
+
+/* Bestenliste */
+.tp-cats { display: flex; flex-wrap: wrap; gap: 4px; }
+.tp-cats button { font: inherit; font-size: 12px; cursor: pointer; color: var(--text); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 12px; padding: 2px 9px; }
+.tp-cats button[aria-pressed="true"] { color: var(--bg); background: var(--gold); border-color: var(--gold); }
+.tp-row { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 22px 1fr auto; gap: 6px;
+  align-items: center; width: 100%; padding: 4px; border-radius: 3px; font-size: 13px; }
+.tp-row:hover { background: var(--surface-2); }
+.tp-row .rk { text-align: right; font-variant-numeric: tabular-nums; opacity: .7; }
+.tp-row .v { font-variant-numeric: tabular-nums; color: var(--strong); }
+.tp-row .sub { display: block; font-size: 11px; opacity: .75; }
+
+/* Gilden */
+.gd-row { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px;
+  width: 100%; padding: 6px 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.gd-row:hover, .gd-row.on { background: var(--surface-2); }
+.gd-row b { color: var(--strong); }
+.gd-row .sub { grid-column: 1 / -1; font-size: 11px; opacity: .8; }
+.gd-row .on-n { color: var(--green); font-weight: 600; }
+.hl-on .lm:not(.lm-hl) { opacity: .12; }
+.lm-hl .lm-dot { box-shadow: 0 0 0 2px var(--gold), 0 0 8px var(--gold); }
+
+/* Gegenstands-Tooltip */
+.pf-eq li { cursor: pointer; }
+.pf-eq li.open { background: var(--surface-2); }
+.it-tip { grid-column: 1 / -1; margin: 4px 0 2px; padding: 8px 10px; border-radius: 4px; background: #070a14f2;
+  border: 1px solid #f1e6cf33; font-size: 12px; line-height: 1.5; color: #fff; }
+.it-tip .n { font-weight: 600; font-size: 13px; }
+.it-tip .row { display: flex; justify-content: space-between; gap: 8px; }
+.it-tip .g { color: #1eff00; }
+.it-tip .y { color: #ffd100; }
+
+/* 3D-Ansicht im Profil */
+.pf-model { position: relative; height: 340px; margin: 4px 0 2px; border-radius: 6px; border: 1px solid var(--line);
+  background: radial-gradient(ellipse 60% 60% at 50% 40%, #2a231b, #14110e); display: flex; align-items: center; justify-content: center; }
+.pf-model[hidden] { display: none; }
+.pf-model canvas { border-radius: 6px; }
+.pf-link { font-size: 12px; align-self: center; color: var(--gold); text-decoration: none; }
+.pf-link:hover { text-decoration: underline; }
+
+/* Belagerungsalarm: rote Zone um die Stadt und Hinweis oben auf der Karte */
+.lm-alarm-zone { fill: #c0392b; fill-opacity: .18; stroke: #ff5a45; stroke-width: 2; stroke-dasharray: 6 5; animation: lm-alarm 1.4s ease-in-out infinite; }
+@keyframes lm-alarm { 0%, 100% { stroke-opacity: 1; fill-opacity: .22; } 50% { stroke-opacity: .35; fill-opacity: .06; } }
+#lm-alarm {
+  position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); z-index: 1000; /* oben liegen die Kontinent-Reiter */
+  display: flex; flex-direction: column; gap: 6px; max-width: calc(100% - 120px);
+}
+#lm-alarm[hidden] { display: none; }
+#lm-alarm button {
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; color: #fff; text-align: center;
+  background: repeating-linear-gradient(-45deg, #7d1810 0 12px, #8f1d14 12px 24px);
+  border: 1px solid #e74c3c; border-radius: 4px; padding: 6px 12px; box-shadow: 0 4px 14px rgba(0, 0, 0, .5);
+}
+#lm-alarm b { background: #fff; color: #8f1d14; border-radius: 3px; padding: 0 5px; margin-right: 4px; text-transform: uppercase; font-size: 11px; letter-spacing: .06em; }
+@media (prefers-reduced-motion: reduce) { .lm-alarm-zone { animation: none; } }
+
+/* Markierung für ?ort= (z. B. Kopfgeldbrett) */
+.lm-ort { position: relative; width: 0; height: 0; }
+.lm-ort-ring { position: absolute; left: -18px; top: -18px; width: 36px; height: 36px; border-radius: 50%; border: 3px solid #c0392b;
+  box-shadow: 0 0 0 3px rgba(0,0,0,.5), 0 0 18px rgba(192,57,43,.8); animation: lm-ort-puls 1.6s ease-in-out infinite; }
+.lm-ort b { position: absolute; left: 0; top: 22px; transform: translateX(-50%); white-space: nowrap; padding: .15rem .45rem; border-radius: 4px;
+  font: 700 12px/1.3 system-ui, sans-serif; color: #F1E6CF; background: rgba(20,17,14,.9); border: 1px solid #c0392b; }
+@keyframes lm-ort-puls { 50% { transform: scale(1.25); opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .lm-ort-ring { animation: none; } }
+
+/* Weltansicht (Knopf „Welt“): Kontinentnamen, Mahlstrom, Scherbenwelt-Einschub, Reisen zwischen Kontinenten */
+.lm-world-label {
+  display: inline-block; transform: translate(-50%, -50%); white-space: nowrap; text-align: center; pointer-events: none;
+  font-family: Vollkorn, Georgia, serif; font-variant: small-caps; font-size: 26px; font-weight: 700; letter-spacing: .14em;
+  color: #e9cf8f; text-shadow: 0 0 6px #000, 0 0 2px #000, 0 2px 12px rgba(0, 0, 0, .8);
+}
+.lm-world-label small {
+  display: block; font-size: 12px; font-weight: 600; font-variant: normal; letter-spacing: .03em; color: #cdbfa4cc;
+}
+.lm-world-label.small { font-size: 13px; color: #cdbfa4; letter-spacing: .08em; }
+.lm-world-label.inset { font-size: 17px; letter-spacing: .1em; }
+.lm-world-label.inset small { font-size: 10px; }
+.world-labels-off .lm-world-label { display: none; }
+/* Mahlstrom: vorab gemaltes Bild, nur gedreht (GPU); beim Zoomen angehalten, damit nichts ruckelt */
+/* Seit 28.11. HTML-Ebenen statt SVG (livemap.js maelstromEl): transform/opacity laufen auf der GPU, ohne Neuzeichnen */
+.lm-maelstrom .lm-ms-rauch, .lm-maelstrom .lm-ms-dreh { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+.lm-maelstrom img.lm-ms-dreh { max-width: none; pointer-events: none; user-select: none; }
+.lm-ms-dreh { transform-origin: 50% 50%; will-change: transform; animation: lm-ms-dreh 160s linear infinite; }
+@keyframes lm-ms-dreh { to { transform: rotate(-360deg); } }
+/* Glut: Kreis r = 26 im Feld 200 → 26 % Durchmesser, mittig; Verlauf wie zuvor das SVG-radialGradient */
+.lm-ms-glut { position: absolute; left: 37%; top: 37%; width: 26%; height: 26%; border-radius: 50%; will-change: opacity;
+  background: radial-gradient(circle closest-side, #fff3c0 0%, rgba(255, 176, 74, .9) 35%, rgba(255, 106, 30, 0) 100%);
+  animation: lm-ms-glut 7s ease-in-out infinite; }
+@keyframes lm-ms-glut { 50% { opacity: .75; } }
+.leaflet-zoom-anim .lm-ms-dreh, .leaflet-zoom-anim .lm-ms-glut { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .lm-ms-dreh, .lm-ms-glut { animation: none; } }
+
+/* Neue Weltkarte (seit 2026-11-20): Farben je Zeitalter */
+#app { --zeit-1: #fff1c4; --zeit-2: #e3b856; --zeit-3: #9a6f24; --zeit-raster: rgba(214, 190, 130, .22); --zeit-rahmen: #c9a24e; }
+#app.zeit-tbc { --zeit-1: #eaffd2; --zeit-2: #9be25a; --zeit-3: #3f7a22; --zeit-raster: rgba(160, 230, 120, .18); --zeit-rahmen: #7fc04a; }
+#app.zeit-wotlk { --zeit-1: #ffffff; --zeit-2: #cfe9ff; --zeit-3: #6f93b8; --zeit-raster: rgba(190, 225, 255, .2); --zeit-rahmen: #b8cfe4; }
+/* Kontinentnamen: gesperrte Kapitälchen mit Farbverlauf, feiner Kontur und Zierlinie mit Raute */
+.lm-world-label.kontinent {
+  font-family: Georgia, 'Times New Roman', serif; font-variant: normal; text-transform: uppercase; font-size: var(--welt-schrift, 18px); font-weight: 600;
+  letter-spacing: .32em; line-height: 1.22; padding-left: .32em;
+  background: linear-gradient(180deg, var(--zeit-1), var(--zeit-2) 55%, var(--zeit-3)); -webkit-background-clip: text; background-clip: text;
+  color: transparent; text-shadow: none; -webkit-text-stroke: .5px rgba(8, 14, 20, .55);   /* kein filter: der ruckelt beim Zoomen */
+}
+.lm-world-label.kontinent::after {
+  content: ''; display: block; height: 9px; margin: 6px auto 0; width: 80%;
+  background: linear-gradient(var(--zeit-2), var(--zeit-2)) left center / calc(50% - 10px) 1px no-repeat,
+              linear-gradient(var(--zeit-2), var(--zeit-2)) right center / calc(50% - 10px) 1px no-repeat,
+              linear-gradient(45deg, transparent 35%, var(--zeit-2) 35% 65%, transparent 65%) center / 9px 9px no-repeat;
+  opacity: .8;
+}
+.lm-world-label.kontinent.nether { --zeit-1: #f6ecff; --zeit-2: #cfa8ff; --zeit-3: #7a4ab0; font-size: calc(var(--welt-schrift, 18px) * .85); }
+.lm-world-label.kontinent small {
+  display: block; margin-top: 4px; font-size: max(9px, calc(var(--welt-schrift, 18px) * .45)); font-style: italic; letter-spacing: .02em; text-transform: none; font-weight: 400;
+  color: rgba(224, 200, 255, .8); -webkit-text-fill-color: rgba(224, 200, 255, .8); background: none;
+}
+.lm-world-label.raster { font-family: Georgia, serif; font-variant: normal; font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--zeit-2); opacity: .75; text-shadow: 0 0 4px #000; }
+.lm-raster { stroke: var(--zeit-raster); }
+.lm-rahmen { stroke: var(--zeit-rahmen); stroke-opacity: .85; }
+.lm-rahmen-innen { stroke: var(--zeit-2); stroke-opacity: .45; }
+.world-labels-off .lm-raster, .world-labels-off .lm-rahmen, .world-labels-off .lm-rahmen-innen { display: none; }
+/* Riss im Nether: Farben/Stärken in livemap.js (rissStil); hier nur Portalglut und die Portalreise */
+.lm-portal-glut { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(235,255,200,.95) 0, rgba(120,230,70,.6) 35%, rgba(60,160,40,0) 70%); }
+.lm-portal-glut.blitz { animation: lm-portal-blitz 1.3s ease-out; }
+@keyframes lm-portal-blitz { 0% { transform: scale(1); } 25% { transform: scale(3.2); box-shadow: 0 0 40px 18px rgba(150,255,90,.55); } 100% { transform: scale(1); } }
+.lm-portal-funke { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, #fff 0, #eaffd8 25%, var(--k, #9be25a) 45%, rgba(110,230,70,0) 72%);
+  box-shadow: 0 0 18px 8px rgba(140,240,90,.55), 0 0 40px 16px rgba(90,200,60,.25); animation: lm-funke 0.5s ease-in-out infinite alternate; }
+@keyframes lm-funke { to { transform: scale(1.35); } }
+@media (prefers-reduced-motion: reduce) { .lm-portal-funke, .lm-portal-glut.blitz { animation: none; } }
+.lm-maelstrom { overflow: visible; }
+.lm-inset { stroke: #e2b04a88; stroke-dasharray: 6 6; }
+.lm-journey { animation: lm-journey-dash 1.1s linear infinite; transition: opacity 15s ease-in; }
+@keyframes lm-journey-dash { to { stroke-dashoffset: -26; } }
+.lm-journey.lm-journey-done { opacity: 0; animation: none; }
+.lm-travel .lm-dot { transform: scale(1.7); box-shadow: 0 0 10px 2px rgba(255, 255, 255, .55); opacity: 1; }
+#lm-travel {
+  position: absolute; left: 12px; bottom: 46px; z-index: 1000; width: 330px; max-width: calc(100% - 24px);
+  background: rgba(20, 17, 14, .88); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px;
+}
+#lm-travel[hidden] { display: none; }
+#lm-travel .h { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); font-weight: 600; margin-bottom: 4px; }
+#lm-travel button {
+  display: grid; grid-template-columns: 10px auto 1fr auto; align-items: center; gap: 6px; width: 100%;
+  font: inherit; font-size: 12px; color: var(--text); background: none; border: 0; padding: 2px 0; cursor: pointer; text-align: left;
+}
+#lm-travel button:hover b { color: var(--gold); }
+#lm-travel .swatch { width: 8px; height: 8px; border-radius: 50%; }
+#lm-travel b { color: var(--strong); font-weight: 600; }
+#lm-travel .rt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lm-travel .tm { color: #cdbfa499; font-size: 11px; white-space: nowrap; }
+@media (max-width: 700px) { #lm-travel { display: none; } }
+@media (prefers-reduced-motion: reduce) { .lm-journey { animation: none; } }
+/* Ganz weit draußen (Handy, Zoom < 1,5): Städte nur als kleine Zahl, ohne Namensschild – sonst überdecken sie alles */
+.stadt-klein .lm-city { padding: 1px 4px; bottom: 6px; }
+.stadt-klein .lm-city-name, .stadt-klein .lm-city::after { display: none; }
+.stadt-klein .lm-world-label.small { display: none; }
+.stadt-klein .lm-world-label.kontinent small, .stadt-klein .lm-world-label.kontinent::after { display: none; }
+/* Seewege und Reiserouten der Bots (SW-11): Kurs der Transporter aus seewege.json, Navi-Routen aus sw_navi_route */
+.lm-seeweg { cursor: help; }
+/* Seewege nur bei Benutzung (livemap.js seeNutzung): ein- und langsam wieder ausblenden */
+.lm-seeweg-teil { opacity: 0; transition: opacity 6s ease-in; pointer-events: none; }
+.lm-seeweg-teil.an { opacity: 1; transition: opacity .8s ease-out; }
+.lm-seeweg.lm-seeweg-teil.an, .lm-kai.lm-seeweg-teil.an { pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) { .lm-seeweg-teil, .lm-seeweg-teil.an { transition: none; } }
+.lm-seeweg:hover { stroke-width: 4; stroke-opacity: 1; }
+.leaflet-tooltip.lm-see-tip { background: rgba(20, 17, 14, .92); color: var(--text, #eee); border: 1px solid var(--line, #5a4a30); font-size: 12px; }
+.leaflet-tooltip.lm-see-tip::before { display: none; }
+.lm-navi-hell { filter: drop-shadow(0 0 2px rgba(0, 0, 0, .6)); }
+.lm-navi-ziel { position: absolute; transform: translate(-30%, -100%); font-size: 22px; line-height: 1; color: var(--k, #e2b04a);
+  text-shadow: 0 0 3px #000, 0 0 6px #000; pointer-events: auto; }
+.lm-navi-info { display: inline-block; margin-top: 3px; font-size: 12px; color: #cdbfa4; }
+/* Legende unten an der Karte (SW-11) */
+#lm-legende {
+  /* mittig zwischen Statuszeile (links) und Seitenleiste (rechts) */
+  position: absolute; left: 230px; right: 336px; bottom: 12px; margin: 0 auto; width: max-content; max-width: calc(100% - 566px); z-index: 1000;
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 14px;
+  background: rgba(20, 17, 14, .88); border: 1px solid var(--line); border-radius: 4px; padding: 5px 12px; font-size: 12px;
+}
+#lm-legende .lm-leg { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+#lm-legende .lm-leg-ziel { color: #8e1010; font-size: 15px; line-height: 1; text-shadow: 0 0 2px #f4e7c8; }
+#lm-legende .lm-leg-hinweis { color: #cdbfa499; font-size: 11px; white-space: nowrap; }
+@media (max-width: 700px) {
+  #lm-legende { left: 8px; right: 52px; bottom: 56px; width: auto; max-width: none; gap: 2px 10px; font-size: 10.5px; padding: 4px 8px; }
+  #lm-legende .lm-leg-hinweis { display: none; }
+}
+#lm-legende .lm-leg-art { font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 3px;
+  padding: 1px 5px; margin: -2px -6px; cursor: pointer; }
+#lm-legende .lm-leg-art:hover { border-color: var(--line); background: rgba(255, 255, 255, .05); }
+#lm-legende .lm-leg-art.an { border-color: #d8b25a; background: rgba(216, 178, 90, .16); color: #f4e7c8; }
+#lm-legende .lm-leg-art:focus-visible { outline: 2px solid #d8b25a; outline-offset: 1px; }
+.lm-see-ziel { background: none; border: 0; }
+.lm-see-ziel span { display: inline-block; transform: translate(-50%, -50%); white-space: nowrap; font-size: 11px; font-weight: 600;
+  text-shadow: 0 0 3px #000, 0 0 2px #000; }
+/* SW-20: Schiffe, Zeppeline, Schildkröten in Echtzeit */
+.lm-transport { background: none; border: 0; }
+.lm-transport .lm-tr-bild { transition: transform .4s ease; filter: drop-shadow(0 0 1.5px #000) drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); }
+.lm-transport.lm-tr-links .lm-tr-bild { transform: scaleX(-1); }
+.lm-transport.lm-tr-halt .lm-tr-bild { opacity: .85; }
+.lm-transport.lm-tr-voll .lm-tr-bild { filter: drop-shadow(0 0 1.5px #000) drop-shadow(0 0 4px rgba(244, 214, 140, .9)); }
+.lm-transport svg { display: block; }
+.lm-tr-bahn .lm-tr-bild { transform-origin: 50% 50%; filter: drop-shadow(0 0 1.5px #000) drop-shadow(0 0 3px rgba(169, 182, 196, .8)); }
+.lm-navi-b { stroke-dasharray: 1 5; }
+.lm-bahnhof { background: none; border: 0; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .75)); }
+.lm-leg-bahn { display: inline-flex; align-items: center; gap: 2px; }
+/* Karawanen der Fernhändler (SW-38): Planwagen über dem Händler, leuchtet beim Werben */
+.lm-karawane { background: none; border: 0; }
+.lm-karawane .lm-kw-bild { transition: transform .4s ease; filter: drop-shadow(0 0 1.5px #000) drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); }
+.lm-karawane.lm-tr-links .lm-kw-bild { transform: scaleX(-1); }
+.lm-karawane.lm-kw-wirbt .lm-kw-bild { animation: lm-kw-puls 1.6s ease-in-out infinite; }
+@keyframes lm-kw-puls { 50% { filter: drop-shadow(0 0 1.5px #000) drop-shadow(0 0 7px rgba(244, 214, 140, .95)); } }
+.lm-karawane svg { display: block; }
+.lm-karawane { position: relative; }
+.lm-kw-schild { position: absolute; right: -7px; top: -6px; min-width: 13px; height: 14px; padding: 0 2px; border-radius: 7px 7px 9px 9px; background: #c9a24a; color: #21140a; border: 1px solid #21140a; font: bold 9px/13px sans-serif; text-align: center; box-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+.lm-leg-kw svg { vertical-align: middle; filter: drop-shadow(0 0 1px #000); }
+
+/* Trampelpfade: Ränder und Füllungen je eigene Ebene mit gemeinsamer Deckkraft (keine dunklen Flecken an Überlappungen) */
+.leaflet-lm-pfade-rand-pane { opacity: .7; }
+.leaflet-lm-pfade-pane { opacity: .95; }
+.lm-pflaster { stroke: url(#lm-pflaster-muster); }   /* SW-390: gepflasterte Straßen (Muster in livemap.js pflasterMuster) */
+/* Bots auf Canvas (livemap.js botStil): Zeiger über einem Bot, die Fläche selbst lässt Mausereignisse durch */
+.leaflet-container.lm-ueber-bot { cursor: pointer; }
+/* Bot-Fenster (livemap.js botInfoHtml): Gedanke, Vorhaben, Zuletzt, Kennt, Wesen */
+.lm-bi { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.45; max-width: 260px; }
+.lm-bi > div + div { margin-top: 3px; }
+.lm-bi-gedanke { font-style: italic; color: var(--strong); font-size: 13px; }
+.lm-bi-laedt { opacity: .6; font-style: italic; }
+.lm-bi-k { display: inline-block; min-width: 58px; margin-right: 6px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--gold); opacity: .85; }
+.lm-bi-zeit { opacity: .6; font-size: 11px; white-space: nowrap; }
+.lm-bi-wesen { opacity: .7; font-size: 11.5px; }
+.lm-bi-wesen + .lm-bi-wesen { margin-top: 1px; }
+/* SW-474 Seelenfaden: Stimmung (Punkt rot → gold), Absicht mit Grund, Ziele mit Balken, Meinung über Bekannte */
+.lm-sf-punkt { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; vertical-align: 1px; background: #9a8f7a; }
+.lm-sf-st0 { background: #8e3b2c; } .lm-sf-st1 { background: #b9752e; } .lm-sf-st2 { background: #9a8f7a; }
+.lm-sf-st3 { background: #8fae4a; } .lm-sf-st4 { background: #e0b43c; box-shadow: 0 0 5px rgba(224,180,60,.6); }
+.lm-sf-anlass, .lm-sf-warum { display: block; margin-left: 64px; opacity: .72; font-size: 11.5px; }
+.lm-bi b { font: inherit; font-weight: 600; color: var(--strong); }
+.lm-sf-balken { display: inline-block; position: relative; width: 52px; height: 5px; margin-left: 6px; vertical-align: 1px;
+  border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; }
+.lm-sf-balken i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: inherit; background: var(--gold); }
+.lm-bi-kennt { display: grid; grid-template-columns: 64px 1fr; row-gap: 2px; }
+.lm-bi-kennt .lm-bi-k { grid-row: span 3; margin: 0; padding-top: 1px; }
+.lm-sf-bek { grid-column: 2; }
+.lm-sf-meinung { display: block; opacity: .7; font-size: 11px; }
+/* Beim Folgen: nur der Name (livemap.js popupKurz) */
+.leaflet-popup-content:has(.lm-pop-kurz) { margin: 4px 8px; }
+.lm-pop-kurz { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.lm-pop-kurz b { font-size: 13px; }
+.leaflet-popup-content .lm-pop-kurz button { margin: 0; padding: 0 6px; line-height: 18px; font-size: 12px; }
+.leaflet-popup:has(.lm-pop-kurz) .leaflet-popup-close-button { display: none; }   /* ✕ im kurzen Fenster beendet das Folgen */
+
+/* ================================================================ Rebrush (1.12.2026, SW-253) – Spiel-Look aus dem Asset-Paket des Users
+   Bilder in bilder/ (aus silberwacht-komplett-assets.zip / -erweiterung-v2.zip): Kastenrahmen (9-Teile), Plakette, Knöpfe,
+   Haken, schmaler Rahmen, Zoomknöpfe, Kompass. TBC/WotLK: umgefärbte Rahmen und eigene Plaketten. Schrift Vollkorn aus dem Theme. */
+@font-face { font-family: "Vollkorn"; src: url("/wp-content/themes/sw/assets/fonts/Vollkorn-VariableFont_wght-latin.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
+#app { --rb-kasten: url("bilder/kasten.webp"); --rb-plakette: url("bilder/plakette.webp"); --rb-titel: #f1c463; }
+#app.zeit-tbc { --rb-kasten: url("bilder/tbc-kasten.webp"); --rb-plakette: url("bilder/tbc-plakette.webp"); --rb-titel: #d7b8ff; }
+#app.zeit-wotlk { --rb-kasten: url("bilder/wotlk-kasten.webp"); --rb-plakette: url("bilder/wotlk-plakette.webp"); --rb-titel: #cdeeff; }
+/* Seitenleiste im Kastenrahmen */
+#panel { background: none; border: 16px solid transparent; border-radius: 0; border-image: var(--rb-kasten) 34 fill / 16px stretch;
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, .55)); }
+#panel.closed { border: 0; border-image: none; filter: none; }
+#panel-body { padding: 4px 6px; }
+#summary { font-family: "Vollkorn", Georgia, serif; font-size: 15px; color: var(--strong); }
+#summary strong { color: var(--rb-titel); }
+#tabs button { font-family: "Vollkorn", Georgia, serif; font-weight: 600; }
+#tabs button[aria-selected="true"] { color: var(--rb-titel); border-bottom-color: var(--rb-titel); }
+#list h3 { font-family: "Vollkorn", Georgia, serif; font-size: 13px; letter-spacing: .04em; text-transform: none; color: var(--rb-titel); }
+/* Suche im schmalen Goldrahmen */
+#search { background: rgba(10, 8, 6, .7); border: 8px solid transparent; border-radius: 0; border-image: var(--rb-schmal) 44 fill / 8px stretch; padding: 3px 4px; }
+#search:focus { filter: brightness(1.25) drop-shadow(0 0 4px rgba(241, 196, 99, .6)); }
+/* Filter mit den Haken aus dem Portal */
+#filters input[type="checkbox"] { appearance: none; -webkit-appearance: none; width: 17px; height: 17px; margin: 0 4px 0 0; vertical-align: -3px; cursor: pointer;
+  background: var(--rb-haken-aus, url("bilder/haken-aus.webp")) center / contain no-repeat; }
+#filters input[type="checkbox"]:checked { background-image: var(--rb-haken-an, url("bilder/haken-an.webp")); }
+#filters input[type="checkbox"]:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+/* Kontinent-Reiter: Plakette, gewählter Reiter als Goldknopf */
+#continents button { font-family: "Vollkorn", Georgia, serif; background: none; color: #f2e4c4; border: solid transparent; border-width: 6px 12px; border-radius: 0;
+  border-image: var(--rb-plakette) 22 34 fill / 6px 12px stretch; padding: 2px 4px; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .5)); }
+#continents button[aria-pressed="true"] { border-image: var(--rb-knopf) 0 var(--rb-knopf-s) fill / 0 12px stretch; border-width: 0 12px; padding: 8px 6px; color: #2b1a07; }
+#continents button[aria-pressed="true"] .n { color: #4a3210; }
+#continents button:hover { filter: brightness(1.15) drop-shadow(0 3px 6px rgba(0, 0, 0, .5)); }
+/* Zoomknöpfe aus dem Paket */
+.leaflet-bar { border: 0 !important; box-shadow: none !important; background: none !important; }
+.leaflet-control-zoom a { width: 38px !important; height: 38px !important; border: 0 !important; border-radius: 0 !important; margin-bottom: 4px;
+  background: var(--rb-zoom-in) center / contain no-repeat !important; color: transparent !important; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .55)); }
+.leaflet-control-zoom a.leaflet-control-zoom-out { background-image: var(--rb-zoom-out) !important; }
+.leaflet-control-zoom a:hover { filter: brightness(1.2) drop-shadow(0 3px 6px rgba(0, 0, 0, .55)); }
+.leaflet-control-zoom a.leaflet-disabled { opacity: .55; filter: grayscale(.6) drop-shadow(0 3px 6px rgba(0, 0, 0, .55)); }
+/* Seitenleisten-Knopf, Status und Legende */
+#panel-toggle { background: rgba(10, 8, 6, .8); border: 8px solid transparent; border-radius: 0; border-image: var(--rb-schmal) 44 fill / 8px stretch;
+  width: 44px; height: 40px; color: var(--rb-titel); line-height: 1; padding: 0; }
+#status, #lm-legende { background: none; border: 10px solid transparent; border-radius: 0; border-image: var(--rb-kasten) 34 fill / 10px stretch; padding: 1px 6px; }
+/* Kompass als Zierde unten links (nicht klickbar) */
+#app:not(.embed)::after { content: ""; position: absolute; left: 12px; top: 112px; z-index: 900; width: 76px; height: 78px; pointer-events: none;
+  background: var(--rb-kompass) center / contain no-repeat; opacity: .9; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .6)); }
+@media (max-width: 700px) { #app::after { display: none; } }
+
+/* Kartenpaket des Users (silberwacht-worldmap-assets.zip, 1.12.2026): Steuerung, Kompass, Reise- und Ortssymbole, Namensschilder je Zeitalter */
+#app { --rb-k: "bilder/karte/classic/"; --rb-zoom-in: url("bilder/karte/classic/zoom-in.webp"); --rb-zoom-out: url("bilder/karte/classic/zoom-out.webp");
+  --rb-kompass: url("bilder/karte/classic/kompass.webp"); --rb-schiff: url("bilder/karte/classic/schiff.webp"); --rb-zeppelin: url("bilder/karte/classic/zeppelin.webp");
+  --rb-stadt: url("bilder/karte/classic/stadt.webp"); --rb-nemesis: url("bilder/karte/classic/nemesis.webp"); --rb-schild: url("bilder/karte/classic/schild.webp"); }
+#app.zeit-tbc { --rb-zoom-in: url("bilder/karte/tbc/zoom-in.webp"); --rb-zoom-out: url("bilder/karte/tbc/zoom-out.webp"); --rb-kompass: url("bilder/karte/tbc/kompass.webp");
+  --rb-schiff: url("bilder/karte/tbc/schiff.webp"); --rb-zeppelin: url("bilder/karte/tbc/zeppelin.webp"); --rb-stadt: url("bilder/karte/tbc/stadt.webp");
+  --rb-nemesis: url("bilder/karte/tbc/nemesis.webp"); --rb-schild: url("bilder/karte/tbc/schild.webp"); }
+#app.zeit-wotlk { --rb-zoom-in: url("bilder/karte/wotlk/zoom-in.webp"); --rb-zoom-out: url("bilder/karte/wotlk/zoom-out.webp"); --rb-kompass: url("bilder/karte/wotlk/kompass.webp");
+  --rb-schiff: url("bilder/karte/wotlk/schiff.webp"); --rb-zeppelin: url("bilder/karte/wotlk/zeppelin.webp"); --rb-stadt: url("bilder/karte/wotlk/stadt.webp");
+  --rb-nemesis: url("bilder/karte/wotlk/nemesis.webp"); --rb-schild: url("bilder/karte/wotlk/schild.webp"); }
+/* Schiff und Zeppelin */
+.lm-tr-png { display: block; width: 40px; height: 30px; margin: -3px 0 0 -2px; background: center / contain no-repeat; }
+.lm-tr-png-schiff { background-image: var(--rb-schiff); }
+.lm-tr-png-zeppelin { background-image: var(--rb-zeppelin); }
+/* Nemesis als Totenkopf-Abzeichen */
+.lm-nemesis { width: 26px; height: 26px; font-size: 0; border: 0; border-radius: 0; box-shadow: none; background: var(--rb-nemesis) center / contain no-repeat;
+  filter: drop-shadow(0 0 4px rgba(192, 57, 43, .9)); }
+.nem-far .lm-nemesis { transform: scale(.55); background: var(--rb-nemesis) center / contain no-repeat; }
+/* Hauptstädte: Stadtwappen vor dem Namen */
+.lm-city-name::before { content: ""; display: inline-block; width: 18px; height: 18px; margin-right: 4px; vertical-align: -4px; background: var(--rb-stadt) center / contain no-repeat; }
+/* Überschriften der Seitenleiste auf kleinem Namensschild */
+#list h3 { display: inline-block; margin: 14px 0 6px; padding: 1px 6px; border: solid transparent; border-width: 6px 16px; border-image: var(--rb-schild) 16 40 fill / 6px 16px stretch;
+  color: var(--rb-titel); text-shadow: 0 1px 2px rgba(0, 0, 0, .8); }
+
+/* Nachbesserung (Rückmeldung 1.12.2026): Städteschilder auf den Namensschildern des Pakets, Reise-Kasten gerahmt und über der Legende,
+   Reiter in einer Zeile, Kompass oben links (vorher unten links im Gedränge mit Reise-Kasten und Legende) */
+#app { --rb-namensschild: url("bilder/karte/classic/namensschild.webp"); }
+#app.zeit-tbc { --rb-namensschild: url("bilder/karte/tbc/namensschild.webp"); }
+#app.zeit-wotlk { --rb-namensschild: url("bilder/karte/wotlk/namensschild.webp"); }
+.lm-city { background: none; border: solid transparent; border-width: 9px 24px; border-radius: 0; border-image: var(--rb-namensschild) 16 42 fill / 9px 24px stretch;
+  box-shadow: none; padding: 1px 0; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .7)); }
+.lm-city::after { bottom: -15px; border-top-color: #2a1d10; }
+.lm-city-n { box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); }
+#lm-travel { bottom: 96px; background: none; border: 12px solid transparent; border-radius: 0; border-image: var(--rb-kasten) 34 fill / 12px stretch; padding: 0 4px; }
+#lm-travel .h { font-family: "Vollkorn", Georgia, serif; color: var(--rb-titel); letter-spacing: .03em; text-transform: none; }
+#tabs { flex-wrap: nowrap; gap: 0; }
+#tabs button { font-size: 12.5px; padding: 6px 5px; white-space: nowrap; }
+/* Nachbesserung 2 (Rückmeldung 1.12.2026): Städteschilder kompakt (schmaleres Schild, Zahl in derselben Zeile, kein Wappen),
+   ≡-Knopf ohne dunkles Rechteck hinter dem Rahmen */
+.lm-city { flex-wrap: nowrap; gap: 0 5px; border-width: 5px 13px; border-image-width: 5px 13px; padding: 0 1px; }
+.lm-city::after { bottom: -10px; border-width: 5px; }
+.lm-city-name { font-size: 12px; }
+.lm-city-name::before { display: none; }
+.lm-city-n { font-size: 10px; padding: 0 5px; line-height: 15px; }
+#panel-toggle { background: none !important; }
+
+/* Versalziffern statt Mediävalziffern (0 sah aus wie „o“) */
+#app, #app * { font-variant-numeric: lining-nums; }
+
+/* schmaler Rahmen und Goldknopf je Zeitalter */
+#app { --rb-schmal: url("bilder/rahmen-schmal.webp"); --rb-knopf: url("bilder/knopf-gold.webp"); --rb-knopf-s: 18; }
+#app.zeit-tbc { --rb-schmal: url("bilder/tbc-rahmen-schmal.webp"); --rb-knopf: url("bilder/tbc-button-normal.webp"); --rb-knopf-s: 46; }
+#app.zeit-wotlk { --rb-schmal: url("bilder/wotlk-rahmen-schmal.webp"); --rb-knopf: url("bilder/wotlk-button-normal.webp"); --rb-knopf-s: 46; }
+#app.zeit-tbc #continents button[aria-pressed="true"], #app.zeit-wotlk #continents button[aria-pressed="true"] { color: #f6ead8; text-shadow: 0 1px 3px #000; }
+#app.zeit-tbc #continents button[aria-pressed="true"] .n, #app.zeit-wotlk #continents button[aria-pressed="true"] .n { color: #e6dcc8; }
+
+/* Kartenpaket – Magie und Wegpunkte (Empfehlung des Pakets: Bots bleiben Punkte, Symbole für besondere Orte):
+   Instanzeingänge je Art und Zeitalter, Mondportale, Navi-Ziel und markierte Orte als Pins */
+#app { --rb-inst-dungeon: url("bilder/karte/classic/inst-dungeon.webp"); --rb-inst-raid: url("bilder/karte/classic/inst-raid.webp"); --rb-inst-schlachtfeld: url("bilder/karte/classic/inst-schlachtfeld.webp"); --rb-inst-arena: url("bilder/karte/classic/inst-arena.webp"); --rb-mondportal: url("bilder/karte/classic/mondportal.webp"); --rb-navi: url("bilder/karte/classic/navi.webp"); --rb-ort: url("bilder/karte/classic/ort.webp"); }
+#app.zeit-tbc { --rb-inst-dungeon: url("bilder/karte/tbc/inst-dungeon.webp"); --rb-inst-raid: url("bilder/karte/tbc/inst-raid.webp"); --rb-inst-schlachtfeld: url("bilder/karte/tbc/inst-schlachtfeld.webp"); --rb-inst-arena: url("bilder/karte/tbc/inst-arena.webp"); --rb-mondportal: url("bilder/karte/tbc/mondportal.webp"); --rb-navi: url("bilder/karte/tbc/navi.webp"); --rb-ort: url("bilder/karte/tbc/ort.webp"); }
+#app.zeit-wotlk { --rb-inst-dungeon: url("bilder/karte/wotlk/inst-dungeon.webp"); --rb-inst-raid: url("bilder/karte/wotlk/inst-raid.webp"); --rb-inst-schlachtfeld: url("bilder/karte/wotlk/inst-schlachtfeld.webp"); --rb-inst-arena: url("bilder/karte/wotlk/inst-arena.webp"); --rb-mondportal: url("bilder/karte/wotlk/mondportal.webp"); --rb-navi: url("bilder/karte/wotlk/navi.webp"); --rb-ort: url("bilder/karte/wotlk/ort.webp"); }
+.lm-inst svg { display: none; }
+.lm-inst::before { content: ""; display: block; width: 24px; height: 24px; background: var(--rb-inst-dungeon) center / contain no-repeat; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .8)); }
+.lm-inst-raid::before { background-image: var(--rb-inst-raid); }
+.lm-inst-schlachtfeld::before { background-image: var(--rb-inst-schlachtfeld); }
+.lm-inst-arena::before { background-image: var(--rb-inst-arena); }
+.lm-portal-glut::after { content: ""; position: absolute; inset: 1px; background: var(--rb-mondportal) center / contain no-repeat; }
+.lm-navi-ziel { width: 24px; height: 30px; font-size: 0; transform: translate(-50%, -100%); background: var(--rb-navi) center bottom / contain no-repeat;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .8)); }
+.lm-ort-ring { left: -14px; top: -34px; width: 28px; height: 34px; border: 0; border-radius: 0; background: var(--rb-ort) center bottom / contain no-repeat;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .8)); }
+
+/* Assets v3: Haken je Zeitalter (Kastenrahmen-Bild der Erweiterung v3 ersetzt die Umfärbung über dieselben Dateinamen) */
+#app.zeit-tbc { --rb-haken-an: url("bilder/tbc-haken-an.webp"); --rb-haken-aus: url("bilder/tbc-haken-aus.webp"); }
+#app.zeit-wotlk { --rb-haken-an: url("bilder/wotlk-haken-an.webp"); --rb-haken-aus: url("bilder/wotlk-haken-aus.webp"); }
+
+/* ======================================================================================================================
+   SW-253 Redesign „Eine Festung, drei Zeitalter“ – Weltkarte (UMBAUPLAN §5). Karte, Projektion, Layer und Daten unverändert.
+   Seitenleiste, Status, Legende und Reisefenster: geschlossener schmaler 9-Slice-Rahmen (nur Kante) + ruhig gekachelte Textur
+   statt des auf jede Höhe gestreckten Kastens; Kontinent-Leiste als zusammenhängende Reiter mit dynamischer Breite.
+   ====================================================================================================================== */
+#app { --sw-bg: #17120e; --sw-bg-rgb: 23, 18, 14; --sw-fg: #eddfc7; --sw-accent: #e7ba62; --sw-border: #9f7640;
+  --sw-tile: url("bilder/sw/classic/section-texture.webp"); --sw-frame: url("bilder/sw/classic/card-border-9slice.png"); }
+#app.zeit-tbc { --sw-bg: #15101b; --sw-bg-rgb: 21, 16, 27; --sw-fg: #e9def5; --sw-accent: #a8df59; --sw-border: #7f527f;
+  --sw-tile: url("bilder/sw/tbc/section-texture.webp"); --sw-frame: url("bilder/sw/tbc/card-border-9slice.png"); }
+#app.zeit-wotlk { --sw-bg: #0c1521; --sw-bg-rgb: 12, 21, 33; --sw-fg: #e3edf8; --sw-accent: #8ed8fa; --sw-border: #647e99;
+  --sw-tile: url("bilder/sw/wotlk/section-texture.webp"); --sw-frame: url("bilder/sw/wotlk/card-border-9slice.png"); }
+#panel, #status, #lm-legende, #lm-travel {
+  border: 6px solid var(--sw-border) !important; border-image: var(--sw-frame) 22 / 6px / 0 stretch !important; border-radius: 0 !important;
+  background: linear-gradient(rgba(var(--sw-bg-rgb), .45), rgba(var(--sw-bg-rgb), .45)), var(--sw-tile) 0 0 / 512px 512px, var(--sw-bg) !important; }
+#panel { filter: drop-shadow(0 10px 22px rgba(0, 0, 0, .55)); }
+#panel.closed { border: 0 !important; border-image: none !important; background: none !important; filter: none; }
+#panel-body { padding: 8px 10px; }
+#status, #lm-legende { padding: 4px 10px !important; }
+#lm-travel { padding: 6px 8px !important; }
+/* Hauptstadt-/Nemesis-Überschriften: leichte Plakette 28–32 px, Anzahl rechtsbündig in festen Ziffern */
+#list h3 { min-height: 28px; display: flex; align-items: center; }
+#list .n, #list [class*="anz"], #list li > span:last-child { font-variant-numeric: tabular-nums; }
+/* Suche, Seitenleisten-Knopf: dieselbe geschlossene Kante */
+#search, #panel-toggle { border: 1px solid var(--sw-border) !important; border-image: none !important; border-radius: 4px !important;
+  background: rgba(var(--sw-bg-rgb), .85) !important; }
+#search { min-height: 36px; padding: 6px 10px !important; color: var(--sw-fg); }
+#search:focus { outline: 2px solid var(--sw-accent); outline-offset: 1px; filter: none; }
+/* Kontinent-Reiter: zusammenhängende Leiste, gleiche Mindesthöhe, Breite nach Text, aktiver Reiter klar (Fläche + Kante + Gewicht) */
+#continents { gap: 0 !important; padding: 3px; border: 1px solid var(--sw-border); border-radius: 6px;
+  background: linear-gradient(rgba(var(--sw-bg-rgb), .5), rgba(var(--sw-bg-rgb), .5)), var(--sw-tile) 0 0 / 512px 512px, var(--sw-bg);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .5); }
+#continents button { min-height: 34px; padding: 4px 12px !important; border: 1px solid transparent !important; border-image: none !important; border-radius: 4px !important;
+  background: none !important; color: var(--sw-fg) !important; filter: none !important; white-space: nowrap; font-weight: 600; }
+#continents button + button { margin-left: 2px; }
+#continents button:hover { background: color-mix(in srgb, var(--sw-accent) 12%, transparent) !important; }
+#continents button[aria-pressed="true"] { border-color: var(--sw-accent) !important; background: color-mix(in srgb, var(--sw-accent) 22%, rgba(var(--sw-bg-rgb), .9)) !important;
+  color: var(--sw-fg) !important; padding: 4px 12px !important; box-shadow: inset 0 -2px 0 var(--sw-accent); }
+#continents button[aria-pressed="true"] .n { color: var(--sw-accent) !important; }
+#continents button .n { font-variant-numeric: tabular-nums; }
+#continents button:focus-visible { outline: 2px solid var(--sw-accent); outline-offset: 1px; }
+
+/* ======================================================================================================================
+   SW-330 Weltkarte aufgeräumt (3.12.2026): Karte füllt den Platz (livemap.js: Zoomraster 0,05, schmale Ränder),
+   eine Werkzeugleiste oben links (Kontinente, Gebietskarte, Live), Werkzeugrand links (Zoom, Einpassen, Ebenen),
+   Ebenen-Schalter und Zeichenerklärung im Klappfenster #lm-ebenen statt quer unten und in der Seitenleiste.
+   ====================================================================================================================== */
+#lm-leiste { position: absolute; top: 10px; left: 62px; z-index: 1000; display: flex; align-items: center; gap: 4px; min-width: 0;
+  max-width: calc(100% - 62px - 340px); padding: 3px; border: 1px solid var(--sw-border); border-radius: 6px;
+  background: linear-gradient(rgba(var(--sw-bg-rgb), .5), rgba(var(--sw-bg-rgb), .5)), var(--sw-tile) 0 0 / 512px 512px, var(--sw-bg);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .06); }
+#app:has(#panel.closed) #lm-leiste { max-width: calc(100% - 62px - 120px); }
+#lm-leiste #continents { position: static; max-width: none; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+  padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+#lm-leiste #continents::-webkit-scrollbar { display: none; }
+#continents .lm-zonemap-btn { margin-left: 8px !important; position: relative; }
+#continents .lm-zonemap-btn::before { content: ""; position: absolute; left: -6px; top: 7px; bottom: 7px; width: 1px; background: var(--sw-border); opacity: .7; }
+/* Live-Anzeige: kurzer Punkt mit Wort, Einzelheiten im Titel; rot, wenn keine Daten kommen */
+#lm-leiste #status { position: static; flex: none; display: flex; align-items: center; gap: 7px; min-height: 34px; margin-left: 4px;
+  padding: 0 10px 0 12px !important; border: 0 !important; border-left: 1px solid color-mix(in srgb, var(--sw-border) 70%, transparent) !important;
+  border-image: none !important; border-radius: 0 !important; background: none !important; color: var(--sw-fg); font-size: 12.5px; white-space: nowrap; }
+#lm-leiste #status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #5fd36a; box-shadow: 0 0 0 0 rgba(95, 211, 106, .6);
+  animation: lm-live 2s ease-out infinite; }
+#lm-leiste #status.stale { color: #ffb4a8; }
+#lm-leiste #status.stale::before { background: #e5533f; animation: none; }
+@keyframes lm-live { 70% { box-shadow: 0 0 0 6px rgba(95, 211, 106, 0); } 100% { box-shadow: 0 0 0 0 rgba(95, 211, 106, 0); } }
+@media (prefers-reduced-motion: reduce) { #lm-leiste #status::before { animation: none; } }
+/* Einbettung: nur die Live-Zeile unten links */
+.embed #lm-leiste { top: auto; bottom: 8px; left: 8px; right: auto; max-width: none !important; padding: 2px 4px; }
+@media (max-width: 700px) { .embed #lm-leiste { display: none; } }   /* schmal ohne Live-Zeile, wie vorher */
+.embed #lm-leiste #status { border-left: 0 !important; margin: 0; padding: 0 6px !important; min-height: 24px; }
+
+/* Werkzeugrand: zwei Knöpfe unter + und −, im Stil der Zoomknöpfe (Rahmen, Kachel, Akzentfarbe des Zeitalters) */
+.leaflet-control.lm-werkzeug { display: flex; flex-direction: column; gap: 4px; margin-top: 0; }
+.lm-werkzeug button { width: 38px; height: 38px; padding: 0; display: grid; place-items: center; cursor: pointer; color: var(--sw-accent);
+  border: 2px solid var(--sw-border); border-radius: 7px;
+  background: linear-gradient(rgba(255, 255, 255, .07), rgba(0, 0, 0, .3)), var(--sw-tile) 0 0 / 256px 256px, var(--sw-bg);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .65), inset 0 1px 0 rgba(255, 255, 255, .14), 0 3px 6px rgba(0, 0, 0, .55); }
+.lm-werkzeug button:hover { filter: brightness(1.25); }
+.lm-werkzeug button:focus-visible { outline: 2px solid var(--sw-accent); outline-offset: 2px; }
+.lm-werkzeug button.an { color: var(--sw-bg); background: var(--sw-accent); border-color: color-mix(in srgb, var(--sw-accent) 60%, #000); }
+/* Kompass rückt unter den Werkzeugrand */
+#app:not(.embed)::after { top: 192px; left: 10px; width: 62px; height: 64px; opacity: .85; }
+
+/* Klappfenster „Auf der Karte“: Ebenen (gruppiert) + Zeichenerklärung */
+#lm-ebenen { position: absolute; z-index: 1001; left: 60px; top: 62px; width: 330px; max-height: calc(100% - 76px); overflow-y: auto;
+  padding: 8px 14px 12px; color: var(--sw-fg); overscroll-behavior: contain;
+  border: 6px solid var(--sw-border); border-image: var(--sw-frame) 22 / 6px / 0 stretch;
+  background: linear-gradient(rgba(var(--sw-bg-rgb), .35), rgba(var(--sw-bg-rgb), .35)), var(--sw-tile) 0 0 / 512px 512px, var(--sw-bg);
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, .6)); animation: lm-eb-auf .14s ease-out; }
+#lm-ebenen[hidden] { display: none; }
+@keyframes lm-eb-auf { from { opacity: 0; transform: translateX(-6px); } }
+@media (prefers-reduced-motion: reduce) { #lm-ebenen { animation: none; } }
+.lm-eb-kopf { display: flex; align-items: center; justify-content: space-between; font-family: "Vollkorn", Georgia, serif; font-size: 17px; color: var(--rb-titel); }
+#lm-ebenen-zu { width: 32px; height: 32px; margin-right: -6px; cursor: pointer; font-size: 15px; color: var(--sw-fg); background: none; border: 0; border-radius: 4px; }
+#lm-ebenen-zu:hover { background: rgba(255, 255, 255, .08); }
+#lm-ebenen #filters { display: block; font-size: 13.5px; }
+.lm-eb-gruppe { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+#lm-ebenen h4 { grid-column: 1 / -1; margin: 10px 0 2px; font: 600 11px/1.4 "Fira Sans", system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--sw-accent); opacity: .9; }
+.lm-eb-gruppe label { display: flex; align-items: center; min-height: 30px; cursor: pointer; white-space: nowrap; }
+.lm-eb-gruppe label[hidden] { display: none; }   /* GM-Schalter (Navi-Brennpunkte) bleibt für Gäste verborgen – SW-783 */
+.lm-eb-gruppe label:hover { color: #fff; }
+h4.lm-eb-h { margin-top: 14px !important; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--sw-border) 55%, transparent); }
+#lm-ebenen #lm-legende { position: static; left: auto; right: auto; bottom: auto; margin: 0; width: auto; max-width: none; z-index: auto;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; justify-items: start; align-items: center; font-size: 12.5px;
+  border: 0 !important; border-image: none !important; background: none !important; padding: 2px 0 0 !important; filter: none; }
+#lm-ebenen #lm-legende .lm-leg { white-space: normal; line-height: 1.25; }
+#lm-ebenen #lm-legende .lm-leg svg, #lm-ebenen #lm-legende .lm-leg > span { flex: none; }
+#lm-ebenen #lm-legende .lm-leg-art { margin: -2px -6px; text-align: left; }
+#lm-ebenen #lm-legende .lm-leg-hinweis { grid-column: 1 / -1; white-space: normal; display: block; margin-top: 4px; font-size: 11.5px; }
+
+/* Seitenleiste: volle Höhe (unten keine Legende mehr); zugeklappt ein beschrifteter Knopf statt ≡ allein */
+#panel { top: 10px; bottom: 12px; }
+#lm-travel { bottom: 12px; }
+@media (min-width: 701px) {
+  #panel.closed #panel-toggle { left: auto; right: 0; top: 0; width: auto !important; height: 42px; padding: 0 14px 0 12px !important;
+    display: flex; align-items: center; gap: 8px; font-size: 17px; color: var(--sw-accent);
+    border: 1px solid var(--sw-border) !important; border-radius: 6px !important;
+    background: linear-gradient(rgba(var(--sw-bg-rgb), .5), rgba(var(--sw-bg-rgb), .5)), var(--sw-tile) 0 0 / 512px 512px, var(--sw-bg) !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, .5); }
+  #panel.closed #panel-toggle::after { content: "Liste"; font-family: "Vollkorn", Georgia, serif; font-size: 15px; font-weight: 600; color: var(--sw-fg); }
+  #panel.closed #panel-toggle:hover { filter: brightness(1.15); }
+}
+/* bis Tablet-Breite Kurznamen in der Leiste */
+@media (max-width: 1099px) {
+  #continents .lang { display: none; }
+  #continents .kurz { display: inline; }
+}
+
+/* Handy: Leiste oben als wischbare Reihe, Ebenen-Fenster über die Breite, Seitenleiste als Blatt von unten
+   (die Rahmen-Regeln von SW-253 hatten das Blatt zu einem 44-px-Knopf unten links zusammengedrückt) */
+@media (max-width: 700px) {
+  #lm-leiste { top: 0; left: 0; right: 0; max-width: none !important; padding: 8px 10px 10px; border: 0; border-radius: 0; box-shadow: none;
+    background: linear-gradient(rgba(var(--sw-bg-rgb), .94), rgba(var(--sw-bg-rgb), .7) 70%, rgba(var(--sw-bg-rgb), 0)); }
+  #lm-leiste #status { display: none; }
+  #lm-leiste #continents { gap: 4px !important; }
+  #lm-ebenen { left: 8px; right: 8px; top: 54px; width: auto; max-height: calc(100% - 118px); }
+  .lm-werkzeug button { width: 40px; height: 40px; }
+  #panel { top: auto !important; left: 0; right: 0; bottom: 0; width: auto; max-height: 64%; border-width: 6px 0 0 !important;
+    filter: drop-shadow(0 -8px 18px rgba(0, 0, 0, .55)); }
+  #panel.closed { height: 50px; border-width: 6px 0 0 !important; border-image: var(--sw-frame) 22 / 6px / 0 stretch !important;
+    background: linear-gradient(rgba(var(--sw-bg-rgb), .45), rgba(var(--sw-bg-rgb), .45)), var(--sw-tile) 0 0 / 512px 512px, var(--sw-bg) !important; }
+  #panel-toggle { top: 0; left: 0; right: 0; width: 100% !important; height: 44px !important; border: 0 !important; border-radius: 0 !important;
+    background: transparent !important; font-size: 0; }
+  #panel-toggle::before { top: 5px; }
+  #panel-toggle::after { content: "Liste, Suche & Statistik  ▴"; font-family: "Vollkorn", Georgia, serif; font-size: 15px; font-weight: 600; color: var(--sw-fg); line-height: 50px; }
+  #panel-toggle[aria-expanded="true"]::after { content: "Zur Karte  ▾"; }
+  #panel-body { padding-top: 44px; }
+}
+/* ≡-Knopf auf Höhe der Werkzeugleiste, gleiche Kante; bei langen Namen die Angabe rechts mit … kürzen statt hart abzuschneiden */
+@media (min-width: 701px) {
+  #panel-toggle { top: -6px; height: 42px; }
+}
+#list .meta { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* SW-400 Lebensglut: Landstreicher-Lager als Lagerfeuer-Piktogramm (SVG aus lagerSymbol()) */
+.lm-lager { position: relative; width: 24px; height: 24px; line-height: 0;
+  filter: drop-shadow(0 0 3px rgba(245, 158, 11, .8)) drop-shadow(0 1px 1px rgba(0, 0, 0, .6)); }
+.lm-lager svg { display: block; }
+.lm-lager-leer { opacity: .55; }   /* SW-563: nur jemand unterwegs dorthin */
+.lm-lager-frei { filter: grayscale(.85) brightness(.85); }   /* SW-563: Schlafplatz ohne Feuer */
+.lm-lager b { position: absolute; right: -9px; top: -6px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px;
+  background: #2a160b; color: #fde68a; font: 700 10px/15px system-ui, sans-serif; text-align: center; filter: none; }
+.lm-lager-leg { display: inline-block; width: 16px; height: 16px; vertical-align: middle; margin-right: 4px; }
+#lm-leg-lager[hidden], #f-lager-l[hidden] { display: none !important; }
+.lm-leg-mehr { color: #fde68a; font-size: .85em; margin-left: .3em; }
+/* SW-408 Lebensglut im Bot-Fenster: Balken in Glutfarbe, gleitet vom alten zum neuen Wert; das Flackern läuft beim
+   Anfachen schnell nach rechts, beim Abbrennen langsam und matt zurück. Phase/Verzögerung setzt livemap.js je Zeichnen. */
+.lm-bi-glut { display: flex; align-items: center; gap: 6px; }
+.lm-bi-glut .lm-bi-k { margin-right: 0; }
+.lm-glut { position: relative; flex: 1; max-width: 150px; height: 8px; border-radius: 4px; background: #0000005c;
+  box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.lm-glut-kalt { --glut-farbe: #9b3417; }
+.lm-glut-matt { --glut-farbe: #c8641f; }
+.lm-glut-warm { --glut-farbe: #e0912c; }
+.lm-glut-hell { --glut-farbe: #f2c14e; }
+.lm-glut-fill { position: absolute; left: 0; top: 0; bottom: 0; width: var(--bis); overflow: hidden; border-radius: inherit;
+  background: linear-gradient(90deg, #4a1208, var(--glut-farbe)); box-shadow: 0 0 6px var(--glut-farbe);
+  animation: lm-glut-gleiten 1.2s cubic-bezier(.2, .7, .2, 1) var(--gleit, 0s) both; }
+.lm-glut-fill::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, #ffe6b070, transparent)
+  no-repeat; background-size: 45% 100%; animation: lm-glut-flackern var(--dauer, 2.4s) linear var(--phase, 0s) infinite; }
+.lm-glut-ab .lm-glut-fill::after { animation-direction: reverse; opacity: .45; }
+.lm-glut-zahl { min-width: 18px; text-align: right; color: var(--strong); font-size: 12px; }
+.lm-glut-pfeil { font-size: 9px; color: #b5472a; }
+.lm-glut-auf ~ .lm-glut-pfeil { color: var(--gold); }
+.lm-glut-text { margin-left: 64px; margin-top: 1px !important; opacity: .75; font-size: 11.5px; }
+@keyframes lm-glut-gleiten { from { width: var(--von); } to { width: var(--bis); } }
+@keyframes lm-glut-flackern { from { background-position: -80% 0; } to { background-position: 180% 0; } }
+@media (prefers-reduced-motion: reduce) { .lm-glut-fill { animation: none; } .lm-glut-fill::after { animation: none; opacity: 0; } }
+/* SW-408 in der Seitenleiste: Balken über die volle Breite, ohne Vorspalte */
+.pf-glut .lm-bi-glut .lm-bi-k { display: none; }
+.pf-glut .lm-glut { max-width: none; height: 10px; border-radius: 5px; }
+.pf-glut .lm-glut-zahl { font-size: 15px; min-width: 24px; }
+.pf-glut .lm-glut-pfeil { font-size: 11px; }
+.pf-glut .lm-glut-text { margin-left: 0; margin-top: 3px; font-size: 13px; }
+/* SW-417 eigene Glut echter Spieler */
+.pf-privat { margin-left: .4em; font-size: .78em; text-transform: none; letter-spacing: 0; opacity: .6; font-weight: 400; }
+.lm-glut-bonus { opacity: .8; }
+.lm-glut-bonus.an { color: var(--gold); opacity: 1; }
+
+/* Ortsmarkierung neu (Wunsch des Users 05.12., SW-427): Der Pin steckte durch Reste der alten Ring-Markierung (box-shadow,
+   Puls-Skalierung) in einem dunklen Kasten. Jetzt: Pin frei mit Schatten, ein weicher Puls als Ring am Boden unter der Spitze,
+   Beschriftung als Namensschild wie die Städte. */
+.lm-ort-ring { box-shadow: none !important; animation: lm-ort-schwebe 2.4s ease-in-out infinite !important; left: -17px !important; top: -37px !important;
+  width: 34px !important; height: 42px !important; z-index: 1; }
+.lm-ort::before, .lm-ort::after { content: ""; position: absolute; left: -20px; top: -7px; width: 40px; height: 14px; border-radius: 50%;
+  border: 2px solid #e7ba62; box-shadow: 0 0 10px rgba(231, 186, 98, .7); opacity: 0; animation: lm-ort-boden 2.4s ease-out infinite; }
+.lm-ort::after { animation-delay: 1.2s; }
+.lm-ort b { top: 12px !important; padding: 1px 0 !important; border-radius: 0 !important; background: none !important;
+  border: solid transparent !important; border-width: 9px 24px !important; border-image: var(--rb-namensschild) 16 42 fill / 9px 24px stretch !important;
+  font: 700 13px/1.3 Vollkorn, Georgia, serif !important; color: var(--strong, #f1e6cf) !important; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .7)); }
+@keyframes lm-ort-schwebe { 50% { transform: translateY(-3px); } }
+@keyframes lm-ort-boden { 0% { transform: scale(.35); opacity: .95; } 100% { transform: scale(1.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .lm-ort-ring, .lm-ort::before, .lm-ort::after { animation: none !important; } .lm-ort::before { opacity: .8; transform: none; } }

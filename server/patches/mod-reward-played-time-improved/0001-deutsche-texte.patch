@@ -1,0 +1,47 @@
+mod-reward-played-time-improved: Spieler-Texte (Chat + Brief) auf Deutsch.
+Die Meldungen sind im Modul fest auf Englisch einprogrammiert.
+
+diff --git a/src/RewardPlayedTime.cpp b/src/RewardPlayedTime.cpp
+index 8d0642a..a2272d7 100644
+--- a/src/RewardPlayedTime.cpp
++++ b/src/RewardPlayedTime.cpp
+@@ -46,8 +46,8 @@ class RewardPlayedTime : public PlayerScript
+ public:
+     RewardPlayedTime() : PlayerScript("RewardPlayedTime") { }
+ 
+-    std::string mail_subject = "RewardPlayedTime";
+-    std::string mail_body = "Congratulations! For your hard work you got a reward, keep it up!";
++    std::string mail_subject = "Belohnung für Eure Spielzeit";
++    std::string mail_body = "Glückwunsch! Für Euren Fleiß erhaltet Ihr eine Belohnung – macht weiter so!";
+ 
+     void OnPlayerLogin(Player* player) override
+     {
+@@ -57,7 +57,7 @@ public:
+         }
+         if (modRptiAnnounce)
+         {
+-            ChatHandler(player->GetSession()).PSendSysMessage("This server is running the |cff4CFF00Reward Time Played Improved|r module.");
++            ChatHandler(player->GetSession()).PSendSysMessage("Auf diesem Server gibt es |cff4CFF00Belohnungen für Spielzeit|r: Jede volle Stunde aktiven Spielens bringt Euch ein Geschenk.");
+         }
+ 
+         modRptiTimers[player->GetGUID()] = 0;
+@@ -122,16 +122,16 @@ public:
+             return;
+         }
+ 
+-        ChatHandler(receiver->GetSession()).PSendSysMessage("[|cff4CFF00Reward Time Played Improved|r] Congratulations! For your hard work you got a reward!");
++        ChatHandler(receiver->GetSession()).PSendSysMessage("[|cff4CFF00Spielzeit-Belohnung|r] Glückwunsch! Für Euren Fleiß erhaltet Ihr eine Belohnung!");
+ 
+         if (modRptiAddToBag) {
+             if (receiver->IsInWorld() && receiver->AddItem(itemId, 1))
+             {
+                 return;
+             }
+-            ChatHandler(receiver->GetSession()).PSendSysMessage("[|cff4CFF00Reward Time Played Improved|r] Oh no! But don't worry, your item is send to your mailbox.");
++            ChatHandler(receiver->GetSession()).PSendSysMessage("[|cff4CFF00Spielzeit-Belohnung|r] Eure Taschen sind voll – keine Sorge, die Belohnung liegt in Eurem Briefkasten.");
+         } else {
+-            ChatHandler(receiver->GetSession()).PSendSysMessage("[|cff4CFF00Reward Time Played Improved|r] Your prize is sent to your mailbox.");
++            ChatHandler(receiver->GetSession()).PSendSysMessage("[|cff4CFF00Spielzeit-Belohnung|r] Eure Belohnung wurde Euch per Post in den Briefkasten geschickt.");
+         }
+ 
+         MailDraft draft(mail_subject, mail_body);

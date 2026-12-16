@@ -1,0 +1,948 @@
+# German Unity Core (Playerbots) als Docker Compose – Ziel: Debian-VM auf Proxmox (läuft auch mit Docker Desktop).
+# Einstellungen: .env (Vorlage .env.example). Start: docker compose up -d   Konsole: docker compose attach world
+name: silberwacht
+
+# SW-562: eine Log-Vorlage für alle Dienste – begrenzt und mit Dienstnamen in jeder Zeile (Label → „attrs“), damit der
+# OpenTelemetry-Sammler (Dienst otel) weiß, woher eine Zeile kommt. Greift beim nächsten Neuanlegen eines Containers.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "100m"
+    max-file: "5"
+    labels: com.docker.compose.service
+
+x-server: &server
+  image: silberwacht-server:latest
+  build:
+    context: server
+    dockerfile: Dockerfile
+    args:
+      JOBS: ${SW_JOBS:-6}
+      SW_LTO: ${SW_LTO:-}       # SW-448: thin = ThinLTO (server/Dockerfile)
+      SW_MARCH: ${SW_MARCH:-}   # SW-448: z. B. x86-64-v3 nur auf wow-01
+  # Entrypoint aus dem gemounteten Repo statt aus dem Image: Änderungen daran brauchen keinen Neubau
+  entrypoint: ["bash", "/sw/repo/entrypoint.sh"]
+  # SW-433: docker logs (Konsole) begrenzen – vorher unbegrenzt; vollständig bleibt alles in logs/Server.log + Errors.log
+  logging: *logging
+  env_file:
+    - path: .env
+      required: false
+  restart: unless-stopped
+
+x-web-db: &web-db
+  logging: *logging
+  depends_on:
+    db:
+      condition: service_healthy
+    db-users:
+      condition: service_completed_successfully
+  restart: unless-stopped
+
+# ---- Schankraum (Chat aus Stoat, Profil „schankraum“): Anker
+x-schankraum-logging: &sr-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "3"
+    labels: com.docker.compose.service
+
+x-schankraum-backend: &sr-backend
+  logging: *sr-logging
+  restart: unless-stopped
+  volumes:
+    - ./dienste/schankraum/Revolt.toml:/Revolt.toml:ro
+    - ./dienste/schankraum/lade-env.sh:/lade-env.sh:ro
+    - ./daten/schankraum:/schankraum:ro
+    - schankraum-werkzeug:/sr:ro
+  environment: &sr-env
+    REVOLT__HOSTS__APP: ${SW_SCHANKRAUM_URL:-http://127.0.0.1/schankraum}
+    REVOLT__HOSTS__API: ${SW_SCHANKRAUM_URL:-http://127.0.0.1/schankraum}/api
+    REVOLT__HOSTS__EVENTS: ${SW_SCHANKRAUM_WS:-ws://127.0.0.1/schankraum}/ws
+    REVOLT__HOSTS__AUTUMN: ${SW_SCHANKRAUM_URL:-http://127.0.0.1/schankraum}/autumn
+    REVOLT__HOSTS__JANUARY: ${SW_SCHANKRAUM_URL:-http://127.0.0.1/schankraum}/january
+    REVOLT__HOSTS__LIVEKIT__WORLDWIDE: ${SW_SCHANKRAUM_WS:-ws://127.0.0.1/schankraum}/livekit
+
+services:
+  # Erzeugt beim ersten Start alle Geheimnisse (DB-Passwörter, Schlüssel) und legt sie dienstweise in das Volume „geheim“.
+  # Jeder Dienst bindet nur seinen eigenen Unterordner ein und lädt /geheim/env. Wert aus .env nur bei der Erstellung.
+  # Einrichtungsschlüssel ablesen: docker compose logs init
+  init:
+    networks: [back]
+    build: dienste/init
+    image: silberwacht-init:latest
+    logging: *logging
+    environment:
+      SW_DB_PASS: ${SW_DB_PASS:-}
+      PLAYERMAP_DB_PASS: ${PLAYERMAP_DB_PASS:-}
+      REGISTER_DB_PASS: ${REGISTER_DB_PASS:-}
+      DASHBOARD_DB_PASS: ${DASHBOARD_DB_PASS:-}
+      CMS_DB_PASS: ${CMS_DB_PASS:-}
+      SW_SOAP_PASS: ${SW_SOAP_PASS:-}
+      SW_SOAP_API_KEY: ${SW_SOAP_API_KEY:-}
+      SW_VERWALTER_KEY: ${SW_VERWALTER_KEY:-}
+      DASHBOARD_JWT_SECRET: ${DASHBOARD_JWT_SECRET:-}
+      DASHBOARD_AGENT_SECRET: ${DASHBOARD_AGENT_SECRET:-}
+      CMS_ADMIN_PASS: ${CMS_ADMIN_PASS:-}
+      SW_WILLKOMMEN_PORT: ${SW_WILLKOMMEN_PORT:-8099}   # nur für den Hinweis im Log
+    volumes:
+      - geheim:/geheim
+      - ./daten/schankraum:/schankraum            # Geheimnisse des Schankraums (nur dessen Dienste lesen sie)
+      - ./daten/nullpunkt/auftraege:/auftraege   # hier legt init einrichtung.offen ab (Website zeigt den Assistenten, die Welt wartet)
+    restart: "no"
+
+  db:
+    networks: [back]
+    image: mysql:8.4
+    logging: *logging
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    command:
+      - --lower-case-table-names=1   # Pflicht: die Repack-DB stammt von Windows (wirkt nur beim ersten Init des Volumes)
+      - --innodb-buffer-pool-size=${SW_INNODB_POOL:-1G}
+      - --max-allowed-packet=64M
+      - --disable-log-bin
+      - --mysqlx=OFF
+      # SW-445: Redo-Log nur 1× pro Sekunde auf Platte (statt je Transaktion) – Risiko ≤1 s Daten nur bei Absturz des
+      # ganzen Rechners, nicht bei Absturz von MySQL. Vom User freigegeben 5.12.2026.
+      - --innodb-flush-log-at-trx-commit=2
+      - --innodb-redo-log-capacity=${SW_REDO_LOG:-512M}   # vorher 100 MB: häufige Checkpoints bei vielen Bot-Schreibvorgängen
+      # performance_schema (MySQL-Messstelle, ~270 MB RAM): Live aus; Staging setzt SW_PERF_SCHEMA=ON in .env (Messwerkzeug)
+      - --performance-schema=${SW_PERF_SCHEMA:-OFF}
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /geheim/MYSQL_ROOT_PASSWORD
+      TZ: ${SW_TZ:-Europe/Berlin}   # wie der worldserver (Dockerfile): NOW() und Zeitstempel in deutscher Zeit
+    volumes:
+      - db:/var/lib/mysql
+      - ./dienste/datenbank/anlegen.sql:/docker-entrypoint-initdb.d/10-anlegen.sql:ro   # legt acore_auth/characters/world/playerbots leer an
+      - type: volume
+        source: geheim
+        target: /geheim
+        read_only: true
+        volume: { subpath: db }
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]   # ohne Passwort: „Access denied“ heißt, der Server lebt
+      interval: 5s
+      retries: 60
+    oom_score_adj: -800   # SW-610: DB wie die Welt vor dem OOM-Killer schützen
+    restart: unless-stopped
+
+  # Einmal-Container: MySQL-Benutzer für Playermap, Registrierung und Dashboard (dienste/datenbank/db-users.sh)
+  db-users:
+    networks: [back]
+    image: mysql:8.4
+    logging: *logging
+    depends_on:
+      db-setup:   # die Spiel-Datenbanken müssen da sein, sonst scheitern die Rechte auf ihre Tabellen
+        condition: service_completed_successfully
+    entrypoint: ["bash", "/db-users.sh"]
+    volumes:
+      - ./dienste/datenbank/db-users.sh:/db-users.sh:ro
+      - type: volume
+        source: geheim
+        target: /geheim
+        read_only: true
+        volume: { subpath: db-users }
+    restart: "no"
+
+  # Willkommensseite: zeigt den Einrichtungsschlüssel, solange die Einrichtung offen ist (dienste/willkommen).
+  # Nur auf 127.0.0.1 dieses Rechners erreichbar (http://127.0.0.1:8099); auf einem entfernten Rechner per SSH-Tunnel oder `docker compose run --rm --no-deps init schluessel`.
+  willkommen:
+    networks: [back]
+    build: dienste/willkommen
+    image: silberwacht-willkommen:latest
+    logging: *logging
+    environment:
+      SW_WEB_PORT: ${SW_WEB_PORT:-80}
+    ports:
+      - "127.0.0.1:${SW_WILLKOMMEN_PORT:-8099}:8080"
+    volumes:
+      - ./daten/nullpunkt/auftraege:/auftraege:ro
+      - type: volume
+        source: geheim
+        target: /geheim
+        read_only: true
+        volume: { subpath: willkommen }
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    restart: on-failure   # beendet sich mit Exit 0, sobald die Einrichtung abgeschlossen ist, und bleibt dann aus
+
+  # Einmal-Dienst: legt die Spiel-Datenbanken an und spielt Basis, Updates und unsere SQL-Korrekturen ein (offizielles dbimport),
+  # setzt Realm-Adresse und -Namen. Läuft bei jedem `up` (idempotent). auth und world starten erst danach.
+  db-setup:
+    networks: [back]
+    <<: *server
+    command: ["dbimport"]
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./server:/sw/repo:ro
+      - ./VERSION:/VERSION:ro   # eine Quelle für die Silberwacht-Version
+      - logs:/sw/server/logs
+      - type: volume
+        source: geheim
+        target: /geheim
+        read_only: true
+        volume: { subpath: db-setup }
+      - ./daten/einstellungen:/einstellungen:ro   # Werte aus dem Einrichtungsassistenten
+    restart: "no"
+
+  auth:
+    networks: [back]
+    <<: *server
+    command: ["auth"]
+    depends_on:
+      db-setup:
+        condition: service_completed_successfully
+    ports:
+      - "${SW_AUTH_PORT:-3724}:3724"   # Außenport frei wählbar; im Stack heißt der Dienst „auth“ (Port 3724)
+    volumes:
+      - ./server:/sw/repo:ro
+      - ./VERSION:/VERSION:ro   # eine Quelle für die Silberwacht-Version
+      - logs:/sw/server/logs
+      - type: volume
+        source: geheim
+        target: /geheim
+        read_only: true
+        volume: { subpath: auth }
+      - ./daten/einstellungen:/einstellungen:ro   # Werte aus dem Einrichtungsassistenten
+    healthcheck:
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/3724"]
+      interval: 5s
+      start_period: 5m
+      retries: 60
+
+  world:
+    networks: [front, back]
+    healthcheck:
+      test: ["CMD-SHELL", "[ -f /auftraege/einrichtung.offen ] || bash -c 'exec 3<>/dev/tcp/127.0.0.1/8085'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 600s
+    <<: *server
+    command: ["world"]
+    depends_on:
+      auth:
+        condition: service_healthy
+      db-setup:
+        condition: service_completed_successfully
+    stdin_open: true   # Konsole: docker compose attach world (raus: Ctrl-p Ctrl-q)
+    tty: true
+    stop_grace_period: 3m
+    # SW-610: bei Speichermangel nicht die Welt opfern (OOM-Kill 08.12. 16:14) – erst Nebenprozesse
+    oom_score_adj: -800
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # Ollama auf dem Docker-Host (nur bei SW_*_PROVIDER=ollama)
+    ports:
+      - "${SW_WORLD_PORT:-8085}:8085"   # Welt-Port außen (Hetzner-Tunnel: 8086), innen immer 8085
+      - "${SW_VOICE_PORT:-3724}:${SW_VOICE_PORT:-3724}/udp"   # mod-voicechat (Port innen = außen, der Client bekommt ihn mitgeteilt)
+    # SOAP (7878) und mod-pbc-Web (8501) nur im Compose-Netz; 8501 geht über den web-Container (/begleiter/)
+    environment:
+      SW_VOICE_PORT: ${SW_VOICE_PORT:-3724}
+      SW_PBC_WEB_PORT: 8501
+      # SW-445: jemalloc (statisch im worldserver) gibt freien Speicher im Hintergrund und schneller ans System zurück
+      MALLOC_CONF: ${SW_MALLOC_CONF:-background_thread:true,dirty_decay_ms:5000,muzzy_decay_ms:5000}
+      SW_SPIELER_CHAT: ${SW_SPIELER_CHAT:-0}   # SW-79: Spieler-Block in pbc und ollama-chat (1 = an; braucht sw_spieler + Funktion „spieler“)
+    volumes:
+      - ./server:/sw/repo:ro
+      - ./VERSION:/VERSION:ro   # eine Quelle für die Silberwacht-Version
+      - ./daten/charaktere:/sw/pbc/characters
+      - ./daten/wissen-artikel:/sw/wdb-artikel:ro   # eigene Fassung der Wissensdatenbank-Artikel (Wissensdatenbank.lua nimmt sie, wenn vorhanden)
+      - pbc:/sw/pbc
+      - logs:/sw/server/logs
+      - ${SW_REPACK_DATA:-./daten/welt}/dbc:/sw/data/dbc:ro
+      - ${SW_REPACK_DATA:-./daten/welt}/maps:/sw/data/maps:ro
+      - ${SW_REPACK_DATA:-./daten/welt}/Cameras:/sw/data/Cameras:ro
+      - ${SW_MAPS_DATA:-./daten/welt}/vmaps:/sw/data/vmaps:ro
+      - ${SW_MAPS_DATA:-./daten/welt}/mmaps:/sw/data/mmaps:ro
+      - ./daten/nullpunkt/auftraege:/auftraege:ro   # liegt dort einrichtung.offen, wartet die Welt auf den Einrichtungsassistenten
+      - ./daten/einstellungen:/einstellungen:ro   # Werte aus dem Einrichtungsassistenten
+      - type: volume
+        source: geheim
+        target: /ki
+        read_only: true
+        volume: { subpath: ki }
+      - type: volume
+        source: geheim
+        target: /geheim
+        read_only: true
+        volume: { subpath: world }
+
+  # ---------------------------------------------------------------- Web (alles über den web-Container)
+  map:
+    networks: [front, back]
+    healthcheck:
+      test: ["CMD-SHELL", "c=$$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/); [ \"$$c\" -lt 500 ]"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    <<: *web-db
+    build: dienste/playermap
+    image: silberwacht-playermap:latest
+    environment:
+      SW_REALM_ADDRESS: ${SW_REALM_ADDRESS:-127.0.0.1}
+    volumes:
+      - type: volume
+        source: geheim
+        target: /geheim
+        read_only: true
+        volume: { subpath: map }
+
+  register:
+    networks: [front, back]
+    healthcheck:
+      test: ["CMD-SHELL", "c=$$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/); [ \"$$c\" -lt 500 ]"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    <<: *web-db
+    build: dienste/register
+    image: silberwacht-register:latest
+    entrypoint: ["bash", "-c", ". /geheim/env; exec docker-php-entrypoint \"$$@\"", "--"]   # Geheimnisse laden, dann der übliche PHP-Start
+    command: ["apache2-foreground"]
+    volumes:
+      - type: volume
+        source: geheim
+        target: /geheim
+        read_only: true
+        volume: { subpath: register }
+    environment:
+      REGISTER_BASEURL: ${REGISTER_BASEURL:-http://${SW_REALM_ADDRESS:-localhost}:8092}
+      SW_REALM_ADDRESS: ${SW_REALM_ADDRESS:-127.0.0.1}
+      REGISTER_TITLE: ${REGISTER_TITLE:-Silberwacht}
+      REGISTER_REALM_NAME: ${REGISTER_REALM_NAME:-Silberwacht}
+      REGISTER_TEMPLATE: ${REGISTER_TEMPLATE:-icecrown}
+      REGISTER_CAPTCHA_TYPE: ${REGISTER_CAPTCHA_TYPE:-0}
+      REGISTER_CAPTCHA_KEY: ${REGISTER_CAPTCHA_KEY:-}
+      REGISTER_CAPTCHA_SECRET: ${REGISTER_CAPTCHA_SECRET:-}
+      REGISTER_SHOW_ONLINE: ${REGISTER_SHOW_ONLINE:-0}
+      REGISTER_SHOW_TOP: ${REGISTER_SHOW_TOP:-0}
+      REGISTER_SMTP_HOST: ${REGISTER_SMTP_HOST:-}
+      REGISTER_SMTP_PORT: ${REGISTER_SMTP_PORT:-587}
+      REGISTER_SMTP_USER: ${REGISTER_SMTP_USER:-}
+      REGISTER_SMTP_PASS: ${REGISTER_SMTP_PASS:-}
+      REGISTER_SMTP_FROM: ${REGISTER_SMTP_FROM:-}
+
+  dashboard:
+    networks: [front, back]
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3001/', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    <<: *web-db
+    build: dienste/dashboard
+    image: silberwacht-dashboard:latest
+    environment:
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_USER: dashboard
+      AUTH_DB: acore_auth
+      WORLD_DB: acore_world
+      CHARACTERS_DB: acore_characters
+      DASHBOARD_DB: acore_dashboard
+      PORT: 3001
+      AGENT_PORT: 3002
+      WORLDSERVER_HOST: world
+      WORLDSERVER_PORT: 8085
+      AUTHSERVER_HOST: auth
+      AUTHSERVER_PORT: 3724
+      SOAP_HOST: world
+      SOAP_PORT: 7878
+      SOAP_USER: ${SW_SOAP_USER:-SOAPADMIN}
+      SW_LOG_DIR: /sw/logs
+      OTEL_DATEI: /otel/alle.jsonl   # SW-562: Konsole › Dienste (OpenTelemetry-Sammler)
+      CONFIG_PATH: /configs
+      BACKUP_PATH: /backups
+      PDUMP_OUTPUT_PATH: /backups/pdump
+      DBC_PATH: /dbc
+      DISCORD_WEBHOOK_URL: ${DASHBOARD_DISCORD_WEBHOOK:-}
+      TZ: ${SW_TZ:-Europe/Berlin}   # sonst UTC: feste Zeitpläne und Zeitstempel eine Stunde daneben
+      FRONTEND_URL: ${SW_SITE_URL:-http://127.0.0.1}   # erlaubter Origin (sonst CORS-Warnungen im Log)
+      SW_NP_DIR: /srv/nullpunkt-auftraege
+    volumes:
+      - ./daten/schankraum:/schankraum:ro   # Schankraum-Geheimnisse/Halle: die Dienste lesen sie bei Bedarf (sw_sr_env / envLesen)
+      - logs:/sw/logs:ro
+      - dashboard-web:/web
+      - ${SW_BACKUP_DIR:-./daten/sicherungen}:/backups
+      - ./server/konfig:/configs:ro   # Basis-Configs nur lesen (Verwaltung › Konfiguration zeigt, was gilt); Änderungen gehören in die Git-Dateien bzw. overrides
+      - ./server/overrides/pb:/srv/overrides:ro   # Seite „Bot-Wirtschaft“: zeigt den Dateiwert inkl. Override (playerbots.conf)
+      - ${SW_REPACK_DATA:-./daten/welt}/dbc:/dbc:ro
+      - ${SW_LIVEMAP_TILES:-./daten/karten-kacheln}:/srv/livemap/tiles:ro   # appearance.json für die 3D-Ansicht
+      - ${SW_NULLPUNKT_DIR:-./daten/nullpunkt}/auftraege:/srv/nullpunkt-auftraege   # Seite „Sicherungen“: Aufträge für werkzeuge/sw-tabularasa.sh
+      - ./daten/schankraum:/srv/schankraum   # Schankraum: Zustand und Aufträge der Verwaltung
+      - ./dienste/schankraum/grundgeruest.json:/srv/schankraum-vorlage.json:ro
+      - ./dienste/web/wartung:/srv/wartung:ro   # Server-Steuerung → Website-Wartung: Zustand lesen (schreiben nur über Aufträge)
+      - otel:/otel:ro   # SW-562: Konsole › Dienste liest otel:/alle.jsonl
+      - type: volume
+        source: geheim
+        target: /geheim
+        read_only: true
+        volume: { subpath: dashboard }
+
+  # WordPress-CMS (azerothcore/acore-cms) auf :80. Registrierung dort legt den Spiel-Account per SOAP an.
+  # Admin: http://<IP>/wp-admin mit CMS_ADMIN_USER/CMS_ADMIN_PASS aus .env
+  cms:
+    networks: [front, back]
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 9000) ? 0 : 1);"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    <<: *web-db
+    build: dienste/cms
+    image: silberwacht-cms:latest
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_NAME: acore_cms
+      WORDPRESS_DB_USER: cms
+      WORDPRESS_DB_PASSWORD_FILE: /geheim/WORDPRESS_DB_PASSWORD   # offizielles Image liest den Wert aus der Datei (auch für wp-cli und php-fpm)
+      SW_REALM_ADDRESS: ${SW_REALM_ADDRESS:-127.0.0.1}
+      SW_REALM_PUBLIC_ADDRESS: ${SW_REALM_PUBLIC_ADDRESS:-}   # öffentlicher Name (sw-site.php schreibt Adressen um)
+      CMS_URL: ${CMS_URL:-}
+      CMS_TITLE: ${CMS_TITLE:-Silberwacht}
+      CMS_REALM_NAME: ${CMS_REALM_NAME:-Silberwacht}
+      CMS_ADMIN_USER: ${CMS_ADMIN_USER:-admin}
+      CMS_ADMIN_EMAIL: ${CMS_ADMIN_EMAIL:-admin@example.com}
+      CMS_PLUGINS: ${CMS_PLUGINS-woocommerce mycred}
+      CMS_POINTS_PER_HOUR: ${CMS_POINTS_PER_HOUR:-10}   # Unity-Marken pro Stunde Spielzeit
+      # Tageszeitung "Azeroth-Kurier" (sw-zeitung.php): Texte und Bilder über OpenRouter
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      SW_OPENROUTER_BASE: ${SW_OPENROUTER_BASE:-}   # leer = https://openrouter.ai/api/v1 (Staging: lokales Ollama)
+      SW_CAIN_OPENROUTER_KEY: ${SW_CAIN_OPENROUTER_KEY:-}   # nur Staging: Fragt Cain direkt an OpenRouter (lokales Modell kann keine Werkzeuge, SW-752)
+      SW_LLM_OR_MODEL: ${SW_LLM_OR_MODEL:-deepseek/deepseek-v4-flash}
+      CMS_NEWS_TEXT_MODEL: ${CMS_NEWS_TEXT_MODEL:-}
+      CMS_NEWS_IMAGE_MODEL: ${CMS_NEWS_IMAGE_MODEL:-google/gemini-2.5-flash-image}
+      CMS_NEWS_IMAGES: ${CMS_NEWS_IMAGES:-3}            # KI-Bilder pro Ausgabe (0 = keine)
+      CMS_NEWS_HOUR: ${CMS_NEWS_HOUR:-6}                # Erscheinen um … Uhr
+      CMS_SOAP_USER: ${SW_SOAP_USER:-SOAPADMIN}
+      SW_REDIS_HOST: ${SW_REDIS_HOST-redis}   # SW-668: Objekt-Cache (dienste/cms/object-cache.php); leer = aus, Transients wieder in MariaDB
+      WP_REDIS_PREFIX: "cms:"                   # Schlüssel der Website; „wp cache flush“ löscht nur diese
+    volumes:
+      - ./daten/schankraum:/schankraum:ro   # Schankraum-Geheimnisse/Halle: die Dienste lesen sie bei Bedarf (sw_sr_env / envLesen)
+      - cms:/var/www/html
+      - ./VERSION:/VERSION:ro   # eine Quelle für die Silberwacht-Version
+      - ${SW_LIVEMAP_TILES:-./daten/karten-kacheln}:/srv/livemap/tiles:ro   # meta.json/portal.json (Namen für Karte und Portal)
+      - ./server/lua_scripts/Wissensdatenbank:/srv/wissensdatenbank:ro   # Git-Fassung der Artikel (Kapitel.lua, Artikel.lua); die Website bearbeitet ihre eigene Kopie unten (Spiel liest sie live)
+      - ./daten/wissen-artikel:/srv/wdb-artikel   # eigene Fassung der Artikel (schreibbar); das Spiel liest sie mit
+      - pbc:/srv/pbc:ro   # http.key: Website stellt Tokens für die KI-Begleiter aus (sw-apps.php, /begleiter/)
+      - ${SW_STREAM_DIR:-./daten/stream}:/srv/stream:ro   # Client-Pakete: daten/stream/downloads/<Version>/*win*|*mac*|*linux* erkennt die Download-Seite selbst
+      - ${SW_NULLPUNKT_DIR:-./daten/nullpunkt}/auftraege:/srv/nullpunkt-auftraege   # Tabula rasa: Aufträge für werkzeuge/sw-tabularasa.sh (wp-admin)
+      - clientberichte:/srv/clientberichte   # Logs/Abstürze/Systemangaben der Spiel-Clients (features/clientberichte.php) – nur hier eingebunden, nicht öffentlich
+      - ${SW_WISSEN_DIR:-./daten/wissen}:/srv/sw-wissen:ro   # Fragt Cain (SW-599): Wissensindex sw_wissen.sqlite + Goldfragen, gebaut von werkzeuge/sw-wissen-bauen.sh (sw-wissen.timer)
+      - type: volume
+        source: geheim
+        target: /geheim
+        read_only: true
+        volume: { subpath: cms }
+      - type: volume
+        source: geheim
+        target: /ki
+        read_only: true
+        volume: { subpath: ki }
+
+  # REST-Vermittler vor SOAP der Welt (dienste/soap-api): nur er kennt das Welt-Passwort, kein Host-Port.
+  # Andere Dienste: http://soap-api:8080/…  mit  Authorization: Bearer <SW_SOAP_API_KEY aus /geheim/env>   (GET / listet die Endpunkte)
+  soap-api:
+    networks: [back]
+    build: dienste/soap-api
+    image: silberwacht-soap-api:latest
+    logging: *logging
+    environment:
+      SOAP_HOST: world
+      SOAP_PORT: 7878
+      SOAP_USER: ${SW_SOAP_USER:-SOAPADMIN}
+    volumes:
+      - type: volume
+        source: geheim
+        target: /geheim
+        read_only: true
+        volume: { subpath: soap-api }
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Verwalter (dienste/verwalter): der eine Ort für alles Zeitgesteuerte und Betriebliche – Zeitplan mit Schalter und Protokoll,
+  # Aufbewahrung alter Sicherungen, Client-Neustart, Plattenwarnung. Kein Host-Port; Dienste sprechen http://verwalter:8080 (GET / listet alles).
+  verwalter:
+    networks: [front, back]   # front: holt /charnews vom Webdienst
+    build: dienste/verwalter
+    image: silberwacht-verwalter:latest
+    logging: *logging
+    environment:
+      SW_DISCORD_WEBHOOK: ${SW_DISCORD_WEBHOOK:-}   # optional: Alarm bei fast voller Platte
+      SW_SOAP_USER: ${SW_SOAP_USER:-SOAPADMIN}   # Spielkonto, das der Verwalter für SOAP anlegt (Passwort aus /geheim)
+      SW_REALM_NAME: ${SW_REALM_NAME:-}              # Vorgaben für den Einrichtungsassistenten
+      SW_REALM_PUBLIC_ADDRESS: ${SW_REALM_PUBLIC_ADDRESS:-}
+      SW_REALM_ADDRESS: ${SW_REALM_ADDRESS:-}
+      SW_GAME_TYPE: ${SW_GAME_TYPE:-}
+      SW_BOTS_MAX_GRENZE: ${SW_BOTS_MAX_GRENZE:-}
+      SW_VOICE: ${SW_VOICE:-}
+      SW_VOICE_PORT: ${SW_VOICE_PORT:-}
+      SW_KI_DA: ${OPENROUTER_API_KEY:+1}                # nur „ist ein KI-Schlüssel gesetzt?“, nie der Schlüssel selbst
+    volumes:
+      - ./daten/sicherungen:/daten/sicherungen
+      - ./daten/nullpunkt:/daten/nullpunkt
+      - ./daten/stream:/daten/stream
+      - verwalter:/zustand
+      - ./daten/nullpunkt/auftraege:/auftraege   # Einrichtung: offen/fertig, Zeitalter-Liste, Vorgaben, Aufträge des Assistenten
+      - ./daten/welt:/welt:ro                    # Wegenetz für die Bereitschaft der Zeitalter
+      - ./daten/schankraum:/schankraum:ro        # sind die Schankraum-Geheimnisse da? (Assistent bietet ihn dann an)
+      - ./daten/einstellungen:/einstellungen     # hier legt der Abschluss die Werte aus dem Assistenten ab
+      - type: volume
+        source: geheim
+        target: /ki
+        volume: { subpath: ki }
+      - ./server/lua_scripts/Wissensdatenbank:/wissen:ro   # Kapiteltexte (Kapitel.lua)
+      - ./server:/server:ro                      # Wörterlisten und Texte für den Wissensindex
+      - ./daten/wowhead:/daten/wowhead:ro         # Almanach: Wowhead-Rohdaten (Symbole), Lore und Wiki-Texte
+      - ./daten/wdb-lore:/daten/wdb-lore:ro
+      - ./daten/wdb-wiki:/daten/wdb-wiki:ro
+      - ./dienste/cms/shop-catalog.json:/almanach/shop-catalog.json:ro   # Shop-Gegenstände bekommen eine Seite
+      - ${SW_WISSEN_DIR:-./daten/wissen}:/index   # hier legt die Aufgabe wissen-index den Index ab (das CMS liest ihn)
+      - type: volume
+        source: geheim
+        target: /geheim
+        read_only: true
+        volume: { subpath: verwalter }
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # SW-668/SW-669: Redis als Zwischenspeicher der Website (WordPress-Objekt-Cache, Transients). Hält nur Kopien:
+  # keine Speicherung auf Platte, das CMS leert seinen Teil bei jedem Start. Fällt Redis aus, läuft die Website weiter
+  # (ohne dauerhaften Cache). Nur im internen Netz, kein Port nach außen.
+  redis:
+    networks: [back]
+    image: redis:8.4-alpine
+    logging: *logging
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--protected-mode", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  # (Der frühere Spiegel sw-zam – nginx-Zwischenspeicher vor wow.zamimg.com – entfällt: Symbole, Modelle und Vorschaubilder
+  # liegen jetzt vollständig in daten/zam-lokal, Caddy liefert /zam/ und /zam3d/ statisch; werkzeuge/zam_lokal*.py)
+
+  web:
+    networks: [front]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "80"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    image: caddy:2.8.4-alpine
+    entrypoint: ["sh", "/lade-env.sh", "geheim-tor.env", "--", "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    logging: *logging
+    depends_on:
+      - cms
+      - register
+      - map
+      - dashboard
+    ports:
+      - "${SW_WEB_BIND:-0.0.0.0}:${SW_WEB_PORT:-80}:80"       # WordPress-CMS
+      - "${SW_REGISTER_BIND:-127.0.0.1}:${SW_REGISTER_PORT:-8092}:8092"   # Registrierung (WoWSimpleRegistration): nur lokal, die Website hat eine eigene
+      - "${SW_MAP_BIND:-127.0.0.1}:${SW_MAP_PORT:-8090}:8090"   # Playermap (alt): nur lokal; die neue Karte ist /karte/ auf der Website
+      - "${SW_ADMIN_BIND:-127.0.0.1}:${SW_ADMIN_PORT:-8091}:8091"   # Admin-UI: nur von diesem Rechner (für LAN SW_ADMIN_BIND=0.0.0.0)
+    volumes:
+      - ./dienste/schankraum/lade-env.sh:/lade-env.sh:ro
+      - ./daten/schankraum:/schankraum:ro
+      - ./dienste/web/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./daten/einstellungen:/einstellungen:ro   # phase.txt/bracket.txt (schreibt der Verwalter: Einrichtung, Zeitalterwechsel)
+      - ./dienste/web/schankraum.caddy:/etc/caddy/schankraum.caddy:ro   # Wege zum Schankraum (ohne laufenden Schankraum: 502/Wartungsseite)
+      - ./dienste/web/wartung:/srv/wartung:ro                             # Wartungsseite bei 502 (stand.json von den Skripten)
+      - dashboard-web:/srv/dashboard:ro
+      - cms:/var/www/html:ro
+      - ./dienste/livemap/app:/srv/livemap/app:ro                        # Weltkarte (Playermap 2.0)
+      - ${SW_LIVEMAP_TILES:-./daten/karten-kacheln}:/srv/livemap/tiles:ro   # Kacheln: werkzeuge/livemap_tiles.py
+      - ${SW_STREAM_DIR:-./daten/stream}:/srv/stream:ro                   # Client-Streaming (WoW.mfil-Teilstücke)
+      - ${SW_ZAM_LOKAL:-./daten/zam-lokal}:/srv/zam-lokal:ro              # Wowhead-Daten lokal (/zam/, /zam3d/): werkzeuge/zam_lokal*.py
+      - caddy:/data
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- KI-Weiche (dienste/ki-weiche/weiche.py)
+  # Steht zwischen Server und OpenRouter: reicht alles durch und antwortet selbst, wenn OpenRouter nicht erreichbar
+  # ist oder das Guthaben fehlt (Bot-Gerede aus gesammelten echten Sätzen, Begleiter mit neutralen Sätzen).
+  # Nur mit Profil:  docker compose --profile ki-weiche up -d ki
+  # Einschalten:     SW_OPENROUTER_BASE=http://ki:8088/v1 in .env, dann world und cms neu erzeugen.
+  # Zustand:         docker compose exec ki wget -qO- http://127.0.0.1:8088/status
+  ki:
+    networks: [back]
+    profiles: [ki-weiche]
+    build:
+      context: ./dienste/ki-weiche
+      dockerfile_inline: |
+        FROM alpine:3
+        RUN apk add --no-cache python3
+        COPY weiche.py /weiche.py
+        # SW-656: /daten muss nobody gehören, sonst schreibt die Weiche weder Last noch Beispiele (leeres Volume übernimmt das)
+        RUN mkdir -p /daten && chown nobody:nobody /daten
+        USER nobody
+        CMD ["python3", "-u", "-I", "/weiche.py"]
+    image: silberwacht-ki-weiche:latest
+    logging: *logging
+    environment:
+      KI_UPSTREAM: ${KI_UPSTREAM:-https://openrouter.ai/api/v1}
+      KI_MODUS: ${KI_MODUS:-auto}
+      KI_DATEN: /daten
+      KI_TAGESGRENZE: ${KI_TAGESGRENZE:-0}   # US-$ je Tag (Einrichtungsassistent SW-2), 0 = keine Grenze
+    volumes:
+      - ki:/daten   # gesammelte Beispiele (beispiele/JJJJ-MM-TT.jsonl) – auch Trainingsdaten fürs eigene Netz
+    restart: unless-stopped
+
+  # SW-562: OpenTelemetry-Sammler – liest die Logs aller Container und der Host-Dienste (Wächter, Nachtneustart) und
+  # schreibt sie nach otel:/alle.jsonl; die Verwaltung zeigt sie unter Konsole › Dienste. Konfiguration:
+  # server/konfig/otel/sammler.yaml. Braucht root für /var/lib/docker/containers (nur lesend), kein Docker-Socket.
+  otel:
+    networks: [back]
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    user: "0"
+    command: ["--config=/etc/sammler/sammler.yaml"]
+    logging: *logging
+    volumes:
+      - ./server/konfig/otel:/etc/sammler:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - ${SW_PROTOKOLLE_DIR:-./daten/protokolle}:/protokolle:ro   # weltwaechter.log, nachtneustart.log, nachtspuk.log (Live: systemd schreibt sie nach /srv/sw; nur diese drei liest der Sammler)
+      - otel:/otel
+    mem_limit: 256m
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Schankraum (Profil schankraum)
+  # Starten: Bau der eigenen Images mit dienste/schankraum/bau.sh (web, backend), Geheimnisse erzeugt init; dann
+  #   docker compose --profile schankraum up -d      (oder COMPOSE_PROFILES=schankraum in .env). Erreichbar unter <Website>/schankraum/
+  # ---------------------------------------------------------------- Datenhaltung (nur im Docker-Netz)
+  # Einmal-Container: legt ein statisches busybox ins Volume – die Stoat-Images (Rust) haben keine Shell, brauchen aber lade-env.sh
+  schankraum-werkzeug:
+    networks: [back]
+    profiles: [schankraum]
+    image: busybox:1.37.0-musl
+    restart: "no"
+    command: ["sh", "-c", "cp /bin/busybox /sr/busybox && chmod 755 /sr/busybox && ln -sf busybox /sr/sleep"]
+    volumes:
+      - schankraum-werkzeug:/sr
+
+  schankraum-db:
+    networks: [back]
+    profiles: [schankraum]
+    image: docker.io/mongo:8
+    logging: *sr-logging
+    restart: unless-stopped
+    volumes:
+      - schankraum-db:/data/db
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+  schankraum-valkey:
+    networks: [back]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    profiles: [schankraum]
+    image: valkey/valkey:9-alpine
+    logging: *sr-logging
+    restart: unless-stopped
+
+  schankraum-rabbit:
+    networks: [back]
+    profiles: [schankraum]
+    image: docker.io/rabbitmq:4
+    logging: *sr-logging
+    restart: unless-stopped
+    hostname: schankraum-rabbit      # RabbitMQ legt seine Daten unter dem Hostnamen ab – fest, sonst neue Daten je Container
+    environment:
+      RABBITMQ_DEFAULT_USER: schankraum
+    entrypoint: ["sh", "/lade-env.sh", "geheim-rabbit.env", "--", "docker-entrypoint.sh"]
+    command: ["rabbitmq-server"]
+    volumes:
+      - ./dienste/schankraum/lade-env.sh:/lade-env.sh:ro
+      - ./daten/schankraum:/schankraum:ro
+      - schankraum-rabbit:/var/lib/rabbitmq
+    healthcheck:
+      test: rabbitmq-diagnostics -q ping
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  schankraum-s3:
+    networks: [back]
+    profiles: [schankraum]
+    image: docker.io/pgsty/silo
+    logging: *sr-logging
+    restart: unless-stopped
+    entrypoint: ["sh", "/lade-env.sh", "geheim-s3.env", "--", "/usr/bin/docker-entrypoint.sh"]
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: schankraum
+    volumes:
+      - ./dienste/schankraum/lade-env.sh:/lade-env.sh:ro
+      - ./daten/schankraum:/schankraum:ro
+      - schankraum-s3:/data
+
+  schankraum-buckets:                 # Einmal-Container: Ablage revolt-uploads anlegen
+    networks: [back]
+    profiles: [schankraum]
+    image: docker.io/pgsty/mc
+    logging: *sr-logging
+    restart: "no"
+    depends_on: [schankraum-s3]
+    entrypoint:
+      - sh
+      - /lade-env.sh
+      - geheim-s3.env
+      - --
+      - /bin/sh
+      - -c
+      - >-
+        until /usr/bin/mc alias set s3 http://schankraum-s3:9000 schankraum "$$MINIO_ROOT_PASSWORD" >/dev/null 2>&1; do echo 'warte auf s3 …'; sleep 1; done; /usr/bin/mc mb --ignore-existing s3/revolt-uploads
+    volumes:
+      - ./dienste/schankraum/lade-env.sh:/lade-env.sh:ro
+      - ./daten/schankraum:/schankraum:ro
+
+  # ---------------------------------------------------------------- Stoat-Dienste
+  schankraum-api:
+    networks: [front, back]
+    profiles: [schankraum]
+    <<: *sr-backend
+    entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-backend.env", "schankraum.env", "--", "./revolt-delta"]
+    # Eigener Bau (tools/schankraum_bau.sh backend <tag>): Upstream v0.16.5 + schankraum/patches/backend
+    image: sw-schankraum-api:${SW_SCHANKRAUM_BAU:-c8}
+    # ID der Haupthalle (tools/schankraum_grundgeruest.py schreibt sie, nicht geheim) – SW-701
+    depends_on:
+      schankraum-werkzeug: { condition: service_completed_successfully }
+      schankraum-db: { condition: service_healthy }
+      schankraum-valkey: { condition: service_started }
+      schankraum-rabbit: { condition: service_healthy }
+
+  schankraum-events:
+    networks: [front, back]
+    profiles: [schankraum]
+    <<: *sr-backend
+    entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-backend.env", "schankraum.env", "--", "./revolt-bonfire"]
+    image: ghcr.io/stoatchat/events:v0.16.5
+    depends_on:
+      schankraum-werkzeug: { condition: service_completed_successfully }
+      schankraum-db: { condition: service_healthy }
+      schankraum-valkey: { condition: service_started }
+
+  schankraum-autumn:
+    networks: [front, back]
+    profiles: [schankraum]
+    <<: *sr-backend
+    entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-backend.env", "schankraum.env", "--", "./revolt-autumn"]
+    image: ghcr.io/stoatchat/file-server:v0.16.5
+    depends_on:
+      schankraum-werkzeug: { condition: service_completed_successfully }
+      schankraum-db: { condition: service_healthy }
+      schankraum-buckets: { condition: service_completed_successfully }
+
+  schankraum-january:
+    networks: [front, back]
+    profiles: [schankraum]
+    <<: *sr-backend
+    entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-backend.env", "schankraum.env", "--", "./revolt-january"]
+    image: ghcr.io/stoatchat/proxy:v0.16.5
+    depends_on:
+      schankraum-werkzeug: { condition: service_completed_successfully }
+
+  schankraum-crond:
+    networks: [back]
+    profiles: [schankraum]
+    <<: *sr-backend
+    entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-backend.env", "schankraum.env", "--", "./revolt-crond"]
+    image: ghcr.io/stoatchat/crond:v0.16.5
+    depends_on:
+      schankraum-werkzeug: { condition: service_completed_successfully }
+      schankraum-db: { condition: service_healthy }
+
+  schankraum-pushd:
+    networks: [back]
+    profiles: [schankraum]
+    <<: *sr-backend
+    entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-backend.env", "schankraum.env", "--", "./revolt-pushd"]
+    image: ghcr.io/stoatchat/pushd:v0.16.5
+    depends_on:
+      schankraum-werkzeug: { condition: service_completed_successfully }
+      schankraum-db: { condition: service_healthy }
+      schankraum-rabbit: { condition: service_healthy }
+
+  schankraum-voice:
+    networks: [front, back]
+    profiles: [schankraum]
+    <<: *sr-backend
+    entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-backend.env", "schankraum.env", "--", "./revolt-voice-ingress"]
+    image: sw-schankraum-voice:${SW_SCHANKRAUM_BAU:-c8}   # eigener Bau seit SW-706 (Patch 0008: RabbitMQ-Wächter)
+    depends_on:
+      schankraum-werkzeug: { condition: service_completed_successfully }
+      schankraum-db: { condition: service_healthy }
+      schankraum-rabbit: { condition: service_healthy }
+
+  # Sprache/Video: Signal über Caddy (/schankraum/livekit), Medien direkt über diese Ports (live: über Hetzner, Konzept 12.1)
+  schankraum-livekit:
+    networks: [front, back]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "7880"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    profiles: [schankraum]
+    image: ghcr.io/stoatchat/livekit-server:v1.9.14
+    logging: *sr-logging
+    restart: unless-stopped
+    depends_on:
+      schankraum-valkey: { condition: service_started }
+      schankraum-werkzeug: { condition: service_completed_successfully }
+    entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-livekit.env", "--", "/livekit-server"]
+    command: ["--node-ip", "${SW_SCHANKRAUM_NODE_IP:-127.0.0.1}"]
+    environment:
+      # Einstellungen hier statt in einer Datei, damit TURN live per .env angeht (SW-706, docs/schankraum-sprache.md).
+      # TURN: UDP 3479 + TCP 5349. SW_SCHANKRAUM_TURN_EXTERN_TLS=true: TLS endet vorher (Hetzner, Port 443), hier kommt TCP an.
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          use_external_ip: false
+          port_range_start: ${SW_SCHANKRAUM_RTC_VON:-51000}   # 50000–50100/7881/3478 sind auf Hetzner belegt (andere Stoat, Nextcloud Talk), SW-706
+          port_range_end: ${SW_SCHANKRAUM_RTC_BIS:-51100}
+          tcp_port: 7882
+        redis:
+          address: schankraum-valkey:6379
+        turn:
+          enabled: ${SW_SCHANKRAUM_TURN:-false}
+          domain: "${SW_SCHANKRAUM_TURN_DOMAIN:-}"
+          udp_port: 3479
+          tls_port: 5349
+          external_tls: ${SW_SCHANKRAUM_TURN_EXTERN_TLS:-false}
+        room:
+          max_participants: ${SW_SCHANKRAUM_SPRACHE_MAX:-8}
+        webhook:
+          api_key: schankraum
+          urls:
+            - "http://schankraum-voice:8500/worldwide"
+    volumes:
+      - ./dienste/schankraum/lade-env.sh:/lade-env.sh:ro
+      - ./daten/schankraum:/schankraum:ro
+      - schankraum-werkzeug:/sr:ro
+    ports:
+      - "${SW_SCHANKRAUM_MEDIA_BIND:-127.0.0.1}:7882:7882"
+      - "${SW_SCHANKRAUM_MEDIA_BIND:-127.0.0.1}:${SW_SCHANKRAUM_RTC_VON:-51000}-${SW_SCHANKRAUM_RTC_BIS:-51100}:${SW_SCHANKRAUM_RTC_VON:-51000}-${SW_SCHANKRAUM_RTC_BIS:-51100}/udp"
+      - "${SW_SCHANKRAUM_MEDIA_BIND:-127.0.0.1}:3479:3479/udp"
+      - "${SW_SCHANKRAUM_MEDIA_BIND:-127.0.0.1}:5349:5349"
+
+  # Web-App: Upstream am festen Stand, gebaut für den Unterpfad /schankraum/
+  schankraum-web:
+    networks: [front, back]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "5000"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    profiles: [schankraum]
+    image: sw-schankraum-web:${SW_SCHANKRAUM_WEB:-c50}   # Bau: dienste/schankraum/bau.sh web (Upstream am festen Stand + unsere Patches)
+    logging: *sr-logging
+    restart: unless-stopped
+    environment:
+      VITE_HOST: ${SW_SCHANKRAUM_HOST:-127.0.0.1}
+      VITE_API_URL: ${SW_SCHANKRAUM_URL:-http://127.0.0.1/schankraum}/api
+
+  # Website-Caddy bekommt die /schankraum/-Wege dazu (Caddyfile importiert schankraum*.caddy, fehlt die Datei: nichts)
+  # Ausweis-Tor (SW-700) im CMS: bis zum nächsten CMS-Bau hier eingehängt (init.sh kopiert /opt/guc-* beim Start)
+  schankraum-abgleich:
+    networks: [back]
+    profiles: [schankraum]
+    image: python:3.13-alpine
+    logging: *sr-logging
+    restart: unless-stopped
+    depends_on: [schankraum-api]
+    entrypoint: ["sh", "/lade-env.sh", "geheim-tor.env", "schankraum.env", "--"]
+    command: ["python3", "-u", "/werk/dienste/schankraum/grundgeruest.py", "--dienst"]
+    environment:
+      SW_REPO: /werk
+      PYTHONDONTWRITEBYTECODE: "1"
+      TZ: Europe/Berlin
+    volumes:
+      - ./dienste/schankraum/lade-env.sh:/lade-env.sh:ro
+      - ./daten/schankraum:/schankraum:ro
+      - ./dienste/schankraum:/werk/dienste/schankraum:ro
+      - ./dienste/cms/theme-sw/features/app-icon-512.png:/werk/dienste/cms/theme-sw/features/app-icon-512.png:ro
+      - ./daten/schankraum:/werk/daten/schankraum
+  # Brücke Spiel ↔ Chat (SW-704, C5a): liest/schreibt guc-redis (Dienst redis aus compose.yaml, gleiches Standardnetz),
+  # spricht mit der Chat-API und der Website. Läuft leer, bis data/schankraum/einstellungen.json "bruecke": true setzt.
+  schankraum-bruecke:
+    networks: [back]
+    profiles: [schankraum]
+    image: python:3.13-alpine
+    logging: *sr-logging
+    restart: unless-stopped
+    depends_on: [schankraum-api]
+    entrypoint: ["sh", "/lade-env.sh", "geheim-tor.env", "schankraum.env", "--"]
+    command: ["python3", "-u", "/werk/dienste/schankraum/bruecke.py"]
+    environment:
+      SW_REPO: /werk
+      PYTHONDONTWRITEBYTECODE: "1"
+      TZ: Europe/Berlin
+      SW_REDIS_HOST: redis
+      SW_WEBSITE_OEFFENTLICH: ${SW_WEBSITE_OEFFENTLICH:-}
+    volumes:
+      - ./dienste/schankraum/lade-env.sh:/lade-env.sh:ro
+      - ./daten/schankraum:/schankraum:ro
+      - ./dienste/schankraum:/werk/dienste/schankraum:ro
+      - ./daten/schankraum:/werk/daten/schankraum
+  # C9 (SW-709): Virenprüfung für Uploads; der Dateidienst (autumn) fragt clamd über files.clamd_host (schankraum/Revolt.toml).
+  # Signaturen im Volume schankraum-clamav (freshclam aktualisiert selbst). Erster Start lädt ~250 MB; bis ClamAV bereit ist, vergehen bis zu ~10 min (der Dateiserver wartet darauf).
+  schankraum-clamav:
+    networks: [back]
+    profiles: [schankraum]
+    image: clamav/clamav-debian:1.4
+    logging: *sr-logging
+    restart: unless-stopped
+    environment:
+      CLAMAV_NO_MILTERD: "true"
+    volumes:
+      - schankraum-clamav:/var/lib/clamav
+  # Verwaltung, Seite „Schankraum“: liest den Zustand, schreibt Einstellungen und Aufträge
+
+volumes:
+  schankraum-werkzeug:
+  schankraum-clamav:
+  schankraum-db:
+  schankraum-rabbit:
+  schankraum-s3:
+  geheim:
+  db:
+  verwalter:
+  clientberichte:
+  pbc:
+  logs:
+  dashboard-web:
+  cms:
+  caddy:
+  ki:
+  otel:
+
+# Zwei Netze: front = was der Webdienst (Caddy, von außen erreichbar) ansprechen darf, back = Datenbank, Redis, Spielserver und alles Interne.
+# Dienste mit Verbindung nach beiden (CMS, Welt, Chat-Oberfläche …) stehen in beiden; der Webdienst erreicht so weder Datenbank noch Redis.
+networks:
+  front:
+  back:
