@@ -298,9 +298,9 @@ function sw_bp_command(string $char, string $subject, string $text): string {
 function sw_bp_send(string $char, string $subject, string $text) {
     $cmd = sw_bp_command($char, $subject, $text);
     if ($cmd === '') return 'notfound';
-    if (!class_exists('\ACore\Manager\ACoreServices')) return 'offline: acore-cms fehlt';
+    if (!function_exists('sw_soap')) return 'offline: sw_soap fehlt';
     try {
-        $res = (string) \ACore\Manager\ACoreServices::I()->getServerSoap()->executeCommand($cmd);
+        $res = sw_soap($cmd);
     } catch (Throwable $e) {
         return 'offline: ' . mb_substr($e->getMessage(), 0, 120);
     }

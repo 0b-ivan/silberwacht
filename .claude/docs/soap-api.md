@@ -24,8 +24,8 @@ Abgelehnt: Steuerzeichen/Zeilenumbrüche im Befehl, `server shutdown`, `account 
 `dienste/cms/sw-soap.php` stellt `sw_soap(string $befehl): string` bereit (wirft `RuntimeException`). Mit Option `sw_soap_api_key` (aus `SW_SOAP_API_KEY`, gesetzt von `init.sh`)
 läuft der Befehl über `/befehl`; ohne Schlüssel wie bisher über acore-cms (`getServerSoap()->executeCommand`).
 
-## Umstellung der Aufrufer (je einzeln prüfen)
-1. `features/serverstatus.php` – Code umgestellt, Test gegen laufenden Vermittler offen
-2. `features/tickets.php` (`sw_tk_soap`) → 3. `features/botpost.php` → 4. `features/erweiterung.php`, `features/aufgaben.php`
-5. `sw-zeitung.php`, `sw-register.php` → 6. Dashboard (`dienste/dashboard`, `docker-agent.js`, `serverplan/*.js`) zuletzt.
+## Umstellung der Aufrufer
+Alle PHP-Aufrufer gehen über `sw_soap()`: `serverstatus.php`, `tickets.php` (`sw_tk_soap`, dadurch auch `aufgaben.php`, `erweiterung.php`), `botpost.php` (`sw_bp_send`).
+`sw-zeitung.php`/`sw-register.php` enthalten keinen eigenen SOAP-Aufruf mehr. Alle Umstellungen sind nur per `php -l` geprüft, ein Test gegen den laufenden Vermittler fehlt noch.
+Offen: Dashboard (`dienste/dashboard`, `docker-agent.js`, `serverplan/*.js`) zuletzt.
 Neue freie Befehle in `soap_api.py` (`ERLAUBT`) eintragen und in `test_soap_api.py` absichern.

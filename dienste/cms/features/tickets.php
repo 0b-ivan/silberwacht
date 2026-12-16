@@ -207,9 +207,9 @@ function sw_tk_verlauf(int $id): array {
 
 // ---------------------------------------------------------------- Ändern: SOAP
 function sw_tk_soap(string $cmd): array {
-    if (!class_exists('\ACore\Manager\ACoreServices')) return [false, 'acore-cms fehlt'];
+    if (!function_exists('sw_soap')) return [false, 'sw_soap fehlt'];
     try {
-        $res = (string) \ACore\Manager\ACoreServices::I()->getServerSoap()->executeCommand($cmd);
+        $res = sw_soap($cmd);
     } catch (Throwable $e) {
         return [false, mb_substr($e->getMessage(), 0, 200)];
     }
