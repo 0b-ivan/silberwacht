@@ -2,8 +2,8 @@
 """Schankraum (SW-701/717): Haupthalle „Silberwacht“ nach dienste/schankraum/grundgeruest.json anlegen und abgleichen.
 
 Aufrufe:
-  python3 dienste/schankraum/grundgeruest.py [--staging]            Vorlage ganz anwenden (vom Mac, über docker exec)
-  python3 dienste/schankraum/grundgeruest.py [--staging] --abgleich Nur Gilden, Sperren und Zustand
+  python3 dienste/schankraum/grundgeruest.py                        Vorlage ganz anwenden (vom Mac, über docker compose exec)
+  python3 dienste/schankraum/grundgeruest.py --abgleich            Nur Gilden, Sperren und Zustand
   python3 /werk/schankraum_grundgeruest.py --dienst               Dauerlauf im Container schankraum-abgleich
 
 - Besitzer der Halle ist der Systemnutzer „Silberwacht“ (Website-ID 0). Seine Sitzung holt das Werkzeug über die
@@ -33,7 +33,6 @@ VORLAGE = REPO / "dienste" / "schankraum" / "grundgeruest.json"
 ENVDATEI = REPO / "daten" / "schankraum" / "schankraum.env"
 ORDNER = REPO / "daten" / "schankraum"
 ZUSTAND, EINSTELLUNGEN, AUFTRAG = ORDNER / "zustand.json", ORDNER / "einstellungen.json", ORDNER / "auftrag.json"
-CN = "stg" if "--staging" in sys.argv else "sw"
 
 # Im Container (Docker-Netz, Geheimnis in der Umgebung) direkt, vom Mac über Caddy bzw. docker exec
 TOR = os.environ.get("SW_SCHANKRAUM_TOR", "")
@@ -68,6 +67,15 @@ def bits(namen):
     return sum(RECHT[n] for n in namen)
 
 
+def tor_aus_datei() -> str:
+    """Tor-Geheimnis vom Mac aus: steht in daten/schankraum/geheim-tor.env (von `init`), nicht mehr in der Umgebung der Container."""
+    datei = ORDNER / "geheim-tor.env"
+    for zeile in datei.read_text().splitlines() if datei.exists() else []:
+        if zeile.startswith("SW_SCHANKRAUM_TOR="):
+            return zeile.split("=", 1)[1].strip()
+    raise SystemExit(f"Tor-Geheimnis fehlt: {datei} (Stack mit `docker compose up` einmal gestartet?)")
+
+
 def anfrage(url, methode="GET", daten=None, koepfe=None, roh=None):
     """HTTP mit JSON; wartet bei Ratenbegrenzung (429, retry_after in ms) und versucht es erneut."""
     koerper = roh if roh is not None else (None if daten is None else json.dumps(daten).encode())
@@ -95,9 +103,10 @@ def mit_tor(pfad, daten=None, koepfe=None):
                        {"X-Sw-Schluessel": TOR, **(koepfe or {})}, roh=None if daten is not None else b"")
     kopf = " ".join(f'--header "{k}: {v}"' for k, v in (koepfe or {}).items())
     post = f"--post-data='{json.dumps(daten)}' --header 'Content-Type: application/json'" if daten is not None else "--post-data="
-    befehl = (f'wget -q -O- {post} --header "X-Sw-Schluessel: $SW_SCHANKRAUM_TOR" {kopf} '
+    befehl = (f'IFS= read -r SW_SCHANKRAUM_TOR; wget -q -O- {post} --header "X-Sw-Schluessel: $SW_SCHANKRAUM_TOR" {kopf} '
               f"http://schankraum-api:14702{pfad}")
-    aus = subprocess.run(["docker", "exec", f"{CN}-web", "sh", "-c", befehl], capture_output=True, text=True, check=True)
+    aus = subprocess.run(["docker", "compose", "exec", "-T", "web", "sh", "-c", befehl],
+                         input=tor_aus_datei() + "\n", cwd=REPO, capture_output=True, text=True, check=True)
     return json.loads(aus.stdout or "null")
 
 
@@ -113,8 +122,8 @@ def website() -> dict:
     """Gilden mit echten Spielern und gesperrte Website-IDs (sw_sr_abgleich() in features/schankraum.php)."""
     if DIENST:
         return anfrage(WEBSITE + "/wp-json/sw/v1/schankraum-abgleich", koepfe={"X-Sw-Schluessel": TOR})
-    aus = subprocess.run(["docker", "exec", f"{CN}-cms", "wp", "--allow-root", "--path=/var/www/html", "eval",
-                          "echo json_encode(sw_sr_abgleich());"], capture_output=True, text=True, check=True)
+    aus = subprocess.run(["docker", "compose", "exec", "-T", "cms", "wp", "--allow-root", "--path=/var/www/html", "eval",
+                          "echo json_encode(sw_sr_abgleich());"], cwd=REPO, capture_output=True, text=True, check=True)
     return json.loads(aus.stdout.strip().splitlines()[-1])
 
 
