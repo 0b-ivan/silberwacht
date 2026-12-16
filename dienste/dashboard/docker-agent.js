@@ -225,7 +225,34 @@ const xmlUnesc = (s) => s
   .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)))
   .replace(/&amp;/g, '&');
 
+// Vermittler (soap-api): nur für die erste Welt; freie Befehle nur mit den dort erlaubten Anfangswörtern, Stopp über /halt.
+function vermittlerRuf(pfad, body) {
+  const url = new URL((process.env.SW_SOAP_API_URL || 'http://soap-api:8080').replace(/\/$/, '') + pfad);
+  const raw = JSON.stringify(body);
+  return new Promise((resolve) => {
+    const req = http.request({
+      host: url.hostname, port: url.port || 80, path: url.pathname, method: 'POST', timeout: 60000,
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(raw), Authorization: `Bearer ${process.env.SW_SOAP_API_KEY}` },
+    }, (res) => {
+      let d = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { d += c; });
+      res.on('end', () => {
+        let j = null;
+        try { j = JSON.parse(d); } catch { /* unlesbar */ }
+        if (j && j.ok) return resolve({ ok: true, text: String(j.ausgabe || '') });
+        resolve({ ok: false, text: (j && j.fehler) || `Vermittler: HTTP ${res.statusCode}` });
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('Zeitüberschreitung')));
+    req.on('error', (e) => resolve({ ok: false, text: `Vermittler nicht erreichbar: ${e.message}` }));
+    req.end(raw);
+  });
+}
+const ueberVermittler = (name) => !!process.env.SW_SOAP_API_KEY && name === WORLDS[0];
+
 function soap(name, command) {
+  if (ueberVermittler(name)) return vermittlerRuf('/befehl', { befehl: command });
   const target = SERVERS[name];
   if (!SOAP.user || !SOAP.pass) {
     return Promise.resolve({ ok: false, text: 'SOAP_USER/SOAP_PASS fehlen (.env: SW_SOAP_USER/SW_SOAP_PASS)' });
@@ -267,6 +294,14 @@ function soap(name, command) {
 async function runCommand(name, command) {
   emit(name, `> ${command}`);
   const r = await soap(name, command);
+  for (const l of r.text.replace(/\r/g, '').split('\n')) if (l.trim()) emit(name, l);
+  if (!r.ok) emit(name, `[docker-agent] Fehler: ${r.text}`);
+  return r;
+}
+
+async function runCommandVia(name, anzeige, pfad, body) {
+  emit(name, `> ${anzeige}`);
+  const r = await vermittlerRuf(pfad, body);
   for (const l of r.text.replace(/\r/g, '').split('\n')) if (l.trim()) emit(name, l);
   if (!r.ok) emit(name, `[docker-agent] Fehler: ${r.text}`);
   return r;
@@ -349,7 +384,9 @@ async function handle(req, res) {
       const { mode = 'exit', delay = 0 } = await readBody(req);
       const d = Math.max(0, parseInt(delay, 10) || 0);
       emit(name, '[docker-agent] Hinweis: Docker startet den worldserver danach automatisch neu. Wirklich anhalten: docker compose stop <dienst>');
-      const r = await runCommand(name, mode === 'shutdown' ? `server shutdown ${d}` : 'server exit');
+      const r = ueberVermittler(name)
+        ? await runCommandVia(name, `server ${mode === 'shutdown' ? 'shutdown ' + d : 'exit'}`, '/halt', { sekunden: mode === 'shutdown' ? Math.max(1, d) : 1 })
+        : await runCommand(name, mode === 'shutdown' ? `server shutdown ${d}` : 'server exit');
       // bei "server exit" reißt die Verbindung oft ab, bevor eine Antwort kommt – das ist Erfolg
       const ok = r.ok || /shutting down|hang up|ECONNRESET|Zeitüberschreitung/i.test(r.text);
       return json(res, 200, ok ? { success: true } : { success: false, error: r.text });

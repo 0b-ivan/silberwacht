@@ -28,5 +28,5 @@ läuft der Befehl über `/befehl`; ohne Schlüssel wie bisher über acore-cms (`
 Alle PHP-Aufrufer gehen über `sw_soap()`: `serverstatus.php`, `tickets.php` (`sw_tk_soap`, dadurch auch `aufgaben.php`, `erweiterung.php`), `botpost.php` (`sw_bp_send`).
 `sw-zeitung.php`/`sw-register.php` enthalten keinen eigenen SOAP-Aufruf mehr. Alle Umstellungen sind nur per `php -l` geprüft, ein Test gegen den laufenden Vermittler fehlt noch.
 Dashboard: `serverplan/kurzstatus.js` und `ereignisse.js` nutzen `serverplan/soap-vermittler.js`, sobald `SW_SOAP_API_KEY` in `/geheim/env` steht (sonst alter Weg). Image muss neu gebaut werden, ungetestet.
-Offen: `docker-agent.js` (Konsole, freie Befehle inkl. `server shutdown|exit`) und `apply.js`.
+`docker-agent.js` (Konsole, Stopp): mit `SW_SOAP_API_KEY` geht die erste Welt über den Vermittler (`/befehl`, Stopp über `/halt`, mindestens 1 s). Folge: die Konsole nimmt nur die erlaubten Anfangswörter, freie Befehle sind gesperrt. Weitere Welten und der Fall ohne Schlüssel bleiben beim direkten SOAP. `apply.js` hat keinen SOAP-Aufruf.
 Neue freie Befehle in `soap_api.py` (`ERLAUBT`) eintragen und in `test_soap_api.py` absichern.
