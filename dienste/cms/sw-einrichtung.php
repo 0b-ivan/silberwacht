@@ -29,6 +29,7 @@ function sw_ei_schritte(): array {
         'bots'            => ['Bots', true],
         'wirtschaft'      => ['Wirtschaft', true],
         'dienste'         => ['Dienste', true],
+        'spieldaten'      => ['Spieldaten', true],
         'zusammenfassung' => ['Zusammenfassung', true],
     ];
 }
@@ -200,6 +201,7 @@ function sw_ei_seite(): void {
                 'bots' => sw_ei_bots_speichern($e),
                 'wirtschaft' => sw_ei_wirtschaft_speichern($e),
                 'dienste' => sw_ei_dienste_speichern($e),
+                'spieldaten' => sw_ei_spieldaten_speichern($e),
                 'zusammenfassung' => sw_ei_fertig($e),
                 default => 'Unbekannter Schritt.',
             };
@@ -207,6 +209,9 @@ function sw_ei_seite(): void {
             if ($fehler === '') {
                 // „Prüfen“ zeigt erst die Folgen der Wahl, „Bestätigen“ geht weiter
                 $weiter = $s === 'zeitalter' ? 'zeitalter' : sw_ei_naechster($s === 'zeitalter_ok' ? 'zeitalter' : $s);
+                if ($s === 'spieldaten' && !empty($e['spieldaten']['_bleibe'])) {   // Daten werden geholt: hier bleiben und den Fortschritt zeigen
+                    unset($e['spieldaten']['_bleibe']); sw_ei_speichern($e); $weiter = 'spieldaten';
+                }
                 wp_safe_redirect(home_url($weiter ? '/?schritt=' . $weiter : '/'), 303);
                 exit;
             }
@@ -220,11 +225,12 @@ function sw_ei_seite(): void {
         'bots' => sw_ei_html_bots($e, $fehler),
         'wirtschaft' => sw_ei_html_wirtschaft($e, $fehler),
         'dienste' => sw_ei_html_dienste($e, $fehler),
+        'spieldaten' => sw_ei_html_spieldaten($e, $fehler),
         'zusammenfassung' => sw_ei_html_zusammenfassung($e, $fehler),
     };
     // Nach einem Fehler im eben abgeschickten Schritt: Eingaben behalten (Passwörter ausgenommen)
     if ($post && $fehler !== '' && ($_POST['sw_ei_schritt'] ?? '') === $s) $html = sw_ei_formular_fuellen($html, wp_unslash($_POST));
-    sw_ei_ausgabe('Einrichtung – ' . $schritte[$s][0], $html);
+    sw_ei_ausgabe('Einrichtung – ' . $schritte[$s][0], $html, $s === 'spieldaten' && sw_ei_spieldaten_laeuft($e) ? 10 : 0);
 }
 
 function sw_ei_naechster(string $s): string {
@@ -709,6 +715,81 @@ function sw_ei_html_dienste(array $e, string $fehler): string {
             'Speichern und weiter');
 }
 
+// ---------------------------------------------------------------- Schritt Spieldaten (Stream aus der Storage Box)
+const SW_EI_STREAM_QUELLE = '#^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[A-Za-z0-9._/-]*$#';
+const SW_EI_STREAM_SCHLUESSEL = '#^-----BEGIN (OPENSSH|RSA|EC) PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END (OPENSSH|RSA|EC) PRIVATE KEY-----$#';
+
+/** '' = in Ordnung, sonst die Meldung. $schluessel leer = der gespeicherte bleibt (nur wenn $schluessel_da). */
+function sw_ei_stream_pruefen(string $quelle, string $port, string $schluessel, bool $schluessel_da): string {
+    if (!preg_match(SW_EI_STREAM_QUELLE, $quelle)) return 'Quelle bitte als benutzer@host: angeben, zum Beispiel u123456-sub1@u123456-sub1.your-storagebox.de:';
+    if (!preg_match('/^\d{1,5}$/', $port) || (int) $port < 1 || (int) $port > 65535) return 'Port: eine Zahl zwischen 1 und 65535 (Storage Box: 23).';
+    if ($schluessel === '') return $schluessel_da ? '' : 'Bitte den privaten SSH-Schlüssel für den Lesezugriff einfügen.';
+    if (strlen($schluessel) > 8192 || !preg_match(SW_EI_STREAM_SCHLUESSEL, $schluessel)) return 'Das ist kein privater SSH-Schlüssel (er beginnt mit -----BEGIN OPENSSH PRIVATE KEY-----).';
+    return '';
+}
+
+function sw_ei_spieldaten_speichern(array &$e): string {
+    $alt = $e['spieldaten'] ?? [];
+    if (!empty($_POST['ohne'])) {
+        $e['spieldaten'] = ['ohne' => true] + array_intersect_key($alt, ['schluessel_da' => 1]);
+        sw_ei_speichern($e);
+        return '';
+    }
+    if (!empty($_POST['weiter'])) {   // nach erfolgreichem Holen
+        return (sw_ei_status((string) ($alt['auftrag'] ?? ''))['zustand'] ?? '') === 'fertig' ? '' : 'Die Daten sind noch nicht vollständig geholt.';
+    }
+    $q = trim((string) ($_POST['quelle'] ?? ''));
+    $p = trim((string) ($_POST['port'] ?? '')) ?: '23';
+    $k = trim(str_replace("\r", '', (string) wp_unslash($_POST['schluessel'] ?? '')));
+    $fehler = sw_ei_stream_pruefen($q, $p, $k, !empty($alt['schluessel_da']));
+    if ($fehler !== '') return $fehler;
+    $id = gmdate('Ymd-His') . '-st' . bin2hex(random_bytes(2));
+    if ($k !== '') {   // privat und kurzlebig: der Verwalter legt ihn mit 0600 unter /einstellungen ab und löscht diese Datei
+        $alt_umask = umask(022);
+        $ok = @file_put_contents(SW_EI_DIR . "/$id.stream-schluessel", $k . "\n");
+        umask($alt_umask);
+        if ($ok === false) return 'Der Schlüssel konnte nicht abgelegt werden (' . SW_EI_DIR . ' nicht beschreibbar).';
+    }
+    $tmp = SW_EI_DIR . "/$id.tmp";
+    $inhalt = "befehl=stream-holen\nquelle=$q\nport=$p\nnutzer=" . ($e['admin']['name'] ?? '') . "\n";
+    if (@file_put_contents($tmp, $inhalt) === false || !@rename($tmp, SW_EI_DIR . "/$id.auftrag")) return 'Auftrag konnte nicht abgelegt werden (' . SW_EI_DIR . ' nicht beschreibbar).';
+    $e['spieldaten'] = ['quelle' => $q, 'port' => $p, 'auftrag' => $id, 'schluessel_da' => true, '_bleibe' => true];
+    sw_ei_speichern($e);
+    return '';
+}
+
+function sw_ei_spieldaten_laeuft(array $e): bool {
+    $id = (string) ($e['spieldaten']['auftrag'] ?? '');
+    return $id !== '' && !in_array(sw_ei_status($id)['zustand'] ?? '', ['fertig', 'fehler', 'abgebrochen'], true);
+}
+
+function sw_ei_html_spieldaten(array $e, string $fehler): string {
+    $sd = $e['spieldaten'] ?? [];
+    $id = (string) ($sd['auftrag'] ?? '');
+    $z = $id !== '' ? (sw_ei_status($id)['zustand'] ?? 'wartet') : '';
+    $kopf = '<p>Die Spieldaten des Client-Streams (rund 25 GB) holt der Server aus einer Hetzner Storage Box. Das Herunterladen läuft fortsetzbar im Hintergrund '
+        . 'und wird gegen das Manifest geprüft. Wer den Server nur ausprobiert, kann den Schritt überspringen und die Daten später in der Verwaltung holen.</p>';
+    $stand = '';
+    if ($id !== '') {
+        $stand = '<h3>Stand: ' . esc_html(['wartet' => 'wartet auf den Verwalter', 'laeuft' => 'läuft', 'fertig' => 'fertig', 'fehler' => 'Fehler'][$z] ?? $z) . '</h3>';
+        $zeilen = array_slice(@file(SW_EI_DIR . "/$id.fortschritt", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [], -6);
+        $stand .= '<ul class="fortschritt">';
+        foreach ($zeilen as $l) $stand .= '<li>' . esc_html(str_replace("\t", '  ', $l)) . '</li>';
+        $d = trim((string) @file_get_contents(SW_EI_DIR . "/$id.fortschritt.detail"));
+        $stand .= '</ul>' . ($d !== '' ? '<p><small>' . esc_html($d) . '</small></p>' : '');
+    }
+    $weiter = $z === 'fertig' ? sw_ei_form('spieldaten', '<input type="hidden" name="weiter" value="1">', 'Weiter') : '';
+    $form = sw_ei_form('spieldaten',
+        '<label>Quelle <small>(benutzer@host: der Storage Box, Lesezugriff)</small><input name="quelle" value="' . esc_attr((string) ($sd['quelle'] ?? '')) . '" placeholder="u123456-sub1@u123456-sub1.your-storagebox.de:" autocomplete="off"></label>'
+        . '<label>Port<input name="port" inputmode="numeric" value="' . esc_attr((string) ($sd['port'] ?? '23')) . '"></label>'
+        . '<label>Privater SSH-Schlüssel' . (!empty($sd['schluessel_da']) ? ' <small>(leer lassen = bleibt)</small>' : '')
+        . '<textarea name="schluessel" rows="5" autocomplete="off" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>'
+        . '<p class="hinweis">Der Schlüssel wird nur an den Verwalter übergeben und dort mit Leserechten nur für ihn abgelegt.</p>',
+        $id !== '' && $z === 'fehler' ? 'Noch einmal versuchen' : 'Speichern und Daten holen');
+    $ohne = sw_ei_form('spieldaten', '<input type="hidden" name="ohne" value="1">', 'Ohne Spieldaten weiter');
+    return $kopf . ($fehler ? '<p class="fehler">' . esc_html($fehler) . '</p>' : '') . $stand . $weiter . ($z === 'laeuft' || $z === 'wartet' ? '' : $form) . $ohne;
+}
+
 /** Einstellungen der Stufe 3 für den Host (k=v); der KI-Schlüssel nur entschlüsselt in die 0600-Datei. */
 function sw_ei_einst_stufe3(array $e): array {
     $b = $e['bots'] ?? []; $w = $e['wirtschaft']['werte'] ?? []; $d = $e['dienste'] ?? [];
@@ -735,6 +816,10 @@ function sw_ei_fertig(array &$e): string {
     if (empty($e['zeitalter']['bestaetigt'])) return 'Erst im Schritt „Startzeitalter“ die Folgen bestätigen.';
     foreach (['bots' => 'Bots', 'wirtschaft' => 'Wirtschaft', 'dienste' => 'Dienste'] as $k => $t)
         if (empty($e[$k])) return 'Erst den Schritt „' . $t . '“ ansehen und speichern.';
+    $sd = $e['spieldaten'] ?? [];
+    if (empty($sd)) return 'Erst den Schritt „Spieldaten“ ansehen: Daten holen oder bewusst überspringen.';
+    if (empty($sd['ohne']) && (sw_ei_status((string) ($sd['auftrag'] ?? ''))['zustand'] ?? '') !== 'fertig')
+        return 'Die Spieldaten sind noch nicht vollständig geholt (Schritt „Spieldaten“).';
     if (empty($_POST['bestaetigt'])) return 'Bitte bestätigen, dass die Welt jetzt eröffnet werden soll.';
     $f = sw_ei_konten_anlegen($a);
     if ($f !== '') return $f;
@@ -788,8 +873,9 @@ function sw_ei_auftrag_schreiben(array &$e): string {
               'website_url' => $srv['website_url'] ?? '', 'phase' => $za['phase'] ?? '', 'wechsel' => $za['wechsel'] ?? ''] as $k => $v)
         if ((string) $v !== '') $einst .= $k . '=' . str_replace(["\n", "\r"], '', (string) $v) . "\n";
     foreach (sw_ei_einst_stufe3($e) as $k => $v) $einst .= $k . '=' . str_replace(["\n", "\r"], '', (string) $v) . "\n";
-    // enthält ggf. den KI-Schlüssel: nur für uns (der Host liest als root) und gleich nach dem Lauf gelöscht (sw-tabularasa.sh)
-    $alt = umask(077);
+    // enthält ggf. den KI-Schlüssel. Der Verwalter liest die Datei als „nobody“ (der Assistent schreibt als www-data): 0644, nur für die
+    // Dienste, die diesen Ordner einbinden, und der Verwalter löscht sie nach dem Lauf.
+    $alt = umask(022);
     $ok = @file_put_contents(SW_EI_DIR . "/$id.einstellungen", $einst);
     umask($alt);
     if ($ok === false) return 'Einstellungen konnten nicht abgelegt werden.';
@@ -856,6 +942,7 @@ function sw_ei_html_zusammenfassung(array $e, string $fehler): string {
         'Website' => $srv ? esc_html($srv['website_titel'] . ' · ' . $srv['website_url']) . (!empty($srv['logo']) ? ' · mit Logo' : '') : $fehlt,
         'Update-Adresse' => $srv ? esc_html(rtrim($srv['website_url'], '/') . '/stream/') . ' <small>(abgeleitet)</small>' : $fehlt,
         'Registrierung' => $srv ? esc_html(SW_EI_REG[$srv['registrierung']] . ($srv['registrierung'] === 'einladung' ? ' · Code ' . $srv['einladung'] : '')) : $fehlt,
+        'Spieldaten' => !empty($e['spieldaten']['ohne']) ? 'übersprungen (später in der Verwaltung)' : (!empty($e['spieldaten']['quelle']) ? esc_html($e['spieldaten']['quelle']) : $fehlt),
         'Startzeitalter' => $z ? esc_html($z['phase'] . ' – ' . $z['titel'] . ' (' . $z['erweiterung'] . ', Stufe ' . $z['hoechststufe'] . ')')
             . (empty($za['bestaetigt']) ? ' <small>(Folgen noch nicht bestätigt)</small>' : '') : $fehlt,
         'Zeitalterwechsel' => $za ? esc_html(SW_EI_WECHSEL[$za['wechsel']] ?? '?') . ($za['wechsel'] === 'auto' ? esc_html(', frühestens nach ' . $za['tage'] . ' Tagen je Kapitel') : '') : $fehlt,

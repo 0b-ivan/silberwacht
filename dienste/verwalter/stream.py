@@ -12,6 +12,7 @@ Fortschritt wie bei den anderen Aufträgen: <id>.status, <id>.fortschritt, <id>.
 """
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 
@@ -36,6 +37,44 @@ def offener_auftrag(ordner: str):
             continue
         return aid
     return None
+
+
+QUELLE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[A-Za-z0-9._/-]*$')   # kein führender „-“: keine rsync-Optionen
+SCHLUESSEL_RE = re.compile(r'^-----BEGIN (OPENSSH|RSA|EC) PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END (OPENSSH|RSA|EC) PRIVATE KEY-----$')
+
+
+def uebernehmen(k, aid: str) -> bool:
+    """Übernimmt Quelle, Port und Schlüssel aus dem Auftrag des Assistenten (quelle=, port=, <id>.stream-schluessel) nach
+    <einstellungen>/env und stream-box.key (0600); die Übergabedatei mit dem Schlüssel wird gelöscht. False: der Auftrag bringt nichts mit."""
+    a = ei._kv(os.path.join(k.auftraege, aid + '.auftrag'))
+    quelle, port = a.get('quelle', ''), a.get('port', '23') or '23'
+    if not quelle:
+        return False
+    if not QUELLE_RE.match(quelle):
+        raise Abbruch('Quelle ungültig (benutzer@host: erwartet).')
+    if not (port.isdigit() and 1 <= int(port) <= 65535):
+        raise Abbruch('Port ungültig.')
+    uebergabe = os.path.join(k.auftraege, aid + '.stream-schluessel')
+    if os.path.exists(uebergabe):
+        try:
+            with open(uebergabe, encoding='utf-8') as f:
+                text = f.read(9000).strip()
+        except OSError as e:
+            raise Abbruch(f'Schlüsselübergabe nicht lesbar: {e}')
+        if len(text) > 8192 or not SCHLUESSEL_RE.match(text):
+            raise Abbruch('Der übergebene Schlüssel ist kein privater SSH-Schlüssel.')
+        ziel = os.path.join(k.einstellungen, 'stream-box.key')
+        os.makedirs(k.einstellungen, exist_ok=True)
+        fd = os.open(ziel + '.neu', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(text + '\n')
+        os.replace(ziel + '.neu', ziel)
+        try:
+            os.remove(uebergabe)
+        except OSError:
+            pass
+    ei._umgebung_setzen(os.path.join(k.einstellungen, 'env'), {'SW_STREAM_QUELLE': quelle, 'SW_STREAM_PORT': port})
+    return True
 
 
 def einstellungen(k) -> dict:
@@ -158,6 +197,8 @@ def ausfuehren(aid: str, k) -> str:
     try:
         ziel = os.environ.get('SW_STREAM_ZIEL', '/daten/stream')
         if befehl == 'stream-holen':
+            if uebernehmen(k, aid):
+                p.schritt('Quelle und Schlüssel aus dem Assistenten übernommen')
             text = holen(k, einstellungen(k), ziel, p)
         elif befehl == 'stream-pruefen':
             fehler = pruefen(ziel, voll)
