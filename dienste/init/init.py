@@ -35,7 +35,7 @@ DIENSTE = {
     "map":        {"PLAYERMAP_DB_PASS": "PLAYERMAP_DB_PASS"},
     "register":   {"REGISTER_DB_PASS": "REGISTER_DB_PASS"},
     "dashboard":  {"DB_PASSWORD": "DASHBOARD_DB_PASS", "JWT_SECRET": "DASHBOARD_JWT_SECRET", "AGENT_SECRET": "DASHBOARD_AGENT_SECRET",
-                   "SOAP_PASS": "SW_SOAP_PASS"},
+                   "SOAP_PASS": "SW_SOAP_PASS", "SW_SOAP_API_KEY": "SW_SOAP_API_KEY"},
     "cms":        {"WORDPRESS_DB_PASSWORD": "CMS_DB_PASS", "CMS_SOAP_PASS": "SW_SOAP_PASS", "SW_SOAP_API_KEY": "SW_SOAP_API_KEY",
                    "CMS_ADMIN_PASS": "CMS_ADMIN_PASS"},   # Start-Admin; der Einrichtungsassistent ersetzt ihn
     "soap-api":   {"SOAP_PASS": "SW_SOAP_PASS", "SW_API_KEY": "SW_SOAP_API_KEY"},
