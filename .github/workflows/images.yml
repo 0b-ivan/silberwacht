@@ -113,7 +113,12 @@ jobs:
           reg="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
           for teil in api voice web; do
             docker tag "sw-schankraum-$teil:ci" "$reg/sw-schankraum-$teil:sha-${GITHUB_SHA}-${{ matrix.arch }}"
-            docker push "$reg/sw-schankraum-$teil:sha-${GITHUB_SHA}-${{ matrix.arch }}"
+            # ghcr meldet bei gemounteten Schichten gelegentlich „unknown blob“: bis zu dreimal versuchen
+            for versuch in 1 2 3; do
+              docker push "$reg/sw-schankraum-$teil:sha-${GITHUB_SHA}-${{ matrix.arch }}" && break
+              [ "$versuch" = 3 ] && exit 1
+              sleep 20
+            done
           done
 
   zusammenfuehren:
