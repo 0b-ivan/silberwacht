@@ -1,6 +1,7 @@
 # Registrierungsseite (WoWSimpleRegistration von masterking32): legt Accounts direkt in acore_auth.account an (SRP6).
 FROM php:8.3-apache
 ARG WSR_SHA=ee70f0b1df82998c9b3be89f979e4fda1a8aecd4
+RUN echo 'Acquire::Retries "5"; Acquire::http::Timeout "30";' > /etc/apt/apt.conf.d/80-wiederholen   # Mirror-Aussetzer in der CI
 RUN apt-get update && apt-get install -y --no-install-recommends \
       curl ca-certificates unzip libgmp-dev libpng-dev libjpeg62-turbo-dev libfreetype6-dev libxml2-dev \
  && docker-php-ext-configure gd --with-freetype --with-jpeg \

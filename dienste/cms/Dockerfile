@@ -3,6 +3,7 @@
 # PHP-FPM ohne Webserver: Caddy (sw-web) liefert die Dateien aus demselben Volume und spricht FastCGI auf :9000.
 FROM wordpress:7.1.2-php8.3-fpm
 ARG ACMS_SHA=640460d39c5a20871f47bcbe81f0a199d6a8b977
+RUN echo 'Acquire::Retries "5"; Acquire::http::Timeout "30";' > /etc/apt/apt.conf.d/80-wiederholen   # Mirror-Aussetzer in der CI
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libgmp-dev libicu-dev libxml2-dev libonig-dev less patch \
  && docker-php-ext-configure intl \

@@ -42,3 +42,8 @@
 - Noch nicht im Client-Repo: `accel` (DLL), Mac-Launcher (Fork liegt in `_staging/mac-launcher-src`), `mkupdate.py`/`mkpieces.py` (Streaming-Manifest). Bis dahin verweisen Kommentare im Caddyfile dorthin.
 - Remote und Namen auf GitHub offen (zwei Repos). `images.yml` baut nur den Server; der Client braucht keine Images.
 - Download: `sw-download.php` nimmt mit Option `sw_dl_repo` / `SW_CLIENT_REPO` (`besitzer/name`) die neuesten Client-Releases (`silberwacht-win.zip`, `-mac.dmg`, `-linux.tar.gz`); Vorrang: eingetragene Adresse, GitHub, lokales Paket. Feld in der Verwaltungsseite fehlt noch (REST kennt `repo`), CMS-Image nicht neu gebaut, nicht getestet. Entscheidung 16.12.: Releases nur mit Eigenem (Launcher, dinput8.dll, Addons); der Launcher lädt die Spieldaten selbst aus dem Stream des Servers (manifest + MPQ-Cache). Entschieden: `Wow.exe` liefert der Stream (Manifest); ein gemeinsamer Launcher für mac/win/linux holt den Minimal-Client und streamt danach wie bisher. Konzept: `silberwacht-client/docs/launcher.md` (Technik offen).
+
+## GitHub und CI (16.12.)
+- Repo `0b-ivan/silberwacht` öffentlich, erster Push 16.12. 17:38. `images.yml` läuft bei jedem Push auf main (baut amd64 + arm64; Server und Schankraum nativ je Architektur).
+- Erster Lauf: 8 von 9 Diensten grün, `dashboard` scheiterte an `apt-get update` (Mirror). Abhilfe: `Acquire::Retries 5` vor jedem `apt-get update` in allen Dockerfiles.
+- Offen: Ergebnis des Serverbaus (Patches nach `guc` → `sw`, Dauer), Schankraum-Bau, ob `compose.yaml` auf `ghcr.io/0b-ivan/…` zeigt (mit `build:` als Rückfall).

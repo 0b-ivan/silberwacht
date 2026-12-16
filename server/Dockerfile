@@ -5,6 +5,7 @@
 
 FROM ubuntu:24.04 AS build
 ARG DEBIAN_FRONTEND=noninteractive
+RUN echo 'Acquire::Retries "5"; Acquire::http::Timeout "30";' > /etc/apt/apt.conf.d/80-wiederholen   # Mirror-Aussetzer in der CI
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git ca-certificates rsync cmake ninja-build ccache clang lld llvm \
       libboost-all-dev libmysqlclient-dev libssl-dev libreadline-dev zlib1g-dev libbz2-dev \
@@ -77,6 +78,7 @@ RUN if [ -f package.json ]; then node /tmp/pbc-web-apply.js . && npm ci --no-aud
 
 FROM ubuntu:24.04
 ARG DEBIAN_FRONTEND=noninteractive
+RUN echo 'Acquire::Retries "5"; Acquire::http::Timeout "30";' > /etc/apt/apt.conf.d/80-wiederholen   # Mirror-Aussetzer in der CI
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates openssl mysql-client libmysqlclient21 libssl3t64 libreadline8t64 libncurses6 zlib1g libbz2-1.0 \
       libboost-atomic1.83.0 \

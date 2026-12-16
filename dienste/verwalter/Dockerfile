@@ -1,5 +1,6 @@
 # Debian statt Alpine: nur der Debian-MariaDB-Client bringt das Anmelde-Plugin von MySQL 8.4 (caching_sha2_password) mit.
 FROM python:3.13-slim
+RUN echo 'Acquire::Retries "5"; Acquire::http::Timeout "30";' > /etc/apt/apt.conf.d/80-wiederholen   # Mirror-Aussetzer in der CI
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends default-mysql-client tzdata \
  && rm -rf /var/lib/apt/lists/* && mkdir -p /zustand /daten && chmod 777 /zustand
 COPY verwalter.py einrichtung.py erweiterung.py plan.py /
