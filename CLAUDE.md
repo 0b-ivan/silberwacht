@@ -110,11 +110,7 @@ Ablauf nach `docker compose up` auf frischem System: `init` erzeugt den Einricht
 die Website zeigt dann den Assistenten (`dienste/cms/sw-einrichtung.php`), die Welt wartet im Entrypoint („Die Welt wartet auf den Einrichtungsassistenten“, keine Bots),
 und die Seite `http://127.0.0.1:8099` (`dienste/willkommen`, nur lokal) zeigt den Schlüssel. Auf einem entfernten Rechner: `docker compose run --rm --no-deps init schluessel`.
 Der Assistent nimmt den Schlüssel an (getestet), ein falscher wird abgewiesen.
-**Noch offen: der Abschluss („Fertig“).** Der Assistent legt Admin-Konten selbst an und schreibt dann `<id>.auftrag` + `<id>.einstellungen` in den Auftragsordner;
-ausführen sollte der Verwalter (heute noch `werkzeuge/sw-tabularasa.sh` → `sw-stunde-null.sh einrichtung-abschliessen`, braucht Docker und `.env`). Er muss: Schlüssel prüfen,
-Einstellungen anwenden (Realm-Name/-Adresse/-Typ, Bots/Wirtschaft in `sw_bot_einstellung`, KI-Schlüssel nach `/geheim`), `einrichtung.offen` entfernen und
-`einrichtung.fertig` anlegen (die Welt startet dann von selbst), Fortschritt in `<id>.status` schreiben. Einstellungen, die Dienste beim Start brauchen, brauchen einen
-Ort außerhalb von `.env` (Vorschlag: Volume `einstellungen`, ro in `db-setup`/`world`). Startzeitalter-Wechsel (`sw-erweiterung.sh neubeginn`) ist ein eigenes Stück.
+**Abschluss („Fertig“) gebaut:** Der Verwalter führt die Aufgabe `einrichtung-ausfuehren` aus (`dienste/verwalter/einrichtung.py`): Schlüssel prüfen, Einstellungen anwenden, `einrichtung.offen` entfernen und `einrichtung.fertig` anlegen (die Welt startet dann), Fortschritt in `<id>.status`. Verwalter-Tests grün (72 + 21 + 9, 16.12.). **Offen:** ein Gesamtlauf auf frischem Stack mit Welt (Assistent → Fertig → Welt startet), Startzeitalter-Wechsel (`erweiterung`) ist ein eigenes Stück.
 
 ### Schankraum (Chat aus Stoat, Profil `schankraum`, übernommen und teilgetestet)
 17 Dienste in `compose.yaml` unter dem Profil `schankraum` (Mongo, Valkey, RabbitMQ, S3, LiveKit, API, Events, Autumn, January, Crond, Pushd, Voice, Web, Abgleich, Brücke, ClamAV), Quellen/Patches/Skripte in `dienste/schankraum/`,
