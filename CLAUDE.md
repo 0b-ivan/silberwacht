@@ -119,7 +119,7 @@ Caddy-Wege in `dienste/web/schankraum.caddy`, Seiten im CMS (`features/schankrau
 Medien-Portbereich einstellbar (`SW_SCHANKRAUM_RTC_VON/BIS`, Vorgabe 51000–51100; auf dem Mac war 51014/udp belegt).
 Geprüft (16.12., frischer Stack, Einrichtung bis „Fertig“, Port 18080): alle Dienste laufen, Caddy-Wege (API, WebSocket 101, Autumn, January, LiveKit), Anmeldung über die Website (Ausweis-Tor), Kanäle, Mitglieder und Chat, Abgleich (läuft nur mit `front` und `back`).
 **Noch nicht geprüft:** Sprache/Video (UDP-Medienpfad), Upload über Autumn mit ClamAV, Brücke zum Spielchat (aus, bis `einstellungen.json` sie einschaltet; braucht Spielclient). Das Web-Image (Tag in `SW_SCHANKRAUM_WEB`, jetzt `c51`) nimmt die Adresse zur Laufzeit aus `SW_SCHANKRAUM_URL`; bei einem Port ≠ 80 rechnet der Client sie auf die Seitenadresse um (Patch 0030), die API meldet weiter `http://127.0.0.1/…`. Wer das Skript ändert: Browser-Cache leeren, der Dateiname bleibt gleich.
-Offen: `grundgeruest.py` nutzt im Host-Modus `docker exec <name>-web` (feste Namen; auf `docker compose exec` umstellen), Autumn meldet harmlose OpenTelemetry-Fehler und beim Start einmal ClamAV-Ping-Wiederholungen.
+`grundgeruest.py` nutzt im Host-Modus `docker compose exec` (Tor-Geheimnis aus `daten/schankraum/geheim-tor.env`; der API-Teil vom Mac geht direkt an `127.0.0.1:80` und ist nur mit Port 80 geprüft/nutzbar). Offen: Autumn meldet harmlose OpenTelemetry-Fehler und beim Start einmal ClamAV-Ping-Wiederholungen.
 
 ### Version (zentral)
 Die Silberwacht-Version steht nur in der Datei `VERSION` im Projektstamm (Format `2.0`). Compose bindet sie als `/VERSION` ein: Website (`sw_silberwacht_version()` in `dienste/cms/sw-download.php`,
