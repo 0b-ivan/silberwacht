@@ -21,7 +21,7 @@ LAENGE = {"SW_SOAP_PASS": 16}
 
 # Geheimnis -> wird einmal erzeugt
 GEHEIMNISSE = ["SW_DB_PASS", "PLAYERMAP_DB_PASS", "REGISTER_DB_PASS", "DASHBOARD_DB_PASS", "CMS_DB_PASS", "SW_SOAP_PASS",
-               "SW_SOAP_API_KEY", "SW_VERWALTER_KEY", "DASHBOARD_JWT_SECRET", "DASHBOARD_AGENT_SECRET", "CMS_ADMIN_PASS"]
+               "SW_SOAP_API_KEY", "SW_VERWALTER_KEY", "SW_TORWACHE_KEY", "DASHBOARD_JWT_SECRET", "DASHBOARD_AGENT_SECRET", "CMS_ADMIN_PASS"]
 
 # Dienst -> {Variable im Dienst: Geheimnis}. Nur was hier steht, bekommt der Dienst. Namen wie die Dienste sie lesen.
 DIENSTE = {
@@ -38,7 +38,9 @@ DIENSTE = {
     "cms":        {"WORDPRESS_DB_PASSWORD": "CMS_DB_PASS", "CMS_SOAP_PASS": "SW_SOAP_PASS", "SW_SOAP_API_KEY": "SW_SOAP_API_KEY",
                    "CMS_ADMIN_PASS": "CMS_ADMIN_PASS"},   # Start-Admin; der Einrichtungsassistent ersetzt ihn
     "soap-api":   {"SOAP_PASS": "SW_SOAP_PASS", "SW_API_KEY": "SW_SOAP_API_KEY"},
-    "verwalter":  {"SW_VERWALTER_KEY": "SW_VERWALTER_KEY", "SW_DB_PASS": "SW_DB_PASS", "SW_SOAP_PASS": "SW_SOAP_PASS", "SW_SOAP_API_KEY": "SW_SOAP_API_KEY"},
+    "verwalter":  {"SW_VERWALTER_KEY": "SW_VERWALTER_KEY", "SW_DB_PASS": "SW_DB_PASS", "SW_SOAP_PASS": "SW_SOAP_PASS", "SW_SOAP_API_KEY": "SW_SOAP_API_KEY",
+                   "SW_TORWACHE_KEY": "SW_TORWACHE_KEY"},
+    "torwache":   {"SW_TORWACHE_KEY": "SW_TORWACHE_KEY"},   # signiert die Aufträge des Verwalters an die Torwache
     "willkommen": {"SW_EINRICHTUNGSSCHLUESSEL": "SW_EINRICHTUNGSSCHLUESSEL"},
     "ki":         {},   # nur der Ordner: der Verwalter legt hier den OpenRouter-Schlüssel aus dem Assistenten ab, Welt und CMS lesen ihn
 }

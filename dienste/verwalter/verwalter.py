@@ -37,6 +37,8 @@ WISSEN_SCHWELLE = int(os.environ.get("SW_WISSEN_SCHWELLE", "80"))      # Treffer
 CRON_URL = os.environ.get("SW_CRON_URL", "http://web/wp-cron.php?doing_wp_cron")   # WP-Cron der Website (Ruhm, Zeitung, Zeitalter-Abschluss …)
 CHARNEWS_URL = os.environ.get("SW_CHARNEWS_URL", "http://web/charnews")   # Nachrichten der Charakterauswahl (dienste/cms/features/werkstatt.php)
 WARTEZEIT = float(os.environ.get("SW_WELT_WARTEZEIT", "600"))          # so lange wartet der Abschluss auf die Welt
+TORWACHE = os.environ.get("SW_TORWACHE_DIR", "/torwache")            # daten/torwache: Aufträge an die Torwache, ihr Zustand
+TORWACHE_KEY = os.environ.get("SW_TORWACHE_KEY", "")
 SCHANKRAUM = os.environ.get("SW_SCHANKRAUM_DIR", "/schankraum")   # daten/schankraum (nur lesen): sind die Schankraum-Geheimnisse da?
 
 def jetzt(): return int(time.time())
@@ -503,11 +505,38 @@ def clients_neustart(grund):
     log(f"Clients neu starten: {kennung}")
     return kennung
 
+# ---- Torwache (einziger Weg zu Docker: dienste/torwache) ---------------------------------------------------------------
+def torwache(befehl, dienst, absender, warten=240):
+    """Schickt einen signierten Auftrag an die Torwache und wartet auf ihr Ergebnis. Was erlaubt ist, entscheidet sie."""
+    if not TORWACHE_KEY: raise Fehler(503, "kein Torwachen-Schlüssel eingerichtet (SW_TORWACHE_KEY)")
+    kennung = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.urandom(3).hex()}"; zeit = str(jetzt())
+    sig = hmac.new(TORWACHE_KEY.encode(), f"{befehl}|{dienst}|{zeit}|{kennung}".encode(), hashlib.sha256).hexdigest()
+    ordner = os.path.join(TORWACHE, "auftraege"); ziel = os.path.join(ordner, kennung + ".auftrag")
+    with open(ziel + ".neu", "w", encoding="utf-8") as f: f.write(f"befehl={befehl}\ndienst={dienst}\nzeit={zeit}\nabsender={absender}\nsig={sig}\n")
+    os.replace(ziel + ".neu", ziel)
+    log(f"Torwache: {befehl} {dienst} ({absender}, Auftrag {kennung})")
+    ergebnis = os.path.join(ordner, kennung + ".ergebnis"); ende = time.time() + warten
+    while time.time() < ende:
+        if os.path.exists(ergebnis):
+            with open(ergebnis, encoding="utf-8") as f: e = json.load(f)
+            log(f"Torwache: {kennung} -> {'ok' if e.get('ok') else 'FEHLER'}: {e.get('text')}")
+            return e
+        time.sleep(1)
+    raise Fehler(504, f"Torwache antwortet nicht ({kennung}); läuft der Dienst torwache?")
+
+def torwache_zustand():
+    try:
+        with open(os.path.join(TORWACHE, "zustand.json"), encoding="utf-8") as f: z = json.load(f)
+    except (OSError, ValueError): return {"ok": False, "fehler": "kein Zustand der Torwache"}
+    z["alter_s"] = jetzt() - int(z.get("zeit", 0)); z["ok"] = z["alter_s"] < 60
+    return z
+
 # ---- REST ---------------------------------------------------------------------------------------------------------------
 BESCHREIBUNG = {"GET /gesundheit": "lebt der Verwalter (ohne Schlüssel)", "GET /status": "Platte und Zeitplan auf einen Blick",
   "GET /zeitplan": "alle Aufgaben: Intervall, Schalter, letzter Lauf", "POST /zeitplan/<name>": {"an": True},
   "POST /zeitplan/<name>/lauf": {"trocken": True}, "GET /lauf": "Protokoll (?job=…&limit=50)",
   "GET /clients/neustart": "aktuelle Kennung", "POST /clients/neustart": {"grund": "…"},
+  "GET /dienste": "Zustand aller Container (von der Torwache)", "POST /dienste/<dienst>/<neustarten|stoppen|starten>": "über die Torwache",
   "Schlüssel": "Header Authorization: Bearer <SW_VERWALTER_KEY>"}
 
 def zeitplan():
@@ -566,6 +595,10 @@ class H(BaseHTTPRequestHandler):
                     except OSError: k = None
                     return self.antwort(200, {"ok": True, "kennung": k})
                 return self.antwort(200, {"ok": True, "kennung": clients_neustart(str(self.koerper().get("grund", "")))})
+            if m == "GET" and pfad == "/dienste": return self.antwort(200, torwache_zustand())
+            if m == "POST" and len(teile) == 3 and teile[0] == "dienste":
+                e = torwache(teile[2], teile[1], "rest")
+                return self.antwort(200 if e.get("ok") else 400, {"ok": bool(e.get("ok")), "ausgabe": e.get("text")})
             raise Fehler(404, "unbekannter Endpunkt (GET / zeigt die Liste)")
         except Fehler as e: self.antwort(e.code, {"ok": False, "fehler": e.text})
         except Exception as e:

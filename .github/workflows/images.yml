@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dienst: [cms, dashboard, init, playermap, register, soap-api, verwalter, willkommen]
+        dienst: [cms, dashboard, init, playermap, register, soap-api, torwache, verwalter, willkommen]
     steps:
       - uses: actions/checkout@v4
       - name: Tags bestimmen

@@ -493,6 +493,7 @@ services:
       - ./daten/nullpunkt:/daten/nullpunkt
       - ./daten/stream:/daten/stream
       - verwalter:/zustand
+      - ./daten/torwache:/torwache               # Aufträge an die Torwache (Neustart usw.), ihr Zustand
       - ./daten/nullpunkt/auftraege:/auftraege   # Einrichtung: offen/fertig, Zeitalter-Liste, Vorgaben, Aufträge des Assistenten
       - ./daten/welt:/welt:ro                    # Wegenetz für die Bereitschaft der Zeitalter
       - ./daten/schankraum:/schankraum:ro        # sind die Schankraum-Geheimnisse da? (Assistent bietet ihn dann an)
@@ -513,6 +514,30 @@ services:
         target: /geheim
         read_only: true
         volume: { subpath: verwalter }
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Torwache: einziger Dienst mit Docker-Socket (dienste/torwache, Plan .claude/docs/host-helfer.md). Kein Netz (Ausnahme von der
+  # networks-Regel, absichtlich): Sie nimmt nur signierte Aufträge des Verwalters aus daten/torwache an, feste Befehlsliste
+  # (neustarten/stoppen/starten eigener Dienste), findet Container nur über die Labels dieses Projekts.
+  torwache:
+    network_mode: none
+    build: dienste/torwache
+    image: silberwacht-torwache:latest
+    logging: *logging
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ${SW_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
+      - ./daten/torwache:/torwache
+      - type: volume
+        source: geheim
+        target: /geheim
+        read_only: true
+        volume: { subpath: torwache }
     depends_on:
       init:
         condition: service_completed_successfully

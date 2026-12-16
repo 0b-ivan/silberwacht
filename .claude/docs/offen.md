@@ -11,6 +11,13 @@
 - `daten/wowhead` (1,5 GB, 64k Dateien) nicht ins Git, sondern als Release-Paket (tar.zst, GitHub-Release); der Verwalter lädt es vor dem ersten
   Almanach-Lauf (offen, Phase 2). `wdb-lore`/`wdb-wiki` (8 MB) bleiben im Git.
 
+## Phase 2 (Stand 16.12.)
+- Git lokal angelegt, erster Commit 4129f40, kein Push. Repo wird öffentlich (ARM-Runner gratis, ghcr ohne Anmeldung); Besitzer/Name offen.
+- Vor jedem Commit `werkzeuge/git-pruefen.sh` (CI: `--alle`). `.gitattributes`: `*.patch -text` (CRLF in Upstream-Patches bleibt).
+- `.github/workflows/images.yml`: 8 Dienste per QEMU, Server + Schankraum nativ je Architektur, dann zusammenführen. Ungetestet (kein Repo).
+- Erst wenn die Images in ghcr liegen: `compose.yaml` auf `ghcr.io/<besitzer>/…` (mit `build:` als Rückfall), Schankraum-Profil entfernen,
+  Schankraum-Dienste warten auf ein Flag in `daten/einstellungen` (Assistent). Vorher würde ein frisches `up` an fehlenden Images scheitern.
+
 ## Offen
 - Ergebnis des Server-Baus nach der Umbenennung (Patches anwendbar? Kompiliert?).
 - SOAP-Umstellung Schritt 1 testen, dann Schritte 2–6.

@@ -38,7 +38,7 @@ Wahrheit, nicht das Staging unter `/Volumes/Offline/_staging`. Dort nichts ände
 | `server/` | alles, woraus der Spielserver entsteht: `sw`, `sw-pb`, Patches, Module, `sql/`, `lua_scripts/`, `konfig/`, `Dockerfile`, `entrypoint.sh`, `lib.sh` |
 | `dienste/` | je Ordner ein Container: `cms`, `web`, `dashboard`, `livemap`, `playermap`, `register`, `datenbank`, `ki-weiche`, `soap-api`, `verwalter` |
 | `client/` | nur eigene Addons (`Interface/AddOns/…`) |
-| `werkzeuge/` | Skripte und Tools für Menschen (Einrichtung, Wartung, Importe) |
+| `werkzeuge/` | Entwickler-Werkzeuge ohne Docker-Eingriff (git-pruefen, seitenpruefung, aufgaben.py …); Docker-Skripte wandern in Verwalter + Torwache |
 | `daten/` | alles, was nicht aus Git kommt (Welt-Daten, Sicherungen, Protokolle …); nie ins Repo, nie ungefragt löschen |
 
 Regel dazu: Was nicht aus Git kommt, liegt in `daten/`. Alles andere ist Code.
@@ -72,6 +72,7 @@ Regel dazu: Was nicht aus Git kommt, liegt in `daten/`. Alles andere ist Code.
 | SOAP-Vermittler, Endpunkte, Umstellung der Aufrufer | `.claude/docs/soap-api.md` |
 | Einrichtungsassistent, Schlüssel, Phasenplan (lokal → GitHub → Hetzner) | `.claude/docs/einrichtung.md` |
 | Offene Punkte und Entscheidungen | `.claude/docs/offen.md` |
+| Torwache (Host-Helfer), Umzug der Docker-Skripte | `.claude/docs/host-helfer.md` |
 
 Ändert sich etwas Dauerhaftes (Regel, Falle, Entscheidung), dort nachtragen, nicht hier. Diese Datei bleibt unter 200 Zeilen (Verweise zählen nicht).
 
@@ -90,10 +91,10 @@ Dienst `dienste/soap-api` fertig und getestet. Aufrufer-Umstellung in dieser Rei
 ### Verwalter (Anfang gebaut, getestet)
 Dienst `dienste/verwalter` (Python, REST/JSON, kein Host-Port, Schlüssel `SW_VERWALTER_KEY`): Zeitplan mit Schalter und Protokoll je Lauf
 (`GET /zeitplan`, `POST /zeitplan/<name>`, `GET /lauf`), Aufbewahrung alter Sicherungen/Nullpunkte, Plattenwarnung, Client-Neustart
-(`POST /clients/neustart`). Neue Aufgaben nur dort in `JOBS` eintragen. Docker-Aufräumen bleibt manuell (kein Selbstläufer). Die großen
-Skripte aus `werkzeuge/` ziehen wir schrittweise hinein; `werkzeuge/` soll am Ende leer sein.
+(`POST /clients/neustart`). Neue Aufgaben nur dort in `JOBS` eintragen. Docker-Aufräumen bleibt manuell (kein Selbstläufer). Die Docker-
+Skripte aus `werkzeuge/` ziehen wir schrittweise hinein (Plan: `.claude/docs/host-helfer.md`); übrig bleiben nur Entwickler-Werkzeuge.
 Schon drin: `erweiterung` (Zeitalterwechsel ohne Docker, siehe `.claude/docs/offen.md`), `charnews` (holt /charnews → `daten/einstellungen/version.html`, die Welt verweist beim Start darauf; Verwalter steht dafür in `front` und `back`).
-Docker-abhängige Skripte (Neustart, Sicherung, Stunde null, Wächter) laufen später über einen eng begrenzten Host-Helfer mit fester Befehlsliste, nicht über docker.sock im Verwalter.
+Container-Eingriffe (stoppen/starten/neustarten) macht nur der Container `torwache` (kein Netz, feste Liste, signierte Aufträge); der Verwalter ruft `torwache(befehl, dienst, absender)` bzw. `POST /dienste/<dienst>/<befehl>`. Neue Befehle nur in `ERLAUBT` der Torwache.
 `cms-takt` (stößt jede Minute den WP-Cron der Website an, statt Schleife in `cms/init.sh`; 502/503 beim Start sind kein Fehler). `erweiterung` (Zeitalterwechsel: Countdown läuft ohne Zeitplan-Sperre, ab der Sicherung hält der Wechsel sie; neue TBC-Bot-Konten über `SW_BOT_KONTEN_PLUS` in `daten/einstellungen/env`, die Welt hebt `RandomBotAccountCount` einmal je `SW_PHASE_SEIT` an – `server/sw: setup_konten_plus`). `sicherung` (täglich, Datenbanken über das Netz nach `daten/sicherungen/db-<Zeit>/`, eine .sql.gz je Datenbank, ~20 MB; nicht enthalten: Welt-Grunddaten, Volumes der Website/KI-Begleiter; Aufbewahrung räumt nach 14 Tagen auf). `almanach` (erzeugt Quest-/Gegenstands-/Gegner-/Gebietsseiten aus Welt-DB + Rohdaten `daten/wowhead|wdb-lore|wdb-wiki` nach `sw_wdb_seite`/`sw_wdb_web`; Skript `dienste/verwalter/almanach/wdb_seiten.py`, höchstens alle 7 Tage; danach zieht `wissen-index` nach; ~1 min). `wissen-index` (baut täglich den Index für „Fragt Cain“ aus der Welt-DB, prüft ihn mit Goldfragen, ersetzt den alten erst nach bestandener Probe; Skripte in `dienste/verwalter/wissen/`, Ergebnis `daten/wissen/`). Mit Almanach liegt Treffer@8 bei ~89 % (ohne ~78 %).
 
 ### Geheimnisse (`init`, gebaut und getestet)
@@ -169,7 +170,7 @@ Die Git-Fassung `server/lua_scripts/Wissensdatenbank/Artikel.lua` ist nur lesbar
 - **Schankraum einschalten:** `docker compose --profile schankraum up -d` genügt, auch gleich beim ersten Start. Die Geheimnisse lesen die Dienste beim START aus `daten/schankraum/` (`dienste/schankraum/lade-env.sh`, wartet bis zu 2 Minuten auf die Datei von `init`; Rust-Dienste ohne Shell bekommen ein statisches busybox aus dem Volume `schankraum-werkzeug`), CMS und Dashboard lesen sie bei Bedarf (`sw_sr_env()`, `envLesen()`), `env_file` gibt es dafür nirgends mehr. Das Profil bleibt, bis die Images `sw-schankraum-api/-voice/-web` in ghcr liegen (Phase 2); dann Profil entfernen und die Dienste auf den Assistenten warten lassen (Flag in `daten/einstellungen`), damit der Schankraum beim Einrichten von selbst startet.
 - Noch offen: Redis-Passwort (braucht Welt-Neubau, mit dem nächsten gebündelten Bau).
 
-### Bekannt offen
+- Docker-Skripte in `werkzeuge/` auf Verwalter + Torwache umstellen (Plan und Etappen: `.claude/docs/host-helfer.md`); sie lesen das DB-Passwort noch aus `.env`.
 - Host-Skripte mit festen Container-Namen umstellen (`vm-import`, `db-import`, `mac-export`, `sw-wissen-bauen`, `sw-nachtneustart`, …); sie lesen das DB-Passwort noch aus `.env`.
 - Die Welt startet sofort mit Bots; laut Einrichtungsplan soll sie bis „Fertig“ aus bleiben (Entscheidung zum Mechanismus steht aus).
 - Aus dem Staging fehlend: `tools/roads/roads.txt` (Navi läuft ohne Straßennetz), Welt-NPCs 700001–700004 für die „Der Wanderer“-Lua-Skripte, AHBot-Konto/-Charaktere.

@@ -319,4 +319,28 @@ class DienstePruefung(unittest.TestCase):
     def test_unbekannter_dienst_zaehlt_nicht(self):
         v.PROBEN = [("gibt-es-nicht.invalid", 1)]; self.assertEqual(v.starte("dienste"), (1, "nichts zu tun"))
 
+class Torwache(unittest.TestCase):
+    """Verwalter schreibt, die echte Prüfung der Torwache liest: Signatur und Format müssen zusammenpassen."""
+    def setUp(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../torwache"))
+        import torwache as t; self.t = t
+        v.TORWACHE = t.ORDNER = T + "/torwache"; t.AUFTRAEGE = T + "/torwache/auftraege"; os.makedirs(t.AUFTRAEGE, exist_ok=True)
+        v.TORWACHE_KEY = t.SCHLUESSEL = "tk"; self.aufrufe = []
+        t.ausfuehren = lambda p, b, d: self.aufrufe.append((b, d)) or f"{b} {d}: 1 Container"
+        t.log = lambda text: None
+        self.halt = threading.Event()
+        def wache():
+            while not self.halt.is_set(): t.bearbeite("p"); time.sleep(0.05)
+        threading.Thread(target=wache, daemon=True).start()
+    def tearDown(self): self.halt.set()
+    def test_auftrag_kommt_an(self):
+        e = v.torwache("neustarten", "world", "test", warten=5)
+        self.assertTrue(e["ok"]); self.assertEqual(self.aufrufe, [("neustarten", "world")])
+    def test_verbotenes_kommt_als_fehler_zurueck(self):
+        e = v.torwache("neustarten", "db", "test", warten=5); self.assertFalse(e["ok"]); self.assertEqual(self.aufrufe, [])
+    def test_rest_endpunkt(self):
+        c, d = ruf("POST", "/dienste/cms/neustarten", {}); self.assertEqual(c, 200); self.assertTrue(d["ok"])
+    def test_falscher_schluessel(self):
+        v.TORWACHE_KEY = "falsch"; e = v.torwache("neustarten", "world", "test", warten=5); self.assertFalse(e["ok"]); self.assertIn("Signatur", e["text"])
+
 if __name__ == "__main__": unittest.main()
