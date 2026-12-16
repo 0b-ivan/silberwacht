@@ -382,6 +382,7 @@ services:
       - ./daten/schankraum:/srv/schankraum   # Schankraum: Zustand und Aufträge der Verwaltung
       - ./dienste/schankraum/grundgeruest.json:/srv/schankraum-vorlage.json:ro
       - ./dienste/web/wartung:/srv/wartung:ro   # Kapitel/Phase für den Kurzstatus
+      - ./daten/einstellungen:/srv/einstellungen:ro   # phase.json (Zeitalter) für den Kurzstatus
       - ./daten/wartung:/srv/wartung-zustand:ro   # Server-Steuerung → Website-Wartung: Zustand lesen (schreibt der Verwalter)
       - otel:/otel:ro   # SW-562: Konsole › Dienste liest otel:/alle.jsonl
       - type: volume

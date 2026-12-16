@@ -22,7 +22,7 @@
 - Dashboard-Image ist neu gebaut (16.12., mit `soap-vermittler.js`); Laufzeittest der Seiten steht aus.
 - `daten/wartung`: init setzt 0777 bei jedem Lauf (16.12., Test grün); auf Linux-Host noch nicht probiert.
 - Ergebnis des Server-Baus nach der Umbenennung (Patches anwendbar? Kompiliert?).
-- SOAP-Umstellung (alle Aufrufer, siehe soap-api.md): 16.12. gegen laufende Welt geprüft: Dashboard-Modul und `sw_soap()` im CMS liefern `server info`/`event activelist`/`ticket list`, `server shutdown` wird abgelehnt. Nicht per Oberfläche geprüft (Konsole, Ereignisse, Tickets).
+- SOAP-Umstellung (alle Aufrufer, siehe soap-api.md): 16.12. gegen laufende Welt geprüft: Dashboard-Modul und `sw_soap()` im CMS liefern `server info`/`event activelist`/`ticket list`, `server shutdown` wird abgelehnt. Dashboard-Routen kurzstatus/ereignisse/console per Token im Container geprüft; Oberfläche im Browser und Tickets über die Verwaltung nicht. Kurzstatus las `phase.json` am falschen Ort (jetzt `/srv/einstellungen`, behoben).
 - Einrichtung (init, willkommen, Verwalter-Container), Host-Skripte umstellen.
 - Client: passt die Client-DLL zu `SW_Editor` und Co.? Lore-/Wissenstexte auf Blizzard-Inhalt prüfen. Staging-Dumps passen nicht mehr (Tabellen `sw_*`).
 

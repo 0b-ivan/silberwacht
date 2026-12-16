@@ -50,7 +50,7 @@ function soap(cmd) {
 
 router.get('/', async (req, res) => {
   if (merk.d && Date.now() - merk.t < 60000) return res.json(merk.d);
-  const phase = (json('/srv/wartung/phase.json') || {}).phase || null;
+  const phase = (json('/srv/einstellungen/phase.json') || {}).phase || null;
   const kapitel = (json('/srv/wartung/kapitel.json') || {}).kapitel || [];
   const kap = kapitel.find((k) => k.phase === phase) || {};
   const cap = stufe(phase);
