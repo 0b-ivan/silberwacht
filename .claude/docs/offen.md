@@ -20,10 +20,10 @@
 
 ## Offen
 - Zeitalterwechsel im Verwalter (`erweiterung.py`) schreibt kein `daten/wartung/stand.json` (das alte Skript tat es): Website zeigt währenddessen keine Wartungsseite.
-- Dashboard-Image neu bauen (Tabellen-DDL entfernt, `serverplan.js`, `sicherungen.js`, `spuk.js`); bis dahin legt das alte Image sie harmlos doppelt an.
+- Dashboard-Image ist neu gebaut (16.12., mit `soap-vermittler.js`); Laufzeittest der Seiten steht aus.
 - `daten/wartung` muss für den Verwalter (nobody) beschreibbar sein; auf Linux-Hosts Rechte prüfen.
 - Ergebnis des Server-Baus nach der Umbenennung (Patches anwendbar? Kompiliert?).
-- SOAP-Umstellung Schritt 1 testen, dann Schritte 2–6.
+- SOAP-Umstellung (alle Aufrufer umgestellt, siehe soap-api.md): Test gegen laufende Welt offen; Vermittler allein startet (16.12., `welt:false` ohne Welt).
 - Einrichtung (init, willkommen, Verwalter-Container), Host-Skripte umstellen.
 - Client: passt die Client-DLL zu `SW_Editor` und Co.? Lore-/Wissenstexte auf Blizzard-Inhalt prüfen. Staging-Dumps passen nicht mehr (Tabellen `sw_*`).
 

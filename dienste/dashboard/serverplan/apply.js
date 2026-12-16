@@ -310,6 +310,7 @@ for (const [src, dst] of [
   ['SicherungenPage.jsx', 'frontend/src/components/SicherungenPage.jsx'],
   ['spuk.js', 'backend/routes/spuk.js'],
   ['SpukPage.jsx', 'frontend/src/components/SpukPage.jsx'],
+  ['soap-vermittler.js', 'backend/routes/soap-vermittler.js'],
   ['ereignisse.js', 'backend/routes/ereignisse.js'],
   ['ereignis-texte.js', 'backend/routes/ereignis-texte.js'],
   ['ereignislauf.js', 'backend/ereignislauf.js'],
