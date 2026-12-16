@@ -893,7 +893,7 @@ services:
       retries: 3
       start_period: 20s
     profiles: [schankraum]
-    image: sw-schankraum-web:${SW_SCHANKRAUM_WEB:-c50}   # Bau: dienste/schankraum/bau.sh web (Upstream am festen Stand + unsere Patches)
+    image: sw-schankraum-web:${SW_SCHANKRAUM_WEB:-c51}   # Bau: dienste/schankraum/bau.sh web (Upstream am festen Stand + unsere Patches)
     logging: *sr-logging
     restart: unless-stopped
     environment:
@@ -903,7 +903,7 @@ services:
   # Website-Caddy bekommt die /schankraum/-Wege dazu (Caddyfile importiert schankraum*.caddy, fehlt die Datei: nichts)
   # Ausweis-Tor (SW-700) im CMS: bis zum nächsten CMS-Bau hier eingehängt (init.sh kopiert /opt/guc-* beim Start)
   schankraum-abgleich:
-    networks: [back]
+    networks: [front, back]   # front: erreicht die Website (http://web) für den Abgleich
     profiles: [schankraum]
     image: python:3.13-alpine
     logging: *sr-logging

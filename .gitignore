@@ -20,3 +20,4 @@ GlueXML/
 !/daten/wdb-wiki/**
 # Lokale Reste (z. B. _vorher-<datum>) nie ins Git
 /daten/_*/
+/daten/schankraum-src/

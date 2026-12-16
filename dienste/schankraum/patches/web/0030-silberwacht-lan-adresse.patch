@@ -1,22 +1,21 @@
 diff -ru a/packages/client/components/common/lib/env.ts b/packages/client/components/common/lib/env.ts
 --- a/packages/client/components/common/lib/env.ts
 +++ b/packages/client/components/common/lib/env.ts
-@@ -38,12 +38,30 @@
+@@ -38,12 +38,29 @@
      "canary-api.stoat.chat",
    ].includes(api);
  
 +/**
 + * Silberwacht (SW-782): Adressen auf 127.0.0.1/localhost gelten nur auf dem Rechner selbst. Läuft die Seite unter einer
-+ * anderen Adresse (Staging im LAN, z. B. Handy über die LAN-Adresse), nimmt der Client die Adresse der Seite – für API,
++ * anderen Adresse oder einem anderen Port (Staging im LAN, z. B. Handy über die LAN-Adresse), nimmt der Client die Adresse der Seite – für API,
 + * WebSocket, Dateien, Vorschau und LiveKit (ws:/wss: bzw. http:/https: nach der Seite).
 + */
 +const SW_LOKAL = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
 +export function swLokal(url: string): string {
-+  if (!url || typeof location === "undefined" || SW_LOKAL.test(location.host))
-+    return url;
++  if (!url || typeof location === "undefined") return url;
 +  const m = url.match(/^(https?|wss?):\/\/([^/]+)(.*)$/);
-+  if (!m) return SW_LOKAL.test(url) ? location.host : url;
-+  if (!SW_LOKAL.test(m[2])) return url;
++  if (!m) return SW_LOKAL.test(url) && url !== location.host ? location.host : url;
++  if (!SW_LOKAL.test(m[2]) || m[2] === location.host) return url;
 +  const sicher = location.protocol === "https:";
 +  const art = m[1].startsWith("ws") ? (sicher ? "wss" : "ws") : sicher ? "https" : "http";
 +  return `${art}://${location.host}${m[3]}`;
