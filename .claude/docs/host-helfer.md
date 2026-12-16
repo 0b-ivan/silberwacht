@@ -43,6 +43,10 @@ Die Logik (wann, was vorher, was danach) bleibt im Verwalter, der weiter kein `d
 1. **Erledigt 16.12.** Torwache (`dienste/torwache`, Tests `test_torwache.py`) mit `zustand.json` + `neustarten/stoppen/starten`, Verwalter
    `torwache()` + `GET /dienste`, `POST /dienste/<dienst>/<befehl>`, Schlüssel `SW_TORWACHE_KEY` aus `init`. In Testkopie geprüft (echter
    Neustart, db/torwache abgewiesen). Falle: `soap-api` reagiert nicht auf SIGTERM, Neustart wartet die vollen 60 s.
-2. `waechter` + `nachtneustart` im Verwalter, Weltwächter/Nachtneustart-Skripte löschen.
+2. **Erledigt 16.12.** `dienste/verwalter/plan.py`, Aufgaben `neustart-plan` und `waechter` (alle 10 s, eigener Faden und eigene Sperre;
+   derselbe Fehler steht nur einmal im Protokoll). Herunterfahren = Ansage über soap-api, dann `stoppen world` (bleibt aus), Start = `starten world`.
+   Wartungszustand in `daten/wartung` (Caddy `/srv/wartung-zustand`), Tabellen `sw_plan_*` legt `db-users` an (`dienste/datenbank/dashboard.sql`).
+   Mit echter Welt geprüft: geplanter Neustart, Herunterfahren + Start, Wartungsseite an und aus. Absturz-Fall nur im Unittest.
+   Nicht übernommen: Nachtsicherung per Nullpunkt (kommt mit Etappe 3), Nachtspuk (Staging-Testwerkzeug).
 3. Nullpunkt sichern/zurück, dann Stunde null + Einrichtungs-Abschluss, dann Tabula rasa/Wartung.
 4. Restliche Skripte nach Entscheidung.

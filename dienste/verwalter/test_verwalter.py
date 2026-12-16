@@ -4,6 +4,7 @@ T = tempfile.mkdtemp(); os.environ.update(SW_DATEN=T + "/daten", SW_ZUSTAND=T + 
     SW_KAPITEL=os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../server/lua_scripts/Wissensdatenbank/Kapitel.lua"), SW_REALM_NAME="Testrealm", SW_EINSTELLUNGEN=T + "/einst", SW_KI=T + "/ki", SW_WELT_WARTEZEIT="1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import verwalter as v
+from test_plan import Auftraege, Nacht, Waechter   # plan.py (Neustart-Plan, Wächter) läuft mit
 a = v.ThreadingHTTPServer(("127.0.0.1", 0), v.H); threading.Thread(target=a.serve_forever, daemon=True).start()
 URL = f"http://127.0.0.1:{a.server_port}"
 def ruf(m, p, k=None, key="k"):
@@ -203,9 +204,9 @@ class FalscheWelt:
 class ErweiterungSperre(unittest.TestCase):
     def test_wechsel_laeuft_nicht_unter_der_zeitplansperre_und_nie_doppelt(self):
         self.assertIn("erweiterung", v.OHNE_SPERRE)
-        self.assertTrue(v._erw_sperre.acquire(blocking=False))   # ein Wechsel läuft schon …
+        self.assertTrue(v._eigene_sperre["erweiterung"].acquire(blocking=False))   # ein Wechsel läuft schon …
         try: self.assertEqual(v.starte("erweiterung"), (1, "nichts zu tun"))   # … ein zweiter Start tut nichts
-        finally: v._erw_sperre.release()
+        finally: v._eigene_sperre["erweiterung"].release()
         self.assertTrue(v._sperre.acquire(blocking=False)); v._sperre.release()   # und die Zeitplan-Sperre war dabei frei
 
 class Erweiterung(unittest.TestCase):

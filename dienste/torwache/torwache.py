@@ -5,7 +5,7 @@ Ausgang: <id>.ergebnis (JSON), /torwache/zustand.json (alle 10 s) und je Ausfüh
 Container werden nur über die Compose-Labels des eigenen Projekts gefunden, nie über Namen.
 Plan und Grenzen: .claude/docs/host-helfer.md."""
 import hashlib, hmac, http.client, json, os, socket, sys, time, urllib.parse
-from datetime import datetime
+from datetime import datetime, timezone
 
 ORDNER = os.environ.get("SW_TORWACHE_DIR", "/torwache")
 AUFTRAEGE = os.path.join(ORDNER, "auftraege")
@@ -22,7 +22,7 @@ ERLAUBT = {
     "stoppen":    DIENSTE | {"db"},   # db nur für die kalte Sicherung (Nullpunkt)
     "starten":    DIENSTE | {"db"},
 }
-WARTEN = {"neustarten": 60, "stoppen": 120}   # Sekunden, die Docker dem Dienst zum sauberen Beenden lässt
+WARTEN = {"neustarten": 60, "stoppen": 180}   # Sekunden zum sauberen Beenden; stoppen = stop_grace_period der Welt (3 min)
 
 def log(text):
     zeile = f"{datetime.now().strftime('%F %T')} {text}"
@@ -105,12 +105,20 @@ def bearbeite(projekt, jetzt=None):
         schreibe(os.path.join(AUFTRAEGE, kennung + ".ergebnis"), ergebnis)
         log(f"{kennung} von {ergebnis['absender']}: {ergebnis['befehl']} {ergebnis['dienst']} -> {'ok' if ergebnis['ok'] else 'FEHLER'}: {ergebnis['text']}")
 
+def epoche(zeit):
+    """Docker-Zeit (2026-12-16T14:21:23.7071Z) in Sekunden; 0 für „nie“ (0001-01-01…)."""
+    if not zeit or zeit.startswith("0001-"): return 0
+    return int(datetime.strptime(zeit[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp())
+
 def zustand(projekt):
     dienste = {}
     for c in container(projekt):
         l = c.get("Labels", {}); status = c.get("Status", "")
         gesund = "gesund" if "(healthy)" in status else "krank" if "(unhealthy)" in status else "startet" if "(health: starting)" in status else None
-        dienste[l.get("com.docker.compose.service", "?")] = {"zustand": c.get("State"), "gesund": gesund, "status": status}
+        s = docker("GET", f"/containers/{c['Id']}/json").get("State", {})
+        dienste[l.get("com.docker.compose.service", "?")] = {"zustand": c.get("State"), "gesund": gesund, "status": status,
+            "gestartet": epoche(s.get("StartedAt")), "beendet": epoche(s.get("FinishedAt")), "exit": s.get("ExitCode"),
+            "speicher_voll": bool(s.get("OOMKilled")), "neustarts": c.get("RestartCount", 0)}
     schreibe(os.path.join(ORDNER, "zustand.json"), {"zeit": int(time.time()), "projekt": projekt, "dienste": dienste})
 
 def aufraeumen(alter=86400):

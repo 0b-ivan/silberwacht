@@ -19,6 +19,9 @@
   Schankraum-Dienste warten auf ein Flag in `daten/einstellungen` (Assistent). Vorher würde ein frisches `up` an fehlenden Images scheitern.
 
 ## Offen
+- Zeitalterwechsel im Verwalter (`erweiterung.py`) schreibt kein `daten/wartung/stand.json` (das alte Skript tat es): Website zeigt währenddessen keine Wartungsseite.
+- Dashboard-Image neu bauen (Tabellen-DDL entfernt, `serverplan.js`, `sicherungen.js`, `spuk.js`); bis dahin legt das alte Image sie harmlos doppelt an.
+- `daten/wartung` muss für den Verwalter (nobody) beschreibbar sein; auf Linux-Hosts Rechte prüfen.
 - Ergebnis des Server-Baus nach der Umbenennung (Patches anwendbar? Kompiliert?).
 - SOAP-Umstellung Schritt 1 testen, dann Schritte 2–6.
 - Einrichtung (init, willkommen, Verwalter-Container), Host-Skripte umstellen.

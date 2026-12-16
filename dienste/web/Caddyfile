@@ -92,8 +92,16 @@
 :80 {
 	import sicherheit
 	# Wartungsseite (dienste/web/wartung): steht WordPress (kalte Sicherung, Erweiterungswechsel, Rücksprung), zeigt Caddy statt
-	# „502“ eine eigene Seite. Was gerade geschieht, schreiben sw-nullpunkt.sh/sw-erweiterung.sh nach wartung/stand.json.
+	# „502“ eine eigene Seite. Was gerade geschieht, steht in daten/wartung (stand.json, modus.json, cms-aus.json; schreibt der Verwalter),
+	# eingebunden als /srv/wartung-zustand. Die Seite selbst (index.html, Bilder) bleibt Code in dienste/web/wartung.
 	# Zeitalter für Farben/Bilder der Wartungsseite: phase.json schreibt der Verwalter nach daten/einstellungen (einrichtung.phase_dateien)
+	@wartung_zustand path /_wartung/stand.json /_wartung/modus.json
+	handle @wartung_zustand {
+		root * /srv/wartung-zustand
+		uri strip_prefix /_wartung
+		header Cache-Control "no-store"
+		file_server
+	}
 	handle /_wartung/phase.json {
 		root * /einstellungen
 		rewrite * /phase.json
@@ -110,7 +118,7 @@
 	# auf /_wartung/. Login, wp-admin, Verwaltung und Wartungsseite selbst bleiben offen, damit sich niemand aussperrt.
 	@wartung_modus {
 		file {
-			root /srv/wartung
+			root /srv/wartung-zustand
 			try_files /modus.json
 		}
 		not path /_wartung/* /verwaltung /verwaltung/* /begleiter /begleiter/* /wp-login.php /wp-admin/* /wp-includes/* /wp-content/*
@@ -171,7 +179,7 @@
 		# nur der eigene Login des Dashboards (GM-Stufe 3), sonst sperrten sich Admins aus der Verwaltung aus
 		@cms_laeuft {
 			not file {
-				root /srv/wartung
+				root /srv/wartung-zustand
 				try_files /cms-aus.json
 			}
 		}

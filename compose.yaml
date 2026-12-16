@@ -138,6 +138,7 @@ services:
     entrypoint: ["bash", "/db-users.sh"]
     volumes:
       - ./dienste/datenbank/db-users.sh:/db-users.sh:ro
+      - ./dienste/datenbank/dashboard.sql:/dashboard.sql:ro   # Tabellen der Verwaltung (Neustart-Plan …)
       - type: volume
         source: geheim
         target: /geheim
@@ -348,6 +349,7 @@ services:
       CHARACTERS_DB: acore_characters
       DASHBOARD_DB: acore_dashboard
       PORT: 3001
+      SW_WARTUNG_DIR: /srv/wartung-zustand   # stand.json/modus.json/cms-aus.json aus daten/wartung
       AGENT_PORT: 3002
       WORLDSERVER_HOST: world
       WORLDSERVER_PORT: 8085
@@ -378,7 +380,8 @@ services:
       - ${SW_NULLPUNKT_DIR:-./daten/nullpunkt}/auftraege:/srv/nullpunkt-auftraege   # Seite „Sicherungen“: Aufträge für werkzeuge/sw-tabularasa.sh
       - ./daten/schankraum:/srv/schankraum   # Schankraum: Zustand und Aufträge der Verwaltung
       - ./dienste/schankraum/grundgeruest.json:/srv/schankraum-vorlage.json:ro
-      - ./dienste/web/wartung:/srv/wartung:ro   # Server-Steuerung → Website-Wartung: Zustand lesen (schreiben nur über Aufträge)
+      - ./dienste/web/wartung:/srv/wartung:ro   # Kapitel/Phase für den Kurzstatus
+      - ./daten/wartung:/srv/wartung-zustand:ro   # Server-Steuerung → Website-Wartung: Zustand lesen (schreibt der Verwalter)
       - otel:/otel:ro   # SW-562: Konsole › Dienste liest otel:/alle.jsonl
       - type: volume
         source: geheim
@@ -488,11 +491,13 @@ services:
       SW_VOICE: ${SW_VOICE:-}
       SW_VOICE_PORT: ${SW_VOICE_PORT:-}
       SW_KI_DA: ${OPENROUTER_API_KEY:+1}                # nur „ist ein KI-Schlüssel gesetzt?“, nie der Schlüssel selbst
+      TZ: ${SW_TZ:-Europe/Berlin}   # Nachtfenster des Neustart-Plans in Ortszeit
     volumes:
       - ./daten/sicherungen:/daten/sicherungen
       - ./daten/nullpunkt:/daten/nullpunkt
       - ./daten/stream:/daten/stream
       - verwalter:/zustand
+      - ./daten/wartung:/wartung                 # Wartungsseite: stand.json/modus.json (Wächter, Neustart-Plan)
       - ./daten/torwache:/torwache               # Aufträge an die Torwache (Neustart usw.), ihr Zustand
       - ./daten/nullpunkt/auftraege:/auftraege   # Einrichtung: offen/fertig, Zeitalter-Liste, Vorgaben, Aufträge des Assistenten
       - ./daten/welt:/welt:ro                    # Wegenetz für die Bereitschaft der Zeitalter
@@ -588,7 +593,8 @@ services:
       - ./dienste/web/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./daten/einstellungen:/einstellungen:ro   # phase.txt/bracket.txt (schreibt der Verwalter: Einrichtung, Zeitalterwechsel)
       - ./dienste/web/schankraum.caddy:/etc/caddy/schankraum.caddy:ro   # Wege zum Schankraum (ohne laufenden Schankraum: 502/Wartungsseite)
-      - ./dienste/web/wartung:/srv/wartung:ro                             # Wartungsseite bei 502 (stand.json von den Skripten)
+      - ./dienste/web/wartung:/srv/wartung:ro                             # Wartungsseite bei 502 (Code)
+      - ./daten/wartung:/srv/wartung-zustand:ro                           # stand.json/modus.json/cms-aus.json (schreibt der Verwalter)
       - dashboard-web:/srv/dashboard:ro
       - cms:/var/www/html:ro
       - ./dienste/livemap/app:/srv/livemap/app:ro                        # Weltkarte (Playermap 2.0)

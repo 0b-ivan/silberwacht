@@ -1,8 +1,8 @@
 # Debian statt Alpine: nur der Debian-MariaDB-Client bringt das Anmelde-Plugin von MySQL 8.4 (caching_sha2_password) mit.
 FROM python:3.13-slim
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends default-mysql-client \
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends default-mysql-client tzdata \
  && rm -rf /var/lib/apt/lists/* && mkdir -p /zustand /daten && chmod 777 /zustand
-COPY verwalter.py einrichtung.py erweiterung.py /
+COPY verwalter.py einrichtung.py erweiterung.py plan.py /
 COPY wissen /skripte/wissen
 COPY almanach /skripte/almanach
 ENV SW_WISSEN_SKRIPTE=/skripte/wissen

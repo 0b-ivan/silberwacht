@@ -44,6 +44,9 @@ fi
 m "CREATE DATABASE IF NOT EXISTS sw_spieler CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci" \
   || { echo "[db-users] sw_spieler: FEHLER" >&2; fehler=1; }
 
+# Verwaltung (acore_dashboard): gemeinsame Tabellen, z. B. Neustart-Plan (Dashboard plant, Verwalter führt aus)
+mysql -h db -uroot --connect-timeout=10 < /dashboard.sql && echo "[db-users] acore_dashboard: ok" \
+  || { echo "[db-users] acore_dashboard: FEHLER" >&2; fehler=1; }
 if [ -n "${CMS_DB_PASS:-}" ]; then
   # WordPress-CMS: eigene DB acore_cms; Spiel-DBs für Registrierung, Charakter-Tools und Shop.
   # Accounts legt es per SOAP an, Passwortänderungen und Charakter-Dienste schreiben direkt.

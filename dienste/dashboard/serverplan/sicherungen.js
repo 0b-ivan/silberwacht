@@ -160,7 +160,6 @@ router.put('/nacht', async (req, res) => {
     upd.sicherung_behalten = String(n);
   }
   try {
-    await dashPool.query("CREATE TABLE IF NOT EXISTS sw_plan_settings (k VARCHAR(64) NOT NULL PRIMARY KEY, v VARCHAR(255) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     for (const [k, v] of Object.entries(upd)) {
       await dashPool.query('INSERT INTO sw_plan_settings (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)', [k, v]);
     }
@@ -189,7 +188,6 @@ async function passwortOk(username, passwort) {   // wie routes/auth.js (Azeroth
   return modPow(SRP_G, x, SRP_N) === leBig(ver);
 }
 async function setzen(k, v) {
-  await dashPool.query("CREATE TABLE IF NOT EXISTS sw_plan_settings (k VARCHAR(64) NOT NULL PRIMARY KEY, v VARCHAR(255) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   await dashPool.query('INSERT INTO sw_plan_settings (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)', [k, String(v)]);
 }
 async function freiBis() {

@@ -38,6 +38,8 @@ class Torwache(unittest.TestCase):
     def test_ungueltige_id(self):
         self.lege("a.b", "neustarten", "world"); t.bearbeite("p", jetzt=1000)
         self.assertEqual(self.aufrufe, []); self.assertEqual(os.listdir(t.AUFTRAEGE), [])
+    def test_dockerzeit(self):
+        self.assertEqual(t.epoche("0001-01-01T00:00:00Z"), 0); self.assertEqual(t.epoche("1970-01-01T00:01:40.123456789Z"), 100)
     def test_ohne_schluessel(self):
         alt = t.SCHLUESSEL; t.SCHLUESSEL = ""
         try: self.lege("a9", "neustarten", "world"); t.bearbeite("p", jetzt=1000); self.assertEqual(self.aufrufe, [])

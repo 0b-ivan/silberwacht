@@ -17,35 +17,8 @@ const BOT_PREFIX = (process.env.SW_NEUSTART_BOTPREFIX || 'RNDBOT').toUpperCase()
 const CHAR_DB = process.env.CHARACTERS_DB || 'acore_characters';
 const AUTH_DB = process.env.AUTH_DB || 'acore_auth';
 
-let ready = null;
-function ensureTables() {
-  if (!ready) {
-    ready = (async () => {
-      await dashPool.query(`CREATE TABLE IF NOT EXISTS sw_plan_settings (
-        k VARCHAR(64) NOT NULL PRIMARY KEY, v VARCHAR(255) NOT NULL DEFAULT ''
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
-      await dashPool.query(`CREATE TABLE IF NOT EXISTS sw_plan_auftrag (
-        id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-        aktion ENUM('restart','shutdown','start') NOT NULL,
-        zeit DATETIME NOT NULL,
-        countdown INT UNSIGNED NOT NULL DEFAULT 300,
-        grund VARCHAR(200) NOT NULL DEFAULT '',
-        status ENUM('geplant','laeuft','erledigt','abgebrochen','fehler') NOT NULL DEFAULT 'geplant',
-        meldung VARCHAR(255) NOT NULL DEFAULT '',
-        erstellt_von VARCHAR(64) NOT NULL DEFAULT '',
-        erstellt_am DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        ausgefuehrt_am DATETIME NULL,
-        KEY status_zeit (status, zeit)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
-      await dashPool.query(`CREATE TABLE IF NOT EXISTS sw_plan_log (
-        id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-        zeit DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        text VARCHAR(500) NOT NULL
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
-    })().catch((e) => { ready = null; throw e; });
-  }
-  return ready;
-}
+// Die Tabellen sw_plan_* legt db-users beim Start an (dienste/datenbank/dashboard.sql); der Verwalter braucht sie auch.
+function ensureTables() { return Promise.resolve(); }
 
 async function getSettings() {
   const [rows] = await dashPool.query('SELECT k, v FROM sw_plan_settings');

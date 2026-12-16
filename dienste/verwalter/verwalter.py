@@ -10,13 +10,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # -I schaltet den Skriptordner ab; einrichtung.py liegt daneben
 import einrichtung
 import erweiterung
+import plan
 
 DATEN = os.environ.get("SW_DATEN", "/daten")          # eingebundene Ordner: sicherungen, nullpunkt, stream
 ZUSTAND = os.environ.get("SW_ZUSTAND", "/zustand")    # eigener Zustand (Einstellungen, Protokoll)
 SCHLUESSEL = os.environ.get("SW_VERWALTER_KEY", "")
 WEBHOOK = os.environ.get("SW_DISCORD_WEBHOOK", "")
 ANSCHLUSS = int(os.environ.get("SW_API_PORT", "8080"))
-TAKT = int(os.environ.get("SW_TAKT", "30"))           # Sekunden zwischen den Prüfungen des Zeitplans
+TAKT = int(os.environ.get("SW_TAKT", "10"))           # Sekunden zwischen den Prüfungen des Zeitplans (Wächter und Countdowns brauchen 10 s)
 
 DB_HOST = os.environ.get("SW_DB_HOST", "db")
 DB_PASS = os.environ.get("SW_DB_PASS", "")
@@ -39,6 +40,7 @@ CHARNEWS_URL = os.environ.get("SW_CHARNEWS_URL", "http://web/charnews")   # Nach
 WARTEZEIT = float(os.environ.get("SW_WELT_WARTEZEIT", "600"))          # so lange wartet der Abschluss auf die Welt
 TORWACHE = os.environ.get("SW_TORWACHE_DIR", "/torwache")            # daten/torwache: Aufträge an die Torwache, ihr Zustand
 TORWACHE_KEY = os.environ.get("SW_TORWACHE_KEY", "")
+WARTUNG = os.environ.get("SW_WARTUNG_DIR", "/wartung")             # daten/wartung: stand.json/modus.json der Wartungsseite (Caddy liest)
 SCHANKRAUM = os.environ.get("SW_SCHANKRAUM_DIR", "/schankraum")   # daten/schankraum (nur lesen): sind die Schankraum-Geheimnisse da?
 
 def jetzt(): return int(time.time())
@@ -442,6 +444,35 @@ def charnews(trocken):
     os.chmod(tmp, 0o644); os.replace(tmp, ziel)
     return f"version.html aktualisiert ({len(neu)} Bytes)"
 
+# ---- Neustart-Plan und Weltwächter (Ablauf in plan.py) -----------------------------------------------------------------
+class _PlanKontext:
+    def __init__(self):
+        self.sql, self.soap, self.zustand, self.wartung, self.auftraege = sql, soap_api, torwache_zustand, WARTUNG, AUFTRAEGE
+        self.einstellung, self.setze, self.jetzt, self.lokal = einstellung, setze, jetzt, datetime.now
+    def torwache(self, befehl, dienst): return torwache(befehl, dienst, "neustart-plan")
+    def erreichbar(self, host, port):
+        try:
+            with socket.create_connection((host, port), timeout=3): return True
+        except OSError: return False
+
+_letzter_fehler = {}
+def _fehler_einmal(name, f):
+    """Läuft alle 10 s: derselbe Fehler (z. B. Datenbank während einer kalten Sicherung weg) steht nur einmal im Protokoll."""
+    try: erg = f()
+    except Exception as e:
+        text = f"{type(e).__name__}: {e}"
+        if _letzter_fehler.get(name) == text: return None
+        _letzter_fehler[name] = text; raise
+    if _letzter_fehler.pop(name, None) and erg is None: return "wieder in Ordnung"
+    return erg
+
+def neustart_plan(trocken):
+    if trocken: return "Probe: würde Plan und Nachtfenster prüfen"
+    return _fehler_einmal("neustart-plan", lambda: plan.neustart_plan(_PlanKontext()))
+def waechter(trocken):
+    if trocken: return "Probe: würde Welt, Datenbank und Anmeldung prüfen"
+    return _fehler_einmal("waechter", lambda: plan.waechter(_PlanKontext()))
+
 JOBS = {
     "sicherung":      ("Datenbanken sichern (Ordner in daten/sicherungen)", 86400, True, sicherung),
     "aufbewahrung":   ("Alte Sicherungen und Nullpunkte entfernen", 86400, True, aufbewahrung),
@@ -456,17 +487,21 @@ JOBS = {
     "dienste": ("Dienste über das Netz prüfen (Welt, Auth, Schankraum)", 120, True, dienste_pruefung),
     "cms-takt": ("WP-Cron der Website anstoßen (fällige Ereignisse)", 60, True, cms_takt),
     "charnews": ("Nachrichten der Charakterauswahl von der Website holen", 300, True, charnews),
+    "neustart-plan": ("Neustart-Plan der Verwaltung: Wartungsaufträge und Nachtneustart", 10, True, neustart_plan),
+    "waechter": ("Weltwächter: Wartungsseite, solange Welt, Datenbank oder Anmeldung weg sind", 10, True, waechter),
 }
 
-_erw_sperre = threading.Lock()   # der Zeitalterwechsel läuft nicht unter der Zeitplan-Sperre (Countdown!), aber nie doppelt
-OHNE_SPERRE = {"erweiterung"}
+# Diese Aufgaben laufen nicht unter der Zeitplan-Sperre und in eigenem Faden: der Zeitalterwechsel (Countdown) und alles, was
+# auch während einer langen Sicherung oder des Almanachs reagieren muss. Jede hat eine eigene Sperre: nie doppelt.
+OHNE_SPERRE = {"erweiterung", "neustart-plan", "waechter"}
+_eigene_sperre = {n: threading.Lock() for n in OHNE_SPERRE}
 
 def starte(name, trocken=False):
     if name not in JOBS: raise Fehler(404, "unbekannte Aufgabe")
-    if name in OHNE_SPERRE and not _erw_sperre.acquire(blocking=False): return 1, "nichts zu tun"   # läuft schon (Countdown)
+    if name in OHNE_SPERRE and not _eigene_sperre[name].acquire(blocking=False): return 1, "nichts zu tun"   # läuft schon
     try: return _starte(name, trocken)
     finally:
-        if name in OHNE_SPERRE: _erw_sperre.release()
+        if name in OHNE_SPERRE: _eigene_sperre[name].release()
 
 def _starte(name, trocken):
     with (nullcontext() if name in OHNE_SPERRE else _sperre):
@@ -491,7 +526,9 @@ def zeitplaner():
             try:
                 if intervall and ist_an(name):
                     l = letzter_lauf(name)
-                    if not l or jetzt() - l[0] >= intervall: starte(name)
+                    if l and jetzt() - l[0] < intervall: continue
+                    if name in OHNE_SPERRE: threading.Thread(target=starte, args=(name,), daemon=True).start()
+                    else: starte(name)
             except Exception as e: log(f"Zeitplaner {name}: {type(e).__name__}: {e}")   # nie still: im Log
 
 # ---- Client-Neustart --------------------------------------------------------------------------------------------------

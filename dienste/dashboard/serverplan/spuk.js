@@ -123,10 +123,7 @@ let ready = null;
 function ensureTables() {
   if (!ready) {
     ready = (async () => {
-      await dashPool.query(`CREATE TABLE IF NOT EXISTS sw_plan_settings (k VARCHAR(64) PRIMARY KEY, v VARCHAR(2000) NOT NULL DEFAULT '')`);
-      const [[len]] = await dashPool.query(`SELECT CHARACTER_MAXIMUM_LENGTH AS n FROM information_schema.columns
-        WHERE table_schema = DATABASE() AND table_name = 'sw_plan_settings' AND column_name = 'v'`);
-      if (len && len.n < 2000) await dashPool.query('ALTER TABLE sw_plan_settings MODIFY v VARCHAR(2000) NOT NULL DEFAULT \'\'');   // spuk_nur
+      // sw_plan_settings (v bis 2000 Zeichen für spuk_nur) legt db-users an: dienste/datenbank/dashboard.sql
       await dashPool.query(`CREATE TABLE IF NOT EXISTS sw_spuk_test (
         name VARCHAR(80) PRIMARY KEY, suite VARCHAR(32) NOT NULL, phase VARCHAR(16) NOT NULL, gruppe VARCHAR(64) NOT NULL,
         beschreibung VARCHAR(300) NOT NULL DEFAULT '', erweiterung TINYINT NOT NULL DEFAULT 0, reihe SMALLINT NOT NULL DEFAULT 0,
