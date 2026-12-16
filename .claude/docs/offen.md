@@ -47,3 +47,8 @@
 - Repo `0b-ivan/silberwacht` öffentlich, erster Push 16.12. 17:38. `images.yml` läuft bei jedem Push auf main (baut amd64 + arm64; Server und Schankraum nativ je Architektur).
 - Erster Lauf: 8 von 9 Diensten grün, `dashboard` scheiterte an `apt-get update` (Mirror). Abhilfe: `Acquire::Retries 5` vor jedem `apt-get update` in allen Dockerfiles.
 - Offen: Ergebnis des Serverbaus (Patches nach `guc` → `sw`, Dauer), Schankraum-Bau, ob `compose.yaml` auf `ghcr.io/0b-ivan/…` zeigt (mit `build:` als Rückfall).
+
+## Stream aus der Storage Box (Befund wow-01, 16.12.)
+- Original: `wow-01:/srv/guc/repo/data/stream`, 31 GB, 4172 Dateien: `base` 22 GB (Streaming-Teilstücke), `deDE` 2,1 GB, `updates` 834 MB (`manifest.txt` mit 281 Zeilen, `obj/<md5>`), `cinematics` 534 MB, `downloads` 5,0 GB (alte Komplettpakete, mit Launcher-Konzept überflüssig), `launcher` 496 MB (geht nach GitHub-Releases), `tiles*`/`sets*` klein.
+- Für die Box nötig: `base`, `deDE`, `updates`, `cinematics`, `tiles*`, `sets*` ≈ 25,5 GB. Nicht: `downloads`, `launcher`.
+- Zugang: schreibgeschütztes Unterkonto, nur Ordner `silberwacht-stream`; Hochladen über zweites Unterkonto mit Schreibrecht. Verwalter-Aufgabe `stream-holen` (rsync über SSH Port 23, Manifest-Prüfung) noch nicht gebaut.
