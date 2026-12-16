@@ -59,7 +59,8 @@ if ! wpc core is-installed 2>/dev/null; then
   wpc core install --url="$url" --title="$(env_or CMS_TITLE 'Silberwacht')" \
     --admin_user="$(env_or CMS_ADMIN_USER admin)" --admin_password="$CMS_ADMIN_PASS" \
     --admin_email="$(env_or CMS_ADMIN_EMAIL admin@example.com)" --locale=de_DE --skip-email
-  wpc language core install de_DE --activate || echo "[cms] Sprachpaket de_DE nicht geladen (kein Internet?)"
+  mkdir -p wp-content/languages/plugins && cp -a /opt/sw-languages/. wp-content/languages/   # aus dem Image, ohne Netz
+  wpc site switch-language de_DE
   opt timezone_string Europe/Berlin
   opt date_format "j. F Y"
   opt time_format "H:i"
@@ -90,11 +91,13 @@ fi
 if [ ! -f wp-content/.sw-plugins-done ]; then
   ok=1
   for p in $(env_or CMS_PLUGINS "woocommerce mycred"); do
-    wpc plugin is-installed "$p" 2>/dev/null || wpc plugin install "$p" || { ok=0; continue; }
+    if ! wpc plugin is-installed "$p" 2>/dev/null; then
+      if [ -d "/opt/sw-plugins/$p" ]; then cp -a "/opt/sw-plugins/$p" "wp-content/plugins/$p"   # Golden Image
+      else wpc plugin install "$p" || { ok=0; continue; }; fi                                   # andere Plugins: Netz
+    fi
     wpc plugin activate "$p" || ok=0
   done
-  wpc language plugin install --all de_DE >/dev/null 2>&1 || true
-  wpc language theme install --all de_DE >/dev/null 2>&1 || true
+  cp -a /opt/sw-languages/plugins/. wp-content/languages/plugins/ 2>/dev/null || true
   [ "$ok" = 1 ] && touch wp-content/.sw-plugins-done
 fi
 

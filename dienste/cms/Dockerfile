@@ -51,6 +51,24 @@ RUN yes '' | pecl install "redis-$PHPREDIS_VERSION" \
  && rm /tmp/redis-cache.zip \
  && test -f /opt/sw-plugins/redis-cache/includes/object-cache.php \
  && php -m | grep -qx redis
+# Golden Image: Zusatz-Plugins und deutsche Sprachpakete fest im Image (feste Versionen, Prüfsummen), nichts wird beim Start geladen.
+# init.sh kopiert sie beim ersten Start nach wp-content/ (Plugins nach plugins/, Sprachdateien nach languages/).
+ARG WP_DE_SHA256=c80443f16b31794fb664e268b2fee36da493d49e65d626769a1f7e04fe5521f6
+ARG WOO_VERSION=11.3.2
+ARG WOO_SHA256=fc14c4f29b37ce23074bddd243784dcffdd4f991cfe87c24c2a5ff3278881455
+ARG WOO_DE_SHA256=724b4677160e92968d18eb43d2d0e0f6d8381be2133f710df6e97beb1082fb4c
+ARG MYCRED_VERSION=4.0.5
+ARG MYCRED_SHA256=488b93e0f8f455b8cbf5e8d6347fed21ac3b1616b9ff1678bc9a209edde170f2
+RUN set -eu; dl() { curl -fsSL -o "/tmp/$1" "$2" && echo "$3  /tmp/$1" | sha256sum -c - ; } \
+ && mkdir -p /opt/sw-plugins /opt/sw-languages/plugins \
+ && dl wp-de.zip "https://downloads.wordpress.org/translation/core/7.1.2/de_DE.zip" "$WP_DE_SHA256" \
+ && dl woo.zip "https://downloads.wordpress.org/plugin/woocommerce.$WOO_VERSION.zip" "$WOO_SHA256" \
+ && dl woo-de.zip "https://downloads.wordpress.org/translation/plugin/woocommerce/$WOO_VERSION/de_DE.zip" "$WOO_DE_SHA256" \
+ && dl mycred.zip "https://downloads.wordpress.org/plugin/mycred.$MYCRED_VERSION.zip" "$MYCRED_SHA256" \
+ && php -r 'foreach (["wp-de"=>"/opt/sw-languages","woo"=>"/opt/sw-plugins","woo-de"=>"/opt/sw-languages/plugins","mycred"=>"/opt/sw-plugins"] as $f=>$t) { $z = new ZipArchive; if ($z->open("/tmp/$f.zip") !== true || !$z->extractTo($t)) exit(1); }' \
+ && rm /tmp/*.zip \
+ && test -f /opt/sw-plugins/woocommerce/woocommerce.php && test -f /opt/sw-plugins/mycred/mycred.php \
+ && test -f /opt/sw-languages/de_DE.mo && test -f /opt/sw-languages/plugins/woocommerce-de_DE.mo
 COPY object-cache.php sw-takt.php /opt/sw-redis/
 # SW-732: deutsche Wartungsseite statt „Briefly unavailable for scheduled maintenance“ (init.sh → wp-content/maintenance.php)
 COPY maintenance.php /opt/sw-wp/maintenance.php
