@@ -1,5 +1,0 @@
-## Interface: 30300
-## Title: Silberwacht Szenen-Editor
-## Notes: Szenen-Editor im Spiel (SW-515): Katalog mit Kategorien und 3D-Vorschau, Setzen mit der Maus, freie Kamera. Nur für Spielleiter.
-## SavedVariables: SWEditorDB
-SW_Editor.lua

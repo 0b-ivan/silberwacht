@@ -1,6 +1,0 @@
-## Interface: 30300
-## Title: Silberwacht – Fehlerprotokoll
-## Notes: Sammelt Lua-Fehler und blockierte Aktionen; der Client schickt sie beim nächsten Start an den Server (Client-Berichte).
-## Author: Silberwacht
-## SavedVariables: SilberwachtFehlerDB
-!SilberwachtFehler.lua

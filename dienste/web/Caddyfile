@@ -190,7 +190,7 @@
 	}
 
 	# Client-Streaming: Teilstücke für die Streaming-Engine der Wow.exe (WoW.mfil, Range-Anfragen).
-	# Unverändert ausliefern (keine Kompression), Bau: client/_dist/stream/mkpieces.py.
+	# Unverändert ausliefern (keine Kompression), Bau: mkpieces.py im Client-Repo (noch nicht übernommen).
 	# Phase des Servers für Intro und Login-Bildschirm des Streaming-Clients (phase.txt) und für die Website (bracket.txt, echte Phase).
 	# Beide schreibt der Verwalter nach daten/einstellungen (Einrichtung und Zeitalterwechsel, einrichtung.phase_dateien), kein Neustart nötig.
 	handle /stream/updates/phase.txt {
@@ -205,7 +205,7 @@
 		rewrite * /bracket.txt
 		file_server
 	}
-	# Client-Berichte (dienste/cms/features/clientberichte.php, client/accel/accel.c): Von außen erreichen die Clients nur
+	# Client-Berichte (dienste/cms/features/clientberichte.php, accel.c im Client-Repo (noch nicht übernommen)): Von außen erreichen die Clients nur
 	# /stream/ – der vorgelagerte Server sperrt die Website und lässt dort kein POST durch. Hier direkt auf die REST-Route.
 	handle /stream/clientbericht {
 		request_body {

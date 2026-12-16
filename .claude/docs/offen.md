@@ -35,3 +35,9 @@
 - Offen: `Playerbots.RandomBotAccountCount` beim Wechsel nach TBC (Override liegt in `server/`, der Verwalter schreibt dort nicht); `portal_datei`/`manifest.txt` des Streaming-Clients;
   ein Wechsel mit Countdown hält die Zeitplan-Sperre (andere Aufgaben warten); Redis-Passwort → `cms_cache_leeren` braucht dann AUTH.
 
+
+## Aufteilung Server / Client (16.12.)
+- `client/` ist abgetrennt (git filter-repo, Verlauf erhalten): `Projekte/silberwacht-client`, lokal, noch ohne Remote. Der Server hängt zur Laufzeit nicht am Client.
+- Ordner `silberwacht` bleibt so heißen (Compose-Projektname `silberwacht_*`: Netzwerk und Volumes hängen daran).
+- Noch nicht im Client-Repo: `accel` (DLL), Mac-Launcher (Fork liegt in `_staging/mac-launcher-src`), `mkupdate.py`/`mkpieces.py` (Streaming-Manifest). Bis dahin verweisen Kommentare im Caddyfile dorthin.
+- Remote und Namen auf GitHub offen (zwei Repos). `images.yml` baut nur den Server; der Client braucht keine Images.

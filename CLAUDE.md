@@ -37,7 +37,7 @@ Wahrheit, nicht das Staging unter `/Volumes/Offline/_staging`. Dort nichts ände
 | `compose.yaml`, `.env.example` | Start: `docker compose up`; echte `.env` bleibt lokal und nie im Git |
 | `server/` | alles, woraus der Spielserver entsteht: `sw`, `sw-pb`, Patches, Module, `sql/`, `lua_scripts/`, `konfig/`, `Dockerfile`, `entrypoint.sh`, `lib.sh` |
 | `dienste/` | je Ordner ein Container: `cms`, `web`, `dashboard`, `livemap`, `playermap`, `register`, `datenbank`, `ki-weiche`, `soap-api`, `verwalter` |
-| `client/` | nur eigene Addons (`Interface/AddOns/…`) |
+| (`client/`) | liegt seit 16.12. im eigenen Repo `Projekte/silberwacht-client` (Addons, Wappen); Schnittstelle: README dort, Abschnitt „Vertrag mit dem Server“ |
 | `werkzeuge/` | Entwickler-Werkzeuge ohne Docker-Eingriff (git-pruefen, seitenpruefung, aufgaben.py …); Docker-Skripte wandern in Verwalter + Torwache |
 | `daten/` | alles, was nicht aus Git kommt (Welt-Daten, Sicherungen, Protokolle …); nie ins Repo, nie ungefragt löschen |
 

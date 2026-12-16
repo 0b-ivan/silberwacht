@@ -1,8 +1,0 @@
-<Bindings>
-	<Binding name="SILBERWACHTCHAT_AUSBLENDEN" header="SILBERWACHTCHAT">
-		SilberwachtChat_Ausblenden();
-	</Binding>
-	<Binding name="SILBERWACHTCHAT_EINKLAPPEN">
-		SilberwachtChat_Einklappen();
-	</Binding>
-</Bindings>
