@@ -33,11 +33,29 @@ function sw_dl_lokal(string $key): string {
     }
     return '';
 }
+/**
+ * Client-Releases auf GitHub: Ist ein Repo „besitzer/name“ eingetragen (Option sw_dl_repo oder SW_CLIENT_REPO), zeigen die
+ * Downloads ohne eigene Adresse auf dessen neuestes Release. Die Dateien dort heißen fest silberwacht-win.zip,
+ * silberwacht-mac.dmg, silberwacht-linux.tar.gz (Vertrag mit dem Client-Repo). In einem öffentlichen Release dürfen
+ * keine Blizzard-Dateien liegen.
+ */
+const SW_DL_ASSETS = ['win' => 'silberwacht-win.zip', 'mac' => 'silberwacht-mac.dmg', 'linux' => 'silberwacht-linux.tar.gz'];
+function sw_dl_repo(): string {
+    $r = trim((string) get_option('sw_dl_repo', '')) ?: trim((string) getenv('SW_CLIENT_REPO'));
+    return preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', $r) ? $r : '';
+}
+function sw_dl_github(string $key): string {
+    $repo = sw_dl_repo();
+    return $repo !== '' && isset(SW_DL_ASSETS[$key]) ? "https://github.com/$repo/releases/latest/download/" . SW_DL_ASSETS[$key] : '';
+}
+/** Reihenfolge: eingetragene Adresse, Client-Release auf GitHub, lokales Paket unter /stream/downloads/. */
 function sw_dl_url(string $key): string {
     $t = sw_dl_targets();
     if (!isset($t[$key])) return '';
     $u = trim((string) get_option('sw_dl_' . $key, ''));
-    return $u !== '' ? $u : sw_dl_lokal($key);
+    if ($u !== '') return $u;
+    $g = sw_dl_github($key);
+    return $g !== '' ? $g : sw_dl_lokal($key);
 }
 
 /**
@@ -200,7 +218,7 @@ add_action('init', function () {
 function sw_dl_zustand(): array {
     $z = [];
     foreach (sw_dl_targets() as $k => [$label]) $z[] = ['key' => $k, 'label' => $label, 'url' => trim((string) get_option('sw_dl_' . $k, ''))];
-    return ['ziele' => $z, 'hinweis' => (string) get_option('sw_dl_note', ''), 'seite' => home_url('/client/')];
+    return ['ziele' => $z, 'hinweis' => (string) get_option('sw_dl_note', ''), 'repo' => sw_dl_repo(), 'seite' => home_url('/client/')];
 }
 // mu-plugins laden alphabetisch: sw-features.php (sw_vw_route) kommt NACH dieser Datei, daher erst bei plugins_loaded
 add_action('plugins_loaded', function () {
@@ -214,6 +232,9 @@ add_action('plugins_loaded', function () {
                 if ($u !== '' && !preg_match('#^https?://[^\s<>"\']+$#i', $u)) throw new InvalidArgumentException($label . '-URL: Das ist keine Web-Adresse (http:// oder https://). Nichts gespeichert.');
                 $neu['sw_dl_' . $k] = esc_url_raw($u);
             }
+            $repo = trim((string) $r->get_param('repo'));
+            if ($repo !== '' && !preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', $repo)) throw new InvalidArgumentException('Client-Repo: bitte als besitzer/name angeben. Nichts gespeichert.');
+            $neu['sw_dl_repo'] = $repo;
             $neu['sw_dl_note'] = sanitize_text_field((string) $r->get_param('hinweis'));
             foreach ($neu as $o => $v) update_option($o, $v);
             error_log('[client-download] gespeichert von ' . sw_vw_wer($r));

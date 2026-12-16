@@ -41,3 +41,4 @@
 - Ordner `silberwacht` bleibt so heißen (Compose-Projektname `silberwacht_*`: Netzwerk und Volumes hängen daran).
 - Noch nicht im Client-Repo: `accel` (DLL), Mac-Launcher (Fork liegt in `_staging/mac-launcher-src`), `mkupdate.py`/`mkpieces.py` (Streaming-Manifest). Bis dahin verweisen Kommentare im Caddyfile dorthin.
 - Remote und Namen auf GitHub offen (zwei Repos). `images.yml` baut nur den Server; der Client braucht keine Images.
+- Download: `sw-download.php` nimmt mit Option `sw_dl_repo` / `SW_CLIENT_REPO` (`besitzer/name`) die neuesten Client-Releases (`silberwacht-win.zip`, `-mac.dmg`, `-linux.tar.gz`); Vorrang: eingetragene Adresse, GitHub, lokales Paket. Feld in der Verwaltungsseite fehlt noch (REST kennt `repo`), CMS-Image nicht neu gebaut, nicht getestet. GitHub-Releases sind öffentlich: Blizzard-Dateien gehören nicht hinein, die heutigen Win/Mac/Linux-Pakete enthalten sie vermutlich → Paketinhalt klären.
