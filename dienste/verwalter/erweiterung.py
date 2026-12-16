@@ -82,6 +82,22 @@ def _verlauf(k, von: str, nach: str, name: str, ergebnis: str) -> None:
         f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')}\t{von}\t{nach}\t{name}\t{ergebnis}\n")
 
 
+def _wartung_an(k, art: str, ziel: str, grund: str) -> None:
+    """Wartungsseite der Website (daten/wartung/stand.json + modus.json). quelle ≠ "welt": der Wächter lässt sie dann in Ruhe."""
+    import plan
+    seit = int(time.time())
+    plan._schreibe(os.path.join(k.wartung, 'stand.json'), {'art': art, 'ziel': ziel, 'seit': seit, 'grund': grund, 'lage': '', 'quelle': 'erweiterung'})
+    plan._schreibe(os.path.join(k.wartung, 'modus.json'), {'seit': seit, 'quelle': 'erweiterung'})
+
+
+def _wartung_aus(k) -> None:
+    for n in ('stand.json', 'modus.json'):
+        try:
+            os.remove(os.path.join(k.wartung, n))
+        except FileNotFoundError:
+            pass
+
+
 def _ansage(k, text: str) -> None:
     try:
         k.soap('POST', '/ankuendigung', {'text': text})
@@ -180,6 +196,14 @@ def wechseln(k, ziel: str, opt: dict, p) -> str:
 
 
 def _nach_countdown(k, ziel, opt, p, alt, neu_e, neues_zeitalter, neustart, titel) -> str:
+    _wartung_an(k, 'erweiterung', ziel, '')
+    try:
+        return _wechsel_arbeit(k, ziel, opt, p, alt, neu_e, neues_zeitalter, neustart, titel)
+    finally:
+        _wartung_aus(k)   # auch bei Fehlern: die Wartungsseite soll nicht stehen bleiben
+
+
+def _wechsel_arbeit(k, ziel, opt, p, alt, neu_e, neues_zeitalter, neustart, titel) -> str:
     p.schritt('Phase 3/8: Sicherung')
     name = sichern(k, f"vor-{ziel}-{time.strftime('%Y%m%d-%H%M')}", p)
 
@@ -248,6 +272,14 @@ def zurueck(k, name: str, p) -> str:
         raise Abbruch(f'{name} ist keine Sicherung des Zeitalterwechsels (erweiterung.vorher fehlt).')
     alt = aktuelle_phase(k)
     p.schritt(f'Zurück auf {name}: Phase {alt} → {vorher["SW_PHASE"]}. Alles seit dieser Sicherung geht verloren.')
+    _wartung_an(k, 'ruecksprung', '', '')
+    try:
+        return _zurueck_arbeit(k, name, p, ordner, vorher, alt)
+    finally:
+        _wartung_aus(k)
+
+
+def _zurueck_arbeit(k, name, p, ordner, vorher, alt) -> str:
     schutz = sichern(k, 'vor-ruecksprung-' + time.strftime('%Y%m%d-%H%M'), p)
 
     _ansage(k, 'Der Server wird jetzt für eine Wiederherstellung heruntergefahren. Bis gleich!')

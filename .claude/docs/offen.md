@@ -19,7 +19,6 @@
   Schankraum-Dienste warten auf ein Flag in `daten/einstellungen` (Assistent). Vorher würde ein frisches `up` an fehlenden Images scheitern.
 
 ## Offen
-- Zeitalterwechsel im Verwalter (`erweiterung.py`) schreibt kein `daten/wartung/stand.json` (das alte Skript tat es): Website zeigt währenddessen keine Wartungsseite.
 - Dashboard-Image ist neu gebaut (16.12., mit `soap-vermittler.js`); Laufzeittest der Seiten steht aus.
 - `daten/wartung` muss für den Verwalter (nobody) beschreibbar sein; auf Linux-Hosts Rechte prüfen.
 - Ergebnis des Server-Baus nach der Umbenennung (Patches anwendbar? Kompiliert?).
@@ -28,10 +27,11 @@
 - Client: passt die Client-DLL zu `SW_Editor` und Co.? Lore-/Wissenstexte auf Blizzard-Inhalt prüfen. Staging-Dumps passen nicht mehr (Tabellen `sw_*`).
 
 ## Zeitalterwechsel (Verwalter-Aufgabe `erweiterung`, gebaut und getestet 16.12.)
+- Wartungsseite: `erweiterung.py` schreibt `stand.json`/`modus.json` (art `erweiterung`/`ruecksprung`, quelle `erweiterung`, der Wächter hält still) ab der Sicherung und löscht sie am Ende, auch bei Fehlern. Nur in Tests geprüft.
 - Ablauf in `dienste/verwalter/erweiterung.py`: Aufträge `erweiterung-pruefen/-sichern/-wechseln/-zurueck` der Seite Erweiterungswechsel, ohne docker.sock.
   Phase in `daten/einstellungen/env` (`SW_PHASE`), Neustart über `soap-api` `/neustart`, Rücksprung: `/auftraege/welt.halt` hält die Welt im Entrypoint, `/halt`, Einspielen, Redis `cms:*` leeren.
 - Website/Client lesen die Phase aus `daten/einstellungen/{phase.txt,bracket.txt,phase.json}` (schreibt `einrichtung.phase_dateien`, Caddy liefert aus). `SW_PHASE` in `.env` gilt nicht mehr.
 - Sicherungen des Wechsels: `daten/nullpunkt/vor-<ziel>-<zeit>/` (alle DBs mit ganzer `acore_world`, ~105 MB, „heiß“ mit saveall statt kalt) + `erweiterung.vorher`.
 - Offen: `Playerbots.RandomBotAccountCount` beim Wechsel nach TBC (Override liegt in `server/`, der Verwalter schreibt dort nicht); `portal_datei`/`manifest.txt` des Streaming-Clients;
-  Wartungsseite `stand.json` während Wechsel/Rücksprung; ein Wechsel mit Countdown hält die Zeitplan-Sperre (andere Aufgaben warten); Redis-Passwort → `cms_cache_leeren` braucht dann AUTH.
+  ein Wechsel mit Countdown hält die Zeitplan-Sperre (andere Aufgaben warten); Redis-Passwort → `cms_cache_leeren` braucht dann AUTH.
 

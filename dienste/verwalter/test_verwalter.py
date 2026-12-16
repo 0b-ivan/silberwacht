@@ -184,13 +184,17 @@ class FalscheWelt:
     """Kontext für erweiterung.py ohne Datenbank und Welt: merkt sich SQL und soap-api-Aufrufe, die Welt geht beim Neustart kurz weg."""
     def __init__(s, d):
         s.einstellungen, s.auftraege, s.np = d + "/einst", d + "/auftraege", d + "/np"
-        for o in (s.einstellungen, s.auftraege, s.np): os.makedirs(o, exist_ok=True)
+        s.wartung, s.wartung_bei = d + "/wartung", {}
+        for o in (s.einstellungen, s.auftraege, s.np, s.wartung): os.makedirs(o, exist_ok=True)
         s.wartezeit, s.sqls, s.soaps, s.aus, s.eingespielt = 5, [], [], 0, []
         s.sperre = threading.Lock()
     def sql(s, q): s.sqls.append(q); return [["3"]] if "COUNT" in q else []
     def soap(s, m, pfad, daten=None):
         s.soaps.append((pfad, daten))
-        if pfad in ("/neustart", "/halt"): s.aus = 1
+        if pfad in ("/neustart", "/halt"):
+            s.aus = 1
+            try: s.wartung_bei[pfad] = json.load(open(s.wartung + "/stand.json"))["art"]
+            except OSError: s.wartung_bei[pfad] = None
         return {"ok": True}
     def welt_da(s):
         if os.path.exists(s.auftraege + "/welt.halt"): return False
@@ -238,6 +242,7 @@ class Erweiterung(unittest.TestCase):
         self.assertEqual(self.env()["SW_PHASE"], "61_64"); self.assertNotEqual(self.env()["SW_PHASE_SEIT"], "1")
         self.assertEqual(self.env()["SW_BOT_KONTEN_PLUS"], "30")   # TBC: neue Völker, Welt hebt RandomBotAccountCount beim Start einmal an
         self.assertEqual(open(self.k.einstellungen + "/phase.txt").read(), "70_61_64"); self.assertEqual(open(self.k.einstellungen + "/bracket.txt").read(), "61_64")
+        self.assertEqual(self.k.wartung_bei["/neustart"], "erweiterung"); self.assertEqual(os.listdir(self.k.wartung), [])   # Wartungsseite während, nicht nach dem Wechsel
         pfade = [p for p, _ in self.k.soaps]
         self.assertIn("/speichern", pfade); self.assertIn("/neustart", pfade); self.assertEqual(pfade.count("/ankuendigung"), 4)   # 2 min, jetzt, Ansage
         self.assertTrue(any("SET expansion = 1" in q for q in self.k.sqls)); self.assertTrue(any("position_x = -11815.1" in q for q in self.k.sqls))
@@ -250,6 +255,7 @@ class Erweiterung(unittest.TestCase):
         self.e.ausfuehren(aid2, self.k)
         self.assertEqual(self.env()["SW_PHASE"], "1_19"); self.assertEqual(self.k.eingespielt, [vor])
         self.assertFalse(os.path.exists(self.k.auftraege + "/welt.halt")); self.assertIn("/halt", [p for p, _ in self.k.soaps])
+        self.assertEqual(self.k.wartung_bei["/halt"], "ruecksprung"); self.assertEqual(os.listdir(self.k.wartung), [])
         self.assertEqual(open(self.k.einstellungen + "/bracket.txt").read(), "1_19")
         self.assertEqual([z.split("\t")[4] for z in open(self.k.np + "/erweiterung-verlauf.tsv").read().splitlines()], ["fertig", "rueckgesprungen"])
     def test_zeitalter_fest(self):
