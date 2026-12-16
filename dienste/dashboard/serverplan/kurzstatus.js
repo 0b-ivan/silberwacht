@@ -22,7 +22,9 @@ function stufe(ph) {   // wie ps_cap in sw: 60_x/70_x/80_x → 60/70/80, sonst d
   if (['60', '70', '80'].includes(t[0])) return Number(t[0]);
   return Number(t[1]) || null;
 }
+const vermittler = require('./soap-vermittler');
 function soap(cmd) {
+  if (vermittler.aktiv()) return vermittler.befehl(cmd, 8000);
   const e = process.env;
   const body = `<?xml version="1.0" encoding="utf-8"?><SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ns1="urn:AC"><SOAP-ENV:Body><ns1:executeCommand><command>${cmd}</command></ns1:executeCommand></SOAP-ENV:Body></SOAP-ENV:Envelope>`;
   return new Promise((resolve, reject) => {

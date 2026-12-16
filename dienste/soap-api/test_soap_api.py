@@ -35,6 +35,7 @@ class T(unittest.TestCase):
         self.assertEqual(ruf("POST", "/befehl", {"befehl": "server shutdown 1"})[0], 403)
         self.assertEqual(ruf("POST", "/befehl", {"befehl": "account set gmlevel x 3 -1"})[0], 403)
         self.assertEqual(ruf("POST", "/befehl", {"befehl": "event activelist"})[0], 200)
+        self.assertEqual(ruf("POST", "/befehl", {"befehl": "arena season start 3"})[0], 200)
     def test_neustart_halt_speichern(self):
         ruf("POST", "/neustart", {"sekunden": 30}); self.assertIn("server restart 30", gesehen[-1][1])
         ruf("POST", "/halt", {}); self.assertIn("server shutdown 10", gesehen[-1][1])

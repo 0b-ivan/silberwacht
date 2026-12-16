@@ -11,7 +11,7 @@ ZEIT = float(os.environ.get("SOAP_TIMEOUT", "10"))
 ANSCHLUSS = int(os.environ.get("SW_API_PORT", "8080"))
 
 # Freie Befehle nur mit diesen Anfangswörtern (GM-Konsole, kein Zugriff auf account, shutdown, server set …)
-ERLAUBT = ("server info", "event", "worldstate", "wareffort", "kapitel", "reload", "ticket", "announce", "notify", "neustart", "send mail")
+ERLAUBT = ("server info", "event", "worldstate", "wareffort", "kapitel", "reload", "ticket", "announce", "notify", "neustart", "arena season", "send mail")
 NACHLADEN = re.compile(r"^[a-z_]{3,40}$")
 STEUER = re.compile(r"[\x00-\x1f\x7f]")
 NAME = re.compile(r"^[A-Za-z0-9]{2,16}$")

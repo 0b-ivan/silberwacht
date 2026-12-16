@@ -16,7 +16,9 @@ ereignislauf.start();   // Protokoll: jede Minute Beginn/Ende der Ereignisse fes
 
 const router = express.Router();
 
+const vermittler = require('./soap-vermittler');
 function soap(cmd, timeoutMs = 15000) {
+  if (vermittler.aktiv()) return vermittler.befehl(cmd, timeoutMs);
   const e = process.env;
   const esc = (s) => s.replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]);
   const body = `<?xml version="1.0" encoding="utf-8"?><SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ns1="urn:AC"><SOAP-ENV:Body><ns1:executeCommand><command>${esc(cmd)}</command></ns1:executeCommand></SOAP-ENV:Body></SOAP-ENV:Envelope>`;
