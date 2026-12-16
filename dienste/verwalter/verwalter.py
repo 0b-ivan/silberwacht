@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # -I schaltet den Skriptordner ab; einrichtung.py liegt daneben
 import einrichtung
 import erweiterung
+import stream
 import plan
 
 DATEN = os.environ.get("SW_DATEN", "/daten")          # eingebundene Ordner: sicherungen, nullpunkt, stream
@@ -351,6 +352,13 @@ def erweiterung_ausfuehren(trocken):
     if trocken: return f"würde Auftrag {aid} abarbeiten"
     return f"Auftrag {aid}: " + erweiterung.ausfuehren(aid, _ErwKontext())
 
+def stream_ausfuehren(trocken):
+    """Stream aus der Storage Box holen oder prüfen (Aufträge stream-holen / stream-pruefen, Ablauf in stream.py)."""
+    aid = stream.offener_auftrag(AUFTRAEGE)
+    if aid is None: return None
+    if trocken: return f"würde Auftrag {aid} abarbeiten"
+    return f"Auftrag {aid}: " + stream.ausfuehren(aid, _Kontext())
+
 def bot_wellen(trocken):
     """Bots kommen in Wellen an (Plan aus dem Assistenten): hebt Bots.Max zur Zeit auf den nächsten Wert. Ohne Plan: None."""
     plan = os.path.join(DATEN, "nullpunkt", "bots-wellen.tsv")
@@ -482,6 +490,7 @@ JOBS = {
     "einrichtung-ausfuehren": ("Einrichtung abschließen (Fertig im Assistenten)", 30, True, einrichtung_ausfuehren),
     "bot-wellen": ("Bots in Wellen ankommen lassen", 60, True, bot_wellen),
     "erweiterung": ("Zeitalterwechsel: Aufträge der Seite „Erweiterungswechsel“, Phase für Website/Client", 30, True, erweiterung_ausfuehren),
+    "stream": ("Stream aus der Storage Box holen oder prüfen (Manifest als Maßstab)", 30, True, stream_ausfuehren),
     "almanach": ("Almanach-Seiten (Quests, Gegenstände, Gegner, Gebiete) erzeugen", 3600, True, almanach),
     "wissen-index": ("Wissensindex für „Fragt Cain“ bauen und prüfen", 3600, True, wissen_index),
     "dienste": ("Dienste über das Netz prüfen (Welt, Auth, Schankraum)", 120, True, dienste_pruefung),
@@ -493,7 +502,7 @@ JOBS = {
 
 # Diese Aufgaben laufen nicht unter der Zeitplan-Sperre und in eigenem Faden: der Zeitalterwechsel (Countdown) und alles, was
 # auch während einer langen Sicherung oder des Almanachs reagieren muss. Jede hat eine eigene Sperre: nie doppelt.
-OHNE_SPERRE = {"erweiterung", "neustart-plan", "waechter"}
+OHNE_SPERRE = {"erweiterung", "neustart-plan", "waechter", "stream"}
 _eigene_sperre = {n: threading.Lock() for n in OHNE_SPERRE}
 
 def starte(name, trocken=False):
