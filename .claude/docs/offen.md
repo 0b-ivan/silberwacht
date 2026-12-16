@@ -20,7 +20,7 @@
 
 ## Offen
 - Dashboard-Image ist neu gebaut (16.12., mit `soap-vermittler.js`); Laufzeittest der Seiten steht aus.
-- `daten/wartung` muss für den Verwalter (nobody) beschreibbar sein; auf Linux-Hosts Rechte prüfen.
+- `daten/wartung`: init setzt 0777 bei jedem Lauf (16.12., Test grün); auf Linux-Host noch nicht probiert.
 - Ergebnis des Server-Baus nach der Umbenennung (Patches anwendbar? Kompiliert?).
 - SOAP-Umstellung (alle Aufrufer umgestellt, siehe soap-api.md): Test gegen laufende Welt offen; Vermittler allein startet (16.12., `welt:false` ohne Welt).
 - Einrichtung (init, willkommen, Verwalter-Container), Host-Skripte umstellen.

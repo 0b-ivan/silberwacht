@@ -88,6 +88,7 @@ services:
       - geheim:/geheim
       - ./daten/schankraum:/schankraum            # Geheimnisse des Schankraums (nur dessen Dienste lesen sie)
       - ./daten/nullpunkt/auftraege:/auftraege   # hier legt init einrichtung.offen ab (Website zeigt den Assistenten, die Welt wartet)
+      - ./daten/wartung:/wartung                 # init macht ihn für den Verwalter (nobody) beschreibbar
     restart: "no"
 
   db:

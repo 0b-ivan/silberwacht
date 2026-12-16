@@ -3,7 +3,7 @@ import base64, json, os, stat, sys, tempfile, unittest
 T = tempfile.mkdtemp(); os.environ["SW_GEHEIM"] = T
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import init
-init.AUFTRAEGE = T + "/auftraege"; init.SCHANKRAUM = T + "/schankraum"
+init.AUFTRAEGE = T + "/auftraege"; init.SCHANKRAUM = T + "/schankraum"; init.WARTUNG = T + "/wartung"
 def lauf(): d = init.lade(); n = init.ergaenze(d); init.speichere(d); init.schreibe_dienste(d); init.schreibe_schankraum(d); init.oeffne_einrichtung(d, n); return d, n
 class T_(unittest.TestCase):
     def test_1_erster_lauf(self):
@@ -19,6 +19,7 @@ class T_(unittest.TestCase):
     def test_4_gleiche_werte_wo_verabredet(self):
         d = json.load(open(init.SPEICHER))["geheimnisse"]; db = open(T + "/db/MYSQL_ROOT_PASSWORD").read(); w = open(T + "/world/env").read()
         self.assertIn(d["SW_DB_PASS"]["aktuell"], db); self.assertIn(d["SW_DB_PASS"]["aktuell"], w)   # Root-Passwort in db und world gleich
+    def test_6_wartung_beschreibbar(self): init.wartung_beschreibbar(); self.assertEqual(stat.S_IMODE(os.stat(init.WARTUNG).st_mode), 0o777)
     def test_5_speicher_nur_fuer_besitzer(self): self.assertEqual(stat.S_IMODE(os.stat(init.SPEICHER).st_mode), 0o600)
     def test_6_env_aus_umgebung_nur_bei_erstellung(self):
         import shutil; shutil.rmtree(T); os.makedirs(T); os.environ["CMS_DB_PASS"] = "ausEnv123"

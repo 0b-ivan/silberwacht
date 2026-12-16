@@ -9,6 +9,7 @@ import base64, hashlib, json, os, re, secrets, subprocess, sys, tempfile, time
 
 GEHEIM = os.environ.get("SW_GEHEIM", "/geheim")
 AUFTRAEGE = os.environ.get("SW_AUFTRAEGE", "/auftraege")   # gemeinsamer Ordner mit CMS, Verwalter, Welt: einrichtung.offen / einrichtung.fertig
+WARTUNG = os.environ.get("SW_WARTUNG_DIR", "/wartung")   # daten/wartung: stand.json/modus.json, schreiben Verwalter (nobody) und Werkzeuge
 SCHANKRAUM = os.environ.get("SW_SCHANKRAUM_DIR", "/schankraum")   # daten/schankraum: je Dienst eine Datei mit nur dessen Geheimnissen (env_file in compose.yaml)
 STARTPHASE = os.environ.get("SW_STARTPHASE", "1_19")        # Startzeitalter, das der Assistent zuerst anbietet
 SPEICHER = os.path.join(GEHEIM, "geheimnisse.json")
@@ -129,6 +130,11 @@ def pruefsumme(code):
     """Wie der Assistent im CMS (sw_ei_norm + sha256): nur Buchstaben und Ziffern, groß."""
     return hashlib.sha256(re.sub(r"[^A-Z0-9]", "", code.upper()).encode()).hexdigest()
 
+def wartung_beschreibbar():
+    """Der Verwalter läuft als nobody: ohne offene Rechte kann er auf Linux-Hosts die Wartungsseite nicht schreiben."""
+    try: os.makedirs(WARTUNG, exist_ok=True); os.chmod(WARTUNG, 0o777)
+    except OSError: pass
+
 def oeffne_einrichtung(d, neu):
     """Legt beim allerersten Start einrichtung.offen an: die Website zeigt dann den Assistenten und die Welt wartet.
     Nur wenn der Schlüssel eben erst erzeugt wurde und die Einrichtung nicht schon abgeschlossen ist. Die Website kennt nur die Prüfsumme."""
@@ -160,7 +166,7 @@ def schreibe_dienste(d):
 if __name__ == "__main__":
     if sys.argv[1:] == ["schluessel"]:   # docker compose run --rm --no-deps init schluessel
         print(lade()["geheimnisse"].get("SW_EINRICHTUNGSSCHLUESSEL", {}).get("aktuell", "noch keiner erzeugt")); sys.exit(0)
-    d = lade(); neu = ergaenze(d); speichere(d); schreibe_dienste(d); schreibe_schankraum(d); geoeffnet = oeffne_einrichtung(d, neu)
+    d = lade(); neu = ergaenze(d); speichere(d); schreibe_dienste(d); schreibe_schankraum(d); wartung_beschreibbar(); geoeffnet = oeffne_einrichtung(d, neu)
     print(f"[init] {len(d['geheimnisse'])} Geheimnisse, {len(neu)} neu angelegt" + (f": {', '.join(neu)}" if neu else " (nichts geändert)"), flush=True)
     print(f"[init] Dienste versorgt: {', '.join(DIENSTE)}", flush=True)
     if geoeffnet: print(f"[init] Einrichtung geöffnet: Website zeigt den Assistenten, die Welt wartet. Schlüssel: http://127.0.0.1:{os.environ.get('SW_WILLKOMMEN_PORT', '8099')} oder  docker compose run --rm --no-deps init schluessel", flush=True)
