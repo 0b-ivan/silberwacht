@@ -112,7 +112,7 @@ function sw_build_texte(array $tag, array $sel, array $waren, array $korb, array
         'belagerungen_heute' => $tag['belagerungen'] ?? [], 'schlachtfelder_heute' => $tag['schlachtfelder'] ?? [],
         'auktionshaus' => ['angebote' => $boerse['angebote'], 'teuerste' => $boerse['teuerste'], 'heiltraenke_im_angebot' => $boerse['traenke']],
         'boerse_und_woelfe' => $boerse['markt'] ?? [],
-        'warenkorb' => ['summe' => sw_so_geld((int) $korb['summe']), 'gestern_100_gold_heute' => $korb['index'] ?? null, 'waren_im_korb' => count((array) ($korb['waren'] ?? [])),
+        'warenkorb' => ['summe' => sw_so_geld((int) ($korb['summe'] ?? 0)), 'gestern_100_gold_heute' => $korb['index'] ?? null, 'waren_im_korb' => count((array) ($korb['waren'] ?? [])),
             'bedeutung' => ($korb['index'] ?? null) === null ? 'erster Tag, noch kein Vergleich'
                 : ($korb['index'] < 100 ? 'Waren ' . number_format_i18n(100 - $korb['index'], 1) . ' % BILLIGER als gestern – Gold ist heute MEHR wert, gut für Käufer'
                 : ($korb['index'] > 100 ? 'Waren ' . number_format_i18n($korb['index'] - 100, 1) . ' % TEURER als gestern – Gold ist heute weniger wert' : 'Preise unverändert'))],

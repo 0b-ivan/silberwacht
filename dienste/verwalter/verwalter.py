@@ -338,6 +338,7 @@ class _ErwKontext(_Kontext):
         super().__init__()
         self.soap, self.sichern, self.einspielen, self.schlaf = soap_api, vollsicherung, einspielen, time.sleep
         self.sperre = _sperre   # Zeitplan-Sperre: der Wechsel hält sie erst nach dem Countdown
+        self.wartung = WARTUNG  # Wartungsseite (stand.json/modus.json) schreibt erweiterung.py ab der Sicherung
     def frei(self): return shutil.disk_usage(self.np).free
     def kapitel(self):
         try: return einrichtung.kapitel(KAPITEL)
@@ -432,7 +433,8 @@ def cms_takt(trocken):
         if e.code in (502, 503, 504): return None   # Website startet oder ist in der Einrichtung (503 ist dort Absicht): kein Fehler
         raise RuntimeError(f"Website antwortet mit HTTP {e.code} ({CRON_URL})")
     except Exception as e: raise RuntimeError(f"Website nicht erreichbar ({CRON_URL}): {e}")
-    return None
+    letzter = letzter_lauf("cms-takt")
+    return "Website wieder erreichbar" if letzter and letzter[1] == 0 else None   # nach einem Fehler einmal melden, sonst zeigt der Zeitplan ewig den alten Fehler
 
 def charnews(trocken):
     """Holt die Nachrichten der Charakterauswahl von der Website und legt sie als version.html in /einstellungen ab; die Welt verweist

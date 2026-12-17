@@ -212,6 +212,12 @@ class ErweiterungSperre(unittest.TestCase):
         try: self.assertEqual(v.starte("erweiterung"), (1, "nichts zu tun"))   # … ein zweiter Start tut nichts
         finally: v._eigene_sperre["erweiterung"].release()
         self.assertTrue(v._sperre.acquire(blocking=False)); v._sperre.release()   # und die Zeitplan-Sperre war dabei frei
+    def test_echter_kontext_hat_alles_was_erweiterung_py_braucht(self):
+        """Der echte Kontext (nicht die Attrappe) muss jedes `k.<name>` von erweiterung.py kennen (fehlendes `wartung` brach den ersten echten Wechsel ab)."""
+        import re
+        k = v._ErwKontext()
+        quelle = open(os.path.join(os.path.dirname(os.path.abspath(v.__file__)), "erweiterung.py")).read()
+        for n in sorted(set(re.findall(r"\bk\.([a-z_]+)", quelle))): self.assertTrue(hasattr(k, n), "Kontext fehlt: " + n)
 
 class Erweiterung(unittest.TestCase):
     def setUp(self):
@@ -307,6 +313,8 @@ class CmsTakt(unittest.TestCase):
     def test_start_der_website_ist_kein_fehler(self): CmsTakt.status = 503; self.assertEqual(v.starte("cms-takt"), (1, "nichts zu tun"))
     def test_fehler_wird_gemeldet(self):
         CmsTakt.status = 500; ok, text = v.starte("cms-takt"); self.assertEqual(ok, 0); self.assertIn("HTTP 500", text)
+        CmsTakt.status = 200; self.assertEqual(v.starte("cms-takt"), (1, "Website wieder erreichbar"))   # Erholung einmal im Protokoll
+        self.assertEqual(v.letzter_lauf("cms-takt")[1], 1); self.assertEqual(v.starte("cms-takt"), (1, "nichts zu tun"))   # danach wieder still
     def test_probe_ruft_nichts_auf(self): CmsTakt.status = 500; ok, text = v.starte("cms-takt", trocken=True); self.assertEqual(ok, 1); self.assertIn("würde", text)
 
 class DienstePruefung(unittest.TestCase):
