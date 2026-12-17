@@ -13,7 +13,7 @@ Aufrufe:
 
 Verlaufsstrom (unabhängig vom Spiegel): sw:schankraum:verlauf (Redis-Stream, XADD MAXLEN ~ 5000) mit allen neuen Nachrichten
 aller Text-Kanäle der Haupthalle für die Website (Hüter-KIs C6, Bildprüfung C9); Felder siehe docs/schankraum-bruecke.md.
-Schalter "verlauf": true in einstellungen.json (Vorgabe false), "verlauf_ohne": [Kanal-ID, Kanalname oder Kategorietitel, …]
+Schalter "verlauf": true in einstellungen.json (Vorgabe false, weil KI-Kosten), "verlauf_ohne": [Kanal-ID, Kanalname oder Kategorietitel, …]
 (Vorgabe ["Spielleitung"]). Abfrage alle 3 s reihum; Kanäle, die der Spiegel ohnehin abfragt, teilen sich die Antwort.
 
 Umgebung: SW_REDIS_HOST (Vorgabe redis), SW_REDIS_PORT (6379), SW_SCHANKRAUM_TOR (Tor-Schlüssel, wie der Abgleich),
@@ -21,7 +21,7 @@ SW_WEBSITE_OEFFENTLICH (öffentliche Basis-URL der Website für das Rassenbild; 
 
 Dateien in daten/schankraum/:
   einstellungen.json   "verlauf": true schaltet den Verlaufsstrom ein (auch ohne "bruecke");
-                       "bruecke": true schaltet ein (sonst alle 10 s erneut prüfen, nichts tun);
+                       "bruecke": Vorgabe true (Spielchat ⇄ Schankraum); false schaltet aus (dann alle 10 s erneut prüfen, nichts tun);
                        "kanaele": {"Welt": {"0": "Allianz", "1": "Horde"}} Spielkanal → Chat-Kanalname je Fraktion;
                        "bruecke_fluestern": true  Direktnachrichten an Spieler im Spiel → Flüstern; .sr <Name> <Text> → Direktnachricht
                        "bruecke_anwesenheit": true Chat-Status „⚔ Im Spiel: <Charakter> (<Stufe>)“ (beide über die Sitzung des Spielers)
@@ -73,6 +73,7 @@ AUS_PAUSE = 10.0            # s: Prüfung des Schalters, solange aus
 NUTZER_ABSTAND = 2.0        # s: höchstens 1 Nachricht je Chat-Nutzer in Richtung Spiel
 TEXT_BYTES = 240            # Bytes (UTF-8) je Text in Richtung Spiel
 CACHE_S = 600               # s: Zuordnungen (Konto → Website-ID → Chat-Nutzer)
+VORGABE = {"bruecke": True}   # Spielchat-Brücke ist ab Werk an; "verlauf" (Hüter-KIs, KI-Kosten) bleibt aus
 KANAL_NEU_S = 300           # s: Kanalnamen erneut suchen, wenn einer fehlt
 REDIS_PAUSE = 5.0           # s: Wiederverbinden
 LEERE_ID = "0" * 26         # ULID vor allem anderen (leerer Kanal)
@@ -404,7 +405,7 @@ class Bruecke:
         return (z.get("halle") or {}).get("id") or G.haupthalle_id()
 
     def einstellungen(self) -> dict:
-        return G.lesen(G.EINSTELLUNGEN, {})
+        return {**VORGABE, **G.lesen(G.EINSTELLUNGEN, {})}   # einstellungen.json geht vor die Vorgabe
 
     def nutzer_info(self, uid: str):
         """(Anzeigename, Bot?) eines Chat-Nutzers, 10 min gemerkt."""
@@ -1180,7 +1181,7 @@ class Bruecke:
             "fehler": self.fehler, "fehler_zeit": self.fehler_zeit})
 
     def lauf(self):
-        log("schankraum-bruecke läuft (aus, bis einstellungen.json \"bruecke\": true bzw. \"verlauf\": true)")
+        log("schankraum-bruecke läuft (Brücke an, außer einstellungen.json hat \"bruecke\": false; Verlauf aus, bis \"verlauf\": true)")
         nae_aus = nae_ein = nae_verlauf = nae_dm = nae_befehl = 0.0
         war = None
         while True:
