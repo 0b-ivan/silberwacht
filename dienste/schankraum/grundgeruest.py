@@ -31,6 +31,7 @@ import urllib.request
 REPO = pathlib.Path(os.environ.get("SW_REPO") or pathlib.Path(__file__).resolve().parent.parent.parent)
 VORLAGE = REPO / "dienste" / "schankraum" / "grundgeruest.json"
 ENVDATEI = REPO / "daten" / "schankraum" / "schankraum.env"
+VORLAGE_FERTIG = ENVDATEI.parent / "vorlage-fertig"   # Marke: die Vorlage ist einmal vollständig durchgelaufen
 ORDNER = REPO / "daten" / "schankraum"
 ZUSTAND, EINSTELLUNGEN, AUFTRAG = ORDNER / "zustand.json", ORDNER / "einstellungen.json", ORDNER / "auftrag.json"
 
@@ -397,25 +398,28 @@ def dienst():
             AUFTRAG.unlink(missing_ok=True)
         if a is not None or time.time() >= naechster:
             v = einstellungen()
+            fehler = False
             try:
                 api = api or Api(systemsitzung())
                 if a is not None:
                     print(f"Auftrag: {a.get('art')} von {a.get('von', '?')}", flush=True)
                     auftrag_ausfuehren(api, v, a)
                 else:
-                    if not haupthalle_id():   # frische Installation: erst die Haupthalle mit Kanälen, Rollen und Emojis anlegen
-                        print("Keine Haupthalle – wende die Vorlage an", flush=True)
+                    if not haupthalle_id() or not VORLAGE_FERTIG.exists():   # frische Installation: Haupthalle mit Kanälen, Rollen und Emojis; bei Abbruch (API startet neu) wiederholen
+                        print("Haupthalle unvollständig – wende die Vorlage an", flush=True)
                         vorlage(api, v)
-                        print("Haupthalle angelegt. Die API übernimmt ihre ID beim nächsten `docker compose up -d` (Compose erzeugt sie dann neu).", flush=True)
+                        VORLAGE_FERTIG.write_text(datetime.datetime.now().astimezone().isoformat(timespec="seconds") + "\n")
+                        print("Haupthalle fertig. Der Verwalter startet die API einmal neu, damit sie die ID übernimmt.", flush=True)
                     abgleich(api, v)
             except Exception as e:  # Sitzung weg, API/Website kurz aus …: im Zustand zeigen, nächster Takt versucht es neu
-                api = None
+                api = None; fehler = True
                 meldung = str(e) if isinstance(e, Fehler) else traceback.format_exc(limit=3)
                 print(f"Fehler: {meldung}", flush=True)
                 schreiben(ZUSTAND, {**lesen(ZUSTAND, {}), "fehler": meldung[:500],
                                     "fehler_zeit": datetime.datetime.now().astimezone().isoformat(timespec="seconds")})
             sys.stdout.flush()
-            naechster = time.time() + v["takt_min"] * 60
+            # Nach einem Fehler (API startet noch) schon in 30 Sekunden wieder, sonst im Takt
+            naechster = time.time() + (30 if fehler else v["takt_min"] * 60)
         time.sleep(5)
 
 

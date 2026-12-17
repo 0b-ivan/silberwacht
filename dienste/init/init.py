@@ -141,6 +141,12 @@ def bildarchiv_beschreibbar():
     try: os.makedirs(BILDARCHIV, exist_ok=True); os.chmod(BILDARCHIV, 0o777)
     except OSError: pass
 
+def schankraum_signal_ordner():
+    """Der Verwalter (nobody) legt dort das Signal ab, auf das die Schankraum-Container warten; die Geheimnisse daneben bleiben unberührt."""
+    ordner = os.path.join(SCHANKRAUM, "signal")
+    try: os.makedirs(ordner, exist_ok=True); os.chmod(ordner, 0o777)
+    except OSError: pass
+
 def oeffne_einrichtung(d, neu):
     """Legt beim allerersten Start einrichtung.offen an: die Website zeigt dann den Assistenten und die Welt wartet.
     Nur wenn der Schlüssel eben erst erzeugt wurde und die Einrichtung nicht schon abgeschlossen ist. Die Website kennt nur die Prüfsumme."""
@@ -172,7 +178,7 @@ def schreibe_dienste(d):
 if __name__ == "__main__":
     if sys.argv[1:] == ["schluessel"]:   # docker compose run --rm --no-deps init schluessel
         print(lade()["geheimnisse"].get("SW_EINRICHTUNGSSCHLUESSEL", {}).get("aktuell", "noch keiner erzeugt")); sys.exit(0)
-    d = lade(); neu = ergaenze(d); speichere(d); schreibe_dienste(d); schreibe_schankraum(d); wartung_beschreibbar(); bildarchiv_beschreibbar(); geoeffnet = oeffne_einrichtung(d, neu)
+    d = lade(); neu = ergaenze(d); speichere(d); schreibe_dienste(d); schreibe_schankraum(d); wartung_beschreibbar(); bildarchiv_beschreibbar(); schankraum_signal_ordner(); geoeffnet = oeffne_einrichtung(d, neu)
     print(f"[init] {len(d['geheimnisse'])} Geheimnisse, {len(neu)} neu angelegt" + (f": {', '.join(neu)}" if neu else " (nichts geändert)"), flush=True)
     print(f"[init] Dienste versorgt: {', '.join(DIENSTE)}", flush=True)
     if geoeffnet: print(f"[init] Einrichtung geöffnet: Website zeigt den Assistenten, die Welt wartet. Schlüssel: http://127.0.0.1:{os.environ.get('SW_WILLKOMMEN_PORT', '8099')} oder  docker compose run --rm --no-deps init schluessel", flush=True)

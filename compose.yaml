@@ -509,6 +509,7 @@ services:
       - ./daten/nullpunkt/auftraege:/auftraege   # Einrichtung: offen/fertig, Zeitalter-Liste, Vorgaben, Aufträge des Assistenten
       - ./daten/welt:/welt:ro                    # Wegenetz für die Bereitschaft der Zeitalter
       - ./daten/schankraum:/schankraum:ro        # sind die Schankraum-Geheimnisse da? (Assistent bietet ihn dann an)
+      - ./daten/schankraum/signal:/schankraum-signal   # Signal an: die Schankraum-Container warten darauf (Aufgabe schankraum)
       - ./daten/einstellungen:/einstellungen     # hier legt der Abschluss die Werte aus dem Assistenten ab
       - type: volume
         source: geheim
@@ -658,14 +659,14 @@ services:
     mem_limit: 256m
     restart: unless-stopped
 
-  # ---------------------------------------------------------------- Schankraum (Profil schankraum)
-  # Starten: Bau der eigenen Images mit dienste/schankraum/bau.sh (web, backend), Geheimnisse erzeugt init; dann
-  #   docker compose --profile schankraum up -d      (oder COMPOSE_PROFILES=schankraum in .env). Erreichbar unter <Website>/schankraum/
+  # ---------------------------------------------------------------- Schankraum (Chat, Sprache, Video)
+  # Kein Profil, kein Handgriff: `docker compose up` legt alle Schankraum-Dienste an (Images aus ghcr, Geheimnisse erzeugt init). Sie warten im
+  # Leerlauf (lade-env.sh) auf das Signal daten/schankraum/signal/an; die Verwalter-Aufgabe `schankraum` legt es an, sobald die Einrichtung fertig ist
+  # und der Schalter der Website nicht „aus“ steht (im Assistenten: Häkchen „Schankraum“). Erreichbar unter <Website>/schankraum/
   # ---------------------------------------------------------------- Datenhaltung (nur im Docker-Netz)
   # Einmal-Container: legt ein statisches busybox ins Volume – die Stoat-Images (Rust) haben keine Shell, brauchen aber lade-env.sh
   schankraum-werkzeug:
     networks: [back]
-    profiles: [schankraum]
     image: busybox:1.37.0-musl
     restart: "no"
     command: ["sh", "-c", "cp /bin/busybox /sr/busybox && chmod 755 /sr/busybox && ln -sf busybox /sr/sleep"]
@@ -674,14 +675,17 @@ services:
 
   schankraum-db:
     networks: [back]
-    profiles: [schankraum]
     image: docker.io/mongo:8
     logging: *sr-logging
     restart: unless-stopped
+    entrypoint: ["sh", "/lade-env.sh", "--", "docker-entrypoint.sh"]   # wartet auf das Signal der Einrichtung (daten/schankraum/signal/an)
+    command: ["mongod"]
     volumes:
+      - ./dienste/schankraum/lade-env.sh:/lade-env.sh:ro
+      - ./daten/schankraum:/schankraum:ro
       - schankraum-db:/data/db
-    healthcheck:
-      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+    healthcheck:   # im Wartezustand (kein Signal) in Ordnung, sonst blockierte `up` die abhängigen Dienste
+      test: ["CMD-SHELL", "[ ! -f /schankraum/signal/an ] || echo 'db.runCommand(\"ping\").ok' | mongosh localhost:27017/test --quiet"]
       interval: 10s
       timeout: 10s
       retries: 5
@@ -695,14 +699,12 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
-    profiles: [schankraum]
     image: valkey/valkey:9-alpine
     logging: *sr-logging
     restart: unless-stopped
 
   schankraum-rabbit:
     networks: [back]
-    profiles: [schankraum]
     image: docker.io/rabbitmq:4
     logging: *sr-logging
     restart: unless-stopped
@@ -716,7 +718,7 @@ services:
       - ./daten/schankraum:/schankraum:ro
       - schankraum-rabbit:/var/lib/rabbitmq
     healthcheck:
-      test: rabbitmq-diagnostics -q ping
+      test: ["CMD-SHELL", "[ ! -f /schankraum/signal/an ] || rabbitmq-diagnostics -q ping"]   # im Wartezustand in Ordnung
       interval: 10s
       timeout: 10s
       retries: 5
@@ -724,7 +726,6 @@ services:
 
   schankraum-s3:
     networks: [back]
-    profiles: [schankraum]
     image: docker.io/pgsty/silo
     logging: *sr-logging
     restart: unless-stopped
@@ -739,7 +740,6 @@ services:
 
   schankraum-buckets:                 # Einmal-Container: Ablage revolt-uploads anlegen
     networks: [back]
-    profiles: [schankraum]
     image: docker.io/pgsty/mc
     logging: *sr-logging
     restart: "no"
@@ -760,11 +760,11 @@ services:
   # ---------------------------------------------------------------- Stoat-Dienste
   schankraum-api:
     networks: [front, back]
-    profiles: [schankraum]
     <<: *sr-backend
     entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-backend.env", "schankraum.env", "--", "./revolt-delta"]
-    # Eigener Bau (tools/schankraum_bau.sh backend <tag>): Upstream v0.16.5 + schankraum/patches/backend
-    image: sw-schankraum-api:${SW_SCHANKRAUM_BAU:-c8}
+    # Upstream v0.16.5 + schankraum/patches/backend, von der CI gebaut (ghcr, amd64 + arm64). Eigener Bau: dienste/schankraum/bau.sh backend,
+    # dann SW_SCHANKRAUM_API=sw-schankraum-api:<Tag> in .env
+    image: ${SW_SCHANKRAUM_API:-ghcr.io/0b-ivan/sw-schankraum-api:latest}
     # ID der Haupthalle (tools/schankraum_grundgeruest.py schreibt sie, nicht geheim) – SW-701
     depends_on:
       schankraum-werkzeug: { condition: service_completed_successfully }
@@ -774,7 +774,6 @@ services:
 
   schankraum-events:
     networks: [front, back]
-    profiles: [schankraum]
     <<: *sr-backend
     entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-backend.env", "schankraum.env", "--", "./revolt-bonfire"]
     image: ghcr.io/stoatchat/events:v0.16.5
@@ -785,7 +784,6 @@ services:
 
   schankraum-autumn:
     networks: [front, back]
-    profiles: [schankraum]
     <<: *sr-backend
     entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-backend.env", "schankraum.env", "--", "./revolt-autumn"]
     image: ghcr.io/stoatchat/file-server:v0.16.5
@@ -796,7 +794,6 @@ services:
 
   schankraum-january:
     networks: [front, back]
-    profiles: [schankraum]
     <<: *sr-backend
     entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-backend.env", "schankraum.env", "--", "./revolt-january"]
     image: ghcr.io/stoatchat/proxy:v0.16.5
@@ -805,7 +802,6 @@ services:
 
   schankraum-crond:
     networks: [back]
-    profiles: [schankraum]
     <<: *sr-backend
     entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-backend.env", "schankraum.env", "--", "./revolt-crond"]
     image: ghcr.io/stoatchat/crond:v0.16.5
@@ -815,7 +811,6 @@ services:
 
   schankraum-pushd:
     networks: [back]
-    profiles: [schankraum]
     <<: *sr-backend
     entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-backend.env", "schankraum.env", "--", "./revolt-pushd"]
     image: ghcr.io/stoatchat/pushd:v0.16.5
@@ -826,10 +821,9 @@ services:
 
   schankraum-voice:
     networks: [front, back]
-    profiles: [schankraum]
     <<: *sr-backend
     entrypoint: ["/sr/busybox", "sh", "/lade-env.sh", "geheim-backend.env", "schankraum.env", "--", "./revolt-voice-ingress"]
-    image: sw-schankraum-voice:${SW_SCHANKRAUM_BAU:-c8}   # eigener Bau seit SW-706 (Patch 0008: RabbitMQ-Wächter)
+    image: ${SW_SCHANKRAUM_VOICE:-ghcr.io/0b-ivan/sw-schankraum-voice:latest}   # eigener Bau seit SW-706 (Patch 0008: RabbitMQ-Wächter); lokal: SW_SCHANKRAUM_VOICE
     depends_on:
       schankraum-werkzeug: { condition: service_completed_successfully }
       schankraum-db: { condition: service_healthy }
@@ -844,7 +838,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
-    profiles: [schankraum]
     image: ghcr.io/stoatchat/livekit-server:v1.9.14
     logging: *sr-logging
     restart: unless-stopped
@@ -896,8 +889,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
-    profiles: [schankraum]
-    image: sw-schankraum-web:${SW_SCHANKRAUM_WEB:-c51}   # Bau: dienste/schankraum/bau.sh web (Upstream am festen Stand + unsere Patches)
+    image: ${SW_SCHANKRAUM_WEB_BILD:-ghcr.io/0b-ivan/sw-schankraum-web:latest}   # Upstream am festen Stand + unsere Patches (CI); lokal: dienste/schankraum/bau.sh web, SW_SCHANKRAUM_WEB_BILD
     logging: *sr-logging
     restart: unless-stopped
     environment:
@@ -908,7 +900,6 @@ services:
   # Ausweis-Tor (SW-700) im CMS: bis zum nächsten CMS-Bau hier eingehängt (init.sh kopiert /opt/guc-* beim Start)
   schankraum-abgleich:
     networks: [front, back]   # front: erreicht die Website (http://web) für den Abgleich
-    profiles: [schankraum]
     image: python:3.13-alpine
     logging: *sr-logging
     restart: unless-stopped
@@ -929,7 +920,6 @@ services:
   # spricht mit der Chat-API und der Website. Läuft leer, bis data/schankraum/einstellungen.json "bruecke": true setzt.
   schankraum-bruecke:
     networks: [back]
-    profiles: [schankraum]
     image: python:3.13-alpine
     logging: *sr-logging
     restart: unless-stopped
@@ -951,13 +941,21 @@ services:
   # Signaturen im Volume schankraum-clamav (freshclam aktualisiert selbst). Erster Start lädt ~250 MB; bis ClamAV bereit ist, vergehen bis zu ~10 min (der Dateiserver wartet darauf).
   schankraum-clamav:
     networks: [back]
-    profiles: [schankraum]
     image: clamav/clamav-debian:1.4
     logging: *sr-logging
     restart: unless-stopped
+    entrypoint: ["sh", "/lade-env.sh", "--", "/init"]   # wartet auf das Signal der Einrichtung (daten/schankraum/signal/an)
     environment:
       CLAMAV_NO_MILTERD: "true"
+    healthcheck:   # wie im Image (clamdcheck.sh), im Wartezustand in Ordnung
+      test: ["CMD-SHELL", "[ ! -f /schankraum/signal/an ] || clamdcheck.sh"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 6m
     volumes:
+      - ./dienste/schankraum/lade-env.sh:/lade-env.sh:ro
+      - ./daten/schankraum:/schankraum:ro
       - schankraum-clamav:/var/lib/clamav
   # Verwaltung, Seite „Schankraum“: liest den Zustand, schreibt Einstellungen und Aufträge
 

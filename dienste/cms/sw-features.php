@@ -228,7 +228,31 @@ function sw_sw_previewer(): bool {
 /** Ist die Funktion für den aktuellen Besucher sichtbar/aktiv? */
 function sw_sw_on(string $slug): bool {
     $s = sw_sw_state($slug);
+    // Schankraum erst, wenn der Spieler seinen ersten Charakter angelegt hat (Admins und Vorschau ausgenommen)
+    if ($s === 'an' && str_starts_with($slug, 'schankraum') && !sw_sw_previewer() && !sw_spieler_hat_char()) return false;
     return $s === 'an' || ($s === 'vorschau' && sw_sw_previewer());
+}
+
+/** Hat der angemeldete Spieler mindestens einen Charakter angelegt (auch einen später gelöschten)? Ein „ja“ bleibt als Benutzer-Meta
+ *  für immer, ein „nein“ gilt nur 60 Sekunden, damit der erste Charakter fast sofort freischaltet und die Seite nie auf die DB wartet. */
+function sw_spieler_hat_char(): bool {
+    static $memo = [];
+    if (!did_action('set_current_user') || !is_user_logged_in()) return false;   // Gäste: nein; zu früh: nicht merken
+    $uid = get_current_user_id();
+    if (isset($memo[$uid])) return $memo[$uid];
+    if (get_user_meta($uid, 'sw_hat_char', true) === '1') return $memo[$uid] = true;
+    $t = get_transient('sw_hat_char_nein_' . $uid);
+    if ($t !== false) return $memo[$uid] = false;
+    $ja = false;
+    if (function_exists('sw_lm_connect') && ($db = sw_lm_connect())) {
+        $n = sw_lm_db_names();
+        $login = mysqli_real_escape_string($db, (string) wp_get_current_user()->user_login);
+        $ja = (bool) sw_lm_rows($db, "SELECT 1 AS x FROM {$n['char']}.characters c JOIN {$n['auth']}.account a ON a.id = c.account
+            WHERE UPPER(a.username) = UPPER('$login') LIMIT 1");
+    }
+    if ($ja) update_user_meta($uid, 'sw_hat_char', '1');
+    else set_transient('sw_hat_char_nein_' . $uid, 1, MINUTE_IN_SECONDS);
+    return $memo[$uid] = $ja;
 }
 
 /** URL einer Datei aus theme-sw/features/ mit Version aus dem Änderungsdatum. */

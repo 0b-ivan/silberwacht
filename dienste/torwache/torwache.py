@@ -16,7 +16,7 @@ ZUSTAND_TAKT = 10     # Sekunden zwischen zwei zustand.json
 HOECHSTALTER = 300    # ältere Aufträge gelten als abgelaufen (kein Wiedereinspielen)
 
 # Die feste Liste: Befehl -> erlaubte Dienste. Alles andere wird abgewiesen.
-DIENSTE = {"world", "auth", "cms", "web", "dashboard", "map", "register", "soap-api"}
+DIENSTE = {"world", "auth", "cms", "web", "dashboard", "map", "register", "soap-api", "schankraum-api"}
 ERLAUBT = {
     "neustarten": DIENSTE,
     "stoppen":    DIENSTE | {"db"},   # db nur für die kalte Sicherung (Nullpunkt)

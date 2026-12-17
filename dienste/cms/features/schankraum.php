@@ -32,7 +32,9 @@ add_action('plugins_loaded', function () {
 
     if (!sw_sw_on('schankraum')) {
         $titel = 'Der Schankraum ist noch geschlossen';
-        $text = '<p>Der Chat wird gerade eingerichtet und ist bald für alle offen.</p>';
+        $text = sw_sw_state('schankraum') === 'an'
+            ? '<p>Der Schankraum öffnet sich, sobald du im Spiel deinen ersten Charakter angelegt hast.</p>'
+            : '<p>Der Chat wird gerade eingerichtet und ist bald für alle offen.</p>';
         if ($ist_seite && function_exists('sw_apps_page')) sw_apps_page($titel, $text, 403);
         status_header(403);
         exit;

@@ -382,4 +382,53 @@ class Torwache(unittest.TestCase):
     def test_falscher_schluessel(self):
         v.TORWACHE_KEY = "falsch"; e = v.torwache("neustarten", "world", "test", warten=5); self.assertFalse(e["ok"]); self.assertIn("Signatur", e["text"])
 
+class Schankraum(unittest.TestCase):
+    """Signal für die wartenden Schankraum-Container: Einrichtung fertig, Geheimnisse da, Schalter der Website nicht „aus“."""
+    def setUp(self):
+        import shutil
+        self.d = tempfile.mkdtemp(); self.alt = (v.AUFTRAEGE, v.SCHANKRAUM_SIGNAL, v.SCHANKRAUM_GEHEIM, v.sql)
+        v.AUFTRAEGE, v.SCHANKRAUM_SIGNAL, v.SCHANKRAUM_GEHEIM = self.d + "/a", self.d + "/signal", self.d + "/geheim-backend.env"
+        os.makedirs(v.AUFTRAEGE); os.makedirs(v.SCHANKRAUM_SIGNAL)
+        self.stand = 'a:2:{s:10:"schankraum";s:2:"an";s:7:"discord";s:3:"aus";}'
+        v.sql = lambda q: [[self.stand]] if self.stand is not None else []
+        self.shutil = shutil
+    def tearDown(self):
+        v.AUFTRAEGE, v.SCHANKRAUM_SIGNAL, v.SCHANKRAUM_GEHEIM, v.sql = self.alt; self.shutil.rmtree(self.d, ignore_errors=True)
+    def bereit(self): open(v.AUFTRAEGE + "/einrichtung.fertig", "w").close(); open(v.SCHANKRAUM_GEHEIM, "w").close()
+    def signal(self): return os.path.exists(v.SCHANKRAUM_SIGNAL + "/an")
+    def test_vor_der_einrichtung_nein(self):
+        open(v.SCHANKRAUM_GEHEIM, "w").close()
+        self.assertEqual(v.schankraum_soll()[0], False); self.assertIsNone(v.schankraum_signal(False)); self.assertFalse(self.signal())
+    def test_ohne_geheimnisse_nein(self):
+        open(v.AUFTRAEGE + "/einrichtung.fertig", "w").close()
+        self.assertEqual(v.schankraum_soll(), (False, "Schankraum-Geheimnisse fehlen (init)"))
+    def test_an_setzt_signal_einmal_mit_logzeile(self):
+        self.bereit()
+        self.assertIn("eingeschaltet", v.schankraum_signal(False)); self.assertTrue(self.signal())
+        self.assertIsNone(v.schankraum_signal(False))      # nichts Neues: keine Logzeile
+    def test_aus_entfernt_signal(self):
+        self.bereit(); v.schankraum_signal(False)
+        self.stand = 'a:1:{s:10:"schankraum";s:3:"aus";}'
+        self.assertIn("ausgeschaltet", v.schankraum_signal(False)); self.assertFalse(self.signal())
+    def test_vorschau_und_fehlender_eintrag_laufen(self):
+        self.bereit()
+        self.stand = 'a:1:{s:10:"schankraum";s:8:"vorschau";}'; self.assertTrue(v.schankraum_soll()[0])
+        self.stand = None; self.assertEqual(v.schankraum_soll(), (True, "Schalter der Website: vorschau"))
+        self.stand = 'a:1:{s:7:"discord";s:3:"aus";}'; self.assertTrue(v.schankraum_soll()[0])   # nur ein anderer Eintrag
+    def test_trockenlauf_aendert_nichts(self):
+        self.bereit(); self.assertIn("würde", v.schankraum_signal(True)); self.assertFalse(self.signal())
+    def test_api_neu_wenn_haupthalle_neu(self):
+        self.bereit(); v.schankraum_signal(False)               # Signal gesetzt
+        aufrufe = []; alt = v.torwache; v.torwache = lambda b, d, a, warten=240: aufrufe.append((b, d)) or {"ok": True}
+        try:
+            self.assertIsNone(v.schankraum_signal(False)); self.assertEqual(aufrufe, [])          # noch keine Haupthalle
+            open(self.d + "/schankraum.env", "w").write("SW_SCHANKRAUM_HAUPTHALLE=ABC\n")
+            self.assertIn("neu gestartet", v.schankraum_signal(False)); self.assertEqual(aufrufe, [("neustarten", "schankraum-api")])
+            self.assertIsNone(v.schankraum_signal(False)); self.assertEqual(len(aufrufe), 1)      # nur einmal
+            open(self.d + "/schankraum.env", "w").write("SW_SCHANKRAUM_HAUPTHALLE=XYZ\n")
+            self.assertIn("neu gestartet", v.schankraum_signal(False)); self.assertEqual(len(aufrufe), 2)
+        finally: v.torwache = alt
+    def test_als_aufgabe_im_zeitplan(self):
+        self.assertIn("schankraum", v.JOBS); self.assertTrue(v.JOBS["schankraum"][2]); self.assertIn("schankraum", v.OHNE_SPERRE)
+
 if __name__ == "__main__": unittest.main()

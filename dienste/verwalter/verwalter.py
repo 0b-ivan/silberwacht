@@ -365,6 +365,49 @@ def bildarchiv_ausfuehren(trocken):
     """Bilderpaket aus der Storage Box holen, wenn sich dort etwas geändert hat (Ablauf in bildarchiv.py); die Website spielt es ein."""
     return bildarchiv.lauf(_Kontext(), os.environ.get("SW_BILDARCHIV_ZIEL", os.path.join(DATEN, "bildarchiv")), trocken)
 
+SCHANKRAUM_SIGNAL = os.environ.get("SW_SCHANKRAUM_SIGNAL", "/schankraum-signal")       # daten/schankraum/signal (init macht ihn beschreibbar)
+SCHANKRAUM_GEHEIM = os.environ.get("SW_SCHANKRAUM_GEHEIM", "/schankraum/geheim-backend.env")   # da, sobald init die Schankraum-Geheimnisse erzeugt hat
+
+def schankraum_soll(abfrage=None):
+    """Soll der Schankraum laufen? Einrichtung fertig, Geheimnisse da und der Schalter der Website (Option sw_sw_state, Eintrag schankraum) nicht „aus“.
+    Ohne Eintrag gilt die Vorgabe der Website (Vorschau), der Chat läuft dann für Admins. Gibt (soll, Grund) zurück."""
+    if not os.path.exists(os.path.join(AUFTRAEGE, "einrichtung.fertig")): return False, "Einrichtung noch nicht fertig"
+    if not os.path.exists(SCHANKRAUM_GEHEIM): return False, "Schankraum-Geheimnisse fehlen (init)"
+    zeilen = (abfrage or sql)("SELECT option_value FROM acore_cms.wp_options WHERE option_name = 'sw_sw_state'")
+    m = re.search(r'"schankraum";s:\d+:"([a-z]+)"', zeilen[0][0] if zeilen and zeilen[0] else "")
+    stand = m.group(1) if m else "vorschau"
+    return stand != "aus", f"Schalter der Website: {stand}"
+
+def schankraum_api_neu():
+    """Die API liest die ID der Haupthalle (daten/schankraum/schankraum.env, schreibt der Abgleich) nur beim Start. Ändert sie sich, startet die Torwache
+    die API einmal neu; gemerkt in signal/halle-gesehen."""
+    env = os.path.join(os.path.dirname(SCHANKRAUM_GEHEIM), "schankraum.env"); marke = os.path.join(SCHANKRAUM_SIGNAL, "halle-gesehen")
+    if not os.path.exists(env): return None
+    with open(env, encoding="utf-8") as f: neu = f.read()
+    alt = open(marke, encoding="utf-8").read() if os.path.exists(marke) else None
+    if alt == neu: return None
+    if alt is None and "SW_SCHANKRAUM_HAUPTHALLE=" not in neu: return None
+    e = torwache("neustarten", "schankraum-api", "schankraum")
+    if not e.get("ok"): raise RuntimeError(f"API-Neustart fehlgeschlagen: {e.get('text')}")
+    with open(marke, "w", encoding="utf-8") as f: f.write(neu)
+    return "Haupthalle angelegt oder geändert: Schankraum-API neu gestartet"
+
+def schankraum_signal(trocken):
+    """Schaltet die wartenden Schankraum-Container frei (Datei signal/an) oder wieder zurück; läuft er schon, bleibt er bis zum nächsten Neustart an.
+    Eine Logzeile nur bei einem Wechsel."""
+    soll, grund = schankraum_soll()
+    pfad = os.path.join(SCHANKRAUM_SIGNAL, "an")
+    ist = os.path.exists(pfad)
+    if soll and ist and not trocken:
+        return schankraum_api_neu()
+    if soll == ist: return None
+    if trocken: return f"würde das Signal {'setzen' if soll else 'entfernen'} ({grund})"
+    if soll:
+        with open(pfad, "w") as f: f.write(time.strftime("%Y-%m-%dT%H:%M:%S%z") + "\n")
+        return f"Schankraum eingeschaltet: Signal gesetzt, die Container starten ({grund})"
+    os.remove(pfad)
+    return f"Schankraum ausgeschaltet: Signal entfernt, wirkt beim nächsten Start der Container ({grund})"
+
 def bot_wellen(trocken):
     """Bots kommen in Wellen an (Plan aus dem Assistenten): hebt Bots.Max zur Zeit auf den nächsten Wert. Ohne Plan: None."""
     plan = os.path.join(DATEN, "nullpunkt", "bots-wellen.tsv")
@@ -498,6 +541,7 @@ JOBS = {
     "bot-wellen": ("Bots in Wellen ankommen lassen", 60, True, bot_wellen),
     "erweiterung": ("Zeitalterwechsel: Aufträge der Seite „Erweiterungswechsel“, Phase für Website/Client", 30, True, erweiterung_ausfuehren),
     "stream": ("Stream aus der Storage Box holen oder prüfen (Manifest als Maßstab)", 30, True, stream_ausfuehren),
+    "schankraum": ("Schankraum freigeben, wenn die Einrichtung fertig und der Schalter der Website nicht „aus“ ist", 60, True, schankraum_signal),
     "bildarchiv": ("Bildarchiv (Bilderpaket) aus der Storage Box holen, wenn es sich geändert hat", 3600, True, bildarchiv_ausfuehren),
     "almanach": ("Almanach-Seiten (Quests, Gegenstände, Gegner, Gebiete) erzeugen", 3600, True, almanach),
     "wissen-index": ("Wissensindex für „Fragt Cain“ bauen und prüfen", 3600, True, wissen_index),
@@ -510,7 +554,7 @@ JOBS = {
 
 # Diese Aufgaben laufen nicht unter der Zeitplan-Sperre und in eigenem Faden: der Zeitalterwechsel (Countdown) und alles, was
 # auch während einer langen Sicherung oder des Almanachs reagieren muss. Jede hat eine eigene Sperre: nie doppelt.
-OHNE_SPERRE = {"erweiterung", "neustart-plan", "waechter", "stream", "bildarchiv"}
+OHNE_SPERRE = {"erweiterung", "neustart-plan", "waechter", "stream", "bildarchiv", "schankraum"}
 _eigene_sperre = {n: threading.Lock() for n in OHNE_SPERRE}
 
 def starte(name, trocken=False):
