@@ -23,7 +23,8 @@ key = "schankraum"
 
 [files]
 # C9 (SW-709): Virenscan über ClamAV (Dienst schankraum-clamav). Ohne laufendes clamd wartet der Dateidienst beim Start.
-# Leere Liste = alle Dateiarten prüfen (Bilder prüft autumn nur auf Format/Größe, nicht per ClamAV).
+# Leere Liste = alle Dateiarten prüfen, die autumn als „Datei“ einstuft (Binärdateien, Archive; auch als .png getarnt). Text, Bild, Video und Audio
+# scannt autumn nie (api.rs); geprüft am 17.12. mit EICAR in einer ZIP-Datei (abgewiesen).
 clamd_host = "schankraum-clamav:3310"
 scan_mime_types = []
 
