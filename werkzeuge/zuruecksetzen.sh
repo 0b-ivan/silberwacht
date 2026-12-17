@@ -42,6 +42,7 @@ mkdir -p "$ziel"
 for o in $ordner; do
   if [ -e "daten/$o" ]; then mv "daten/$o" "$ziel/$o"; fi
   mkdir -p "daten/$o"   # leer neu anlegen (nicht einzelne Dateien löschen: Docker Desktop hält sonst veraltete Einträge)
+  if [ -e "$ziel/$o/.gitkeep" ]; then mv "$ziel/$o/.gitkeep" "daten/$o/.gitkeep"; fi   # Platzhalter aus Git bleibt (sonst fehlt der Ordner im Repo)
 done
 echo "      alt liegt in $ziel (bei Bedarf von Hand löschen)"
 
