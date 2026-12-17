@@ -89,6 +89,7 @@ services:
       - ./daten/schankraum:/schankraum            # Geheimnisse des Schankraums (nur dessen Dienste lesen sie)
       - ./daten/nullpunkt/auftraege:/auftraege   # hier legt init einrichtung.offen ab (Website zeigt den Assistenten, die Welt wartet)
       - ./daten/wartung:/wartung                 # init macht ihn für den Verwalter (nobody) beschreibbar
+      - ./daten/bildarchiv:/bildarchiv           # ebenso: der Verwalter legt hier das Bilderpaket ab
     restart: "no"
 
   db:
@@ -440,6 +441,7 @@ services:
       - ./daten/wartung:/srv/wartung-hinweise:ro   # hinweise.json vom Verwalter (fehlgeschlagene Aufgaben, Platte) → Hinweis für Administratoren (sw-hinweise.php)
       - ./daten/wissen-artikel:/srv/wdb-artikel   # eigene Fassung der Artikel (schreibbar); das Spiel liest sie mit
       - pbc:/srv/pbc:ro   # http.key: Website stellt Tokens für die KI-Begleiter aus (sw-apps.php, /begleiter/)
+      - ./daten/bildarchiv:/srv/bildarchiv:ro   # Bilderpaket (manifest.json + Bilder, Marke .fertig) → Medienbibliothek (sw-bildarchiv.php)
       - ${SW_STREAM_DIR:-./daten/stream}:/srv/stream:ro   # Client-Pakete: daten/stream/downloads/<Version>/*win*|*mac*|*linux* erkennt die Download-Seite selbst
       - ${SW_NULLPUNKT_DIR:-./daten/nullpunkt}/auftraege:/srv/nullpunkt-auftraege   # Tabula rasa: Aufträge für werkzeuge/sw-tabularasa.sh (wp-admin)
       - clientberichte:/srv/clientberichte   # Logs/Abstürze/Systemangaben der Spiel-Clients (features/clientberichte.php) – nur hier eingebunden, nicht öffentlich
@@ -500,6 +502,7 @@ services:
       - ./daten/sicherungen:/daten/sicherungen
       - ./daten/nullpunkt:/daten/nullpunkt
       - ./daten/stream:/daten/stream
+      - ./daten/bildarchiv:/daten/bildarchiv   # Bilderpaket aus der Storage Box (Aufgabe bildarchiv); die Website spielt es ein
       - verwalter:/zustand
       - ./daten/wartung:/wartung                 # Wartungsseite: stand.json/modus.json (Wächter, Neustart-Plan)
       - ./daten/torwache:/torwache               # Aufträge an die Torwache (Neustart usw.), ihr Zustand

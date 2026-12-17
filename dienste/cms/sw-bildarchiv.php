@@ -8,7 +8,7 @@
  *   Bildvorrat: SW_BA_VORRAT (≈ 40 gestochene Standardszenen), erzeugt NACHTS (Cron sw_ba_nacht 03:00, höchstens SW_BA_PRO_NACHT je Nacht,
  *   eigenes Monatsbudget CMS_ARCHIV_BUDGET, Standard 1,50 $), Modell CMS_ARCHIV_IMAGE_MODEL (Gemini 3.1 Flash-Lite, 3,4 ct).
  *   Rückblick: sw_ba_rueckblick() liefert die Ausgabe von vor einer Woche / einem Monat (Titel, Bild, Link) – kostet nichts.
- * WP-CLI: wp sw-bildarchiv vorrat [--max=<n>] | liste | suche <schlagwort>... | nachtragen | leerbilder
+ * WP-CLI: wp sw-bildarchiv vorrat [--max=<n>] | liste | suche <schlagwort>... | nachtragen | leerbilder | paket
  */
 defined('ABSPATH') || exit;
 
@@ -518,6 +518,100 @@ add_action('sw_ba_leer', function () {
     try { sw_ba_leer_abgleich(); } catch (Throwable $e) { error_log('[sw-bildarchiv] Platzhalterbilder: ' . $e->getMessage()); }
 });
 
+// ---------------------------------------------------------------- Bilderpaket aus der Storage Box
+/**
+ * Der Verwalter (Aufgabe bildarchiv) holt das Bilderpaket nach /srv/bildarchiv und setzt zuletzt die Marke .fertig (Summe des Manifests).
+ * Hier wird es in die Medienbibliothek eingespielt: je Bild ein Anhang mit Schlagworten und allen Metadaten aus dem Manifest, wiedererkannt
+ * an der SHA-256 (_sw_ba_paket); schon vorhandene Bilder werden übersprungen. Höchstens SW_BA_PAKET_PRO_LAUF je Lauf, der Rest im nächsten.
+ */
+const SW_BA_PAKET_DIR = '/srv/bildarchiv';
+const SW_BA_PAKET_PRO_LAUF = 25;
+
+/** Marke des Verwalters, wenn das Paket vollständig und geprüft da ist; sonst null. */
+function sw_ba_paket_marke(): ?array {
+    $f = SW_BA_PAKET_DIR . '/.fertig';
+    $m = is_readable($f) ? json_decode((string) file_get_contents($f), true) : null;
+    return is_array($m) && !empty($m['manifest_sha256']) && is_readable(SW_BA_PAKET_DIR . '/manifest.json') ? $m : null;
+}
+
+/** Spielt bis zu $max neue Bilder des Pakets ein. Ergebnis: paket (gibt es eins), neu, vorhanden, offen (noch zu tun), fehler. */
+function sw_ba_paket_import(int $max = SW_BA_PAKET_PRO_LAUF, ?callable $log = null): array {
+    $n = ['paket' => false, 'neu' => 0, 'vorhanden' => 0, 'offen' => 0, 'fehler' => 0];
+    $log = $log ?? function ($m) {};
+    $marke = sw_ba_paket_marke();
+    if (!$marke) return $n;
+    $n['paket'] = true;
+    $mf = SW_BA_PAKET_DIR . '/manifest.json';
+    $man = json_decode((string) file_get_contents($mf), true);
+    if (hash_file('sha256', $mf) !== $marke['manifest_sha256'] || !is_array($man) || ($man['format'] ?? 0) !== 1 || !is_array($man['bilder'] ?? null)) {
+        $log('Manifest passt nicht zur Marke oder hat ein unbekanntes Format (lädt der Verwalter gerade?)');
+        $n['fehler']++;
+        return $n;
+    }
+    global $wpdb;
+    $da = array_flip($wpdb->get_col("SELECT meta_value FROM {$wpdb->postmeta} WHERE meta_key = '_sw_ba_paket'"));
+    require_once ABSPATH . 'wp-admin/includes/file.php';
+    require_once ABSPATH . 'wp-admin/includes/media.php';
+    require_once ABSPATH . 'wp-admin/includes/image.php';
+    foreach ($man['bilder'] as $b) {
+        $sha = (string) ($b['sha256'] ?? '');
+        if (isset($da[$sha])) { $n['vorhanden']++; continue; }
+        if ($n['neu'] >= $max) { $n['offen']++; continue; }
+        $datei = (string) ($b['datei'] ?? '');
+        $pfad = SW_BA_PAKET_DIR . '/' . $datei;
+        if (!preg_match('#^[\w./ -]+$#u', $datei) || str_contains($datei, '..') || !is_file($pfad) || hash_file('sha256', $pfad) !== $sha) {
+            $log('Übersprungen (Datei fehlt oder Summe falsch): ' . $datei);
+            $n['fehler']++;
+            continue;
+        }
+        $tmp = wp_tempnam(basename($datei));
+        copy($pfad, $tmp);
+        $id = media_handle_sideload(['name' => basename($datei), 'tmp_name' => $tmp], 0, (string) ($b['titel'] ?? ''));
+        if (is_wp_error($id)) {
+            @unlink($tmp);
+            $log('Fehler ' . $datei . ': ' . $id->get_error_message());
+            $n['fehler']++;
+            continue;
+        }
+        $meta = array_merge(['quelle' => 'kunst', 'beschreibung' => '', 'erstellt' => time()], is_array($b['meta'] ?? null) ? $b['meta'] : []);
+        sw_ba_registrieren((int) $id, array_map('strval', (array) ($b['tags'] ?? [])), (string) $meta['quelle'], (string) $meta['beschreibung']);
+        update_post_meta((int) $id, '_sw_ba', $meta);   // vollständig: Urheber, Herkunft, Erkennung …
+        foreach (['md5' => '_sw_ba_md5', 'phash' => '_sw_ba_phash'] as $k => $mk) if (!empty($b[$k])) update_post_meta((int) $id, $mk, (string) $b[$k]);
+        if (!empty($b['alt'])) update_post_meta((int) $id, '_wp_attachment_image_alt', (string) $b['alt']);
+        update_post_meta((int) $id, '_sw_ba_paket', $sha);
+        $n['neu']++;
+        $log($datei . ' → ' . $id);
+    }
+    if ($n['neu']) delete_transient('sw_ba_galerie');
+    return $n;
+}
+
+// Alle 5 Minuten nachsehen, ob die Marke zu einem noch nicht eingespielten Stand gehört; eingespielt wird dann im Hintergrund (WP-Cron).
+add_action('init', function () {
+    if (get_transient('sw_ba_paket_pruef')) return;
+    set_transient('sw_ba_paket_pruef', 1, 5 * MINUTE_IN_SECONDS);
+    $m = sw_ba_paket_marke();
+    if ($m && get_option('sw_ba_paket_sig') !== $m['manifest_sha256'] && !wp_next_scheduled('sw_ba_paket')) wp_schedule_single_event(time(), 'sw_ba_paket');
+});
+add_action('sw_ba_paket', function () {
+    try {
+        $n = sw_ba_paket_import(SW_BA_PAKET_PRO_LAUF, fn($m) => error_log('[sw-bildarchiv] Paket: ' . $m));
+        error_log(sprintf('[sw-bildarchiv] Paket: %d neu, %d schon da, %d offen, %d Fehler', $n['neu'], $n['vorhanden'], $n['offen'], $n['fehler']));
+        $marke = sw_ba_paket_marke();
+        if ($n['offen'] > 0) {
+            wp_schedule_single_event(time() + 60, 'sw_ba_paket');
+        } elseif ($n['fehler'] > 0) {
+            set_transient('sw_ba_paket_pruef', 1, HOUR_IN_SECONDS);   // Fehler nicht im Fünf-Minuten-Takt wiederholen
+            if (function_exists('sw_hinweis_melden')) sw_hinweis_melden('bildarchiv-paket', 'Bildarchiv: ' . $n['fehler'] . ' Bilder des Pakets konnten nicht eingespielt werden (Protokoll der Website, „[sw-bildarchiv] Paket“).');
+        } elseif ($marke) {
+            update_option('sw_ba_paket_sig', $marke['manifest_sha256'], false);
+            if (function_exists('sw_hinweis_ok')) sw_hinweis_ok('bildarchiv-paket');
+        }
+    } catch (Throwable $e) {
+        error_log('[sw-bildarchiv] Paket: ' . $e->getMessage());
+    }
+});
+
 // ---------------------------------------------------------------- Rückblick „Aus dem Archiv“
 /**
  * Zeitungsausgabe von vor $tage Tagen (±1 Tag), bevorzugt mit Bild. Gibt ['tage', 'titel', 'auszug', 'url', 'bild', 'datum'] oder null.
@@ -560,6 +654,12 @@ if (defined('WP_CLI') && WP_CLI) {
         }
         /** Bestes Bild zu Schlagworten. <schlagwort>... */
         /** Platzhalterbilder der leeren Seiten ins Archiv übernehmen (SW-4). */
+        /** Bilderpaket aus /srv/bildarchiv einspielen (der Verwalter holt es aus der Storage Box). [--max=<n>] */
+        public function paket($args, $assoc) {
+            $n = sw_ba_paket_import((int) ($assoc['max'] ?? 1000000), fn($m) => WP_CLI::log($m));
+            if (!$n['paket']) WP_CLI::error('Kein fertiges Paket in ' . SW_BA_PAKET_DIR . ' (Marke .fertig fehlt: Aufgabe bildarchiv im Verwalter).');
+            WP_CLI::success($n['neu'] . ' neu, ' . $n['vorhanden'] . ' schon da, ' . $n['offen'] . ' offen, ' . $n['fehler'] . ' Fehler.');
+        }
         public function leerbilder() {
             $n = sw_ba_leer_abgleich(fn($m) => WP_CLI::log($m));
             WP_CLI::success($n['neu'] . ' neu, ' . $n['ersetzt'] . ' ersetzt, ' . $n['entfernt'] . ' entfernt.');
