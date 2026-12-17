@@ -677,7 +677,7 @@ function sw_ei_dienste_speichern(array &$e): string {
 function sw_ei_html_dienste(array $e, string $fehler): string {
     $st = sw_ei_stand();
     $d = ($e['dienste'] ?? []) + ['ki' => 'an', 'ki_schluessel' => '', 'ki_info' => '', 'ki_grenze' => 2, 'sprachchat' => (int) ($st['sprachchat'] ?? 0),
-        'schankraum' => (int) (!empty($st['schankraum_da']) && function_exists('sw_schankraum_erreichbar') && sw_schankraum_erreichbar()), 'smtp' => [], 'ollama_adresse' => 'host.docker.internal:11434', 'ollama_modell' => 'gemma3:12b'];
+        'schankraum' => (int) !empty($st['schankraum_da']) /* vorab an, sobald die Geheimnisse da sind; der Chat startet erst nach „Fertig“ */, 'smtp' => [], 'ollama_adresse' => 'host.docker.internal:11434', 'ollama_modell' => 'gemma3:12b'];
     $s = $d['smtp'] + ['host' => '', 'port' => 587, 'sicherheit' => 'tls', 'nutzer' => '', 'von' => (string) ($e['admin']['mail'] ?? ''), 'von_name' => (string) ($e['server']['website_titel'] ?? 'Silberwacht'), 'pass' => ''];
     $hat_ki = $d['ki_schluessel'] !== '' || !empty($st['ki_schluessel_da']);
     $sich = '';

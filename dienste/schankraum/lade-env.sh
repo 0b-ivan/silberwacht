@@ -8,7 +8,8 @@
 # Von Hand: `touch daten/schankraum/signal/an`. Ohne Dateiname vor „--“ wird nur das Signal abgewartet (Images ohne Geheimnisdatei).
 #   Aufruf: lade-env.sh <Datei> [<Datei> …] -- <Befehl> [Argumente …]
 PATH="$PATH:/sr"   # /sr/sleep: busybox aus dem Werkzeug-Volume, für Images ohne eigene Werkzeuge
-if [ ! -f /schankraum/signal/an ]; then
+# SR_OHNE_SIGNAL=1: nicht warten, nur Geheimnisse laden (Webdienst: die Website muss vor der Einrichtung laufen).
+if [ "${SR_OHNE_SIGNAL:-}" != "1" ] && [ ! -f /schankraum/signal/an ]; then
   echo "lade-env: Schankraum ist nicht eingeschaltet – warte auf /schankraum/signal/an" >&2
   while [ ! -f /schankraum/signal/an ]; do sleep 5; done
   echo "lade-env: Signal da – starte" >&2

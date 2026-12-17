@@ -585,6 +585,8 @@ services:
     image: caddy:2.8.4-alpine
     entrypoint: ["sh", "/lade-env.sh", "geheim-tor.env", "--", "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     logging: *logging
+    environment:
+      SR_OHNE_SIGNAL: "1"   # Website läuft immer: nur das Tor-Geheimnis laden, nicht auf das Schankraum-Signal warten (sonst kommt die Einrichtung nie)
     depends_on:
       - cms
       - register
