@@ -792,7 +792,7 @@ services:
     depends_on:
       schankraum-werkzeug: { condition: service_completed_successfully }
       schankraum-db: { condition: service_healthy }
-      schankraum-buckets: { condition: service_completed_successfully }
+      schankraum-s3: { condition: service_started }   # nicht auf den Einmal-Dienst „buckets“ warten: blieb er beendet, startete Autumn nie (18.12.); Autumn braucht die Ablage erst beim Hochladen
 
   schankraum-january:
     networks: [front, back]
