@@ -1159,6 +1159,7 @@ function sw_cain_cli_suche(array $args, array $a): void {
 
 /** Cain antwortet: <frage> [--phase=] [--fraktion=] [--genauer] [--modell=] [--json] */
 function sw_cain_cli_frage(array $args, array $a): void {
+    if (!is_readable(sw_cain_datei())) WP_CLI::error('Wissensindex fehlt (' . sw_cain_datei() . ') – erst den Verwalter-Job wissen-index laufen lassen.');
     $r = sw_cain_antwort((string) ($args[0] ?? ''), $a['phase'] ?? sw_cain_phase_aktuell(), (int) ($a['fraktion'] ?? 0),
         !empty($a['genauer']), (string) ($a['modell'] ?? ''), (string) ($a['weg'] ?? ''), (int) ($a['zone'] ?? 0),
         array_map(fn($x) => explode('|', $x, 2) + [1 => ''], array_filter(explode(';;', (string) ($a['vorher'] ?? '')))));

@@ -12,7 +12,8 @@ add_action('after_setup_theme', function () {
 // Beiträge schreibt die Redaktion – Autorname nie leer und nie der Kontoname.
 add_filter('render_block_core/post-author-name', function ($html) {
     if (get_post_type() !== 'post') return $html;
-    return '<div class="wp-block-post-author-name">Redaktion des Azeroth-Kuriers</div>';
+    $blatt = strpos((string) get_post_field('post_name', get_the_ID()), 'azeroth-build-') === 0 ? 'Redaktion des Azeroth-Build' : 'Redaktion des Azeroth-Kuriers';   // der Build ist ein eigenes Blatt (sw-build.php: post_name azeroth-build-…)
+    return '<div class="wp-block-post-author-name">' . $blatt . '</div>';
 });
 
 // Nachttest 19.11. (K3/K4): keine Abrufe bei s.w.org für Emoji, keine WooCommerce-Herkunfts-Cookies (sbjs_*) für Gäste
