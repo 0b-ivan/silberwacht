@@ -38,18 +38,26 @@ function sw_site_fix_urls($buf) {
     }
     $host = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
     if ($host === '' || !preg_match('/^[a-z0-9.:\[\]-]+$/', $host)) return $buf;
-    $cur = (is_ssl() ? 'https' : 'http') . '://' . $host;
-    $map = [];
-    foreach (sw_site_hosts() as $h) {
-        foreach (['http', 'https'] as $scheme) {
-            $o = $scheme . '://' . $h;
-            if ($o === $cur || strpos($cur, $o . ':') === 0) continue;   // gleicher Host, nur mit Port (z. B. 127.0.0.1:8180): sonst käme der Port doppelt
-            $map[$o] = $cur;
-            $map[str_replace('/', '\/', $o)] = str_replace('/', '\/', $cur);
-            $map[rawurlencode($o)] = rawurlencode($cur);
-        }
-    }
-    return $map ? strtr($buf, $map) : $buf;
+    return sw_site_urls_umschreiben($buf, is_ssl() ? 'https' : 'http', $host, sw_site_hosts());
+}
+
+/**
+ * Eigene Adressen (Hostnamen aus $hosts, auch JSON-maskiert und URL-kodiert) auf die der Anfrage umschreiben ($schema://$hostPort).
+ * Ohne Port in der alten Adresse oder mit dem Port der Anfrage: ganze Adresse der Anfrage (kein doppelter Port, z. B. http://127.0.0.1:18080
+ * bei Aufruf über 172.22.3.47:18080). Mit anderem Port (Dienste wie :8090): nur der Host wird getauscht, der Port der alten Adresse bleibt.
+ */
+function sw_site_urls_umschreiben(string $buf, string $schema, string $hostPort, array $hosts): string {
+    if ($hosts === []) return $buf;
+    preg_match('/^(.*?)(?::(\d+))?$/', $hostPort, $m);
+    $nurHost = $m[1] !== '' ? $m[1] : $hostPort;
+    $port = $m[2] ?? '';
+    $alt = implode('|', array_map(fn($h) => preg_quote($h, '#'), $hosts));
+    $neu = function (string $p) use ($schema, $hostPort, $nurHost, $port): string {
+        return $p === '' || $p === $port ? $schema . '://' . $hostPort : $schema . '://' . $nurHost . ':' . $p;
+    };
+    $buf = preg_replace_callback('#https?://(?:' . $alt . ')(?::(\d+))?(?![\w.-])#i', fn($x) => $neu($x[1] ?? ''), $buf);
+    $buf = preg_replace_callback('#https?:\\\\/\\\\/(?:' . $alt . ')(?::(\d+))?(?![\w.-])#i', fn($x) => str_replace('/', '\\/', $neu($x[1] ?? '')), $buf);
+    return preg_replace_callback('#https?%3A%2F%2F(?:' . $alt . ')(?:%3A(\d+))?(?![\w.-])#i', fn($x) => rawurlencode($neu($x[1] ?? '')), $buf);
 }
 
 if (PHP_SAPI !== 'cli' && !(defined('DOING_CRON') && DOING_CRON) && !empty($_SERVER['HTTP_HOST'])) {
