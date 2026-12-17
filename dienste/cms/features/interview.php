@@ -385,29 +385,8 @@ add_action('sw_iv_erzeugen', function ($postId, $try = 0) {
     }
 }, 10, 2);
 
-// ---------------------------------------------------------------- WP-CLI (gemeinsam mit horoskop.php)
+// ---------------------------------------------------------------- WP-CLI (Befehl `sw-kurier rubriken` selbst: sw-zeitung.php)
 if (defined('WP_CLI') && WP_CLI) {
-    if (!function_exists('sw_kr_cli')) {
-        function sw_kr_cli($args, $assoc): void {
-            $id = (int) ($args[0] ?? 0);
-            if (!$id) {
-                $p = get_posts(['category_name' => defined('SW_Z_CAT') ? SW_Z_CAT : 'tageszeitung', 'post_status' => 'publish', 'numberposts' => 1,
-                    'orderby' => 'date', 'order' => 'DESC', 'suppress_filters' => true]);
-                $id = $p ? (int) $p[0]->ID : 0;
-            }
-            if (!$id) WP_CLI::error('Keine Ausgabe gefunden.');
-            WP_CLI::log('Ausgabe ' . $id . ': ' . get_the_title($id));
-            do_action('sw_kurier_rubriken', $id, !empty($assoc['neu']), (string) ($assoc['nur'] ?? ''));
-        }
-        WP_CLI::add_command('sw-kurier rubriken', 'sw_kr_cli', [
-            'shortdesc' => 'Erzeugt die Rubriken (Horoskop, Interview) für eine Ausgabe des Azeroth-Kurier, ohne die Ausgabe selbst zu ändern.',
-            'synopsis' => [
-                ['type' => 'positional', 'name' => 'post-id', 'optional' => true, 'description' => 'Beitrags-ID der Ausgabe (Standard: neueste)'],
-                ['type' => 'flag', 'name' => 'neu', 'optional' => true, 'description' => 'auch wenn die Rubrik schon da ist (neuer KI-Aufruf)'],
-                ['type' => 'assoc', 'name' => 'nur', 'optional' => true, 'options' => ['horoskop', 'interview', 'sport'], 'description' => 'nur eine Rubrik'],
-            ],
-        ]);
-    }
     add_action('sw_kurier_rubriken', function ($postId, $force, $nur) {
         if ($nur !== '' && $nur !== 'interview') return;
         try {
