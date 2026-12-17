@@ -4,7 +4,7 @@
  * Entscheidung User 13.12.: Wer im Chat schreibt und keine Antwort bekommt, fühlt sich ignoriert – darum antwortet ein Spieler
  * hinter den Bots, unter seinem SPIELERNAMEN (Nick aus sw_spieler), nicht unter einem Charakternamen.
  *
- * Schalter: Option sw_srbs_an = an (Vorgabe aus; „an“ schaltet nur der User) UND Funktion „schankraum“ nicht aus UND
+ * Schalter: Option sw_srbs_an (Vorgabe an, Entscheidung User 17.12.; „aus“ schaltet ab) UND Funktion „schankraum“ nicht aus UND
  *   Spieler-Taverne vorhanden (features/taverne-spieler.php: Auswahl, Fakten, Modell).
  *
  * Ablauf (WP-Cron alle 60 s, im Lauf alle 10 s):
@@ -33,7 +33,7 @@ const SW_SRBS_RASSEN = [1 => 'human', 2 => 'orc', 3 => 'dwarf', 4 => 'nightelf',
     10 => 'bloodelf', 11 => 'draenei'];
 
 function sw_srbs_an(): bool {
-    if (get_option('sw_srbs_an', 'aus') !== 'an' || !function_exists('sw_sw_state') || sw_sw_state('schankraum') === 'aus') return false;
+    if (get_option('sw_srbs_an', 'an') === 'aus' || !function_exists('sw_sw_state') || sw_sw_state('schankraum') === 'aus') return false;
     return function_exists('sw_sr_api') && function_exists('sw_tav_sp_waehle') && function_exists('sw_tav_sp_llm') && function_exists('sw_tav_sp_fakten');
 }
 
@@ -209,6 +209,8 @@ function sw_srbs_antworten(array $o, string $t, bool $test = false): bool {
         . '. Du bist gerade im Web-Chat „Schankraum“ der Server-Website und schreibst dort unter deinem Spielernamen ' . $nick
         . ' (dein Main ist ' . $main['name'] . ").\n" . $regeln . "\n\nFAKTEN:\n" . $fakten;
     $ctx = 'Kanal „' . $o['kanalname'] . "“, die letzten Nachrichten (die neueste zuletzt):\n" . $verlauf
+        . "\nWichtig: Du antwortest als Mensch am Rechner, nicht als Spielfigur. Kein Rollenspiel, keine Geschichte oder Lore deiner Charaktere, "
+        . "keine Erlebnisse aus der Spielwelt als Figur; Charaktere nur nennen, wenn danach gefragt wird."
         . "\nAntworte jetzt " . $o['name'] . ' auf „' . mb_substr($o['text'], 0, 300) . '“ – wie man im Chat schreibt: kurz, 1 bis 2 Sätze, '
         . 'locker und freundlich. Wenn es eine Begrüßung oder Frage nach Mitspielern ist, geh darauf ein (z. B. was du gerade spielst). '
         . 'Nur der Antworttext, ohne deinen Namen davor.';
