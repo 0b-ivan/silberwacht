@@ -205,6 +205,30 @@ class FalscheWelt:
     def frei(s): return 10 * 1024 ** 3
     def kapitel(s): return {}
     def schlaf(s, n): pass
+class Hinweise(unittest.TestCase):
+    """Fehlgeschlagene Aufgaben landen in hinweise.json (für die Website) und verschwinden nach der Erholung."""
+    def setUp(self): v.WARTUNG = tempfile.mkdtemp(); v._hinweise_zuletzt = None
+    def lies(self): return json.load(open(os.path.join(v.WARTUNG, "hinweise.json")))["hinweise"]
+    def test_fehler_erscheint_und_verschwindet(self):
+        zustand = {"kaputt": True}
+        def job(t):
+            if zustand["kaputt"]: raise RuntimeError("Datenbank weg")
+            return "wieder da"
+        v.JOBS["wackler"] = ("Wackelkandidat", None, True, job)
+        try:
+            v.starte("wackler"); h = [x for x in self.lies() if x["quelle"] == "wackler"]
+            self.assertEqual(len(h), 1); self.assertIn("Datenbank weg", h[0]["text"]); self.assertEqual(h[0]["titel"], "Wackelkandidat")
+            zustand["kaputt"] = False; v.starte("wackler")
+            self.assertEqual([x for x in self.lies() if x["quelle"] == "wackler"], [])
+        finally: del v.JOBS["wackler"]
+    def test_volle_platte_ist_ein_hinweis(self):
+        v.setze("platte.warnung", 1); v._hinweise_zuletzt = None; v.hinweise_schreiben()
+        self.assertTrue([x for x in self.lies() if x["quelle"] == "platte"]); v.setze("platte.warnung", 85)
+    def test_probelauf_schreibt_nichts(self):
+        v.JOBS["probe"] = ("P", None, True, lambda t: 1 / 0)
+        try: v.starte("probe", trocken=True); self.assertFalse(os.path.exists(os.path.join(v.WARTUNG, "hinweise.json")))
+        finally: del v.JOBS["probe"]
+
 class ErweiterungSperre(unittest.TestCase):
     def test_wechsel_laeuft_nicht_unter_der_zeitplansperre_und_nie_doppelt(self):
         self.assertIn("erweiterung", v.OHNE_SPERRE)

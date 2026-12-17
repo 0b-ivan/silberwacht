@@ -437,6 +437,7 @@ services:
       - ./VERSION:/VERSION:ro   # eine Quelle für die Silberwacht-Version
       - ${SW_LIVEMAP_TILES:-./daten/karten-kacheln}:/srv/livemap/tiles:ro   # meta.json/portal.json (Namen für Karte und Portal)
       - ./server/lua_scripts/Wissensdatenbank:/srv/wissensdatenbank:ro   # Git-Fassung der Artikel (Kapitel.lua, Artikel.lua); die Website bearbeitet ihre eigene Kopie unten (Spiel liest sie live)
+      - ./daten/wartung:/srv/wartung-hinweise:ro   # hinweise.json vom Verwalter (fehlgeschlagene Aufgaben, Platte) → Hinweis für Administratoren (sw-hinweise.php)
       - ./daten/wissen-artikel:/srv/wdb-artikel   # eigene Fassung der Artikel (schreibbar); das Spiel liest sie mit
       - pbc:/srv/pbc:ro   # http.key: Website stellt Tokens für die KI-Begleiter aus (sw-apps.php, /begleiter/)
       - ${SW_STREAM_DIR:-./daten/stream}:/srv/stream:ro   # Client-Pakete: daten/stream/downloads/<Version>/*win*|*mac*|*linux* erkennt die Download-Seite selbst

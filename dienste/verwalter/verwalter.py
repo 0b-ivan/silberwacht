@@ -524,7 +524,26 @@ def _starte(name, trocken):
         except Exception as e: ok, text = 0, f"FEHLER {type(e).__name__}: {e}"
         with db() as c: c.execute("INSERT INTO lauf (job,start,ende,ok,text,trocken) VALUES (?,?,?,?,?,?)", (name, t0, jetzt(), ok, text[:4000], int(trocken)))
     log(f"{name}{' (Probe)' if trocken else ''}: {'ok' if ok else 'FEHLGESCHLAGEN'} – {text.splitlines()[0] if text else ''}")
+    if not trocken: hinweise_schreiben()
     return ok, text
+
+_hinweise_zuletzt = None
+def hinweise_schreiben():
+    """Alles, was gerade nicht in Ordnung ist, für die Website: Aufgaben, deren letzter Lauf fehlschlug, und eine fast volle Platte.
+    Ziel: WARTUNG/hinweise.json (die Website zeigt es Administratoren als Hinweis, sw-hinweise.php). Nie werfend, schreibt nur bei Änderung."""
+    global _hinweise_zuletzt
+    try:
+        liste = []
+        for name, (titel, _, _, _) in JOBS.items():
+            if not ist_an(name): continue
+            l = letzter_lauf(name)
+            if l and l[1] == 0: liste.append({"quelle": name, "titel": titel, "seit": l[0], "text": (l[2] or "").strip().splitlines()[0][:300] if (l[2] or "").strip() else ""})
+        d = shutil.disk_usage(DATEN if os.path.isdir(DATEN) else "/")
+        prozent, grenze = round(100 * d.used / d.total), int(einstellung("platte.warnung", 85))
+        if prozent >= grenze: liste.append({"quelle": "platte", "titel": "Platte fast voll", "seit": jetzt(), "text": f"Platte {prozent} % belegt, {d.free // 2**30} GB frei (Warnung ab {grenze} %)"})
+        if liste != _hinweise_zuletzt or not os.path.exists(os.path.join(WARTUNG, "hinweise.json")):
+            plan._schreibe(os.path.join(WARTUNG, "hinweise.json"), {"zeit": jetzt(), "hinweise": liste}); _hinweise_zuletzt = liste
+    except Exception as e: log(f"Hinweise: {type(e).__name__}: {e}")   # nie still, aber nie ein Grund, eine Aufgabe zu stören
 
 def ist_an(name): return einstellung(f"job.{name}.an", int(JOBS[name][2])) == "1"
 def letzter_lauf(name):

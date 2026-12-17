@@ -1115,20 +1115,28 @@ function sw_z_briefschreiber($db, array $n, array $feed, array $geschichten): ar
 /** $koepfe: zusätzliche Köpfe, z. B. ['X-SW-Hintergrund' => '1'] – die KI-Weiche gibt dann 240 s statt 25 s und sperrt bei Fehlern nicht den Bot-Chat (SW-760). */
 function sw_z_openrouter(array $body, int $timeout = 180, array $koepfe = []) {
     $key = sw_z_env('OPENROUTER_API_KEY');
-    if ($key === '') return new WP_Error('sw_z_key', 'OPENROUTER_API_KEY fehlt im CMS-Container.');
+    if ($key === '') { $f = new WP_Error('sw_z_key', 'OPENROUTER_API_KEY fehlt im CMS-Container.'); sw_z_ki_hinweis($f); return $f; }
     $r = wp_remote_post(sw_or_basis() . '/chat/completions', [
         'timeout' => $timeout,
         'headers' => ['Authorization' => 'Bearer ' . $key, 'Content-Type' => 'application/json',
             'HTTP-Referer' => home_url('/'), 'X-Title' => 'Silberwacht – Azeroth-Kurier'] + $koepfe,
         'body' => wp_json_encode($body),
     ]);
-    if (is_wp_error($r)) return $r;
+    if (is_wp_error($r)) { sw_z_ki_hinweis($r); return $r; }
     $j = json_decode(wp_remote_retrieve_body($r), true);
     if (isset($j['usage']['cost'])) do_action('sw_z_kosten', (float) $j['usage']['cost'], (string) ($body['model'] ?? '')); // Kostenbuch (sw-sonntag.php)
     if (wp_remote_retrieve_response_code($r) !== 200 || !is_array($j)) {
-        return new WP_Error('sw_z_api', 'OpenRouter: HTTP ' . wp_remote_retrieve_response_code($r) . ' ' . mb_substr(wp_remote_retrieve_body($r), 0, 300));
+        $f = new WP_Error('sw_z_api', 'OpenRouter: HTTP ' . wp_remote_retrieve_response_code($r) . ' ' . mb_substr(wp_remote_retrieve_body($r), 0, 300));
+        sw_z_ki_hinweis($f); return $f;
     }
+    sw_z_ki_hinweis(null);
     return $j;
+}
+
+/** Aufruf der KI gelungen (null) oder gescheitert (WP_Error): merkt es für den Administrator-Hinweis (sw-hinweise.php). Nie werfend. */
+function sw_z_ki_hinweis($fehler): void {
+    if (!function_exists('sw_hinweis_melden')) return;
+    if ($fehler === null) sw_hinweis_ok('ki'); else sw_hinweis_melden('ki', $fehler->get_error_message());
 }
 
 function sw_z_texte(array $fakten) {

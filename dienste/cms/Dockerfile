@@ -78,7 +78,7 @@ COPY patches /opt/sw-cms-patches
 RUN cd /opt/acore-wp-plugins && for p in /opt/sw-cms-patches/*.patch; do patch -p1 --forward < "$p"; done
 COPY php.ini /usr/local/etc/php/conf.d/sw-cms.ini
 COPY fpm-pool.conf /usr/local/etc/php-fpm.d/zz-sw-pool.conf
-COPY sw-register.php sw-site.php sw-shop.php sw-livemap.php sw-pfad-netz.php sw-portal.php sw-zeitung.php sw-ereignisse.php sw-admin.php sw-ruhm.php sw-features.php sw-download.php sw-apps.php sw-sonntag.php sw-build.php sw-bildarchiv.php sw-redaktion.php sw-tor.php sw-atom.php sw-einrichtung.php sw-registrierung.php sw-mail.php sw-soap.php sw-db.php /opt/sw-mu-plugins/
+COPY sw-register.php sw-site.php sw-shop.php sw-livemap.php sw-pfad-netz.php sw-portal.php sw-zeitung.php sw-ereignisse.php sw-admin.php sw-ruhm.php sw-features.php sw-download.php sw-apps.php sw-sonntag.php sw-build.php sw-bildarchiv.php sw-redaktion.php sw-tor.php sw-atom.php sw-einrichtung.php sw-registrierung.php sw-mail.php sw-soap.php sw-db.php sw-hinweise.php /opt/sw-mu-plugins/
 COPY features /opt/sw-features
 COPY theme-sw /opt/sw-theme
 COPY content /opt/sw-content
