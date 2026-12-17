@@ -621,7 +621,7 @@ function sw_ei_dienste_speichern(array &$e): string {
     $v = fn($k) => trim(wp_unslash((string) ($_POST[$k] ?? '')));
     $d = ['ki' => in_array($v('ki'), ['aus', 'ollama'], true) ? $v('ki') : 'an', 'ollama_adresse' => strtolower($v('ollama_adresse')) ?: ($alt['ollama_adresse'] ?? 'host.docker.internal:11434'), 'ollama_modell' => $v('ollama_modell') ?: ($alt['ollama_modell'] ?? 'gemma3:12b'), 'ki_schluessel' => $alt['ki_schluessel'] ?? '', 'ki_info' => $alt['ki_info'] ?? '',
           'ki_grenze' => str_replace(',', '.', $v('ki_grenze')), 'sprachchat' => !empty($_POST['sprachchat']) ? 1 : 0,
-          'schankraum' => !empty($_POST['schankraum']) && !empty($st['schankraum_da']) ? 1 : 0, 'smtp' => $alt['smtp'] ?? []];
+          'schankraum' => (empty($st['schankraum_da']) || !empty($_POST['schankraum'])) ? 1 : 0 /* Vorgabe an; nur ein abgewähltes Häkchen schaltet aus (ein gesperrtes Häkchen sendet nichts) */, 'smtp' => $alt['smtp'] ?? []];
     if ($d['ki'] === 'ollama') {   // lokales Modell: keine Kosten, keine Grenze nötig
         if (!preg_match('/^[a-z0-9.-]{1,120}:[0-9]{2,5}$/', $d['ollama_adresse'])) return 'Ollama-Adresse: Rechner:Port, z. B. host.docker.internal:11434.';
         if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,79}$/', $d['ollama_modell'])) return 'Ollama-Modell: Name wie gemma3:12b.';
@@ -677,7 +677,7 @@ function sw_ei_dienste_speichern(array &$e): string {
 function sw_ei_html_dienste(array $e, string $fehler): string {
     $st = sw_ei_stand();
     $d = ($e['dienste'] ?? []) + ['ki' => 'an', 'ki_schluessel' => '', 'ki_info' => '', 'ki_grenze' => 2, 'sprachchat' => (int) ($st['sprachchat'] ?? 0),
-        'schankraum' => (int) !empty($st['schankraum_da']) /* vorab an, sobald die Geheimnisse da sind; der Chat startet erst nach „Fertig“ */, 'smtp' => [], 'ollama_adresse' => 'host.docker.internal:11434', 'ollama_modell' => 'gemma3:12b'];
+        'schankraum' => 1 /* Vorgabe an; der Chat startet erst nach „Fertig“ und sobald die Geheimnisse da sind */, 'smtp' => [], 'ollama_adresse' => 'host.docker.internal:11434', 'ollama_modell' => 'gemma3:12b'];
     $s = $d['smtp'] + ['host' => '', 'port' => 587, 'sicherheit' => 'tls', 'nutzer' => '', 'von' => (string) ($e['admin']['mail'] ?? ''), 'von_name' => (string) ($e['server']['website_titel'] ?? 'Silberwacht'), 'pass' => ''];
     $hat_ki = $d['ki_schluessel'] !== '' || !empty($st['ki_schluessel_da']);
     $sich = '';
