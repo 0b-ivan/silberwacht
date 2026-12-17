@@ -471,6 +471,7 @@ function sw_ei_website_anwenden(array $e): void {
         $st = (array) get_option('sw_sw_state', []);
         $st['schankraum'] = $e['dienste']['schankraum'] ? 'an' : 'aus';
         update_option('sw_sw_state', $st);
+        update_option('sw_srbs_an', ($e['dienste']['schankraum_bots'] ?? 1) ? 'an' : 'aus');   // Bot-Spieler im Schankraum (features/schankraum-spieler.php)
         if (!empty($e['dienste']['smtp'])) update_option('sw_smtp', $e['dienste']['smtp'], false); else delete_option('sw_smtp');
     }
     // Seiten folgen beim nächsten Aufruf (sw_sw_sync_pages erkennt die Änderung an der Signatur; hier wäre der Zustand noch zwischengespeichert)
@@ -621,7 +622,8 @@ function sw_ei_dienste_speichern(array &$e): string {
     $v = fn($k) => trim(wp_unslash((string) ($_POST[$k] ?? '')));
     $d = ['ki' => in_array($v('ki'), ['aus', 'ollama'], true) ? $v('ki') : 'an', 'ollama_adresse' => strtolower($v('ollama_adresse')) ?: ($alt['ollama_adresse'] ?? 'host.docker.internal:11434'), 'ollama_modell' => $v('ollama_modell') ?: ($alt['ollama_modell'] ?? 'gemma3:12b'), 'ki_schluessel' => $alt['ki_schluessel'] ?? '', 'ki_info' => $alt['ki_info'] ?? '',
           'ki_grenze' => str_replace(',', '.', $v('ki_grenze')), 'sprachchat' => !empty($_POST['sprachchat']) ? 1 : 0,
-          'schankraum' => (empty($st['schankraum_da']) || !empty($_POST['schankraum'])) ? 1 : 0 /* Vorgabe an; nur ein abgewähltes Häkchen schaltet aus (ein gesperrtes Häkchen sendet nichts) */, 'smtp' => $alt['smtp'] ?? []];
+          'schankraum' => (empty($st['schankraum_da']) || !empty($_POST['schankraum'])) ? 1 : 0 /* Vorgabe an; nur ein abgewähltes Häkchen schaltet aus (ein gesperrtes Häkchen sendet nichts) */,
+          'schankraum_bots' => (!empty($_POST['schankraum_bots']) || empty($_POST['schankraum'])) ? 1 : 0, 'smtp' => $alt['smtp'] ?? []];
     if ($d['ki'] === 'ollama') {   // lokales Modell: keine Kosten, keine Grenze nötig
         if (!preg_match('/^[a-z0-9.-]{1,120}:[0-9]{2,5}$/', $d['ollama_adresse'])) return 'Ollama-Adresse: Rechner:Port, z. B. host.docker.internal:11434.';
         if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,79}$/', $d['ollama_modell'])) return 'Ollama-Modell: Name wie gemma3:12b.';
@@ -677,7 +679,7 @@ function sw_ei_dienste_speichern(array &$e): string {
 function sw_ei_html_dienste(array $e, string $fehler): string {
     $st = sw_ei_stand();
     $d = ($e['dienste'] ?? []) + ['ki' => 'an', 'ki_schluessel' => '', 'ki_info' => '', 'ki_grenze' => 2, 'sprachchat' => (int) ($st['sprachchat'] ?? 0),
-        'schankraum' => 1 /* Vorgabe an; der Chat startet erst nach „Fertig“ und sobald die Geheimnisse da sind */, 'smtp' => [], 'ollama_adresse' => 'host.docker.internal:11434', 'ollama_modell' => 'gemma3:12b'];
+        'schankraum' => 1 /* Vorgabe an; der Chat startet erst nach „Fertig“ und sobald die Geheimnisse da sind */, 'schankraum_bots' => 1, 'smtp' => [], 'ollama_adresse' => 'host.docker.internal:11434', 'ollama_modell' => 'gemma3:12b'];
     $s = $d['smtp'] + ['host' => '', 'port' => 587, 'sicherheit' => 'tls', 'nutzer' => '', 'von' => (string) ($e['admin']['mail'] ?? ''), 'von_name' => (string) ($e['server']['website_titel'] ?? 'Silberwacht'), 'pass' => ''];
     $hat_ki = $d['ki_schluessel'] !== '' || !empty($st['ki_schluessel_da']);
     $sich = '';
@@ -700,6 +702,7 @@ function sw_ei_html_dienste(array $e, string $fehler): string {
             . '<label class="haken"><input type="checkbox" name="sprachchat" value="1"' . checked((int) $d['sprachchat'], 1, false) . '> Sprachchat im Spiel (Nähe, Funk' . (!empty($st['sprachchat_port']) ? '; UDP-Port ' . esc_html($st['sprachchat_port']) . ' muss von außen erreichbar sein' : '') . ')</label>'
             . '<label class="haken"><input type="checkbox" name="schankraum" value="1"' . checked((int) $d['schankraum'], 1, false) . (empty($st['schankraum_da']) ? ' disabled' : '') . '> <span>Schankraum: Chat mit Sprache und Video auf der Website, verbunden mit dem Spielchat'
             . (empty($st['schankraum_da']) ? '<br><small>Die Schankraum-Geheimnisse fehlen: <code>docker compose run --rm --no-deps init</code> erzeugt sie.</small>' : '<br><small>Startet nach „Fertig“ von selbst, ohne weiteren Handgriff. Der Chat braucht dann ein bis zwei Minuten, beim ersten Mal etwas länger (Virenprüfung).</small>') . '</span></label>'
+            . '<label class="haken"><input type="checkbox" name="schankraum_bots" value="1"' . checked((int) $d['schankraum_bots'], 1, false) . '> <span>Bot-Spieler antworten im Schankraum<br><small>Wer im Chat schreibt, bekommt Antwort von den Spielern hinter den Bots (als Mensch, ohne Lore der Charaktere). Kostet KI, zählt zur Tagesgrenze oben.</small></span></label>'
             . '</fieldset><fieldset><legend>E-Mail</legend>'
             . '<p class="hinweis">Für Registrierung, Passwort vergessen und Benachrichtigungen. Ohne SMTP-Server verschickt die Website keine zuverlässigen E-Mails.</p>'
             . '<label>SMTP-Server <small>(leer = keine E-Mail)</small><input name="smtp_host" value="' . esc_attr($s['host']) . '" placeholder="smtp.example.org"></label>'
@@ -961,7 +964,7 @@ function sw_ei_html_zusammenfassung(array $e, string $fehler): string {
     if ($d) {
         $zeilen['KI'] = esc_html($d['ki'] === 'aus' ? 'ohne KI' : ($d['ki'] === 'ollama' ? 'lokal: Ollama ' . $d['ollama_adresse'] . ', Modell ' . $d['ollama_modell'] : 'OpenRouter') . ($d['ki_schluessel'] !== '' ? ' (neuer Schlüssel, ' . $d['ki_info'] . ')' : ' (Schlüssel bleibt)')
             . ', Grenze ' . ($d['ki_grenze'] > 0 ? $d['ki_grenze'] . ' $ am Tag' : 'keine'));
-        $zeilen['Sprechen/Chat'] = esc_html('Sprachchat ' . ($d['sprachchat'] ? 'an' : 'aus') . ' · Schankraum ' . ($d['schankraum'] ? 'an' : 'aus'));
+        $zeilen['Sprechen/Chat'] = esc_html('Sprachchat ' . ($d['sprachchat'] ? 'an' : 'aus') . ' · Schankraum ' . ($d['schankraum'] ? 'an' : 'aus') . ' · Bot-Spieler im Chat ' . (($d['schankraum_bots'] ?? 1) ? 'an' : 'aus'));
         $zeilen['E-Mail'] = esc_html($d['smtp'] ? $d['smtp']['host'] . ':' . $d['smtp']['port'] . ' als ' . $d['smtp']['von'] . (!empty($d['smtp_test']) ? ' · Test ok' : ' · nicht getestet') : 'keine eigene Zustellung');
     } else { $zeilen['KI'] = $zeilen['Sprechen/Chat'] = $zeilen['E-Mail'] = $fehlt; }
     $tab = '<dl>';
