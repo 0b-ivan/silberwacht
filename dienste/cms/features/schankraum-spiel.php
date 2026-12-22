@@ -4,7 +4,7 @@
  *
  *   POST sw/v1/schankraum-botfluestern  {guid, name, text}   Flüstern des Hauptcharakters an einen Bot
  *   GET  sw/v1/schankraum-botfluestern  ?seit=<ms>           eigene Flüstergespräche mit Bots (beide Richtungen)
- *   GET  sw/v1/schankraum-gebiet        ?zone=<id>&seit=<id> Zeilen aus „Allgemein – <Gebiet>“ der eigenen Fraktion
+ *   GET  sw/v1/schankraum-gebiet        ?zone=<id>&seit=<id> Zeilen aus „Allgemein – <Gebiet>“, nur wo ein eigener Charakter steht
  *   POST sw/v1/schankraum-gebiet        {zone, text}         in den Gebietskanal schreiben
  *
  * Weg: Website → Redis sw:schankraum:ein → mod-sw-schankraum (Welt) → pbc bzw. Kanalmitglieder; zurück über
@@ -47,6 +47,15 @@ function sw_srsp_held(int $uid): ?array {
     $allianz = defined('SW_P_ALLIANCE') ? SW_P_ALLIANCE : [1, 3, 4, 7, 11];
     return ['guid' => (int) $main['guid'], 'name' => (string) $main['name'],
         'fraktion' => in_array((int) $main['race'], $allianz, true) ? 0 : 1];
+}
+
+/** Der eigene Charakter, der in diesem Gebiet steht (Hauptcharakter zuerst); die Spielleitung darf überall. null = wie im Spiel nicht in diesem Kanal. */
+function sw_srsp_held_in(int $uid, int $zone): ?array {
+    $held = sw_srsp_held($uid);
+    $da = array_values(array_filter(sw_sr_orte($uid) ?? [], fn($o) => $o['zone'] === $zone));
+    foreach ($da as $o) if ($held && $o['guid'] === $held['guid']) return $held;
+    if ($da) return $da[0];
+    return $held && sw_sr_person($uid)['rolle'] !== 'spieler' ? $held : null;
 }
 
 /** Text für eine Tab-Zeile: Steuerzeichen und Tabs raus, höchstens 240 Zeichen. */
@@ -123,10 +132,10 @@ add_action('rest_api_init', function () {
         [
             'methods' => 'GET', 'permission_callback' => 'sw_srsp_recht',
             'callback' => function (WP_REST_Request $q) {
-                $held = sw_srsp_held(get_current_user_id());
-                if (!$held) return sw_srsp_fehler('Für den Gebietschat brauchst du einen Charakter (seine Fraktion zählt).');
                 $zone = (int) $q->get_param('zone');
                 if ($zone <= 0) return sw_srsp_fehler('Welches Gebiet?');
+                $held = sw_srsp_held_in(get_current_user_id(), $zone);
+                if (!$held) return sw_srsp_fehler('Den Gebietschat siehst du wie im Spiel nur dort, wo einer deiner Charaktere steht.', 403);
                 $r = sw_srsp_redis();
                 if (!$r) return sw_srsp_fehler('Gerade keine Verbindung zur Welt.', 503);
                 $k = 'sw:schankraum:gebiet:' . $held['fraktion'] . ':' . $zone;
@@ -146,11 +155,11 @@ add_action('rest_api_init', function () {
             'methods' => 'POST', 'permission_callback' => 'sw_srsp_schreibrecht',
             'callback' => function (WP_REST_Request $q) {
                 $uid = get_current_user_id();
-                $held = sw_srsp_held($uid);
-                if (!$held) return sw_srsp_fehler('Für den Gebietschat brauchst du einen Charakter.');
                 $zone = (int) $q->get_param('zone');
                 $text = sw_srsp_text($q->get_param('text'));
                 if ($zone <= 0 || $text === '') return sw_srsp_fehler('Wo und was?');
+                $held = sw_srsp_held_in($uid, $zone);
+                if (!$held) return sw_srsp_fehler('In den Gebietschat schreibst du wie im Spiel nur dort, wo einer deiner Charaktere steht.', 403);
                 $r = sw_srsp_redis();
                 if (!$r) return sw_srsp_fehler('Gerade keine Verbindung zur Welt.', 503);
                 if (sw_sr_stumm($uid) > 0) return sw_srsp_fehler('Du bist im Spiel stummgeschaltet und kannst hier gerade nicht schreiben.', 403);

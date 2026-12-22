@@ -89,7 +89,7 @@ BEFEHLE = {"wer", "status", "bug", "hilfe"}
 SCHLUESSEL_GEBIET = "sw:schankraum:gebiet:{fr}:{ort}"     # ort = Zonen-ID oder "handel"
 GEBIET_MAXLEN = 150
 GEBIET_TTL = 86400
-GEBIET_RAEUME = {"allgemein": "Allgemein", "handel": "Handel"}   # Vorgabe für "gebiete_raeume" (Chat-Raum je Kanalart)
+GEBIET_RAEUME = {"handel": "Handel"}   # Vorgabe für "gebiete_raeume"; „Allgemein – <Gebiet>“ hat eigene Kanäle (zustand.json "gebiete")
 GEBIET_BOTS_JE_MIN = 6      # Vorgabe "gebiete_bots_je_min": Bot-Zeilen je Raum und Minute in den Chat (Spieler immer)
 # SW-758 Flüstern an Bots: Antworten je Website-Konto (CMS liest), Zuordnung Hauptcharakter → Website-ID legt das CMS an
 SCHLUESSEL_BF = "sw:schankraum:bf:{wp}"
@@ -381,7 +381,7 @@ class Bruecke:
         self.stand_zeit = 0.0
         self.letzter_lauf = 0.0
         self.gebiet_raeume, self.gebiet_gesucht = {}, 0.0     # Kanalart → Chat-Kanal-ID (Haupthalle)
-        self.gebiet_takt = {}                   # Kanalart → Zeiten der letzten Bot-Zeilen im Chat (Drossel)
+        self.gebiet_takt = {}                   # Chat-Kanal-ID → Zeiten der letzten Bot-Zeilen im Chat (Drossel)
 
     # ---- Chat-Zugang
     def system(self, methode, pfad, daten=None):
@@ -473,6 +473,9 @@ class Bruecke:
             raum = self.gebiet_raum("handel")
             if raum and raum not in aus:
                 aus[raum] = ("gebiet", "0", "handel", "*")
+            # „Allgemein – <Gebiet>“ je Fraktion: schreiben kann dort nur, wer die Gebietsrolle hat (grundgeruest.gebiete)
+            for g in G.lesen(G.ZUSTAND, {}).get("gebiete") or []:
+                aus[g["kanal"]] = ("gebiet", str(g["zone"]), "allgemein", str(g["fraktion"]))
         return aus
 
     def kanal_name(self, klein: str) -> str:
@@ -679,28 +682,29 @@ class Bruecke:
                    "zone", int(e.get("zone") or 0), "ort", ort_name, "text", text)
         self.redis("EXPIRE", schluessel, GEBIET_TTL)
         self.zaehler["gebiet_strom"] += 1
-        # In den Chat-Raum: Spieler immer, Bots höchstens gebiete_bots_je_min je Raum und Minute
+        # In den Kanal des Gebiets (Allgemein) bzw. den Raum Handel: Spieler immer, Bots höchstens gebiete_bots_je_min je Raum und Minute
         if not einst.get("bruecke_gebiete_raeume", True):
             return
-        if int(e.get("bot") or 0):
-            je_min = int(einst.get("gebiete_bots_je_min", GEBIET_BOTS_JE_MIN))
-            t = [z for z in self.gebiet_takt.get(art, []) if time.time() - z < 60]
-            if len(t) >= je_min:
-                self.gebiet_takt[art] = t
-                self.zaehler["gebiet_gedrosselt"] += 1
-                return
-            t.append(time.time())
-            self.gebiet_takt[art] = t
-        raum = self.gebiet_raum(art)
+        zone = int(e.get("zone") or 0)
+        raum = self.gebiet_raum(art) if art == "handel" else next(
+            (g["kanal"] for g in G.lesen(G.ZUSTAND, {}).get("gebiete") or [] if (g["fraktion"], g["zone"]) == (fr, zone)), "")
         if not raum:
             self.zaehler["gebiet_ohne_raum"] += 1
             return
-        vor = f"[{ort_name}] " if art == "allgemein" and ort_name else ""
+        if int(e.get("bot") or 0):
+            je_min = int(einst.get("gebiete_bots_je_min", GEBIET_BOTS_JE_MIN))
+            t = [z for z in self.gebiet_takt.get(raum, []) if time.time() - z < 60]
+            if len(t) >= je_min:
+                self.gebiet_takt[raum] = t
+                self.zaehler["gebiet_gedrosselt"] += 1
+                return
+            t.append(time.time())
+            self.gebiet_takt[raum] = t
         maske = {"name": (str(e.get("name") or "Unbekannt").strip() or "Unbekannt")[:32]}
         bild = self.avatar(e)
         if bild:
             maske["avatar"] = bild
-        erg = G.anfrage(G.API + f"/channels/{raum}/messages", "POST", {"content": (vor + text)[:2000], "masquerade": maske},
+        erg = G.anfrage(G.API + f"/channels/{raum}/messages", "POST", {"content": text[:2000], "masquerade": maske},
                         {"x-session-token": self.system_token(), "Idempotency-Key": uuid.uuid4().hex})
         if erg and erg.get("_id"):
             self.eigene.append(erg["_id"])
@@ -768,7 +772,7 @@ class Bruecke:
 
     # ---- Verlaufsstrom
     def verlauf_kanaele_suchen(self):
-        """Alle Textkanäle der Haupthalle (Gildenkanäle eingeschlossen) außer "verlauf_ohne"; Kanaltyp wird 5 min gemerkt."""
+        """Alle Textkanäle der Haupthalle (Gildenkanäle eingeschlossen) außer Gebietskanälen und "verlauf_ohne"; Kanaltyp wird 5 min gemerkt."""
         hid = self.halle_id()
         ohne = self.einstellungen().get("verlauf_ohne")
         ohne = {str(x).lower() for x in (VERLAUF_OHNE if ohne is None else ohne)}
@@ -780,7 +784,11 @@ class Bruecke:
         kat = list(kat.values()) if isinstance(kat, dict) else kat
         kategorie = {c: (k.get("title") or "") for k in kat for c in k.get("channels") or []}
         neu = {}
+        # Gebietskanäle nicht: ihre Zeilen (vor allem Bots) stehen schon in SCHLUESSEL_GEBIET und würden den Verlauf verdrängen
+        gebiete = {g["kanal"] for g in G.lesen(G.ZUSTAND, {}).get("gebiete") or []}
         for cid in halle.get("channels") or []:
+            if cid in gebiete:
+                continue
             k = self.system("GET", f"/channels/{cid}") or {}
             if k.get("channel_type") != "TextChannel":
                 continue

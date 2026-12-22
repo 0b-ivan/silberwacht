@@ -130,6 +130,79 @@ function sw_sr_abgleich(): array {
     return $aus;
 }
 
+/** Heimatgebiete je Fraktion (0 Allianz, 1 Horde), AreaTable-IDs. Alle übrigen Gebiete der Weltkarte haben beide. */
+const SW_SR_HEIMAT = [
+    0 => [1, 12, 38, 40, 141, 148, 1519, 1537, 1657, 3524, 3525, 3557],
+    1 => [14, 17, 85, 130, 215, 1497, 1637, 1638, 3430, 3433, 3487],
+];
+
+/**
+ * Wo stehen die Charaktere echter Spieler? [['nutzer' => Website-ID (nur ohne $uid), 'guid', 'name', 'fraktion', 'zone'], …],
+ * null, wenn die Datenbank nicht antwortet. Im Spiel zählt die Live-Position (sw_livemap), sonst die gespeicherte –
+ * genau in diesem Gebietskanal ist der Charakter auch im Spiel.
+ */
+function sw_sr_orte(int $uid = 0): ?array {
+    $u = $uid ? get_userdata($uid) : null;
+    if (($uid && !$u) || !function_exists('sw_bp_db') || !($db = sw_bp_db())) return null;
+    $n = sw_lm_db_names();
+    $nur = $u ? "AND a.username = '" . mysqli_real_escape_string($db, strtoupper($u->user_login)) . "'" : '';
+    $res = mysqli_query($db, "SELECT c.guid, c.name, c.race, c.zone, c.online, a.username FROM {$n['char']}.characters c
+        JOIN {$n['auth']}.account a ON a.id = c.account
+        WHERE UPPER(a.username) NOT LIKE 'RNDBOT%' AND c.deleteDate IS NULL $nur ORDER BY c.level DESC, c.name");
+    if (!$res) { mysqli_close($db); return null; }
+    $chars = mysqli_fetch_all($res, MYSQLI_ASSOC);
+    $live = [];
+    if ($im_spiel = array_column(array_filter($chars, fn($c) => (int) $c['online'] === 1), 'guid')) {
+        foreach (sw_lm_rows($db, "SELECT guid, zone FROM {$n['char']}.sw_livemap WHERE upd >= UNIX_TIMESTAMP() - 60
+            AND guid IN (" . implode(',', array_map('intval', $im_spiel)) . ')') as $r) $live[(int) $r['guid']] = (int) $r['zone'];
+    }
+    mysqli_close($db);
+    $allianz = defined('SW_P_ALLIANCE') ? SW_P_ALLIANCE : [1, 3, 4, 7, 11];
+    $ids = [];
+    $aus = [];
+    foreach ($chars as $c) {
+        $e = ['guid' => (int) $c['guid'], 'name' => (string) $c['name'],
+            'fraktion' => in_array((int) $c['race'], $allianz, true) ? 0 : 1, 'zone' => $live[(int) $c['guid']] ?? (int) $c['zone']];
+        if (!$uid) {
+            $k = (string) $c['username'];
+            $ids[$k] ??= (int) ((get_user_by('login', strtolower($k)) ?: get_user_by('login', $k))->ID ?? 0);
+            if (!$ids[$k]) continue;
+            $e['nutzer'] = $ids[$k];
+        }
+        $aus[] = $e;
+    }
+    return $aus;
+}
+
+/**
+ * Gebietskanäle für den Abgleich-Dienst: ['gebiete' => [[zone, name, fraktion], …], 'orte' => [Website-ID => ["fraktion:zone", …]]].
+ * Gebiete: Heimat der Fraktion und umkämpfte des laufenden Zeitalters, dazu fremde, in denen gerade ein Spielercharakter steht.
+ */
+function sw_sr_gebiete(): ?array {
+    $orte = sw_sr_orte();
+    $karte = function_exists('sw_p_meta') ? (array) (sw_p_meta()['zones'] ?? []) : [];
+    if ($orte === null || !$karte) return null;
+    $je = [];
+    $besucht = [];
+    foreach ($orte as $o) {
+        $k = $o['fraktion'] . ':' . $o['zone'];
+        $besucht[$k] = 1;
+        $je[$o['nutzer']][$k] = $k;
+    }
+    $stufe = function_exists('sw_wg_cap') && function_exists('sw_erw_aktuell') ? sw_wg_cap(sw_erw_aktuell()) : 60;
+    $gebiete = [];
+    foreach ($karte as $z) {
+        $id = (int) $z['area'];
+        $name = sw_p_area($id) ?: (string) $z['name'];
+        $offen = $stufe > 70 || ($stufe > 60 ? (int) $z['map'] !== 571 : in_array((int) $z['map'], [0, 1], true));
+        foreach ([0, 1] as $fr) {
+            $sichtbar = $offen && !in_array($id, SW_SR_HEIMAT[1 - $fr], true);
+            if ($name !== '' && ($sichtbar || isset($besucht["$fr:$id"]))) $gebiete["$fr:$id"] = ['zone' => $id, 'name' => $name, 'fraktion' => $fr];
+        }
+    }
+    return ['gebiete' => array_values($gebiete), 'orte' => (object) array_map('array_values', $je)];
+}
+
 /** Volkssymbol des Mains als Profilbild: ['bild' => URL, 'schluessel' => 'race_…'] (leer ohne Main). Auch für profilbild.php (SW-768). */
 function sw_sr_volksbild(int $uid): array {
     $p = sw_sr_person($uid);
@@ -147,6 +220,7 @@ function sw_sr_volksbild(int $uid): array {
  *                                   (der Chat setzt es selbst, solange der Spieler kein eigenes Bild hat)
  *   GET  sw/v1/schankraum-abgleich  nur mit X-Sw-Schluessel (= SW_SCHANKRAUM_TOR, Docker-Netz): Gilden mit echten
  *                                   Spielern und gesperrte Website-IDs für den Abgleich-Dienst (schankraum-abgleich)
+ *   GET  sw/v1/schankraum-gebiete   ebenso: Gebietskanäle je Fraktion und wo die Charaktere der Spieler stehen
  */
 add_action('rest_api_init', function () {
     register_rest_route('sw/v1', '/schankraum-bild', [
@@ -169,6 +243,14 @@ add_action('rest_api_init', function () {
             return strlen($soll) >= 16 && hash_equals($soll, (string) $req->get_header('x_sw_schluessel'));
         },
         'callback' => fn() => new WP_REST_Response(sw_sr_abgleich(), 200),
+    ]);
+    register_rest_route('sw/v1', '/schankraum-gebiete', [
+        'methods' => 'GET',
+        'permission_callback' => function (WP_REST_Request $req) {
+            $soll = sw_sr_env('SW_SCHANKRAUM_TOR');
+            return strlen($soll) >= 16 && hash_equals($soll, (string) $req->get_header('x_sw_schluessel'));
+        },
+        'callback' => fn() => ($g = sw_sr_gebiete()) ? new WP_REST_Response($g, 200) : new WP_Error('sw_db', 'Datenbank nicht erreichbar', ['status' => 503]),
     ]);
     // Stummschaltung (.mute) für die Brücke: Restsekunden des Website-Kontos, 0 = darf schreiben
     register_rest_route('sw/v1', '/schankraum-stumm', [
