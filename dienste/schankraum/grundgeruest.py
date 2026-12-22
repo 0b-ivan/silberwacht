@@ -13,6 +13,9 @@ Aufrufe:
   Stoat-Startkanal einer gerade neu angelegten Halle. Join-/Leave-Meldungen der Halle werden abgeschaltet.
 - Abgleich: Gildenrollen/-kanäle für Gilden mit echten Spielern (Sprache ab „gilde_sprache_ab“ echten Konten),
   Sitzungen gesperrter Spieler beenden, Zustand nach daten/schankraum/zustand.json (Seite „Schankraum“ der Verwaltung).
+- Gebietskanäle (Schalter "bruecke_gebiete" in einstellungen.json): je Fraktion ein Textkanal pro Gebiet in den Kategorien
+  Allianz/Horde. Sehen und schreiben darf nur die Rolle des Gebiets („A: Dun Morogh“) und die Spielleitung. Der Dienst gibt
+  und nimmt diese Rollen alle GEBIET_TAKT Sekunden danach, wo die Charaktere stehen. Gelöscht wird nichts.
 - Dienst: Abgleich alle „takt_min“ Minuten; Aufträge der Verwaltung (daten/schankraum/auftrag.json: abgleich, vorlage,
   abmelden) sofort. Einstellungen der Verwaltung (daten/schankraum/einstellungen.json) gehen vor die Vorlage.
 - Die ID der Halle steht in daten/schankraum/schankraum.env (SW_SCHANKRAUM_HAUPTHALLE); compose.yaml (Profil schankraum) gibt sie der API.
@@ -41,6 +44,10 @@ DIENST = len(TOR) >= 16
 API = "http://schankraum-api:14702" if DIENST else "http://127.0.0.1/schankraum/api"
 AUTUMN = "http://schankraum-autumn:14704" if DIENST else "http://127.0.0.1/schankraum/autumn"
 WEBSITE = "http://web" if DIENST else "http://127.0.0.1"
+
+GEBIET_TAKT = 20        # s: Gebietsrollen nach dem Standort der Charaktere
+GEBIET_JE_LAUF = 6      # neue Gebietskanäle je Lauf (die API erlaubt 5 Hallen-Anfragen je 10 s, die Brücke braucht auch welche)
+GEBIET_PAUSE = 4        # s: Abstand zwischen zwei neuen Gebietskanälen
 
 # Kanal-/Hallenrechte (crates/core/permissions/src/models/channel.rs)
 RECHT = {
@@ -256,6 +263,8 @@ def vorlage(api, v):
             if k.get("nur_lesen"):
                 api("PUT", f"/channels/{cid}/permissions/{rollen['Spielleitung']}",
                     {"permissions": {"allow": RECHT["SendMessage"], "deny": 0}})
+        # Kanäle anderer Herkunft (Gebietskanäle, von Hand angelegte) bleiben in ihrer Kategorie
+        ids += [c for k in halle.get("categories") or [] if k["title"] == kat["titel"] for c in k["channels"] if c not in ids]
         kategorien.append({"id": f"sw{i:02d}", "title": kat["titel"], "channels": ids})
     gilden = next((k for k in halle.get("categories") or [] if k["title"] == v["gilden_kategorie"]), None)
     api("PATCH", f"/servers/{hid}", {"categories": kategorien + ([gilden] if gilden else [])})
@@ -371,6 +380,61 @@ def abgleich(api, v, voll=False):
     return z
 
 
+def gebiete(api) -> bool:
+    """Gebietskanäle anlegen (höchstens GEBIET_JE_LAUF) und die Gebietsrollen nach dem Standort der Charaktere setzen.
+    True, wenn noch Kanäle fehlen."""
+    hid = haupthalle_id()
+    stand = anfrage(WEBSITE + "/wp-json/sw/v1/schankraum-gebiete", koepfe={"X-Sw-Schluessel": TOR})
+    da = {(g["fraktion"], g["zone"]): g for g in lesen(ZUSTAND, {}).get("gebiete") or []}
+    fehlt = [g for g in stand["gebiete"] if (g["fraktion"], g["zone"]) not in da]
+    if fehlt:
+        halle = api("GET", f"/servers/{hid}?include_channels=true")
+        rollen = {r["name"]: rid for rid, r in (halle.get("roles") or {}).items()}
+        kats = halle.get("categories") or []
+        texte = {k["_id"]: k["name"] for k in halle["channels"] if "voice" not in k and k.get("channel_type") == "TextChannel"}
+        for nr, g in enumerate(fehlt[:GEBIET_JE_LAUF]):
+            if nr:
+                time.sleep(GEBIET_PAUSE)
+            kat = next(k for k in kats if k["title"] == ("Allianz", "Horde")[g["fraktion"]])
+            rname = f"{'AH'[g['fraktion']]}: {g['name']}"[:32]
+            rid = rollen.get(rname) or api("POST", f"/servers/{hid}/roles", {"name": rname})["id"]
+            text = f"Allgemein – {g['name']} ({kat['title']}): wie im Spiel für alle, die gerade dort sind."
+            cid = next((k["_id"] for k in halle["channels"] if k.get("description") == text), "")   # schon da (Abbruch, zustand.json verloren)
+            if not cid:
+                cid = api("POST", f"/servers/{hid}/channels", {"type": "Text", "name": g["name"][:32], "description": text})["_id"]
+            if cid not in kat["channels"]:
+                kat["channels"].append(cid)
+            texte[cid] = g["name"][:32]
+            api("PUT", f"/channels/{cid}/permissions/default", {"permissions": {"allow": 0, "deny": RECHT["ViewChannel"]}})
+            for r in (rid, rollen["Spielleitung"]):
+                api("PUT", f"/channels/{cid}/permissions/{r}", {"permissions": {"allow": RECHT["ViewChannel"], "deny": 0}})
+            da[(g["fraktion"], g["zone"])] = {**g, "kanal": cid, "rolle": rid}
+            print(f"  Gebietskanal: {kat['title']} / {g['name']}")
+        # feste Kanäle zuerst, Gebiete dahinter nach Namen
+        gebiet_ids = {g["kanal"] for g in da.values()}
+        for k in kats:
+            k["channels"] = [c for c in k["channels"] if c not in gebiet_ids] + sorted(
+                (c for c in k["channels"] if c in gebiet_ids), key=lambda c: texte.get(c, "").translate(str.maketrans("ÄÖÜäöü", "AOUaou")))
+        api("PATCH", f"/servers/{hid}", {"categories": kats})
+        schreiben(ZUSTAND, {**lesen(ZUSTAND, {}), "gebiete": list(da.values())})
+
+    # Rollen: nur Gebietsrollen anfassen, alle anderen bleiben
+    rolle = {f"{fr}:{zone}": g["rolle"] for (fr, zone), g in da.items()}
+    alle = set(rolle.values())
+    orte = stand["orte"] or {}
+    chat = {}
+    nutzer = [int(n) for n in orte]
+    for i in range(0, len(nutzer), 200):
+        chat.update((mit_tor("/auth/session/silberwacht/zuordnung", {"chat": [], "nutzer": nutzer[i:i + 200]}) or {}).get("nutzer") or {})
+    soll = {chat[n]: {rolle[o] for o in liste if o in rolle} for n, liste in orte.items() if chat.get(n)}
+    for m in (api("GET", f"/servers/{hid}/members") or {}).get("members", []):
+        uid, hat = m["_id"]["user"], set(m.get("roles") or [])
+        neu = hat - alle | soll.get(uid, set())
+        if neu != hat:
+            api("PATCH", f"/servers/{hid}/members/{uid}", {"roles": sorted(neu)})
+    return len(fehlt) > GEBIET_JE_LAUF
+
+
 def auftrag_ausfuehren(api, v, a):
     art = a.get("art")
     if art == "vorlage":
@@ -390,7 +454,8 @@ def auftrag_ausfuehren(api, v, a):
 def dienst():
     """Dauerlauf: Abgleich im Takt, Aufträge der Verwaltung sofort. Fehler landen im Zustand, der Dienst läuft weiter."""
     print("schankraum-abgleich läuft", flush=True)
-    naechster = 0.0
+    naechster = naechste_gebiete = 0.0
+    gebiet_fehler = ""
     api = None
     while True:
         a = lesen(AUFTRAG, None) if AUFTRAG.exists() else None
@@ -420,6 +485,20 @@ def dienst():
             sys.stdout.flush()
             # Nach einem Fehler (API startet noch) schon in 30 Sekunden wieder, sonst im Takt
             naechster = time.time() + (30 if fehler else v["takt_min"] * 60)
+        if VORLAGE_FERTIG.exists() and time.time() >= naechste_gebiete and lesen(EINSTELLUNGEN, {}).get("bruecke_gebiete"):
+            naechste_gebiete = time.time() + GEBIET_TAKT
+            try:
+                api = api or Api(systemsitzung())
+                if gebiete(api):
+                    naechste_gebiete = 0.0
+                gebiet_fehler = ""
+            except Exception as e:
+                api = None
+                meldung = str(e) if isinstance(e, Fehler) else traceback.format_exc(limit=3)
+                if meldung != gebiet_fehler:      # derselbe Fehler nur einmal ins Protokoll
+                    print(f"Fehler (Gebiete): {meldung}", flush=True)
+                gebiet_fehler = meldung
+            sys.stdout.flush()
         time.sleep(5)
 
 
