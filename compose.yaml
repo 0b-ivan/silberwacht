@@ -921,7 +921,7 @@ services:
   # Brücke Spiel ↔ Chat (SW-704, C5a): liest/schreibt guc-redis (Dienst redis aus compose.yaml, gleiches Standardnetz),
   # spricht mit der Chat-API und der Website. Läuft leer, bis data/schankraum/einstellungen.json "bruecke": true setzt.
   schankraum-bruecke:
-    networks: [back]
+    networks: [front, back]   # front: fragt die Website (http://web: Stummschaltung, Konten, Befehle, Cain)
     image: python:3.13-alpine
     logging: *sr-logging
     restart: unless-stopped
