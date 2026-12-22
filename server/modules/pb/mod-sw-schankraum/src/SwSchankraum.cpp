@@ -130,7 +130,27 @@ namespace
             SwSchankraum::Abgeben(std::move(a));
         }
 
-        void OnPlayerLogin(Player* player) override { Anwesend(player, true); }
+        // Gespiegelte Kanäle („Welt“) sind selbst angelegt, der Client betritt sie nicht von allein: echte Spieler beim
+        // Anmelden hineinsetzen, sonst liest im Spiel niemand mit. Rechte (kein Besitzer, kein Passwort, keine
+        // Beitrittsmeldungen): Tabelle channels_rights, sql/characters/2026-12-22-sw-weltkanal.sql
+        static void KanaeleBetreten(Player* p)
+        {
+            if (!SwSchankraum::Aktiv() || !p || !p->GetSession() || p->GetSession()->IsHeadless())
+                return;
+            ChannelMgr* mgr = ChannelMgr::forTeam(p->GetTeamId());
+            if (!mgr)
+                return;
+            for (std::string const& name : SwSchankraum::Beitritt())
+                if (Channel* k = mgr->GetJoinChannel(name, 0))
+                    if (!Mitglied(k, p->GetGUID()))
+                        k->JoinChannel(p, "");
+        }
+
+        void OnPlayerLogin(Player* player) override
+        {
+            KanaeleBetreten(player);
+            Anwesend(player, true);
+        }
         void OnPlayerLogout(Player* player) override { Anwesend(player, false); }
 
         // Gildenchat (CHAT_MSG_GUILD; Offiziere und Addon-Text nicht)

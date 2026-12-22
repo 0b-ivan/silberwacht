@@ -170,6 +170,15 @@ add_action('rest_api_init', function () {
         },
         'callback' => fn() => new WP_REST_Response(sw_sr_abgleich(), 200),
     ]);
+    // Stummschaltung (.mute) für die Brücke: Restsekunden des Website-Kontos, 0 = darf schreiben
+    register_rest_route('sw/v1', '/schankraum-stumm', [
+        'methods' => 'GET',
+        'permission_callback' => function (WP_REST_Request $req) {
+            $soll = sw_sr_env('SW_SCHANKRAUM_TOR');
+            return strlen($soll) >= 16 && hash_equals($soll, (string) $req->get_header('x_sw_schluessel'));
+        },
+        'callback' => fn(WP_REST_Request $req) => new WP_REST_Response(['stumm' => sw_sr_stumm((int) $req->get_param('nutzer'))], 200),
+    ]);
     // C5 (SW-704): Spielkonten → Website-ID für die Brücke (werkzeuge/schankraum_bruecke.py), Website-Login = Kontoname
     register_rest_route('sw/v1', '/schankraum-konten', [
         'methods' => 'GET',
@@ -495,6 +504,21 @@ function sw_sr_profil_daten(int $uid, array $chars): array {
         mysqli_close($db);
     }
     return $aus;
+}
+
+/**
+ * Restsekunden der Stummschaltung (.mute) des Spielkontos, 0 = nicht stumm. account.mutetime: > 0 = Ende als Unixzeit,
+ * < 0 = Dauer in Sekunden, die erst mit der nächsten Anmeldung im Spiel beginnt (bis dahin gilt er hier schon als stumm).
+ */
+function sw_sr_stumm(int $uid): int {
+    $u = $uid > 0 ? get_userdata($uid) : false;
+    if (!$u || !function_exists('sw_bp_db') || !($db = sw_bp_db())) return 0;
+    $n = sw_lm_db_names();
+    $login = mysqli_real_escape_string($db, strtoupper($u->user_login));
+    $r = sw_lm_rows($db, "SELECT mutetime FROM {$n['auth']}.account WHERE username = '$login' LIMIT 1");
+    mysqli_close($db);
+    $m = (int) ($r[0]['mutetime'] ?? 0);
+    return $m < 0 ? -$m : max(0, $m - time());
 }
 
 /** Angemeldet und Schankraum für ihn offen (REST aus dem Chat ohne Nonce: Cookie selbst prüfen, nur lesend) */

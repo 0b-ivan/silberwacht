@@ -59,6 +59,7 @@ namespace
     // nach Start() nur gelesen
     bool gGilde = true, gBots = false, gFluestern = false, gAnwesenheit = false, gGebiete = false, gBotFluestern = false;
     std::unordered_set<std::string> gKanaele;   // klein geschrieben
+    std::vector<std::string> gBeitritt;         // wie in der Konfiguration geschrieben; leer = kein Beitritt
     std::string gHost;
     uint16 gPort = 6379;
     uint32 gEingangMs = 500;
@@ -631,6 +632,8 @@ namespace SwSchankraum
         gBotFluestern = sConfigMgr->GetOption<bool>("SwSchankraum.BotFluestern", false);
         gEingangMs = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("SwSchankraum.Eingang.Ms", 500), 100, 10000);
         gKanaele.clear();
+        gBeitritt.clear();
+        bool const beitritt = sConfigMgr->GetOption<bool>("SwSchankraum.Beitritt", false);
         std::string const liste = sConfigMgr->GetOption<std::string>("SwSchankraum.Kanaele", "Welt");
         size_t von = 0;
         while (von <= liste.size())
@@ -638,9 +641,10 @@ namespace SwSchankraum
             size_t p = liste.find(',', von);
             if (p == std::string::npos)
                 p = liste.size();
-            std::string const n = KleinSchreiben(Trim(liste.substr(von, p - von)));
-            if (!n.empty())
-                gKanaele.insert(n);
+            std::string const name = Trim(liste.substr(von, p - von));
+            std::string const n = KleinSchreiben(name);
+            if (!n.empty() && gKanaele.insert(n).second && beitritt)
+                gBeitritt.push_back(name);
             von = p + 1;
         }
         if (gHost.empty())
@@ -652,9 +656,10 @@ namespace SwSchankraum
         gAktiv = true;
         gThread = std::thread(Schleife);
         LOG_INFO("module", "mod-sw-schankraum: an – Redis {}:{}, Gilde {}, {} Kanal/Kanäle, Bots {}, Flüstern {}, Anwesenheit {}, "
-                 "Gebiete {}, Bot-Flüstern {}, Eingang alle {} ms",
+                 "Gebiete {}, Bot-Flüstern {}, Beitritt {}, Eingang alle {} ms",
                  gHost, gPort, gGilde ? "ja" : "nein", gKanaele.size(), gBots ? "ja" : "nein", gFluestern ? "ja" : "nein",
-                 gAnwesenheit ? "ja" : "nein", gGebiete ? "ja" : "nein", gBotFluestern ? "ja" : "nein", gEingangMs);
+                 gAnwesenheit ? "ja" : "nein", gGebiete ? "ja" : "nein", gBotFluestern ? "ja" : "nein",
+                 gBeitritt.empty() ? "nein" : "ja", gEingangMs);
     }
 
     void Stop()
@@ -678,6 +683,8 @@ namespace SwSchankraum
     bool Anwesenheit() { return gAnwesenheit; }
     bool Gebiete() { return gGebiete; }
     bool BotFluestern() { return gBotFluestern; }
+
+    std::vector<std::string> const& Beitritt() { return gBeitritt; }
 
     bool KanalGespiegelt(std::string const& name)
     {

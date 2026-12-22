@@ -72,6 +72,7 @@ EIN_TAKT = 2.0              # s: Chat → Spiel
 AUS_PAUSE = 10.0            # s: Prüfung des Schalters, solange aus
 NUTZER_ABSTAND = 2.0        # s: höchstens 1 Nachricht je Chat-Nutzer in Richtung Spiel
 TEXT_BYTES = 240            # Bytes (UTF-8) je Text in Richtung Spiel
+STUMM_S = 30                # s: Stummschaltung (.mute) je Chat-Nutzer gemerkt
 CACHE_S = 600               # s: Zuordnungen (Konto → Website-ID → Chat-Nutzer)
 VORGABE = {"bruecke": True, "verlauf": True}   # ab Werk an (User 17.12.: Bot-Spieler antworten, Hüter-KIs); false in einstellungen.json schaltet ab
 KANAL_NEU_S = 300           # s: Kanalnamen erneut suchen, wenn einer fehlt
@@ -358,6 +359,7 @@ class Bruecke:
         self.verlauf_kanaele = {}               # Kanal-ID → (Kanalname, Kategorietitel)
         self.verlauf_gesucht = 0.0
         self.verlauf_letzte = dict(G.lesen(STAND_DATEI, {}).get("verlauf_letzte") or {})   # getrennt vom Spiegel-Stand
+        self.stumm_bis = {}                     # Chat-Nutzer-ID → (Zeit der Abfrage, stumm?)
         self.wp_von_chat = {}                   # Chat-Nutzer-ID → (Zeit, Website-ID oder 0)
         self.mit_figur = {}                     # SW-813: Chat-Nutzer-ID → (Zeit, hat Charakter = Fraktionsrolle)
         self.fraktion_rollen = (0.0, set())     # SW-813: IDs der Rollen Allianz/Horde, 10 min gemerkt
@@ -499,6 +501,23 @@ class Bruecke:
             self.melden(f"Figur {uid[-6:]}: {str(ex)[:120]}")
             return True
         self.mit_figur[uid] = (time.time(), ja)
+        return ja
+
+    def stumm(self, uid: str) -> bool:
+        """Ist das Spielkonto des Chat-Nutzers stummgeschaltet (.mute)? Dann geht nichts von ihm ins Spiel.
+        Antwortet die Website nicht, gilt der letzte bekannte Stand, sonst nicht stumm."""
+        z = self.stumm_bis.get(uid)
+        if z and time.time() - z[0] < STUMM_S:
+            return z[1]
+        wp = self.website_ids_chat([uid]).get(uid, 0)
+        ja = z[1] if z else False
+        if wp:
+            try:
+                a = G.anfrage(f"{G.WEBSITE}/wp-json/sw/v1/schankraum-stumm?nutzer={int(wp)}", koepfe={"X-Sw-Schluessel": G.TOR})
+                ja = int((a or {}).get("stumm", 0)) > 0
+            except (G.Fehler, OSError, ValueError) as ex:
+                self.melden(f"Stummschaltung {uid[-6:]}: {str(ex)[:120]}")
+        self.stumm_bis[uid] = (time.time(), ja)
         return ja
 
     def website_id(self, konto: int) -> int:
@@ -871,6 +890,10 @@ class Bruecke:
             if not self.hat_figur(m["author"]):          # SW-813: ohne Charakter bleibt es im Web-Chat (das Fenster sagt es)
                 self.zaehler["ein_ohne_figur"] += 1
                 continue
+            if self.stumm(m["author"]):                   # .mute im Spiel gilt auch für Zeilen aus dem Web
+                self.zaehler["ein_stumm"] += 1
+                log(f"verworfen (im Spiel stummgeschaltet): {name}")
+                continue
             jetzt_s = time.time()
             if jetzt_s - self.zuletzt_von.get(m["author"], 0) < NUTZER_ABSTAND:
                 self.zaehler["ein_verworfen"] += 1
@@ -1083,6 +1106,9 @@ class Bruecke:
                 for m in sorted(liste, key=lambda m: m["_id"]):
                     self.dm_letzte[cid] = max(self.dm_letzte.get(cid, LEERE_ID), m["_id"])
                     if m.get("author") == ent["uid"] or m.get("system") or ulid_ms(m["_id"]) < ent["seit_ms"]:
+                        continue
+                    if self.stumm(m.get("author", "")):
+                        self.zaehler["ein_stumm"] += 1
                         continue
                     self.emojis_auffrischen()
                     namen = {u: self.nutzer_info(u)[0] for u in re.findall(r"<@([0-9A-Za-z]{26})>", m.get("content") or "")}
