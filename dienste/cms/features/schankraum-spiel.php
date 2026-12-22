@@ -104,6 +104,7 @@ add_action('rest_api_init', function () {
                 if ($bot <= 0 || $text === '') return sw_srsp_fehler('Wem und was?');
                 $r = sw_srsp_redis();
                 if (!$r) return sw_srsp_fehler('Gerade keine Verbindung zur Welt.', 503);
+                if (sw_sr_stumm($uid) > 0) return sw_srsp_fehler('Du bist im Spiel stummgeschaltet und kannst hier gerade nicht schreiben.', 403);
                 if (!sw_srsp_takt($r, $uid)) return sw_srsp_fehler('Etwas langsamer, bitte.', 429);
                 $r->rPush('sw:schankraum:ein', implode("\t", ['botfluestern', $bot, $held['guid'], $held['fraktion'], $held['name'], $text]));
                 $r->lTrim('sw:schankraum:ein', -500, -1);
@@ -152,6 +153,7 @@ add_action('rest_api_init', function () {
                 if ($zone <= 0 || $text === '') return sw_srsp_fehler('Wo und was?');
                 $r = sw_srsp_redis();
                 if (!$r) return sw_srsp_fehler('Gerade keine Verbindung zur Welt.', 503);
+                if (sw_sr_stumm($uid) > 0) return sw_srsp_fehler('Du bist im Spiel stummgeschaltet und kannst hier gerade nicht schreiben.', 403);
                 if (!sw_srsp_takt($r, $uid)) return sw_srsp_fehler('Etwas langsamer, bitte.', 429);
                 $r->rPush('sw:schankraum:ein', implode("\t", ['gebiet', $zone, 'allgemein', $held['fraktion'], $held['name'], $text]));
                 $r->lTrim('sw:schankraum:ein', -500, -1);

@@ -77,6 +77,7 @@ namespace SwSchankraum
     bool Fluestern();                   // SwSchankraum.Fluestern
     bool Anwesenheit();                 // SwSchankraum.Anwesenheit
     bool KanalGespiegelt(std::string const& name);   // Name in SwSchankraum.Kanaele (Groß/Klein egal)
+    std::vector<std::string> const& Beitritt();      // Kanäle, denen echte Spieler beim Anmelden beitreten (leer = aus)
     bool Gebiete();                     // SwSchankraum.Gebiete (SW-759)
     bool BotFluestern();                // SwSchankraum.BotFluestern (SW-758)
 
