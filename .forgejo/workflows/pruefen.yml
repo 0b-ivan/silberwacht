@@ -1,0 +1,20 @@
+# Lokale CI auf dem eigenen Forgejo (offline-fähig). Nur leichte Prüfungen, kein Image- oder Serverbau;
+# die Images baut weiterhin GitHub (.github/workflows/images.yml).
+name: Prüfen lokal
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  pruefen:
+    name: Keine Blizzard-Inhalte, keine Geheimnisse, Shell-Syntax
+    runs-on: docker
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: werkzeuge/git-pruefen.sh --alle
+      - name: Shell-Syntax
+        run: git ls-files '*.sh' | while read -r f; do bash -n "$f" || exit 1; done
