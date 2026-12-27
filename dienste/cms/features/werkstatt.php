@@ -13,6 +13,7 @@ defined('ABSPATH') || exit;
 // Kurz halten (ein, höchstens zwei Sätze): die ersten drei Einträge zeigt auch das Fenster „Aktuelles“ im Spiel (sw_ws_news_html).
 const SW_WS_LOG = [
     'Dezember 2026' => [
+        ['Der Schankraum ist offen', 'Unser eigener Chat unter /schankraum/: Anmeldung mit dem Website-Konto, Kanäle für Allgemeines, Handel, Hilfe und je Fraktion. Was du dort schreibst, kommt als dein Hauptcharakter in der Welt an, und die Bots antworten auch.', '/schankraum/'],
         ['Silberwacht 2.0', 'Die Live-Karte in Echtzeit, Schlachtfelder und Arenen mit Spielstand, eine schnellere Website und Bilder statt leerer Nullen. Alles dazu in den Neuigkeiten.', '/silberwacht-2-0/'],
         ['Karte in Echtzeit', 'Die Live-Karte bekommt die Positionen jede Sekunde und lässt die Bots gleichmäßig weiterlaufen, auch nach einem Tabwechsel. Infofenster bleiben offen, bis du sie schließt.', '/karte/'],
         ['Schlachtfelder und Arenen auf der Karte', 'Laufende Schlachtfelder und Arenen zeigen auf der Karte Status, Spielzeit, Spielstand und die Werte beider Seiten.', '/karte/'],
@@ -455,7 +456,7 @@ function sw_ws_news_html(string $client = 'login'): string {
         }
     }
     $h .= $link('/werkstatt/', 'Alle Neuigkeiten in der Werkstatt');
-    if ($farbe) $h .= '<br/><p>' . $c('aaaaaa', $x('Hilfe im Spiel: Fragezeichen-Menü → Wissensdatenbank. Fragen oder Fehler? Melde dich im Discord oder im Forum.')) . '</p>';
+    if ($farbe) $h .= '<br/><p>' . $c('aaaaaa', $x('Hilfe im Spiel: Fragezeichen-Menü → Wissensdatenbank. Fragen oder Fehler? Melde dich im Schankraum (Chat auf der Website), im Discord oder im Forum.')) . '</p>';
     return $h . '</body></html>';
 }
 
