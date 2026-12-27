@@ -64,7 +64,16 @@ add_action('sw_so_schnappschuss', function () {
 add_action('sw_so_sonntag', 'sw_so_lauf');
 add_action('sw_so_nochmal', 'sw_so_lauf');
 function sw_so_lauf() {
-    sw_z_lauf('so', fn() => sw_so_erstellen([]));
+    sw_z_lauf('so', function () {
+        sw_so_reste_loeschen();
+        return sw_so_erstellen([]);
+    });
+}
+/** Bricht ein Lauf mittendrin ab, bleibt sein leerer Entwurf liegen und könnte die spätere Ausgabe verdecken. Entwürfe mit Inhalt bleiben. */
+function sw_so_reste_loeschen(): void {
+    foreach (get_posts(['name' => 'azeroth-kurier-' . wp_date('Y-m-d'), 'post_status' => 'draft', 'numberposts' => -1]) as $p) {
+        if (trim($p->post_content) === '' && $p->post_title === 'Azeroth-Kurier am Sonntag') wp_delete_post($p->ID, true);
+    }
 }
 
 // ---------------------------------------------------------------- Tages-Schnappschüsse
