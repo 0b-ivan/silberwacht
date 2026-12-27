@@ -723,7 +723,7 @@ function sw_rd_nacht_takt(): string {
  */
 function sw_rd_sonntag_texte(int $to, array $o = []): array {
     $lauf = get_option(SW_RD_LAUF);
-    $heute = is_array($lauf) && ($lauf['datum'] ?? '') === wp_date('Y-m-d', $to) && !empty($lauf['roh']);
+    $heute = is_array($lauf) && ($lauf['datum'] ?? '') === wp_date('Y-m-d', $to) && !empty($lauf['roh']['titel']['schlagzeile']);   // Nachtschicht ohne Titelseite: neu rechnen, sonst scheitert jeder Nachversuch gleich
     if ($heute) {
         if (($lauf['phase'] ?? '') === 'lektorat') sw_rd_nacht_takt();   // vielleicht ist es gerade fertig
         $lauf = get_option(SW_RD_LAUF);
@@ -750,7 +750,7 @@ function sw_rd_sonntag_texte(int $to, array $o = []): array {
     $sel = ['erste_key' => (string) ($a['auswahl']['erste']['key'] ?? ''), 'erste_ort' => (string) ($a['auswahl']['erste']['ort_'] ?? ''), 'krieg_tag' => (string) ($a['motiv']['tag'] ?? '')];
     $iv = (!empty($a['ivf']) && !empty($t['interview'])) ? sw_rd_interview_daten($a['ivf'], (array) $t['interview']) : null;
     // Aufmacher merken (Neuheit), Namen für Verlinkung sammeln
-    if (!empty($a['auswahl']['erste']['key']) && empty($o['entwurf'])) {
+    if (!empty($a['auswahl']['erste']['key']) && !empty($t['titel']['schlagzeile']) && empty($o['entwurf'])) {   // ohne Titelseite erscheint nichts
         update_option('sw_rd_aufmacher_hist', array_slice(array_merge((array) get_option('sw_rd_aufmacher_hist', []), [$a['auswahl']['erste']['key']]), -12), false);
         // gemeinsame Themenhistorie (SW-117): der Montags-Build sieht den Sonntagsaufmacher als „gestern“
         if (function_exists('sw_build_themen_merken')) sw_build_themen_merken((array) $a['auswahl']['erste'], (array) ($a['auswahl']['zweite'] ?? []),

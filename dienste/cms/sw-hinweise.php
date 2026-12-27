@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Silberwacht – Hinweise für Administratoren
  * Description: Zeigt Administratoren oben im WordPress-Dashboard alles, was gerade nicht in Ordnung ist: fehlgeschlagene Aufgaben und volle Platte
- *              (schreibt der Verwalter nach daten/wartung/hinweise.json), fehlender Wissensindex für „Fragt Cain“ und Fehler beim Aufruf der KI.
+ *              (schreibt der Verwalter nach daten/wartung/hinweise.json), fehlender Wissensindex für „Fragt Cain“, fehlende Zeitung und Fehler beim Aufruf der KI.
  * Neue Hinweise: sw_hinweis_melden('art', 'Text') und bei Erholung sw_hinweis_ok('art'); Hinweise der KI verfallen nach 24 Stunden von selbst.
  */
 defined('ABSPATH') || exit;
@@ -38,7 +38,9 @@ function sw_hinweise_alle(): array {
     if (function_exists('sw_cain_datei') && !is_readable(sw_cain_datei())) {
         $aus[] = ['titel' => 'Fragt Cain: Wissensindex fehlt', 'text' => 'Besucher bekommen nur Notantworten. Die Verwalter-Aufgabe „wissen-index“ baut ihn täglich (Server-Verwaltung → Zeitplan, oder sofort starten).'];
     }
-    // 3. Fehler beim Aufruf der KI (Schlüssel, Guthaben, Erreichbarkeit), nach 24 h verfallen
+    // 3. Zeitung von heute fehlt (sw-zeitung.php)
+    if (function_exists('sw_z_fehlt') && ($fehlt = sw_z_fehlt()) !== '') $aus[] = ['titel' => 'Zeitung nicht erschienen', 'text' => $fehlt];
+    // 4. Fehler beim Aufruf der KI (Schlüssel, Guthaben, Erreichbarkeit), nach 24 h verfallen
     foreach ((array) get_option(SW_HINWEISE_OPTION, []) as $art => $x) {
         if (time() - (int) ($x['zeit'] ?? 0) > SW_HINWEISE_VERFALL) continue;
         $aus[] = ['titel' => $art === 'ki' ? 'KI nicht erreichbar oder abgelehnt' : (string) $art, 'text' => (string) ($x['text'] ?? '') . ' (' . wp_date('d.m. H:i', (int) $x['zeit']) . ')'];

@@ -44,6 +44,102 @@ add_action('sw_zeitung_taeglich', function () {
     if (!is_wp_error($r)) update_option('sw_zeitung_letzte', $today, false);
 });
 
+// ---------------------------------------------------------------- Lauf mit Nachversuchen (Azeroth-Build und Sonntags-Kurier)
+const SW_Z_LETZTER_VERSUCH = 20;   // Stunde, nach der heute kein neuer Versuch mehr beginnt
+const SW_Z_BLAETTER = [   // blatt => Name, Schlüssel am Beitrag, Anfang des Beitragsnamens; Optionen sw_<blatt>_aus|letzte|versuche, Ereignis sw_<blatt>_nochmal
+    'build' => ['name' => 'Azeroth-Build', 'meta' => 'sw_build_daten', 'slug' => 'azeroth-build-'],
+    'so' => ['name' => 'Azeroth-Kurier am Sonntag', 'meta' => 'sw_so_daten', 'slug' => 'azeroth-kurier-'],
+];
+
+/** Welches Blatt heute erscheint, '' = keines (abgeschaltet). */
+function sw_z_blatt_heute(): string {
+    $blatt = wp_date('N') === '7' ? 'so' : 'build';
+    return get_option('sw_' . $blatt . '_aus') ? '' : $blatt;
+}
+
+/** Ab dieser Stunde gilt eine fehlende Ausgabe als Störung. */
+function sw_z_frist(): int {
+    return (int) sw_z_env('CMS_NEWS_HOUR', '6') + 2;
+}
+
+/**
+ * Erstellt die heutige Ausgabe, höchstens eine am Tag. Scheitert sie (KI oder Internet weg), folgt stündlich ein neuer Versuch bis SW_Z_LETZTER_VERSUCH Uhr.
+ * Der nächste Versuch wird VOR dem Lauf eingeplant: So geht es auch weiter, wenn PHP mittendrin abbricht.
+ */
+function sw_z_lauf(string $blatt, callable $erstellen): void {
+    $heute = wp_date('Y-m-d');
+    if (sw_z_blatt_heute() !== $blatt || get_option('sw_' . $blatt . '_letzte') === $heute) return;
+    if (!sw_sperre($blatt, 45 * MINUTE_IN_SECONDS)) return;   // SW-672: atomar (Redis), sonst Transient
+    try {
+        if (!sw_z_schon_erschienen($blatt, $heute)) {   // z. B. PHP-Abbruch erst nach dem Veröffentlichen
+            $v = (array) get_option('sw_' . $blatt . '_versuche', []);
+            $n = ($v['tag'] ?? '') === $heute ? (int) $v['n'] + 1 : 1;
+            update_option('sw_' . $blatt . '_versuche', ['tag' => $heute, 'n' => $n], false);
+            $weiter = sw_z_nochmal_planen($blatt);
+            try {
+                $r = $erstellen();
+            } catch (Throwable $e) {
+                $r = new WP_Error('sw_z_abbruch', $e->getMessage());
+            }
+            if (is_wp_error($r)) {
+                error_log('[sw-' . ($blatt === 'so' ? 'sonntag' : $blatt) . '] Ausgabe: ' . $r->get_error_message() . ' (Versuch ' . $n . ($weiter ? ', nächster ' . wp_date('H:i', $weiter) . ' Uhr)' : ', heute kein weiterer)'));
+                sw_z_stoerung($blatt, $r);
+                return;
+            }
+        }
+        update_option('sw_' . $blatt . '_letzte', $heute, false);
+        delete_option('sw_' . $blatt . '_versuche');
+        wp_clear_scheduled_hook('sw_' . $blatt . '_nochmal');
+        sw_z_stoerung_vorbei($blatt);
+    } finally {
+        sw_sperre_frei($blatt);
+    }
+}
+
+function sw_z_schon_erschienen(string $blatt, string $heute): bool {
+    return (bool) get_posts(['name' => SW_Z_BLAETTER[$blatt]['slug'] . $heute, 'meta_key' => SW_Z_BLAETTER[$blatt]['meta'], 'post_status' => 'publish', 'numberposts' => 1, 'fields' => 'ids']);
+}
+
+/** Plant den nächsten Versuch in einer Stunde. Rückgabe: Zeitpunkt, 0 = heute keiner mehr. */
+function sw_z_nochmal_planen(string $blatt): int {
+    $hook = 'sw_' . $blatt . '_nochmal';
+    wp_clear_scheduled_hook($hook);
+    $t = time() + HOUR_IN_SECONDS;
+    if (sw_z_env('OPENROUTER_API_KEY') === '' || wp_date('Y-m-d', $t) !== wp_date('Y-m-d') || (int) wp_date('G', $t) > SW_Z_LETZTER_VERSUCH) return 0;
+    return wp_schedule_single_event($t, $hook) ? $t : 0;
+}
+
+/** Fehlt die Ausgabe nach der Frist, kommt eine Karte aufs Arbeitsbrett. Eine längere Störung bleibt eine Karte und bekommt je Tag einen Kommentar. */
+function sw_z_stoerung(string $blatt, WP_Error $f): void {
+    if ((int) wp_date('G') < sw_z_frist() || !function_exists('sw_ag_create')) return;
+    if (sw_z_env('OPENROUTER_API_KEY') === '' || str_ends_with((string) $f->get_error_code(), '_leer')) return;   // Welt ohne KI oder noch ohne Tagesdaten: keine Störung
+    $heute = wp_date('Y-m-d');
+    $s = (array) get_option('sw_zeitung_stoerung', []);
+    if (($s['tag'] ?? '') === $heute) return;
+    $text = SW_Z_BLAETTER[$blatt]['name'] . ' vom ' . wp_date('d.m.Y') . ' ist um ' . wp_date('H:i') . " Uhr noch nicht erschienen.\nLetzter Fehler: " . $f->get_error_message()
+        . "\nDie Website versucht es stündlich bis " . SW_Z_LETZTER_VERSUCH . ' Uhr weiter.';
+    $r = !empty($s['karte']) ? sw_ag_comment((int) $s['karte'], $text, 'Zeitung') : null;
+    if (!is_array($r)) $r = sw_ag_create(['titel' => 'Zeitung erscheint nicht', 'text' => $text, 'art' => 'fehler', 'bereich' => 'website', 'prio' => 3], 'Zeitung');
+    if (!is_array($r)) { error_log('[sw-zeitung] Karte auf dem Arbeitsbrett: ' . (is_wp_error($r) ? $r->get_error_message() : 'nicht angelegt')); return; }
+    update_option('sw_zeitung_stoerung', ['tag' => $heute, 'karte' => (int) $r['id']], false);
+}
+
+function sw_z_stoerung_vorbei(string $blatt): void {
+    $s = (array) get_option('sw_zeitung_stoerung', []);
+    if (empty($s['karte'])) return;
+    if (function_exists('sw_ag_comment')) sw_ag_comment((int) $s['karte'], SW_Z_BLAETTER[$blatt]['name'] . ' ist um ' . wp_date('H:i') . ' Uhr wieder erschienen.', 'Zeitung');
+    delete_option('sw_zeitung_stoerung');
+}
+
+/** Text für den Administrator-Hinweis (sw-hinweise.php), '' = alles gut. Wird beim Anzeigen berechnet und fällt darum auch auf, wenn der Zeitplan selbst steht. */
+function sw_z_fehlt(): string {
+    $blatt = sw_z_blatt_heute();
+    if ($blatt === '' || sw_z_env('OPENROUTER_API_KEY') === '' || (int) wp_date('G') < sw_z_frist() || get_option('sw_' . $blatt . '_letzte') === wp_date('Y-m-d')) return '';
+    $v = (array) get_option('sw_' . $blatt . '_versuche', []);
+    $n = ($v['tag'] ?? '') === wp_date('Y-m-d') ? (int) $v['n'] : 0;
+    return SW_Z_BLAETTER[$blatt]['name'] . ' von heute fehlt, ' . ($n ? $n . ' Versuch' . ($n === 1 ? '' : 'e') . ' gescheitert.' : 'es gab noch keinen Versuch. Läuft die Verwalter-Aufgabe „cms-takt“?');
+}
+
 if (defined('WP_CLI') && WP_CLI) {
     WP_CLI::add_command('sw-zeitung', new class {
         /**

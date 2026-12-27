@@ -24,26 +24,11 @@ add_action('init', function () {
         wp_schedule_event($t->getTimestamp(), 'daily', 'sw_build_taeglich');
     }
 });
-// „letzte“ erst nach Erfolg setzen (seit 2026-11-20): Fällt die KI aus, gibt es nach 30 min einen neuen Versuch, höchstens 3 am Tag.
-// Eine kurze Sperre verhindert, dass zwei Läufe gleichzeitig eine Ausgabe schreiben.
+// Nachversuche bei Ausfall, Sperre und Warnung: sw_z_lauf (sw-zeitung.php)
 add_action('sw_build_taeglich', 'sw_build_lauf');
 add_action('sw_build_nochmal', 'sw_build_lauf');
 function sw_build_lauf() {
-    if (wp_date('N') === '7' || get_option('sw_build_aus')) return; // sonntags erscheint der Kurier
-    $heute = wp_date('Y-m-d');
-    if (get_option('sw_build_letzte') === $heute) return;
-    if (!sw_sperre('build', 20 * MINUTE_IN_SECONDS)) return;   // SW-672: atomar (Redis), sonst Transient
-    try {
-        $r = sw_build_erstellen([]);
-    } finally {
-        sw_sperre_frei('build');
-    }
-    if (!is_wp_error($r)) { update_option('sw_build_letzte', $heute, false); delete_option('sw_build_versuche'); return; }
-    error_log('[sw-build] Ausgabe: ' . $r->get_error_message());
-    $v = (array) get_option('sw_build_versuche', []);
-    $n = ($v['tag'] ?? '') === $heute ? (int) $v['n'] + 1 : 1;
-    update_option('sw_build_versuche', ['tag' => $heute, 'n' => $n], false);
-    if ($n < 3 && !wp_next_scheduled('sw_build_nochmal')) wp_schedule_single_event(time() + 30 * MINUTE_IN_SECONDS, 'sw_build_nochmal');
+    sw_z_lauf('build', fn() => sw_build_erstellen([]));   // sonntags erscheint der Kurier
 }
 
 // ---------------------------------------------------------------- Warenkorb: feste 12 Waren, täglicher Median-Stückpreis

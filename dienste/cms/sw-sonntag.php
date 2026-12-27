@@ -60,14 +60,12 @@ add_action('init', function () {
 add_action('sw_so_schnappschuss', function () {
     try { sw_so_schnappschuss(); } catch (Throwable $e) { error_log('[sw-sonntag] Schnappschuss: ' . $e->getMessage()); }
 });
-add_action('sw_so_sonntag', function () {
-    if (wp_date('N') !== '7' || get_option('sw_so_aus')) return;
-    $heute = wp_date('Y-m-d');
-    if (get_option('sw_so_letzte') === $heute) return;
-    update_option('sw_so_letzte', $heute, false); // auch bei Fehlern nicht alle 5 Minuten neu (von Hand: wp sw-sonntag erstellen)
-    $r = sw_so_erstellen([]);
-    if (is_wp_error($r)) error_log('[sw-sonntag] Ausgabe: ' . $r->get_error_message());
-});
+// Nachversuche bei Ausfall, Sperre und Warnung: sw_z_lauf (sw-zeitung.php)
+add_action('sw_so_sonntag', 'sw_so_lauf');
+add_action('sw_so_nochmal', 'sw_so_lauf');
+function sw_so_lauf() {
+    sw_z_lauf('so', fn() => sw_so_erstellen([]));
+}
 
 // ---------------------------------------------------------------- Tages-Schnappschüsse
 function sw_so_tage(): array {
