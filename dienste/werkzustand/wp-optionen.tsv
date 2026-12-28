@@ -108,6 +108,7 @@ sw_so_kosten	zustand	Kosten
 sw_so_letzte	zustand
 sw_so_spieler_hist	zustand
 sw_so_tage	zustand
+sw_so_versuche	zustand	Sonntagsausgabe: Versuche heute
 sw_sp_budget	einstellung	Spieler hinter den Bots: Budget
 sw_sp_denken	einstellung
 sw_sp_modell	einstellung
@@ -166,6 +167,7 @@ sw_z_atlas	zustand	Cache
 sw_z_belagerungen	zustand	Cache Belagerungen
 sw_z_kosten_alle	zustand	Kosten
 sw_zeitung_letzte	zustand
+sw_zeitung_stoerung	zustand	Zeitung: offene Störung (Karte am Arbeitsbrett)
 sw_zeitung_taeglich_aus	einstellung
 sw_zs_db_ver	einstellung	Schema-Stand
 sw_zs_feed_id	zustand	Feed-Zeiger
