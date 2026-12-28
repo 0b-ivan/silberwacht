@@ -128,6 +128,7 @@ services:
       retries: 60
     oom_score_adj: -800   # SW-610: DB wie die Welt vor dem OOM-Killer schützen
     restart: unless-stopped
+    stop_grace_period: 2m   # Docker-Vorgabe 10 s reicht nicht: MySQL wurde am 28.12.2026 beim Herunterfahren hart beendet
 
   # Einmal-Container: MySQL-Benutzer für Playermap, Registrierung und Dashboard (dienste/datenbank/db-users.sh)
   db-users:
