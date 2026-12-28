@@ -103,6 +103,18 @@ fi
 
 # Website-Inhalte einmalig anlegen (danach im WP-Admin pflegen)
 [ -f wp-content/.sw-site-v1 ] || bash /usr/local/bin/sw-cms-site-setup.sh || echo "[cms] WARNUNG: Website-Einrichtung fehlgeschlagen" >&2
+# Neuigkeiten, auf die Werkstatt und Changelog fest verlinken: Slug|Titel|Datum, Text in content/news-<Slug>.html. Je einmalig, auch auf
+# schon eingerichteten Seiten; ein vorhandener Beitrag bleibt, ein im WP-Admin gelöschter kommt nicht wieder (Merker in wp-content).
+for p in "silberwacht-2-0|Silberwacht 2.0: Karte in Echtzeit, schnellere Website, Bilder statt Nullen|2026-12-13 11:13:59"; do
+  IFS='|' read -r slug title datum <<< "$p"
+  [ -f "wp-content/.sw-news-$slug" ] && continue
+  if [ -z "$(wpc post list --post_type=post --name="$slug" --post_status=any --field=ID 2>/dev/null)" ]; then
+    wpc post create "/opt/sw-content/news-$slug.html" --post_type=post --post_status=publish --post_name="$slug" \
+      --post_title="$title" --post_date="$datum" >/dev/null || { echo "[cms] WARNUNG: Neuigkeit /$slug/ nicht angelegt" >&2; continue; }
+    echo "[cms] Neuigkeit /$slug/ angelegt"
+  fi
+  touch "wp-content/.sw-news-$slug"
+done
 # Punkte-Shop einmalig (nur wenn WooCommerce und myCred aktiv sind)
 if [ ! -f wp-content/.sw-shop-v1 ] && wpc plugin is-active woocommerce && wpc plugin is-active mycred; then
   bash /usr/local/bin/sw-cms-shop-setup.sh || echo "[cms] WARNUNG: Shop-Einrichtung fehlgeschlagen" >&2
