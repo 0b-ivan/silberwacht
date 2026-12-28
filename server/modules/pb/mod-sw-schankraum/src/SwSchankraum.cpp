@@ -131,7 +131,7 @@ namespace
         }
 
         // Gespiegelte Kanäle („Welt“) sind selbst angelegt, der Client betritt sie nicht von allein: echte Spieler beim
-        // Anmelden hineinsetzen, sonst liest im Spiel niemand mit. Rechte (kein Besitzer, kein Passwort, keine
+        // Anmelden hineinsetzen, sonst liest im Spiel niemand mit. Schreiben: siehe SwSchankraumPakete. Rechte (kein Besitzer, kein Passwort, keine
         // Beitrittsmeldungen): Tabelle channels_rights, sql/characters/2026-12-22-sw-weltkanal.sql
         static void KanaeleBetreten(Player* p)
         {
@@ -176,6 +176,44 @@ namespace
             a.kanal = channel->GetName();
             SwSchankraum::Abgeben(std::move(a));
             return true;
+        }
+    };
+
+    // Der 3.3.5a-Client übernimmt einen Kanal nur, wenn er den Beitritt selbst angefragt hat. Das YOU_JOINED aus
+    // KanaeleBetreten verwirft er (kein Eintrag in der Kanalliste, kein Schreiben), und ein /beitreten danach endete mit
+    // „bereits im Channel“. Die Mitgliedschaft vom Anmelden bleibt (darüber kommt der Schankraum im Spiel an); fragt der
+    // Client selbst an, bekommt er hier die Bestätigung, die ihm fehlt. Am echten Client geprüft (28.12.2026).
+    class SwSchankraumPakete : public ServerScript
+    {
+    public:
+        SwSchankraumPakete() : ServerScript("SwSchankraumPakete", { SERVERHOOK_CAN_PACKET_RECEIVE }) { }
+
+        // CMSG_JOIN_CHANNEL läuft im Welt-Thread (PROCESS_THREADUNSAFE); alle anderen Pakete gehen sofort durch
+        bool CanPacketReceive(WorldSession* session, WorldPacket const& packet) override
+        {
+            if (packet.GetOpcode() != CMSG_JOIN_CHANNEL || !SwSchankraum::Aktiv() || SwSchankraum::Beitritt().empty())
+                return true;
+            Player* p = session ? session->GetPlayer() : nullptr;
+            if (!p || session->IsHeadless())
+                return true;
+
+            WorldPacket lesen(packet);   // Kopie: der Lesezeiger des Originals gehört dem Handler
+            uint32 id;
+            uint8 unbekannt1, unbekannt2;
+            std::string name;
+            lesen >> id >> unbekannt1 >> unbekannt2 >> name;
+            if (id || !SwSchankraum::KanalGespiegelt(name))
+                return true;
+
+            ChannelMgr* mgr = ChannelMgr::forTeam(p->GetTeamId());
+            Channel* k = mgr ? mgr->GetChannel(name, p, false) : nullptr;
+            if (!Mitglied(k, p->GetGUID()))
+                return true;   // noch nicht drin: normaler Beitritt
+
+            WorldPacket data(SMSG_CHANNEL_NOTIFY, 1 + k->GetName().size() + 1 + 1 + 4 + 4);   // wie Channel::MakeYouJoined
+            data << uint8(CHAT_YOU_JOINED_NOTICE) << k->GetName() << uint8(k->GetFlags()) << uint32(k->GetChannelId()) << uint32(0);
+            session->SendPacket(&data);
+            return false;
         }
     };
 
@@ -469,6 +507,7 @@ namespace
 void SwSchankraum::AddScripts()
 {
     new SwSchankraumSpieler();
+    new SwSchankraumPakete();
     new SwSchankraumWelt();
     new SwSchankraumBefehle();
     AddHandel();   // SW-824
