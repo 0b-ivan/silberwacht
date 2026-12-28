@@ -105,7 +105,7 @@ fi
 [ -f wp-content/.sw-site-v1 ] || bash /usr/local/bin/sw-cms-site-setup.sh || echo "[cms] WARNUNG: Website-Einrichtung fehlgeschlagen" >&2
 # Neuigkeiten, auf die Werkstatt und Changelog fest verlinken: Slug|Titel|Datum, Text in content/news-<Slug>.html. Je einmalig, auch auf
 # schon eingerichteten Seiten; ein vorhandener Beitrag bleibt, ein im WP-Admin gelöschter kommt nicht wieder (Merker in wp-content).
-for p in "silberwacht-2-0|Silberwacht 2.0|2026-12-13 12:00:00"; do
+for p in "silberwacht-2-0|Silberwacht 2.0: Karte in Echtzeit, schnellere Website, Bilder statt Nullen|2026-12-13 11:13:59"; do
   IFS='|' read -r slug title datum <<< "$p"
   [ -f "wp-content/.sw-news-$slug" ] && continue
   if [ -z "$(wpc post list --post_type=post --name="$slug" --post_status=any --field=ID 2>/dev/null)" ]; then
