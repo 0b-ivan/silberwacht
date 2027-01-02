@@ -392,7 +392,7 @@ function sw_so_magazin($db, array $n, int $from, int $to): array {
     if (function_exists('sw_bo_wochenbilanz')) { try { $m['boerse'] = sw_bo_wochenbilanz(); } catch (Throwable $e) { error_log('[sw-sonntag] Börse: ' . $e->getMessage()); } }
     if (function_exists('sw_tav_web_woche') && function_exists('sw_sw_on') && sw_sw_on('taverne')) $m['taverne'] = sw_tav_web_woche($from, $to);
     $m['vorschau'] = sw_so_vorschau($to);
-    if (function_exists('sw_zg_rubriken')) $m['polizei'] = sw_zg_rubriken($to, 7)['polizei'] ?? null;   // SW-632: Polizeibericht der Woche (Schalter zeitung-gassen)
+    if (function_exists('sw_zg_rubriken')) { $zg = sw_zg_rubriken($to, 7); $m['polizei'] = $zg['polizei'] ?? null; $m['festbericht'] = $zg['feste']['bericht'] ?? null; }   // SW-632: Polizeibericht der Woche (Schalter zeitung-gassen)
     return array_filter($m, fn($v) => $v !== [] && $v !== null);
 }
 
@@ -1191,6 +1191,8 @@ function sw_so_satz(array $d): string {
 
     // SW-118: Die Woche in Ranglisten und die Börse der Woche
     if ($rangHtml !== '') $h .= '<h2 class="rubrik voll">Die Woche in Ranglisten</h2>' . $rangHtml;
+    $festHtml = function_exists('sw_zg_sonntag_fest_html') ? sw_zg_sonntag_fest_html((array) ($mg['festbericht'] ?? [])) : '';   // SW-902
+    if ($festHtml !== '') $h .= '<h2 class="rubrik voll">So feierte Azeroth</h2>' . $festHtml;
     if ($polHtml !== '') $h .= '<h2 class="rubrik voll">Polizeibericht der Woche</h2>' . $polHtml;
     $bo = (array) ($mg['boerse'] ?? []);
     if ($bo) {

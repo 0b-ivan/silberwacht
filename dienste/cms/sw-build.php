@@ -121,7 +121,7 @@ function sw_build_texte(array $tag, array $sel, array $waren, array $korb, array
     }
     if (!empty($rub['feste'])) {   // SW-632: laufende und kommende Feste – Stoff für Deck, Klatsch und Werbesprüche
         $f['feste_und_turniere'] = $rub['feste'] + ['hinweis' => 'Laufende und bald beginnende Feste und Turniere. Dürfen in Deck, Klatsch und Werbesprüchen vorkommen '
-            . '(das Kartell verkauft Festwaren); Namen und Tage exakt wie hier, nichts über Ablauf oder Belohnungen erfinden.'];
+            . '(das Kartell verkauft Festwaren); Namen und Tage exakt wie hier, nichts über Ablauf oder Belohnungen erfinden. „bericht“: so haben die Bewohner gefeiert – Zahlen und Namen exakt übernehmen.'];
     }
     // Bunte Themen (seit 2026-11-25): Die Auswahl steht fest – die Redaktion darf nicht doch wieder die Belagerung nach vorn schreiben.
     $user = "Schreibe die heutige Ausgabe. Die Themen sind bunt gemischt, nicht jede Geschichte ist ein Kampf: Schlagzeile, Zweitzeile und Aufmacher handeln von „aufmacher“, "
@@ -557,6 +557,7 @@ const SW_BUILD_THEMA = [
     'Gegner des Tages' => 'gefahr', 'Nemesis' => 'gefahr', 'Kopfgeldjäger' => 'gefahr', 'David gegen Goliath' => 'gefahr', 'Boss bezwungen' => 'gefahr', 'Pechsträhne' => 'gefahr',
     'Senkrechtstarter' => 'leute', 'Weitgereist' => 'leute', 'Unterwegs gesichtet' => 'leute', 'Große Aufgabe erfüllt' => 'leute', 'Neue Gesichter' => 'leute', 'Wettlauf an die Spitze' => 'leute',
     'Kaufrausch' => 'geld', 'Schuldenberg' => 'geld', 'Reichenliste' => 'geld',
+    'Festgetümmel' => 'alltag',   // SW-902
     'Großer Durst' => 'alltag', 'Taverne-Klatsch' => 'alltag',
     'Gildenleben' => 'gesellschaft', 'Dicke Freunde' => 'gesellschaft',
     'Taschendiebe' => 'krimi', 'Stadtwache greift durch' => 'krimi',   // SW-632 (features/lebensglut.php) – kein Kampfthema
@@ -774,6 +775,10 @@ function sw_build_buntes($db, array $n, int $from, int $to, bool $woche = false)
     }
     // SW-632: Taschendiebe und Stadtwache als Geschichte (features/lebensglut.php, Schalter zeitung-gassen)
     if (function_exists('sw_zg_geschichte') && ($k = sw_zg_geschichte($db, $n, $from, $to, $woche))) {
+        $neu($k['key'], $k['art'], (float) $k['wert'], $k['kern'], $k['besonderes'], $k['namen'], $k['ort']);
+    }
+    // SW-902: wie die Bewohner das laufende Fest feiern (gleicher Ort, gleicher Schalter)
+    if (function_exists('sw_zg_festgeschichte') && ($k = sw_zg_festgeschichte($from, $to, $woche))) {
         $neu($k['key'], $k['art'], (float) $k['wert'], $k['kern'], $k['besonderes'], $k['namen'], $k['ort']);
     }
     return $out;
