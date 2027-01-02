@@ -33,6 +33,7 @@ const SW_LG_ARTEN = [
     'diebstahl' => 'Diebstahl', 'bestohlen' => 'Bestohlen', 'wegezoll' => 'Wegezoll', 'ueberfallen' => 'Überfallen',
     'gefasst' => 'Gestellt', 'verhaftet' => 'Verhaftet', 'gesindel' => 'Gesindel', 'kein_gesindel' => 'Wieder ehrbar',
     // SW-552 Gasthausleben (Playerbots 0148)
+    'fest_besuch' => 'Auf dem Fest', 'fest_quest' => 'Fest-Aufgabe',   // SW-902 (Playerbots 0175)
     'wirtshausduell' => 'Wirtshausduell', 'wuerfel_gewinn' => 'Würfelglück',
     'gildenhilfe' => 'Gildenhilfe',
     // SW-634 Trunksucht (Playerbots 0158)
@@ -1095,12 +1096,74 @@ function sw_zg_polizei(int $to, int $tage): ?array {
     return $p;
 }
 
+/**
+ * SW-902: Wie die Bewohner gefeiert haben (Playerbots 0175, Schalter feste-feiern): Besuche und Fest-Aufgaben aus der Chronik
+ * (sw_lg_ereignis: fest_besuch „feiert das Winterhauchfest in Orgrimmar“, fest_quest), Schneebälle, Feuerwerk und Geschenke aus der
+ * Tagessumme (sw_lg_tag, nur ganze Tage: die Tage vor dem Erscheinen). null = nichts gefeiert. Echte Spieler kommen hier nicht vor.
+ */
+function sw_zg_festbericht(int $to, int $tage): ?array {
+    $db = sw_lg_db();
+    if (!$db || !sw_lg_da($db)) { if ($db) mysqli_close($db); return null; }
+    $n = sw_lg_n();
+    $ch = $n['char'];
+    $von = $to - $tage * DAY_IN_SECONDS;
+    $aus = function_exists('sw_z_ausgeschlossen') ? sw_z_ausgeschlossen($db, $n) : [];
+    $rows = sw_lg_rows($db, "SELECT e.guid, e.text, c.name FROM $ch.sw_lg_ereignis e JOIN $ch.characters c ON c.guid = e.guid
+        WHERE e.art = 'fest_besuch' AND e.zeit BETWEEN $von AND $to ORDER BY e.zeit DESC LIMIT 20000");
+    $quests = (int) (sw_lg_rows($db, "SELECT COUNT(*) AS n FROM $ch.sw_lg_ereignis WHERE art = 'fest_quest' AND zeit BETWEEN $von AND $to")[0]['n'] ?? 0);
+    $ab = wp_date('Y-m-d', $von);
+    $bis = wp_date('Y-m-d', $to);
+    $tag = [];
+    foreach (sw_lg_rows($db, "SELECT art, SUM(anzahl) AS n FROM $ch.sw_lg_tag WHERE tag >= '$ab' AND tag < '$bis'
+        AND art IN ('fest_schneeball', 'fest_feuerwerk', 'fest_geschenk') GROUP BY art") as $r) $tag[$r['art']] = (int) $r['n'];
+    mysqli_close($db);
+    $feste = $gaeste = $orte = [];
+    foreach ($rows as $r) {
+        if (!preg_match('/^feiert (.+) in (.+)$/u', (string) $r['text'], $m)) continue;
+        $feste[$m[1]] = ($feste[$m[1]] ?? 0) + 1;
+        $gaeste[(int) $r['guid']] = (string) $r['name'];
+        $orte[$m[2]][(int) $r['guid']] = true;
+    }
+    if (count($gaeste) < 3) return null;   // zwei Gäste sind noch keine Nachricht
+    arsort($feste);
+    $orte = array_map('count', $orte);
+    arsort($orte);
+    return ['tage' => $tage, 'fest' => (string) array_key_first($feste), 'gaeste' => count($gaeste), 'quests' => $quests,
+        'ort' => (string) array_key_first($orte), 'ort_gaeste' => (int) reset($orte),
+        'schneebaelle' => $tag['fest_schneeball'] ?? 0, 'feuerwerk' => $tag['fest_feuerwerk'] ?? 0, 'geschenke' => $tag['fest_geschenk'] ?? 0,
+        'namen' => array_values(array_slice(array_diff_key($gaeste, $aus), 0, 3, true))];
+}
+
+/** Der Festbericht als Sätze – für den Kasten (Build, Sonntag) und als Kern der Geschichte. */
+function sw_zg_fest_satz(array $b): string {
+    $n_ = fn($v) => number_format_i18n((int) $v);
+    $woche = (int) $b['tage'] > 1;
+    $s = [sprintf('%s Bewohner feierten %s %s.', $n_($b['gaeste']), $woche ? 'in dieser Woche' : 'in den letzten 24 Stunden', $b['fest'])];
+    if ($b['ort'] !== '' && $b['ort_gaeste'] > 1) $s[] = sprintf('Am vollsten war es in %s (%s Gäste).', $b['ort'], $n_($b['ort_gaeste']));
+    $wann = $woche ? 'Dabei' : 'Gestern';
+    if ($b['schneebaelle']) $s[] = $b['schneebaelle'] === 1 ? "$wann flog ein Schneeball." : sprintf('%s flogen %s Schneebälle.', $wann, $n_($b['schneebaelle']));
+    if ($b['feuerwerk']) $s[] = $b['feuerwerk'] === 1 ? "$wann stieg eine Rakete auf." : sprintf('%s stiegen %s Raketen auf.', $wann, $n_($b['feuerwerk']));
+    if ($b['geschenke']) $s[] = $b['geschenke'] === 1 ? "$wann regnete es einmal Blüten." : sprintf('%s regnete es %s-mal Blüten.', $wann, $n_($b['geschenke']));
+    if ($b['quests']) $s[] = $b['quests'] === 1 ? 'Eine Fest-Aufgabe wurde erledigt.' : sprintf('%s Fest-Aufgaben wurden erledigt.', $n_($b['quests']));
+    return implode(' ', $s);
+}
+
+/** Geschichte „Festgetümmel“ für die Themenmischung, ab 10 Gästen am Tag (40 in der Woche). */
+function sw_zg_festgeschichte(int $from, int $to, bool $woche): ?array {
+    if (!sw_zg_aktiv()) return null;
+    $b = sw_zg_festbericht($to, max(1, (int) round(($to - $from) / DAY_IN_SECONDS)));
+    if (!$b || $b['gaeste'] < ($woche ? 40 : 10)) return null;
+    return ['key' => 'fest:' . sanitize_title($b['fest']), 'art' => 'Festgetümmel', 'wert' => round(6 + min(3.0, $b['gaeste'] / ($woche ? 100 : 30)), 1),
+        'kern' => sw_zg_fest_satz($b), 'besonderes' => $b['namen'] ? ['Unter den Gästen: ' . implode(', ', $b['namen'])] : [], 'namen' => $b['namen'], 'ort' => $b['ort']];
+}
+
 /** Rubriken für Build (1 Tag) und Sonntag (7 Tage) – leer, solange der Schalter es nicht erlaubt. */
 function sw_zg_rubriken(int $to, int $tage): array {
     if (!sw_zg_aktiv()) return [];
     $r = [];
     try {
         if ($tage === 1 && ($f = sw_zg_feste($to))) $r['feste'] = $f;
+        if ($b = sw_zg_festbericht($to, $tage)) $r['feste']['bericht'] = $b;   // SW-902
         if ($p = sw_zg_polizei($to, $tage)) $r['polizei'] = $p;
     } catch (Throwable $e) { error_log('[SW zeitung-gassen] ' . $e->getMessage()); }
     return $r;
@@ -1167,8 +1230,9 @@ function sw_zg_build_html(array $rub): string {
         foreach ((array) ($f['laeuft'] ?? []) as $x) $tr .= '<tr><td><b>' . $e($x['name']) . '</b></td><td class="z">bis ' . $e($x['kurz'] ?? $x['bis']) . '</td></tr>';
         foreach ((array) ($f['bald'] ?? []) as $x) $tr .= '<tr><td>' . $e($x['name']) . '</td><td class="z">ab ' . $e($x['kurz'] ?? $x['ab']) . '</td></tr>';
         $h .= '<aside class="rahmen rub feste"><h3>Feste &amp; Turniere</h3>'
-            . (!empty($f['laeuft']) ? '<p class="kicker rot">Jetzt feiern – das Kartell hat Festwaren!</p>' : '<p class="kicker rot">Bald geht’s los – Vorräte rechtzeitig kaufen!</p>')
-            . '<table class="boerse">' . $tr . '</table><p class="ohne mehr"><a href="' . esc_url(home_url('/kalender/')) . '">☞ Alle Termine im Kalender</a></p></aside>';
+            . ($tr === '' ? '' : (!empty($f['laeuft']) ? '<p class="kicker rot">Jetzt feiern – das Kartell hat Festwaren!</p>' : '<p class="kicker rot">Bald geht’s los – Vorräte rechtzeitig kaufen!</p>'))
+            . ($tr !== '' ? '<table class="boerse">' . $tr . '</table>' : '') . (!empty($f['bericht']) ? '<p class="ohne">' . $e(sw_zg_fest_satz((array) $f['bericht'])) . '</p>' : '')   // SW-902
+            . '<p class="ohne mehr"><a href="' . esc_url(home_url('/kalender/')) . '">☞ Alle Termine im Kalender</a></p></aside>';
     }
     $p = (array) ($rub['polizei'] ?? []);
     if ($p) {
@@ -1179,6 +1243,13 @@ function sw_zg_build_html(array $rub): string {
             . '<p class="ohne mehr"><a href="' . esc_url(home_url('/kopfgeld/#diebe')) . '">☞ Gesuchte Diebe am Kopfgeldbrett</a></p></aside>';
     }
     return $h !== '' ? '<div class="build-rubriken">' . $h . '</div>' : '';
+}
+
+/** SW-902: So feierte Azeroth – Kasten der Sonntagsausgabe. */
+function sw_zg_sonntag_fest_html(array $b): string {
+    if (!$b) return '';
+    $namen = (array) ($b['namen'] ?? []);
+    return '<section class="sp"><p class="ohne">' . esc_html(sw_zg_fest_satz($b) . ($namen ? ' Unter den Gästen: ' . implode(', ', $namen) . '.' : '')) . '</p></section>';
 }
 
 /** Polizeibericht der Woche in der Sonntagsausgabe. */

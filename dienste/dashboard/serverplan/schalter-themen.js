@@ -50,7 +50,7 @@ module.exports = [
     key: 'ki', titel: 'KI: Chat, Stimme & Bilder',
     text: 'Wie Bots chatten und sich an Zusagen erinnern, der KI-Ratgeber Cain und die Bilderkennung des Archivs.',
     systeme: [],
-    schalter: ['echt-chat', 'echt-stimme', 'verbindlichkeiten', 'fragt-cain', 'stich-erkennung'],
+    schalter: ['echt-chat', 'echt-stimme', 'feste-feiern', 'verbindlichkeiten', 'fragt-cain', 'stich-erkennung'],
     funktionen: ['fragt_cain', 'bildarchiv'],
     fein: null,
   },

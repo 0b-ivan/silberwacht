@@ -1,0 +1,1878 @@
+Silberwacht SW-902: Bots feiern laufende Feste (Schalter feste-feiern)
+
+Befund (01.01.2027, live): Bots kannten laufende Feste nicht. Keiner gab eine Winterhauch-Quest ab, weil
+IsQuestWorthDoing Saison-Quests ablehnt. 712 Einladungen zum Dunkelmond-Jahrmarkt (7905/7926) hingen im Questlog fest:
+IsItemUsefulForQuest hält einen vollständig vorhandenen Quest-Gegenstand für unnütz, SmartDestroyItem zerstört ihn bei
+vollen Taschen, danach ist die Quest nicht mehr abzugeben. Abgabeorte ruhender Ereignisse galten als offen.
+
+Lösung (SwFest.h/.cpp): Fest im [JETZT]-Block und im Stadtgespräch (ohne KI-Anfrage), Besuch der Festplätze mit Tanz,
+Gesten und Festspiel (Schneebälle, Feuerwerk …), machbare Fest-Quests annehmen und abgeben, Gutscheine schützen,
+Einladungen ohne Gutschein aufgeben. Schalter aus: eine Flag-Abfrage, sonst alter Weg.
+
+Gasthaus (Wunsch vom 01.01.2027): SwFest::Stube und Trinkspruch bringen das Fest in den Wirtshauslärm (SwWirtshaus) und
+in die Tischgespräche (SwGasthaus), ohne KI. Besuche und Fest-Quests stehen in der Chronik (fest_besuch, fest_quest),
+Schneebälle, Feuerwerk und Geschenke in der Tagessumme, damit die Zeitungen darüber berichten können.
+
+diff --git a/src/Ai/Base/Actions/DestroyItemAction.cpp b/src/Ai/Base/Actions/DestroyItemAction.cpp
+index f969f06..87fa185 100644
+--- a/src/Ai/Base/Actions/DestroyItemAction.cpp
++++ b/src/Ai/Base/Actions/DestroyItemAction.cpp
+@@ -8,6 +8,7 @@
+ #include "Event.h"
+ #include "ItemCountValue.h"
+ #include "Playerbots.h"
++#include "SwFest.h"
+ #include <algorithm>
+ 
+ namespace
+@@ -110,6 +111,10 @@ bool SmartDestroyItemAction::DestroyUntilBagSpace(std::vector<uint32> const& ite
+     // Ids, not Item*: one destroy frees every stack of an id, including later entries.
+     for (uint32 const itemId : itemIds)
+     {
++        // SW-902: Gutschein einer Fest-Quest nie zerstören, auch nicht bei Geldnot
++        if (SwFest::GegenstandBehalten(bot, sObjectMgr->GetItemTemplate(itemId)))
++            continue;
++
+         FindItemByIdVisitor visitor(itemId);
+         DestroyItem(&visitor);
+ 
+diff --git a/src/Ai/Base/Value/ItemUsageValue.cpp b/src/Ai/Base/Value/ItemUsageValue.cpp
+index 3188a3d..1356d3b 100644
+--- a/src/Ai/Base/Value/ItemUsageValue.cpp
++++ b/src/Ai/Base/Value/ItemUsageValue.cpp
+@@ -14,6 +14,7 @@
+ #include "PlayerbotFactory.h"
+ #include "Playerbots.h"
+ #include "QuestAction.h"
++#include "SwFest.h"
+ #include "RandomItemMgr.h"
+ #include "ServerFacade.h"
+ #include "StatsWeightCalculator.h"
+@@ -104,6 +105,10 @@ ItemUsage ItemUsageValue::Calculate()
+     if (bot->GetGuildId() && GuildTaskMgr::instance().IsGuildTaskItem(itemId, bot->GetGuildId()))
+         return ITEM_USAGE_GUILD_TASK;
+ 
++    // SW-902: mitgegebener Gegenstand einer Fest-Quest (Gutschein vom Jahrmarkt) – galt als unnütz und wurde zerstört
++    if (SwFest::GegenstandBehalten(bot, proto))
++        return ITEM_USAGE_QUEST;
++
+     // Starters the bot can take stay in the bags and are used from there; the core deletes the
+     // starting item on accept unless the quest also requires it, so they are never equipped.
+     if (IsStartQuestItemUsefulFor(bot, proto))
+diff --git a/src/Ai/World/Rpg/Action/NewRpgAction.cpp b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+index 31b6f0c..5f5f3aa 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgAction.cpp
+@@ -11,6 +11,7 @@
+ #include "SwQuestGedraenge.h"
+ #include "SwGasthaus.h"
+ #include "SwTrunksucht.h"
++#include "SwFest.h"
+ #include "SwGilden.h"
+ #include "SwLebensglut.h"
+ #include "SwPlatz.h"
+@@ -583,7 +584,10 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+         return true;
+     // SW 0017: Arbeitsanimation endet, sobald der Bot die Pause verlässt (Kampf, Statuswechsel …)
+     if (info.GetStatus() != RPG_REST)
++    {
+         CityLifeClearWork(bot);
++        SwFest::TanzEnde(bot);  // SW-902
++    }
+     NewRpgStatus status = info.GetStatus();
+     // SW-631: Penner leben in der Stadt – kein Jagen, Questen, Sammeln oder PvP; abends ins Gasthaus, sonst Stadtleben
+     if (SwTrunksucht::Penner(bot))
+@@ -608,6 +612,9 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
+     switch (status)
+     {
+         case RPG_IDLE:
++            // SW-902: laufendes Fest besuchen bzw. den Besuch fortsetzen (Schalter feste-feiern)
++            if (!info.cityStayUntil && SwFest::Start(bot, botAI, info))
++                return true;
+             // SW 0147 (SW-549/550): abends und nachts ins Gasthaus
+             if (!info.cityStayUntil && SwGasthaus::Start(bot, botAI, info))
+                 return true;
+diff --git a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+index 3ae9aed..5281049 100644
+--- a/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
++++ b/src/Ai/World/Rpg/Action/NewRpgBaseAction.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "NewRpgBaseAction.h"
++#include "SwFest.h"
+ #include "SwTeleLog.h"
+ 
+ #include <algorithm>
+@@ -1116,8 +1117,9 @@ bool NewRpgBaseAction::IsQuestWorthDoing(Quest const* quest)
+     if (quest->IsRepeatable())
+         return false;
+ 
++    // SW-902: Fest-Quests, die ein Bot schafft (hingehen, reden, abgeben) – Schalter feste-feiern
+     if (quest->IsSeasonal())
+-        return false;
++        return SwFest::QuestMachbar(bot, quest);
+ 
+     return true;
+ }
+@@ -1205,6 +1207,9 @@ bool NewRpgBaseAction::OrganizeQuestLog()
+         Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+         const int64_t botZoneId = this->bot->GetZoneId();
+ 
++        if (SwFest::QuestBehalten(bot, quest))  // SW-902: Quests des laufenden Festes nicht ausmisten
++            continue;
++
+         int32 const zoneOrSort = quest->GetZoneOrSort();
+         if (zoneOrSort < 0 || (zoneOrSort > 0 && zoneOrSort != botZoneId))
+         {
+@@ -1576,6 +1581,8 @@ namespace
+         uint32 map;
+         uint32 phaseMask;
+         float x, y, z;
++        uint32 spawn;  // SW-902: Abgeber ruhender Feste erkennen
++        bool objekt;
+     };
+     std::once_flag gSwAbgabeOnce;
+     std::unordered_map<uint32, std::vector<SwAbgabeSpawn>> gSwAbgabe;  // questId -> Spawns der Abgeber
+@@ -1596,7 +1603,7 @@ namespace
+             if (it == kreatur.end())
+                 continue;
+             for (uint32 q : it->second)
+-                gSwAbgabe[q].push_back({d.mapid, d.phaseMask, d.posX, d.posY, d.posZ});
++                gSwAbgabe[q].push_back({d.mapid, d.phaseMask, d.posX, d.posY, d.posZ, uint32(spawnId), false});
+         }
+         for (auto const& [spawnId, d] : sObjectMgr->GetAllGOData())
+         {
+@@ -1606,7 +1613,7 @@ namespace
+             if (it == objekt.end())
+                 continue;
+             for (uint32 q : it->second)
+-                gSwAbgabe[q].push_back({d.mapid, d.phaseMask, d.posX, d.posY, d.posZ});
++                gSwAbgabe[q].push_back({d.mapid, d.phaseMask, d.posX, d.posY, d.posZ, uint32(spawnId), true});
+         }
+         LOG_INFO("playerbots", "[SW Abgabe] Abgabe-Orte für {} Quests", gSwAbgabe.size());
+     }
+@@ -1642,6 +1649,8 @@ bool NewRpgBaseAction::SwAbgabeOrt(uint32 questId, std::vector<POIInfo>& poiInf
+     {
+         if (!(s.phaseMask & bot->GetPhaseMask()) || !SwAbgabeKarteErlaubt(bot, s.map))
+             continue;
++        if (SwFest::AbgabeRuht(bot, s.spawn, s.objekt))  // SW-902: der Jahrmarkt ist gerade woanders
++            continue;
+         // gleiche Karte nach Entfernung, andere Karten dahinter
+         float wert = s.map == bot->GetMapId() ? bot->GetDistance2d(s.x, s.y) : 1.0e7f + std::fabs(s.x) + std::fabs(s.y);
+         if (!best || wert < bestWert)
+diff --git a/src/Ai/World/Rpg/SwGasthaus.cpp b/src/Ai/World/Rpg/SwGasthaus.cpp
+index 0133087..80f4fb5 100644
+--- a/src/Ai/World/Rpg/SwGasthaus.cpp
++++ b/src/Ai/World/Rpg/SwGasthaus.cpp
+@@ -15,6 +15,7 @@
+ #include "SwSeelenfaden.h"
+ #include "SwSeelenfadenIntern.h"
+ #include "SwStadtgespraech.h"
++#include "SwFest.h"
+ #include "SwTrunksucht.h"
+ #include "NewRpgInfo.h"
+ #include "ObjectAccessor.h"
+@@ -356,6 +357,28 @@ namespace
+             {"Ich spar auf ein neues Schwert.", "Spar lieber auf ein Zimmer, die werden auch nicht billiger."},
+             {"Kennst du jemanden, der Arbeit hat?", "Frag den Wirt, der hört alles."},
+         };
++        // SW-902: läuft ein Fest, reden sie am Tisch zur Hälfte darüber und stoßen darauf an
++        if (SwFest::Gilt(bot) && urand(0, 1))
++        {
++            std::string const spruch = SwFest::Trinkspruch();
++            auto const feste = SwFest::Stube(bot);
++            Player* gegenueber = tisch[urand(0, uint32(tisch.size()) - 1)];
++            if (!spruch.empty() && urand(0, 3) == 0)
++            {
++                SwStadtgespraech::Sagen(bot, spruch);
++                bot->HandleEmoteCommand(EMOTE_ONESHOT_CHEER);
++                SwStadtgespraech::Sagen(gegenueber, Eins({"Prost!", "Darauf trink ich!", "Hoch die Krüge!"}));
++                gegenueber->HandleEmoteCommand(EMOTE_ONESHOT_CHEER);
++                return;
++            }
++            if (!feste.empty())
++            {
++                auto const& [auf, antworten] = feste[urand(0, uint32(feste.size()) - 1)];
++                SwStadtgespraech::Sagen(bot, auf);
++                SwStadtgespraech::Sagen(gegenueber, antworten[urand(0, uint32(antworten.size()) - 1)]);
++                return;
++            }
++        }
+         auto const& p = paare[urand(0, uint32(std::size(paare)) - 1)];
+         SwStadtgespraech::Sagen(bot, p[0]);
+         Player* antwort = tisch[urand(0, uint32(tisch.size()) - 1)];
+diff --git a/src/Ai/World/Rpg/SwSeelenfaden.cpp b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+index c3b60bc..975925c 100644
+--- a/src/Ai/World/Rpg/SwSeelenfaden.cpp
++++ b/src/Ai/World/Rpg/SwSeelenfaden.cpp
+@@ -6,6 +6,7 @@
+ #include "SwSeelenfaden.h"
+ #include "SwSeelenfadenIntern.h"
+ #include "SwWille.h"
++#include "SwFest.h"
+ #include "SwJetzt.h"
+ #include "SwSeelenfadenRegeln.h"
+ 
+@@ -1099,7 +1100,11 @@ namespace
+             GameEventMgr::GameEventDataMap const& ev = sGameEventMgr->GetEventMap();
+             if (eventId >= ev.size() || ev[eventId].HolidayId == HOLIDAY_NONE)
+                 return;
+-            std::string const text = ev[eventId].Description + " begann";
++            // SW-902: deutscher Name und nur echte Feste (kein Aufbau, kein Ruf zu den Waffen)
++            bool const swFest = SwFest::Aktiv();
++            std::string const text = swFest ? SwFest::Beginn(eventId) : ev[eventId].Description + " begann";
++            if (text.empty())
++                return;
+             for (auto const& [g, bot] : sRandomPlayerbotMgr.GetAllBots())
+                 if (bot && bot->IsInWorld() && sRandomPlayerbotMgr.IsRandomBot(bot))
+                     Erlebnis(bot, "fest", Gegenueber(), text);
+diff --git a/src/Ai/World/Rpg/SwStadtgespraech.cpp b/src/Ai/World/Rpg/SwStadtgespraech.cpp
+index b6509bb..7df456a 100644
+--- a/src/Ai/World/Rpg/SwStadtgespraech.cpp
++++ b/src/Ai/World/Rpg/SwStadtgespraech.cpp
+@@ -4,6 +4,8 @@
+ 
+ #include "SwStadtgespraech.h"
+ 
++#include "SwFest.h"
++
+ #include "AuctionHouseMgr.h"
+ #include "Bag.h"
+ #include "BroadcastHelper.h"
+@@ -823,6 +825,27 @@ namespace
+         return true;
+     }
+ 
++    // ---- SW-902: laufendes oder baldiges Fest (Schalter feste-feiern, Texte und Fakten aus SwFest)
++    bool Fest(Bau& b, Player* a, std::vector<Player*> const& andere, Ort const& /*o*/)
++    {
++        auto const zeilen = SwFest::Gespraech(a, andere.size());
++        if (zeilen.empty())
++            return false;
++        int const f = b.Eroeffne(a, zeilen[0].second);
++        int letzte = f;
++        for (size_t i = 1; i < zeilen.size(); ++i)
++        {
++            auto const& [wer, text] = zeilen[i];
++            if (wer > andere.size())
++                continue;
++            // Antworten hängen an der Eröffnung, der Dank an der letzten Antwort
++            int const s = b.Sag(wer ? andere[wer - 1] : a, text, wer ? 6 : 3, wer ? 30 : 10, wer ? f : letzte);
++            if (wer)
++                letzte = s;
++        }
++        return true;
++    }
++
+     // ---------------------------------------------------------------- Ablauf
+     using Gen = bool (*)(Bau&, Player*, std::vector<Player*> const&, Ort const&);
+     struct Wahl
+@@ -848,6 +871,8 @@ namespace
+                  {Gilde, 6}, {Handwerk, 5 * handwerk}, {Meinung, 12}, {Gruss, 12}, {Lebenslage, 8}};
+         else
+             w = {{Questfrage, 35}, {Gruppe, 12 * gruppe}, {Meinung, 12}, {Gruss, 15}, {Lebenslage, 6}, {Preis, 5}};
++        if (SwFest::Gilt(a))  // SW-902
++            w.push_back({Fest, o.stadt ? 18u : 10u});
+         for (uint32 versuch = 0; versuch < 4 && !w.empty(); ++versuch)
+         {
+             uint32 summe = 0;
+diff --git a/src/Ai/World/Rpg/SwFest.cpp b/src/Ai/World/Rpg/SwFest.cpp
+new file mode 100644
+index 0000000..1ce4473
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwFest.cpp
+@@ -0,0 +1,1350 @@
++/*
++ * Silberwacht SW-902: Bots feiern laufende Feste. Beschreibung im Kopf von SwFest.h.
++ */
++
++#include "SwFest.h"
++
++#include "SwBotAuction.h"
++#include "SwLebensglut.h"
++#include "SwSchiff.h"
++#include "SwStadtgespraech.h"
++#include "NewRpgInfo.h"
++#include "SwTrunksucht.h"
++#include "SwVerbindlichkeitHaken.h"
++
++#include "CellImpl.h"
++#include "DBCStores.h"
++#include "GameEventMgr.h"
++#include "GameTime.h"
++#include "GridNotifiers.h"
++#include "GridNotifiersImpl.h"
++#include "Log.h"
++#include "MapMgr.h"
++#include "ObjectAccessor.h"
++#include "ObjectMgr.h"
++#include "Opcodes.h"
++#include "Player.h"
++#include "PlayerbotAI.h"
++#include "PlayerbotAIConfig.h"
++#include "Playerbots.h"
++#include "QuestDef.h"
++#include "QuestPackets.h"
++#include "Random.h"
++#include "RandomPlayerbotMgr.h"
++#include "ScriptMgr.h"
++#include "SwSchalter.h"
++#include "World.h"
++#include "WorldSession.h"
++#include "WorldSessionMgr.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cmath>
++#include <ctime>
++#include <iterator>
++#include <list>
++#include <memory>
++#include <mutex>
++#include <set>
++#include <unordered_map>
++#include <unordered_set>
++
++namespace
++{
++    uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
++
++    uint32 U(char const* key, uint32 def)
++    {
++        return SwBotAuction::Einstellung((std::string("Lebensglut.Fest.") + key).c_str(), def);
++    }
++
++    tm Ortszeit(time_t t)
++    {
++        tm lt{};
++        localtime_r(&t, &lt);
++        return lt;
++    }
++
++    std::string Eins(std::vector<std::string> const& l) { return l[urand(0, uint32(l.size()) - 1)]; }
++
++    // ---------------------------------------------------------------- Feste
++    // Was man auf dem Fest macht – nur Spaßzauber ohne Schaden (Spell.dbc geprüft 01.01.2027)
++    enum Spiel : uint8
++    {
++        SPIEL_KEINS = 0,
++        SPIEL_SCHNEEBALL,  // 21343 auf Mitspieler, mit Rückwurf
++        SPIEL_FEUERWERK,   // 6668, 11540–11544 über sich selbst
++        SPIEL_ROSEN,       // 27571 auf Mitspieler
++        SPIEL_BLUMEN,      // 45417 auf Mitspieler
++        SPIEL_KOSTUEM,     // Verkleidung der Schlotternächte (ohne Fledermaus und Irrwisch: die ändern das Tempo)
++        SPIEL_ESSEN,       // Krug heben, essen (Geste)
++    };
++
++    struct FestArt
++    {
++        uint32 feiertag;      // HolidayIds
++        char const* name;
++        char const* auf;      // „feiert … in Orgrimmar“
++        char const* was;      // ein Satzstück für den Chat
++        bool platz;           // Festplätze besuchen
++        char const* frage[3];
++        char const* antwort[4];
++        char const* ruf[4];   // /s am Festplatz
++        Spiel spiel;
++    };
++
++    FestArt const FESTE[] = {
++        {141, "Winterhauch", "das Winterhauchfest", "Großvater Winter verteilt Geschenke, überall stehen geschmückte Bäume",
++         true,
++         {"wer war schon bei Großvater Winter?", "was habt ihr so zu Winterhauch bekommen?", "frohes Winterhauch euch allen!"},
++         {"frohes Winterhauch!", "jo, war schon da", "muss ich noch hin", "nur Krempel bekommen, wie jedes Jahr ^^"},
++         {"Frohes Winterhauch!", "Was für ein schöner Baum!", "Auf Großvater Winter!", "Hat jemand Plätzchen übrig?"}, SPIEL_SCHNEEBALL},
++        {374, "Dunkelmond-Jahrmarkt", "den Dunkelmond-Jahrmarkt", "Händler, Lose, Kanone und Schausteller auf einer Wiese",
++         true,
++         {"wer kommt mit auf den Jahrmarkt?", "lohnt sich der Dunkelmond-Jahrmarkt?", "hat schon wer die Kanone auf dem Jahrmarkt probiert?"},
++         {"klar, da geht man hin", "war schon, ganz nett", "zu viele Leute für mich", "nur wegen der Lose ^^"},
++         {"Hereinspaziert!", "Noch ein Los, diesmal klappt's!", "Habt ihr die Kanone gesehen?", "Auf den Jahrmarkt!"}, SPIEL_FEUERWERK},
++        {327, "Mondfest", "das Mondfest", "man ehrt die Urahnen, es gibt Feuerwerk", true,
++         {"wie viele Urahnen habt ihr schon besucht?", "wer swkt sich das Feuerwerk beim Mondfest an?", "schönes Mondfest euch!"},
++         {"erst einen", "schönes Mondfest!", "bin dabei", "lauf grad die Urahnen ab"},
++         {"Ehre den Urahnen!", "Seht euch das Feuerwerk an!", "Schönes Mondfest!", "Auf ein gutes neues Jahr!"}, SPIEL_FEUERWERK},
++        {423, "Liebe liegt in der Luft", "das Fest Liebe liegt in der Luft", "in den Städten riecht es nach Parfüm, es gibt Geschenke für Verliebte", true,
++         {"riecht das hier überall nach Parfüm?", "wer verschenkt was zu Liebe liegt in der Luft?", "schon jemand Liebesbriefe bekommen?"},
++         {"nur Rechnungen", "hihi", "nee, du?", "viel zu kitschig"},
++         {"Ach, die Liebe!", "Wem schenk ich das bloß?", "Hier riecht's aber gut.", "Alles voller Herzchen …"}, SPIEL_ROSEN},
++        {181, "Nobelgarten", "das Nobelgartenfest", "es werden bunte Eier gesucht", true,
++         {"wo liegen die meisten Eier?", "wer sucht noch Eier zu Nobelgarten?", "frohen Nobelgarten!"},
++         {"in den Startdörfern", "alle schon weg ^^", "frohen Nobelgarten!", "hab erst drei"},
++         {"Da, ein Ei!", "Frohen Nobelgarten!", "Wer hat die Eier so gut versteckt?", "Das war meins!"}, SPIEL_BLUMEN},
++        {201, "Kinderwoche", "die Kinderwoche", "Waisenkinder werden durch die Welt geführt", false,
++         {"nimmt jemand ein Waisenkind mit in der Kinderwoche?", "süß, die Kinder in der Stadt grad", "wer macht die Kinderwoche?"},
++         {"gute Sache", "ich nicht, zu gefährlich draußen", "vielleicht", "die wollen nur Eis"},
++         {nullptr, nullptr, nullptr, nullptr}, SPIEL_KEINS},
++        {341, "Sonnenwendfest", "das Sonnenwendfest", "überall brennen Freudenfeuer, man tanzt um den Maibaum", true,
++         {"wer tanzt mit ums Feuer?", "wie viele Feuer habt ihr schon geehrt?", "schönes Sonnenwendfest!"},
++         {"bin dabei!", "erst zwei", "schönes Fest!", "ist mir zu heiß ^^"},
++         {"Ehrt die Flamme!", "Kommt, tanzt mit!", "Was für ein Feuer!", "Auf den Sommer!"}, SPIEL_BLUMEN},
++        {321, "Erntedankfest", "das Erntedankfest", "man gedenkt der Helden und isst gut", true,
++         {"wer war schon beim Erntedankfest?", "gibts beim Erntedank noch was zu essen?", "schönen Erntedank!"},
++         {"jo, lecker", "schönen Erntedank!", "ich geh später", "bin noch satt"},
++         {"Auf die gefallenen Helden!", "Greift zu, es ist genug da!", "Schönen Erntedank!", "So satt war ich lange nicht."}, SPIEL_ESSEN},
++        {324, "Schlotternächte", "die Schlotternächte", "Kürbisse, Masken und Süßes oder Saures beim Gastwirt", true,
++         {"wer verkleidet sich zu den Schlotternächten?", "was gibts beim Gastwirt, Süßes oder Saures?", "schon den Weidenmann gesehen?"},
++         {"Saures, war ein Frosch", "ich bin gruselig genug ^^", "Süßes!", "bäh, Masken"},
++         {"Buh!", "Süßes oder Saures!", "Schöne Maske. Ach, keine?", "Hört ihr das auch?"}, SPIEL_KOSTUEM},
++        {372, "Braufest", "das Braufest", "Bier, Brezeln und Widderrennen", true,
++         {"wer kommt mit zum Braufest?", "welches Bier ist das beste auf dem Braufest?", "Prost allerseits!"},
++         {"Prost!", "Donnerbräu, klar", "bin schon da *hicks*", "nur wegen der Brezeln"},
++         {"Prost!", "Noch eine Runde!", "Auf die Braumeister!", "Wo ist mein Krug?"}, SPIEL_ESSEN},
++        {404, "Pilgerfreuden", "das Fest der Pilgerfreuden", "gedeckte Tafeln vor den Städten", true,
++         {"wer teilt den Truthahn?", "schon an der Tafel gewesen?", "schöne Pilgerfreuden!"},
++         {"hab Hunger", "schöne Pilgerfreuden!", "jo, satt", "komme gleich"},
++         {"Reicht mal die Soße!", "Guten Appetit!", "Schöne Pilgerfreuden!", "Ist noch Kuchen da?"}, SPIEL_ESSEN},
++    };
++
++    FestArt const* Art(uint32 feiertag)
++    {
++        if (feiertag == 375 || feiertag == 376)
++            feiertag = 374;
++        if (feiertag == 335)
++            feiertag = 423;
++        for (FestArt const& f : FESTE)
++            if (f.feiertag == feiertag)
++                return &f;
++        return nullptr;
++    }
++
++    // ---------------------------------------------------------------- Gasthaus
++    // Wirtshausgespräche in der Sprache der Stube (nicht der Handelschat-Ton aus FESTE)
++    struct StubenArt
++    {
++        uint32 feiertag;
++        char const* auf[4];
++        char const* antwort[4];  // gleiche Stelle wie auf
++        char const* spruch;
++    };
++
++    StubenArt const STUBE[] = {
++        {141, {"Großvater Winter hat mir ein Paket gegeben. Ich trau mich gar nicht, es aufzumachen.", "Wer hat mir vorhin den Schneeball in den Nacken geworfen?",
++               "Bei diesem Wetter gehört man an den Kamin, mit einem Krug in der Hand.", "Was schenkt man eigentlich einem Zwerg zu Winterhauch?"},
++         {"Frohes Winterhauch, mein Freund!", "Das war ich nicht. Ehrlich nicht!", "Hauptsache, es ist warm und das Bier fließt.", "Socken. Es sind doch immer Socken."},
++         "Auf Großvater Winter!"},
++        {374, {"Auf dem Jahrmarkt haben sie mich aus einer Kanone geschossen!", "Ich hab mein ganzes Silber in Lose gesteckt.",
++               "Diese Wahrsagerin auf dem Jahrmarkt ist mir nicht geheuer.", "Der Dunkelmond-Jahrmarkt ist da. Wer kommt morgen mit?"},
++         {"Und du bist in einem Stück gelandet? Respekt!", "Silas Dunkelmond hat noch jeden um sein Gold gebracht.", "Mir hat sie ein langes Leben versprochen. Darauf trink ich!", "Ich bin dabei, aber nur zum Zuschauen."},
++         "Auf Silas Dunkelmond und seine Gaukler!"},
++        {327, {"Ich hab heute einem Urahnen die Ehre erwiesen.", "Habt ihr das Feuerwerk gesehen? Der ganze Himmel war bunt!",
++               "Meine Großmutter hat zum Mondfest immer Geschichten erzählt.", "Zum Mondfest denkt man an die, die nicht mehr da sind."},
++         {"Ehre den Urahnen.", "Ich seh jetzt noch Funken.", "Erzähl! Die Nacht ist lang.", "Dann lasst uns auf sie trinken."},
++         "Auf die Urahnen!"},
++        {423, {"In der ganzen Stadt riecht es nach Parfüm. Selbst die Wachen duften!", "Ich hab einen Liebesbrief bekommen. Ohne Namen.",
++               "Wem schenkt ihr dieses Jahr Blumen?", "Die Liebe liegt in der Luft, sagen sie. Ich rieche nur Bier."},
++         {"So ein Kitsch. Noch einen Krug, bitte.", "Der war bestimmt für mich gedacht.", "Dem Wirt. Der hat mich nie enttäuscht.", "Dann passt ja alles zusammen!"},
++         "Auf die Liebe!"},
++        {181, {"Ich such schon den ganzen Tag bunte Eier. Mein Rücken!", "Unter meinem Stuhl lag eben ein Ei. Ein bemaltes!",
++               "Die Kinder haben mir alle Eier vor der Nase weggeschnappt."},
++         {"Ich hab drei gefunden. Zwei hab ich gegessen.", "Iss es, bevor es jemand anderes tut.", "Du musst früher aufstehen.", nullptr},
++         "Auf den Nobelgarten!"},
++        {201, {"Überall laufen die Waisenkinder mit ihren Begleitern herum. Da wird einem warm ums Herz.", "Ein kleines Waisenkind hat mich heute gefragt, ob ich ein Held bin.",
++               "Zur Kinderwoche sollte jeder etwas für die Kleinen geben."},
++         {"Die Kleinen haben genug durchgemacht.", "Und was hast du gesagt?", "Darauf trink ich. Die Kinder bekommen Milch.", nullptr},
++         "Auf die Kinder!"},
++        {341, {"Ich hab um das Freudenfeuer getanzt, bis mir die Stiefel qualmten.", "Wart ihr schon am Feuer? Heute Nacht schläft doch keiner.",
++               "Die längsten Tage, die kürzesten Nächte. So mag ich das."},
++         {"Deshalb riecht es hier so verbrannt!", "Nach diesem Krug geh ich hin.", "Ehrt die Flamme!", nullptr},
++         "Auf die Flamme!"},
++        {321, {"Zum Erntedank hab ich gegessen, bis der Gürtel riss.", "Ich war bei den Gräbern der alten Helden.", "Der Wirt hat zum Erntedank ordentlich aufgetischt!"},
++         {"Dann passt ja jetzt noch ein Krug rein.", "Man soll sie nicht vergessen.", "Greift zu, solange etwas da ist!", nullptr},
++         "Auf die Ernte und die Gefallenen!"},
++        {324, {"Der Wirt verteilt Süßes. Oder Saures, je nach Laune.", "Habt ihr gehört? Der kopflose Reiter soll wieder umgehen.", "Ist das eine Maske, oder siehst du immer so aus?"},
++         {"Mich hat er in etwas Haariges verwandelt!", "Hör auf, ich muss heute noch allein nach Hause.", "Sehr witzig. Du zahlst die nächste Runde.", nullptr},
++         "Auf die Schlotternächte, und dass wir sie überleben!"},
++        {372, {"Auf dem Braufest gibt es besseres Bier als hier. Sagt das nicht dem Wirt!", "Ich bin heute auf einem Widder geritten. Glaub ich.", "Wie viele Krüge hattest du schon auf dem Braufest?"},
++         {"Zu spät, er hat dich gehört.", "Das war kein Widder, das war der Wachmann.", "Ich hab aufgehört zu zählen.", nullptr},
++         "Auf die Braumeister!"},
++        {404, {"Die Tafeln vor der Stadt biegen sich. Ich kann nicht mehr.", "Wer hat den letzten Kuchen von der Tafel genommen?", "Zu den Pilgerfreuden sitzt man mit Fremden am Tisch und steht als Freund auf."},
++         {"Für ein Bier ist immer Platz.", "Kuchen? Welcher Kuchen? *wischt sich den Mund ab*", "Schön gesagt. Prost!", nullptr},
++         "Auf volle Teller!"},
++    };
++
++    StubenArt const* Stubenart(FestArt const* art)
++    {
++        for (StubenArt const& s : STUBE)
++            if (art && s.feiertag == art->feiertag)
++                return &s;
++        return nullptr;
++    }
++
++    // Ereignis → Fest; Aufbau-Ereignisse des Jahrmarkts (HolidayStage 1, „Building“) sind noch kein Fest
++    FestArt const* FestVon(uint16 id, GameEventData const& e)
++    {
++        if (id == 23 || id == 71 || id == 77 || id == 70 || id == 91)
++            return nullptr;
++        return e.HolidayId == HOLIDAY_NONE ? nullptr : Art(uint32(e.HolidayId));
++    }
++
++    // ---------------------------------------------------------------- Lage (unveränderlich, Welt-Thread baut)
++    struct Punkt
++    {
++        uint32 map = 0;
++        float x = 0.0f, y = 0.0f, z = 0.0f;
++        uint8 seiten = 0;   // 1 Allianz, 2 Horde (Zone und Gesinnung)
++        uint32 zone = 0;
++        uint8 stufe = 0;    // Gebietsstufe, Hauptstadt 0
++    };
++
++    struct Platz
++    {
++        Punkt p;
++        size_t fest = 0;
++        std::string name;
++        std::vector<Punkt> leute;
++    };
++
++    struct Laufend
++    {
++        uint16 id = 0;
++        FestArt const* art = nullptr;
++        uint32 ende = 0;
++    };
++
++    struct QuestOrte
++    {
++        std::vector<Punkt> geber, nehmer;
++    };
++
++    struct Lage
++    {
++        std::vector<Laufend> feste;
++        FestArt const* bald = nullptr;
++        uint32 baldAb = 0;
++        std::vector<Platz> plaetze;
++        std::unordered_map<uint32, QuestOrte> quests;     // machbare Quest mit offenem Abgeber
++        std::unordered_set<uint32> ruhtKreatur, ruhtObjekt;  // Spawns von Ereignissen, die gerade nicht laufen
++    };
++
++    std::mutex g_lMx;
++    std::shared_ptr<Lage const> g_lage;
++    std::atomic<bool> g_aktiv{false};
++
++    std::shared_ptr<Lage const> Stand()
++    {
++        std::lock_guard<std::mutex> lock(g_lMx);
++        return g_lage;
++    }
++
++    // Quests, die ein Bot wirklich schafft: hingehen, reden, mitgegebenen Gegenstand abliefern
++    bool Festquest(Quest const* q)
++    {
++        switch (-q->GetZoneOrSort())
++        {
++            case QUEST_SORT_SEASONAL:
++            case QUEST_SORT_SPECIAL:
++            case QUEST_SORT_DARKMOON_FAIRE:
++            case QUEST_SORT_LUNAR_FESTIVAL:
++            case QUEST_SORT_MIDSUMMER:
++            case QUEST_SORT_BREWFEST:
++            case QUEST_SORT_NOBLEGARDEN:
++            case QUEST_SORT_LOVE_IS_IN_THE_AIR:
++                return true;
++            default:
++                return false;
++        }
++    }
++
++    bool Machbar(Quest const* q)
++    {
++        if (!q || !Festquest(q) || q->IsRepeatable() || q->IsDailyOrWeekly() || q->IsMonthly() || q->GetType() != 0 ||
++            q->GetSuggestedPlayers() >= 2 || q->HasSpecialFlag(QUEST_SPECIAL_FLAGS_EXPLORATION_OR_EVENT) ||
++            q->HasSpecialFlag(QUEST_SPECIAL_FLAGS_TIMED) || q->HasSpecialFlag(QUEST_SPECIAL_FLAGS_PLAYER_KILL) ||
++            q->GetRewOrReqMoney() < 0)
++            return false;
++        for (int32 const ziel : q->RequiredNpcOrGo)
++            if (ziel)
++                return false;
++        for (uint32 const gegenstand : q->RequiredItemId)
++            if (gegenstand && gegenstand != q->GetSrcItemId())
++                return false;
++        // feindliche Sonnenwendfeuer löschen: macht den Bot zum PvP-Ziel
++        uint32 const id = q->GetQuestId();
++        return !(id == 11580 || id == 11581 || (id >= 11732 && id <= 11787) || (id >= 11799 && id <= 11803));
++    }
++
++    bool KarteOffen(uint32 map)
++    {
++        uint32 const maxStufe = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
++        if (map == 530 && maxStufe <= 60)
++            return false;
++        if (map == 571 && maxStufe <= 70)
++            return false;
++        auto const& maps = sPlayerbotAIConfig.RandomBotMaps;
++        return std::find(maps.begin(), maps.end(), map) != maps.end();
++    }
++
++    // Ort eines Spawns mit Fraktion und Stufe; seiten 0 = für niemanden
++    Punkt PunktVon(uint32 map, uint32 phase, float x, float y, float z, uint32 fraktion)
++    {
++        Punkt p{map, x, y, z, 3, 0, 0};
++        if (!KarteOffen(map) || !(phase & PHASEMASK_NORMAL))
++        {
++            p.seiten = 0;
++            return p;
++        }
++        if (FactionTemplateEntry const* f = fraktion ? sFactionTemplateStore.LookupEntry(fraktion) : nullptr)
++        {
++            if (f->hostileMask & (FACTION_MASK_ALLIANCE | FACTION_MASK_PLAYER))
++                p.seiten &= ~1;
++            if (f->hostileMask & (FACTION_MASK_HORDE | FACTION_MASK_PLAYER))
++                p.seiten &= ~2;
++        }
++        p.zone = sMapMgr->GetZoneId(PHASEMASK_NORMAL, map, x, y, z);
++        if (AreaTableEntry const* a = sAreaTableStore.LookupEntry(p.zone))
++        {
++            if (a->team == 2)
++                p.seiten &= ~2;
++            else if (a->team == 4)
++                p.seiten &= ~1;
++            if (!(a->flags & AREA_FLAG_CAPITAL))
++            {
++                uint32 const gebiet = sMapMgr->GetAreaId(PHASEMASK_NORMAL, map, x, y, z);
++                AreaTableEntry const* g = gebiet ? sAreaTableStore.LookupEntry(gebiet) : nullptr;
++                int32 const stufe = g && g->area_level > 0 ? g->area_level : a->area_level;
++                p.stufe = uint8(std::clamp<int32>(stufe, 0, 80));
++            }
++        }
++        return p;
++    }
++
++    float Abstand2d(Punkt const& a, Punkt const& b) { return std::hypot(a.x - b.x, a.y - b.y); }
++
++    std::set<uint16> g_stand;  // aktive Ereignisse beim letzten Bau (nur Welt-Thread)
++    uint32 g_gebautAm = 0;
++
++    void LageBauen(uint32 jetzt)
++    {
++        auto neu = std::make_shared<Lage>();
++        GameEventMgr::GameEventDataMap const& ev = sGameEventMgr->GetEventMap();
++        GameEventMgr::ActiveEvents const& aktiv = sGameEventMgr->GetActiveEventList();
++
++        for (uint16 const id : aktiv)
++            if (id < ev.size())
++                if (FestArt const* art = FestVon(id, ev[id]))
++                    neu->feste.push_back({id, art, jetzt + sGameEventMgr->NextCheck(id)});
++
++        // nächstes Fest in den kommenden drei Tagen; Ereignisse späterer Zeitalter stoppt SW_Ereignisse_Zeitalter.lua
++        uint32 const maxStufe = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
++        for (uint16 id = 1; id < ev.size(); ++id)
++        {
++            if (aktiv.count(id) || !ev[id].isValid() || (maxStufe <= 60 && (id == 3 || id == 24)) ||
++                (maxStufe <= 70 && id == 26))
++                continue;
++            FestArt const* art = FestVon(id, ev[id]);
++            if (!art || ev[id].End < time_t(jetzt))
++                continue;
++            uint32 const in = sGameEventMgr->NextCheck(id);
++            if (in < 3 * DAY && (!neu->bald || jetzt + in < neu->baldAb))
++            {
++                neu->bald = art;
++                neu->baldAb = jetzt + in;
++            }
++        }
++
++        // Spawns ruhender Ereignisse (obere Hälfte der Listen = „da, solange das Ereignis läuft“)
++        size_t const n = ev.size();
++        std::unordered_set<uint32> offen[2];
++        auto const& kreaturen = sGameEventMgr->GameEventCreatureGuids;
++        auto const& objekte = sGameEventMgr->GameEventGameobjectGuids;
++        for (uint16 id = 1; id < n; ++id)
++        {
++            size_t const i = n + id - 1;
++            bool const laeuft = aktiv.count(id) != 0;
++            if (i < kreaturen.size())
++                for (auto const g : kreaturen[i])
++                    (laeuft ? offen[0] : neu->ruhtKreatur).insert(uint32(g));
++            if (i < objekte.size())
++                for (auto const g : objekte[i])
++                    (laeuft ? offen[1] : neu->ruhtObjekt).insert(uint32(g));
++        }
++        for (uint32 const g : offen[0])
++            neu->ruhtKreatur.erase(g);
++        for (uint32 const g : offen[1])
++            neu->ruhtObjekt.erase(g);
++
++        if (!neu->feste.empty())
++        {
++            // Festplätze: freundliche Leute des Ereignisses (Händler, Questgeber, Gesprächige) dicht beieinander
++            for (size_t f = 0; f < neu->feste.size(); ++f)
++            {
++                if (!neu->feste[f].art->platz)
++                    continue;
++                size_t const i = n + neu->feste[f].id - 1;
++                if (i >= kreaturen.size())
++                    continue;
++                for (auto const g : kreaturen[i])
++                {
++                    CreatureData const* d = sObjectMgr->GetCreatureData(g);
++                    CreatureTemplate const* t = d ? sObjectMgr->GetCreatureTemplate(d->id) : nullptr;
++                    if (!t || !((t->npcflag | d->npcflag) &
++                                (UNIT_NPC_FLAG_GOSSIP | UNIT_NPC_FLAG_QUESTGIVER | UNIT_NPC_FLAG_VENDOR)))
++                        continue;
++                    Punkt const p = PunktVon(d->mapid, d->phaseMask, d->posX, d->posY, d->posZ, t->faction);
++                    if (!p.seiten)
++                        continue;
++                    Platz* ort = nullptr;
++                    for (Platz& o : neu->plaetze)
++                        if (o.fest == f && o.p.map == p.map && std::fabs(o.p.z - p.z) < 25.0f && Abstand2d(o.p, p) < 90.0f)
++                        {
++                            ort = &o;
++                            break;
++                        }
++                    if (!ort)
++                    {
++                        Platz o;
++                        o.p = p;
++                        o.fest = f;
++                        o.name = PlayerbotAI::GetLocalizedAreaName(sAreaTableStore.LookupEntry(p.zone));
++                        neu->plaetze.push_back(std::move(o));
++                        ort = &neu->plaetze.back();
++                    }
++                    ort->leute.push_back(p);
++                    ort->p.seiten |= p.seiten;
++                }
++            }
++
++            // Quests: offene Geber und Abgeber (auch ständige NPCs wie Historiker Karnik)
++            std::unordered_map<uint32, std::vector<std::pair<uint32, bool>>> kr, ob;  // Eintrag → (Quest, nimmt ab)
++            auto sammle = [](QuestRelations const& rel, bool nimmt, auto& ziel)
++            {
++                for (auto const& [eintrag, quest] : rel)
++                    if (Machbar(sObjectMgr->GetQuestTemplate(quest)))
++                        ziel[eintrag].push_back({quest, nimmt});
++            };
++            sammle(*sObjectMgr->GetCreatureQuestRelationMap(), false, kr);
++            sammle(*sObjectMgr->GetCreatureQuestInvolvedRelationMap(), true, kr);
++            sammle(*sObjectMgr->GetGOQuestRelationMap(), false, ob);
++            sammle(*sObjectMgr->GetGOQuestInvolvedRelationMap(), true, ob);
++            auto eintragen = [&neu](std::vector<std::pair<uint32, bool>> const& liste, Punkt const& p)
++            {
++                if (p.seiten)
++                    for (auto const& [quest, nimmt] : liste)
++                        (nimmt ? neu->quests[quest].nehmer : neu->quests[quest].geber).push_back(p);
++            };
++            for (auto const& [spawn, d] : sObjectMgr->GetAllCreatureData())
++                if (auto it = kr.find(d.id); it != kr.end() && !neu->ruhtKreatur.count(uint32(spawn)))
++                    if (CreatureTemplate const* t = sObjectMgr->GetCreatureTemplate(d.id))
++                        eintragen(it->second, PunktVon(d.mapid, d.phaseMask, d.posX, d.posY, d.posZ, t->faction));
++            for (auto const& [spawn, d] : sObjectMgr->GetAllGOData())
++                if (auto it = ob.find(d.id); it != ob.end() && !neu->ruhtObjekt.count(uint32(spawn)))
++                    eintragen(it->second, PunktVon(d.mapid, d.phaseMask, d.posX, d.posY, d.posZ, 0));
++            for (auto it = neu->quests.begin(); it != neu->quests.end();)
++                it = it->second.nehmer.empty() ? neu->quests.erase(it) : std::next(it);
++        }
++
++        std::string namen;
++        for (Laufend const& f : neu->feste)
++            namen += (namen.empty() ? "" : ", ") + std::string(f.art->name);
++        LOG_INFO("playerbots", "[SW Fest] Lage: {} – {} Festplätze, {} machbare Quests{}", namen.empty() ? "kein Fest" : namen,
++                 neu->plaetze.size(), neu->quests.size(),
++                 neu->bald ? std::string(", bald ") + neu->bald->name : std::string());
++        std::lock_guard<std::mutex> lock(g_lMx);
++        g_lage = std::move(neu);
++    }
++
++    // „heute“, „morgen“ oder „am/zum 3. Januar“
++    std::string Tag(uint32 zeit, char const* vor)
++    {
++        static char const* const MONAT[] = {"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August",
++                                            "September", "Oktober", "November", "Dezember"};
++        uint32 const jetzt = Now();
++        tm const heute = Ortszeit(time_t(jetzt)), dann = Ortszeit(time_t(zeit)), morgen = Ortszeit(time_t(jetzt + DAY));
++        if (dann.tm_yday == heute.tm_yday && dann.tm_year == heute.tm_year)
++            return "heute";
++        if (dann.tm_yday == morgen.tm_yday && dann.tm_year == morgen.tm_year)
++            return "morgen";
++        return std::string(vor) + " " + std::to_string(dann.tm_mday) + ". " + MONAT[dann.tm_mon];
++    }
++
++    uint8 Seite(Player const* p) { return p->GetTeamId() == TEAM_ALLIANCE ? 1 : 2; }
++
++    bool Passt(Player* bot, Punkt const& p)
++    {
++        return (p.seiten & Seite(bot)) && uint32(p.stufe) <= uint32(bot->GetLevel()) + 3;
++    }
++
++    // ---------------------------------------------------------------- Besuche
++    struct Besuch
++    {
++        ObjectGuid guid;
++        uint32 seit = 0;         // Aufbruch bzw. Ankunft
++        uint32 bis = 0;          // Ende am Platz (ab Ankunft)
++        bool da = false;
++        Punkt ziel;
++        size_t platz = SIZE_MAX;  // Index in der Lage (nur fürs Zählen), SIZE_MAX = Questziel
++        FestArt const* art = nullptr;
++        std::string ort;
++        uint32 quest = 0;
++        std::vector<uint32> versucht;  // Quest * 2, +1 = Abgabe
++        uint32 gesteAb = 0, rufAb = 0, wechselAb = 0, spielAb = 0;
++    };
++
++    std::mutex g_fMx;
++    std::unordered_map<uint32, Besuch> g_besuch;      // Low-GUID → Besuch
++    std::unordered_map<uint32, uint32> g_wurfAb;      // Low-GUID → nächste Entscheidung
++    std::unordered_set<uint32> g_erzwungen;           // Konsole „fest los“
++    uint32 g_naechsterTakt = 0, g_naechsterSchalter = 0, g_naechsteStunde = 0;
++    std::atomic<uint32> g_besuche{0}, g_ankunft{0}, g_questziele{0}, g_aufgegeben{0}, g_bereinigt{0};
++
++    // nächstes lohnendes Questziel: erst Fertiges abgeben, dann Neues holen. nur = höchstens so weit weg (yd)
++    bool QuestZiel(Player* bot, Lage const& l, std::vector<uint32> const& versucht, float nur, Punkt& ziel, uint32& quest)
++    {
++        float beste = nur;
++        bool fertig = false;
++        for (auto const& [id, orte] : l.quests)
++        {
++            QuestStatus const st = bot->GetQuestStatus(id);
++            bool const abgeben = st == QUEST_STATUS_COMPLETE;
++            if (std::find(versucht.begin(), versucht.end(), id * 2 + abgeben) != versucht.end())
++                continue;
++            if (!abgeben && (fertig || st != QUEST_STATUS_NONE || orte.geber.empty()))
++                continue;
++            Quest const* q = sObjectMgr->GetQuestTemplate(id);
++            if (!q || (abgeben ? !bot->CanRewardQuest(q, false)
++                               : (!bot->CanTakeQuest(q, false) || !bot->CanAddQuest(q, false) ||
++                                  int32(bot->GetQuestLevel(q)) > int32(bot->GetLevel()) + 3)))
++                continue;
++            for (Punkt const& p : abgeben ? orte.nehmer : orte.geber)
++            {
++                if (p.map != bot->GetMapId() || !Passt(bot, p))
++                    continue;
++                float const weit = bot->GetExactDist2d(p.x, p.y);
++                if ((abgeben && !fertig && weit < nur) || weit < beste)
++                {
++                    fertig = fertig || abgeben;
++                    beste = weit;
++                    ziel = p;
++                    quest = id;
++                }
++            }
++        }
++        return quest != 0;
++    }
++
++    // Festplatz nach Größe und Nähe; volle Plätze fallen weg (belegt = Besucher je Platz)
++    size_t PlatzWahl(Player* bot, Lage const& l, std::unordered_map<size_t, uint32> const& belegt, float maxWeg)
++    {
++        uint32 const proOrt = U("ProOrt", 20);
++        std::vector<std::pair<size_t, float>> wahl;
++        float summe = 0.0f;
++        for (size_t i = 0; i < l.plaetze.size(); ++i)
++        {
++            Platz const& o = l.plaetze[i];
++            if (o.p.map != bot->GetMapId() || !Passt(bot, o.p))
++                continue;
++            auto b = belegt.find(i);
++            float const weit = bot->GetExactDist2d(o.p.x, o.p.y);
++            if ((b != belegt.end() && b->second >= proOrt) || weit > maxWeg)
++                continue;
++            float const w = float(std::min<size_t>(o.leute.size(), 12)) / (1.0f + weit / 1500.0f);
++            wahl.push_back({i, w});
++            summe += w;
++        }
++        float r = frand(0.0f, summe);
++        for (auto const& [i, w] : wahl)
++            if ((r -= w) <= 0.0f)
++                return i;
++        return wahl.empty() ? SIZE_MAX : wahl.back().first;
++    }
++
++    // Einladungen ohne Gutschein (vor SW-902 zerstört) aufgeben – der Ausrufer gibt sie neu aus
++    void Bereinigen(Player* bot)
++    {
++        for (uint8 i = 0; i < MAX_QUEST_LOG_SIZE; ++i)
++        {
++            uint32 const id = bot->GetQuestSlotQuestId(i);
++            Quest const* q = id ? sObjectMgr->GetQuestTemplate(id) : nullptr;
++            if (!q || !q->GetSrcItemId() || bot->GetQuestStatus(id) != QUEST_STATUS_INCOMPLETE || !Machbar(q) ||
++                q->RequiredItemId[0] != q->GetSrcItemId() || bot->HasItemCount(q->GetSrcItemId(), 1, true))
++                continue;
++            WorldPacket packet(CMSG_QUESTLOG_REMOVE_QUEST);
++            packet << i;
++            WorldPackets::Quest::QuestLogRemoveQuest weg(std::move(packet));
++            weg.Read();
++            bot->GetSession()->HandleQuestLogRemoveQuest(weg);
++            ++g_bereinigt;
++        }
++    }
++
++    void Hingehen(NewRpgInfo& info, Punkt const& p) { info.ChangeToGoCamp(WorldPosition(p.map, p.x, p.y, p.z)); }
++
++    bool Tanzt(Player* bot) { return bot->GetUInt32Value(UNIT_NPC_EMOTESTATE) == EMOTE_STATE_DANCE; }
++
++    // ---------------------------------------------------------------- Takt (Welt-Thread)
++    bool Zuhoerer(Player* bot)
++    {
++        for (auto const& [id, s] : sWorldSessionMgr->GetAllSessions())
++            if (Player* p = s ? s->GetPlayer() : nullptr; p && p->IsInWorld() && IsRealPlayer(p) && p->IsWithinDistInMap(bot, 40.0f))
++                return true;
++        return false;
++    }
++
++    bool Spielbereit(Player* p)
++    {
++        return p && p->IsInWorld() && p->IsAlive() && !p->IsInCombat() && !p->IsInFlight() && !p->IsBeingTeleported() &&
++               !p->HasStealthAura() && !p->HasInvisibilityAura() && !p->IsGameMaster() && !p->duel &&
++               !p->IsNonMeleeSpellCast(false);
++    }
++
++    std::unordered_map<uint32, uint32> g_schonzeit;  // echter Spieler → frühestens wieder Ziel (nur Welt-Thread)
++    struct Rueckwurf
++    {
++        ObjectGuid wer, auf;
++        uint32 wann = 0;
++    };
++    std::vector<Rueckwurf> g_rueck;  // nur Welt-Thread
++
++    // Mitspieler in der Nähe, mit Sicht und derselben Fraktion; echte Spieler höchstens alle 90 s
++    Player* Mitspieler(Player* bot, uint32 jetzt)
++    {
++        std::list<Player*> nah;
++        Acore::AnyPlayerInObjectRangeCheck check(bot, 25.0f, true, true);
++        Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> such(bot, nah, check);
++        Cell::VisitObjects(bot, such, 25.0f);
++        std::vector<Player*> wahl;
++        for (Player* p : nah)
++        {
++            if (p == bot || !Spielbereit(p) || p->GetTeamId() != bot->GetTeamId() || bot->GetExactDist(p) < 4.0f ||
++                !bot->IsWithinLOSInMap(p))
++                continue;
++            if (IsRealPlayer(p))
++            {
++                auto it = g_schonzeit.find(p->GetGUID().GetCounter());
++                if (it != g_schonzeit.end() && jetzt < it->second)
++                    continue;
++            }
++            wahl.push_back(p);
++        }
++        return wahl.empty() ? nullptr : wahl[urand(0, uint32(wahl.size()) - 1)];
++    }
++
++    void Werfen(Player* bot, Player* auf, uint32 zauber)
++    {
++        bot->SetFacingToObject(auf);
++        bot->CastSpell(auf, zauber, true);
++    }
++
++    std::atomic<uint32> g_spiele{0};
++
++    void Spielen(Player* bot, FestArt const& art, uint32 jetzt)
++    {
++        if (!Spielbereit(bot) || bot->isMoving() || bot->IsMounted())
++            return;
++        switch (art.spiel)
++        {
++            case SPIEL_SCHNEEBALL:
++            case SPIEL_ROSEN:
++            case SPIEL_BLUMEN:
++            {
++                Player* auf = Mitspieler(bot, jetzt);
++                if (!auf)
++                    return;
++                if (IsRealPlayer(auf))
++                    g_schonzeit[auf->GetGUID().GetCounter()] = jetzt + 90;
++                SwLebensglut::Zaehle(art.spiel == SPIEL_SCHNEEBALL ? "fest_schneeball" : "fest_geschenk", 1, 0);
++                Werfen(bot, auf, art.spiel == SPIEL_SCHNEEBALL ? 21343 : art.spiel == SPIEL_ROSEN ? 27571 : 45417);
++                // Getroffene Bots werfen gern zurück
++                if (art.spiel == SPIEL_SCHNEEBALL && !IsRealPlayer(auf) && SwFest::Gilt(auf) && urand(0, 99) < 60)
++                    g_rueck.push_back({auf->GetGUID(), bot->GetGUID(), jetzt + urand(3, 7)});
++                break;
++            }
++            case SPIEL_FEUERWERK:
++            {
++                static uint32 const ZAUBER[] = {6668, 11540, 11541, 11542, 11543, 11544};
++                bot->CastSpell(bot, ZAUBER[urand(0, uint32(std::size(ZAUBER)) - 1)], true);
++                SwLebensglut::Zaehle("fest_feuerwerk", 1, 0);
++                break;
++            }
++            case SPIEL_KOSTUEM:
++            {
++                static uint32 const ZAUBER[] = {24708, 24709, 24710, 24711, 24712, 24713, 24723, 24735, 24736};
++                if (bot->IsInDisallowedMountForm() || bot->GetShapeshiftForm() != FORM_NONE)
++                    return;
++                for (uint32 const z : ZAUBER)
++                    if (bot->HasAura(z))
++                        return;
++                bot->CastSpell(bot, ZAUBER[urand(0, uint32(std::size(ZAUBER)) - 1)], true);
++                break;
++            }
++            case SPIEL_ESSEN: bot->HandleEmoteCommand(EMOTE_ONESHOT_EAT_NO_SHEATHE); break;
++            default: return;
++        }
++        ++g_spiele;
++    }
++
++    // Auch abseits der Festbesuche: steht ein echter Spieler in der Stadt, treibt ab und zu ein Bot in der Nähe das Festspiel
++    void StadtSpiel(uint32 jetzt)
++    {
++        for (auto it = g_rueck.begin(); it != g_rueck.end();)
++        {
++            if (jetzt < it->wann)
++            {
++                ++it;
++                continue;
++            }
++            Player* wer = ObjectAccessor::FindConnectedPlayer(it->wer);
++            Player* auf = ObjectAccessor::FindConnectedPlayer(it->auf);
++            if (Spielbereit(wer) && Spielbereit(auf) && wer->GetMap() == auf->GetMap() && !wer->isMoving() &&
++                !wer->IsMounted() && wer->IsWithinDistInMap(auf, 30.0f) && wer->IsWithinLOSInMap(auf))
++            {
++                Werfen(wer, auf, 21343);
++                SwLebensglut::Zaehle("fest_schneeball", 1, 0);
++                ++g_spiele;
++            }
++            it = g_rueck.erase(it);
++        }
++        std::shared_ptr<Lage const> const l = Stand();
++        uint32 const prozent = U("StadtSpielProzent", 15);
++        if (!l || l->feste.empty() || !prozent)
++            return;
++        FestArt const& art = *l->feste[urand(0, uint32(l->feste.size()) - 1)].art;
++        for (auto const& [id, s] : sWorldSessionMgr->GetAllSessions())
++        {
++            Player* p = s ? s->GetPlayer() : nullptr;
++            if (!p || !p->IsInWorld() || !IsRealPlayer(p) || !p->GetMap() || p->GetMap()->Instanceable() ||
++                !(SwStadtgespraech::InHauptstadt(p) || p->HasRestFlag(REST_FLAG_IN_CITY)) || urand(0, 99) >= prozent)
++                continue;
++            std::list<Player*> nah;
++            Acore::AnyPlayerInObjectRangeCheck check(p, 30.0f, true, true);
++            Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> such(p, nah, check);
++            Cell::VisitObjects(p, such, 30.0f);
++            std::vector<Player*> bots;
++            for (Player* x : nah)
++                if (x != p && !IsRealPlayer(x) && Spielbereit(x) && !x->isMoving() && !x->IsMounted() && SwFest::Gilt(x))
++                    if (PlayerbotAI* ai = GET_PLAYERBOT_AI(x); ai && !ai->HasGameClientMaster())
++                        bots.push_back(x);
++            if (!bots.empty())
++                Spielen(bots[urand(0, uint32(bots.size()) - 1)], art, jetzt);
++        }
++    }
++
++    void BesucheTakt(uint32 jetzt)
++    {
++        struct Auftritt
++        {
++            Player* bot;
++            bool geste;
++            FestArt const* ruf;
++            FestArt const* spiel;
++        };
++        std::vector<Auftritt> auftritte;
++        std::vector<std::pair<Player*, std::string>> vorbei;
++        uint32 const reise = U("ReiseMinuten", 60) * MINUTE, pauseVon = U("PauseStundenVon", 8),
++                     pauseBis = std::max(pauseVon, U("PauseStundenBis", 20));
++        {
++            std::lock_guard<std::mutex> lock(g_fMx);
++            for (auto it = g_besuch.begin(); it != g_besuch.end();)
++            {
++                Besuch& b = it->second;
++                Player* bot = ObjectAccessor::FindConnectedPlayer(b.guid);
++                PlayerbotAI* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
++                // ab dem Ende der Zeit 10 Minuten Nachlauf: der Bot beendet den Besuch sonst selbst in Start()
++                bool const ende = b.da ? jetzt > b.bis + 10 * MINUTE : jetzt > b.seit + reise;
++                if (!bot || !ai || ende)
++                {
++                    if (!b.da)
++                        ++g_aufgegeben;
++                    if (bot && Tanzt(bot))
++                        bot->SetUInt32Value(UNIT_NPC_EMOTESTATE, 0);
++                    g_wurfAb[it->first] = jetzt + (b.da ? urand(pauseVon, pauseBis) * HOUR : 2 * HOUR);
++                    if (bot && b.da && b.platz != SIZE_MAX)
++                        vorbei.push_back({bot, std::string("Du hast ") + b.art->auf + " in " + b.ort + " besucht."});
++                    it = g_besuch.erase(it);
++                    continue;
++                }
++                if (!b.da && ai->rpgInfo.GetStatus() == RPG_WANDER_NPC && bot->GetMapId() == b.ziel.map &&
++                    bot->GetExactDist2d(b.ziel.x, b.ziel.y) < 60.0f)
++                    ai->rpgInfo.ChangeToIdle();  // angekommen: Start() beginnt den Aufenthalt
++                if (bot->IsInCombat() && Tanzt(bot))
++                    bot->SetUInt32Value(UNIT_NPC_EMOTESTATE, 0);
++                if (b.da && bot->IsInWorld() && bot->IsAlive() && !bot->IsInCombat() && !bot->IsBeingTeleported())
++                {
++                    NewRpgStatus const st = ai->rpgInfo.GetStatus();
++                    if (st == RPG_WANDER_NPC && !b.wechselAb)
++                        b.wechselAb = jetzt + urand(40, 90);  // gerade bei einem neuen Ziel angekommen
++                    else if (st == RPG_WANDER_NPC && jetzt >= b.wechselAb)
++                        ai->rpgInfo.ChangeToIdle();  // Maps ruhen; Start() wählt den nächsten Teil des Besuchs
++                    bool const geste = jetzt >= b.gesteAb && !bot->isMoving() && !Tanzt(bot);
++                    bool const ruf = jetzt >= b.rufAb;
++                    if (geste)
++                        b.gesteAb = jetzt + urand(40, 120);
++                    if (ruf)
++                        b.rufAb = jetzt + urand(4, 10) * MINUTE;
++                    bool const spiel = jetzt >= b.spielAb;
++                    if (spiel)
++                        b.spielAb = jetzt + urand(30, 90);
++                    if (geste || ruf || spiel)
++                        auftritte.push_back({bot, geste && !spiel, ruf ? b.art : nullptr, spiel ? b.art : nullptr});
++                }
++                ++it;
++            }
++        }
++        static uint32 const GESTEN[] = {EMOTE_ONESHOT_CHEER_NO_SHEATHE, EMOTE_ONESHOT_LAUGH_NO_SHEATHE, EMOTE_ONESHOT_APPLAUD,
++                                        EMOTE_ONESHOT_WAVE_NO_SHEATHE, EMOTE_ONESHOT_TALK};
++        for (Auftritt const& a : auftritte)
++        {
++            if (a.geste)
++                a.bot->HandleEmoteCommand(GESTEN[urand(0, uint32(std::size(GESTEN)) - 1)]);
++            if (a.spiel)
++                Spielen(a.bot, *a.spiel, jetzt);
++            if (a.ruf && a.ruf->ruf[0] && Zuhoerer(a.bot))
++                SwStadtgespraech::Sagen(a.bot, a.ruf->ruf[urand(0, 3)]);
++        }
++        for (auto const& [bot, text] : vorbei)
++            SwLebensglut::Erinnern(bot, text, 3);
++    }
++
++    void Abschalten()
++    {
++        std::lock_guard<std::mutex> lock(g_fMx);
++        for (auto const& [guid, b] : g_besuch)
++            if (Player* bot = ObjectAccessor::FindConnectedPlayer(b.guid); bot && Tanzt(bot))
++                bot->SetUInt32Value(UNIT_NPC_EMOTESTATE, 0);
++        g_besuch.clear();
++        g_wurfAb.clear();
++        g_erzwungen.clear();
++        g_rueck.clear();
++        g_schonzeit.clear();
++        std::lock_guard<std::mutex> lock2(g_lMx);
++        g_lage.reset();
++        g_stand.clear();
++        g_gebautAm = 0;
++    }
++
++    void Takt()
++    {
++        uint32 const jetzt = Now();
++        if (jetzt >= g_naechsterSchalter)
++        {
++            g_naechsterSchalter = jetzt + MINUTE;
++            bool const an = !SwSchalter::Notbremse() && SwSchalter::StufeVon(SwFest::SCHALTER) != SwSchalter::Stufe::Aus;
++            if (an != g_aktiv.load())
++            {
++                LOG_INFO("playerbots", "[SW Fest] Schalter {} → {}", SwFest::SCHALTER, an ? "an" : "aus");
++                g_aktiv = an;
++                if (!an)
++                    Abschalten();
++            }
++            if (an)
++            {
++                GameEventMgr::ActiveEvents const& a = sGameEventMgr->GetActiveEventList();
++                if (!g_gebautAm || a != g_stand || jetzt > g_gebautAm + 6 * HOUR)
++                {
++                    g_stand = a;
++                    g_gebautAm = jetzt;
++                    LageBauen(jetzt);
++                }
++            }
++        }
++        if (!g_aktiv || jetzt < g_naechsterTakt)
++            return;
++        g_naechsterTakt = jetzt + 5;
++        BesucheTakt(jetzt);
++        StadtSpiel(jetzt);
++        if (jetzt >= g_naechsteStunde)
++        {
++            if (g_naechsteStunde)
++            {
++                size_t n;
++                {
++                    std::lock_guard<std::mutex> lock(g_fMx);
++                    n = g_besuch.size();
++                    for (auto it = g_wurfAb.begin(); it != g_wurfAb.end();)
++                        it = it->second < jetzt ? g_wurfAb.erase(it) : std::next(it);
++                }
++                LOG_INFO("playerbots",
++                         "[SW Fest] Stunde – {} Besuche begonnen, {} angekommen, {} aufgegeben, {} Questziele, {} Einladungen "
++                         "ohne Gutschein aufgegeben, {} Festspiele, jetzt {} unterwegs oder dort",
++                         g_besuche.exchange(0), g_ankunft.exchange(0), g_aufgegeben.exchange(0), g_questziele.exchange(0),
++                         g_bereinigt.exchange(0), g_spiele.exchange(0), n);
++            }
++            g_naechsteStunde = jetzt + HOUR;
++        }
++    }
++
++    class SwFestWorldScript : public WorldScript
++    {
++    public:
++        SwFestWorldScript() : WorldScript("SwFestWorldScript", {WORLDHOOK_ON_UPDATE}) {}
++
++        void OnUpdate(uint32 /*diff*/) override { Takt(); }
++    };
++
++    // Abgegebene Fest-Aufgaben der Bots für die Zeitungen (Map-Thread)
++    class SwFestPlayerScript : public PlayerScript
++    {
++    public:
++        SwFestPlayerScript() : PlayerScript("SwFestPlayerScript", {PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST}) {}
++
++        void OnPlayerCompleteQuest(Player* player, Quest const* quest) override
++        {
++            if (quest && Festquest(quest) && SwFest::Gilt(player) && !IsRealPlayer(player))
++                SwLebensglut::Chronik(player, "fest_quest", 0, nullptr, "erledigt eine Aufgabe zum Fest");
++        }
++    };
++}
++
++namespace SwFest
++{
++    bool Aktiv() { return g_aktiv.load(std::memory_order_relaxed); }
++
++    bool Gilt(Player const* bot) { return bot && Aktiv() && SwSchalter::Gilt(SCHALTER, bot); }
++
++    std::string Satz(Player* bot)
++    {
++        if (!Gilt(bot))
++            return std::string();
++        std::shared_ptr<Lage const> const l = Stand();
++        if (!l)
++            return std::string();
++        if (!l->feste.empty())
++        {
++            Laufend const& f = l->feste.front();
++            // Ende um Mitternacht gehört zum Vortag
++            std::string s = std::string(f.art->name) + " läuft, bis " + Tag(f.ende - 1, "zum") + " (" + f.art->was + ")";
++            Platz const *ort = nullptr, *fremd = nullptr;
++            for (Platz const& o : l->plaetze)
++                if (o.fest == 0)
++                {
++                    Platz const*& p = o.p.seiten & Seite(bot) ? ort : fremd;
++                    if (!p || o.leute.size() > p->leute.size())
++                        p = &o;
++                }
++            if (ort)
++                s += ", gefeiert wird in " + ort->name;
++            else if (fremd)
++                s += ", ist in " + fremd->name + ", für dich Feindesland";
++            return s;
++        }
++        if (l->bald && l->baldAb > Now())
++            return std::string(l->bald->name) + " beginnt " + Tag(l->baldAb, "am");
++        return std::string();
++    }
++
++    std::string Tun(Player* bot)
++    {
++        if (!bot || !Aktiv())
++            return std::string();
++        std::lock_guard<std::mutex> lock(g_fMx);
++        auto it = g_besuch.find(bot->GetGUID().GetCounter());
++        if (it == g_besuch.end())
++            return std::string();
++        Besuch const& b = it->second;
++        return std::string(b.da ? "besucht gerade " : "ist unterwegs, besucht ") + b.art->auf +
++               (b.ort.empty() ? "" : " in " + b.ort);
++    }
++
++    std::string Beginn(uint16 ereignis)
++    {
++        GameEventMgr::GameEventDataMap const& ev = sGameEventMgr->GetEventMap();
++        FestArt const* art = ereignis < ev.size() ? FestVon(ereignis, ev[ereignis]) : nullptr;
++        return art ? std::string(art->name) + " hat begonnen" : std::string();
++    }
++
++    std::vector<std::pair<uint8, std::string>> Gespraech(Player* a, size_t andere)
++    {
++        std::vector<std::pair<uint8, std::string>> z;
++        std::shared_ptr<Lage const> const l = Gilt(a) ? Stand() : nullptr;
++        if (!l)
++            return z;
++        uint8 const n = uint8(std::min<size_t>(andere, 3));
++        if (l->feste.empty())
++        {
++            if (!l->bald || l->baldAb <= Now())
++                return z;
++            std::string const name = l->bald->name, wann = Tag(l->baldAb, "am");
++            z.push_back({0, Eins({wann + " geht " + name + " los, wer ist dabei?",
++                                  "weiß wer, wann " + name + " anfängt?"})});
++            if (n)
++                z.push_back({1, Eins({wann + ", glaub ich", "freu mich schon drauf", "na endlich wieder was los"})});
++            return z;
++        }
++        Laufend const& fest = l->feste[urand(0, uint32(l->feste.size()) - 1)];
++        FestArt const& f = *fest.art;
++        uint32 const ende = fest.ende;
++        // Sachfrage mit echter Antwort: Wo wird gefeiert, wie lange noch?
++        std::vector<std::string> orte;
++        for (Platz const& o : l->plaetze)
++            if (l->feste[o.fest].art == &f && o.leute.size() >= 2 && (o.p.seiten & Seite(a)) &&
++                std::find(orte.begin(), orte.end(), o.name) == orte.end())
++                orte.push_back(o.name);
++        uint32 const thema = urand(0, 2);
++        if (thema == 0 && n && !orte.empty())
++        {
++            std::string const ort = Eins(orte);
++            z.push_back({0, Eins({std::string("wo ist denn grad was los wegen ") + f.name + "?",
++                                  std::string("wo muss ich hin für ") + f.name + "?"})});
++            z.push_back({1, Eins({"in " + ort, ort + ", da stehen die Leute rum", "geh nach " + ort})});
++            if (n > 1 && urand(0, 1))
++                z.push_back({2, Eins({"jo, da war ich auch schon", "aber beeil dich, geht nur bis " + Tag(ende - 1, "zum")})});
++            z.push_back({0, Eins({"danke!", "thx", "dann mal los"})});
++            return z;
++        }
++        if (thema == 1 && n)
++        {
++            z.push_back({0, std::string("wie lange geht ") + f.name + " noch?"});
++            z.push_back({1, "bis " + Tag(ende - 1, "zum")});
++            return z;
++        }
++        z.push_back({0, f.frage[urand(0, 2)]});
++        uint32 const erste = urand(0, 3);
++        for (uint8 i = 0; i < n && i < 1 + erste % 2; ++i)
++            z.push_back({uint8(i + 1), f.antwort[(erste + i) % 4]});
++        return z;
++    }
++
++    std::vector<std::pair<std::string, std::vector<std::string>>> Stube(Player* hoerer)
++    {
++        std::vector<std::pair<std::string, std::vector<std::string>>> r;
++        std::shared_ptr<Lage const> const l = Aktiv() && hoerer ? Stand() : nullptr;
++        if (!l)
++            return r;
++        for (Laufend const& fest : l->feste)
++        {
++            StubenArt const* s = Stubenart(fest.art);
++            if (!s)
++                continue;
++            for (size_t i = 0; i < std::size(s->auf); ++i)
++                if (s->auf[i] && s->antwort[i])
++                    r.push_back({s->auf[i], {s->antwort[i]}});
++            r.push_back({std::string("Wie lange geht ") + fest.art->name + " eigentlich noch?",
++                         {"Bis " + Tag(fest.ende - 1, "zum") + ", hat der Wirt gesagt."}});
++            std::vector<std::string> orte;
++            for (Platz const& o : l->plaetze)
++                if (l->feste[o.fest].art == fest.art && o.leute.size() >= 2 && (o.p.seiten & Seite(hoerer)))
++                    orte.push_back(o.name);
++            if (!orte.empty())
++                r.push_back({std::string("Wo wird denn hier gefeiert? Es ist doch ") + fest.art->name + "!",
++                             {"Geh nach " + Eins(orte) + ", da ist etwas los."}});
++        }
++        if (r.empty() && l->bald && l->baldAb > Now())
++            r.push_back({"Weiß jemand, wann das nächste Fest ist?",
++                         {std::string(l->bald->name) + ", " + Tag(l->baldAb, "am") + ". Ich freu mich schon."}});
++        return r;
++    }
++
++    std::string Trinkspruch()
++    {
++        std::shared_ptr<Lage const> const l = Aktiv() ? Stand() : nullptr;
++        if (!l || l->feste.empty())
++            return "";
++        StubenArt const* s = Stubenart(l->feste[urand(0, uint32(l->feste.size()) - 1)].art);
++        return s ? s->spruch : "";
++    }
++
++    void TanzEnde(Player* bot)
++    {
++        // nur der eigene Tanz: andere Emote-Zustände und fremde Tänze (ohne Besuch) bleiben
++        if (!Aktiv() || !Tanzt(bot))
++            return;
++        std::lock_guard<std::mutex> lock(g_fMx);
++        if (g_besuch.count(bot->GetGUID().GetCounter()))
++            bot->SetUInt32Value(UNIT_NPC_EMOTESTATE, 0);
++    }
++
++    bool Start(Player* bot, PlayerbotAI* botAI, NewRpgInfo& info)
++    {
++        if (!Aktiv() || !botAI || !Gilt(bot))
++            return false;
++        uint32 const guid = bot->GetGUID().GetCounter(), jetzt = Now();
++        bool const erinnert = SwVerbindlichkeitHaken::Aktiv(guid);  // ein gegebenes Wort geht vor
++        Besuch b;
++        bool laeuft = false, erzwungen = false;
++        size_t gesamt = 0;
++        std::unordered_map<size_t, uint32> belegt;
++        {
++            std::lock_guard<std::mutex> lock(g_fMx);
++            auto it = g_besuch.find(guid);
++            if (it != g_besuch.end())
++            {
++                laeuft = true;
++                b = it->second;
++            }
++            else
++            {
++                erzwungen = g_erzwungen.erase(guid) != 0;
++                auto w = g_wurfAb.find(guid);
++                if (erinnert || (!erzwungen && w != g_wurfAb.end() && jetzt < w->second))
++                    return false;
++                g_wurfAb[guid] = jetzt + urand(60, 120) * MINUTE;
++                gesamt = g_besuch.size();
++                for (auto const& [g, x] : g_besuch)
++                    if (x.platz != SIZE_MAX)
++                        ++belegt[x.platz];
++            }
++        }
++        if (Tanzt(bot))
++            bot->SetUInt32Value(UNIT_NPC_EMOTESTATE, 0);
++
++        std::shared_ptr<Lage const> const l = Stand();
++        auto fertig = [&](bool besucht)
++        {
++            {
++                std::lock_guard<std::mutex> lock(g_fMx);
++                g_besuch.erase(guid);
++                uint32 const von = U("PauseStundenVon", 8);
++                g_wurfAb[guid] = jetzt + (besucht ? urand(von, std::max(von, U("PauseStundenBis", 20))) * HOUR : 2 * HOUR);
++            }
++            if (besucht && b.platz != SIZE_MAX)
++                SwLebensglut::Erinnern(bot, std::string("Du hast ") + b.art->auf + " in " + b.ort + " besucht.", 3);
++            return false;
++        };
++        auto merken = [&]()
++        {
++            std::lock_guard<std::mutex> lock(g_fMx);
++            g_besuch[guid] = b;
++        };
++
++        if (laeuft)
++        {
++            bool const festVorbei = !l || l->feste.empty();
++            if (festVorbei || erinnert || (b.da && jetzt >= b.bis))
++                return fertig(b.da);
++            bool const nah = bot->GetMapId() == b.ziel.map && bot->GetExactDist2d(b.ziel.x, b.ziel.y) < 60.0f;
++            if (!nah)
++            {
++                // unterbrochen (Kampf, Tod, Händler weiter weg): wieder hin
++                Hingehen(info, b.ziel);
++                return true;
++            }
++            if (!b.da)
++            {
++                b.da = true;
++                b.seit = jetzt;
++                uint32 const von = U("MinutenVon", 12);
++                b.bis = jetzt + urand(von, std::max(von, U("MinutenBis", 30))) * MINUTE;
++                b.gesteAb = jetzt + urand(5, 30);
++                b.rufAb = jetzt + urand(20, 180);
++                b.spielAb = jetzt + urand(10, 60);
++                ++g_ankunft;
++                // Chronik: daraus berichten die Zeitungen (wer war wo feiern)
++                if (b.platz != SIZE_MAX)
++                    SwLebensglut::Chronik(bot, "fest_besuch", 0, nullptr, std::string("feiert ") + b.art->auf + " in " + b.ort);
++            }
++            // Annehmen und Abgeben macht SearchQuestGiverAndAcceptOrReward (80 yd) unterwegs; hier folgt der nächste Schritt
++            Punkt ziel;
++            uint32 quest = 0;
++            if (QuestZiel(bot, *l, b.versucht, 1200.0f, ziel, quest))
++            {
++                b.versucht.push_back(quest * 2 + (bot->GetQuestStatus(quest) == QUEST_STATUS_COMPLETE));
++                b.quest = quest;
++                if (bot->GetExactDist2d(ziel.x, ziel.y) > 20.0f)
++                {
++                    b.ziel = ziel;
++                    b.wechselAb = 0;
++                    merken();
++                    Hingehen(info, ziel);
++                    return true;
++                }
++            }
++            else if (b.quest && b.platz < l->plaetze.size())
++            {
++                // alles erledigt: zurück unter die Leute
++                b.quest = 0;
++                std::vector<Punkt> const& leute = l->plaetze[b.platz].leute;
++                b.ziel = leute[urand(0, uint32(leute.size()) - 1)];
++                b.wechselAb = 0;
++                merken();
++                Hingehen(info, b.ziel);
++                return true;
++            }
++            b.wechselAb = jetzt + urand(60, 150);
++            merken();
++            // abwechselnd umsehen und tanzen (Rast endet von selbst nach 30 s)
++            if (b.platz != SIZE_MAX && !bot->IsInCombat() && !bot->IsMounted() && urand(0, 99) < 45)
++            {
++                if (bot->isMoving())
++                    bot->StopMoving();
++                bot->SetStandState(UNIT_STAND_STATE_STAND);
++                info.ChangeToRest();
++                bot->SetUInt32Value(UNIT_NPC_EMOTESTATE, EMOTE_STATE_DANCE);
++                return true;
++            }
++            info.ChangeToWanderNpc();
++            return true;
++        }
++
++        Bereinigen(bot);
++        if (!l || l->feste.empty() || gesamt >= U("Gleichzeitig", 80))
++            return false;
++        if (!erzwungen && (bot->GetLevel() < U("MinStufe", 5) || uint32(Ortszeit(time_t(jetzt)).tm_hour) < U("AbStunde", 8)))
++            return false;
++        // schon auf einer Reise (Navi, Schiff): nicht umlenken
++        if (SwSchiff::Unterwegs(bot) || SwTrunksucht::Penner(bot) || bot->GetGroup())
++            return false;
++
++        float const maxWeg = float(U("MaxWeg", 6000));
++        b = Besuch();
++        b.guid = bot->GetGUID();
++        b.seit = jetzt;
++        b.art = l->feste.front().art;
++        if (QuestZiel(bot, *l, {}, maxWeg, b.ziel, b.quest) && (erzwungen || urand(0, 99) < U("QuestProzent", 60)))
++        {
++            ++g_questziele;
++            // liegt das Questziel an einem Festplatz, ist es zugleich ein Besuch
++            for (size_t i = 0; i < l->plaetze.size(); ++i)
++                if (l->plaetze[i].p.map == b.ziel.map && Abstand2d(l->plaetze[i].p, b.ziel) < 90.0f)
++                    b.platz = i;
++        }
++        else
++        {
++            b.quest = 0;
++            if (!erzwungen && urand(0, 99) >= U("Prozent", 30))
++                return false;
++            b.platz = PlatzWahl(bot, *l, belegt, maxWeg);
++            if (b.platz == SIZE_MAX)
++                return false;
++            std::vector<Punkt> const& leute = l->plaetze[b.platz].leute;
++            b.ziel = leute[urand(0, uint32(leute.size()) - 1)];
++        }
++        if (b.platz != SIZE_MAX)
++        {
++            b.art = l->feste[l->plaetze[b.platz].fest].art;
++            b.ort = l->plaetze[b.platz].name;
++        }
++        else
++            b.ort = PlayerbotAI::GetLocalizedAreaName(sAreaTableStore.LookupEntry(b.ziel.zone));
++        merken();
++        ++g_besuche;
++        LOG_DEBUG("playerbots", "[SW Fest] {} (Stufe {}) → {} in {}, Quest {}", bot->GetName(), bot->GetLevel(), b.art->name,
++                  b.ort, b.quest);
++        Hingehen(info, b.ziel);
++        return true;
++    }
++
++    bool QuestMachbar(Player* bot, Quest const* quest) { return Aktiv() && Machbar(quest) && Gilt(bot); }
++
++    bool QuestBehalten(Player* bot, Quest const* quest)
++    {
++        if (!QuestMachbar(bot, quest))
++            return false;
++        std::shared_ptr<Lage const> const l = Stand();
++        return l && l->quests.count(quest->GetQuestId());
++    }
++
++    bool GegenstandBehalten(Player* bot, ItemTemplate const* proto)
++    {
++        if (!Aktiv() || !bot || !proto || proto->Bonding != BIND_QUEST_ITEM || !bot->HasItemCount(proto->ItemId) || !Gilt(bot))
++            return false;
++        for (uint8 i = 0; i < MAX_QUEST_LOG_SIZE; ++i)
++            if (uint32 const id = bot->GetQuestSlotQuestId(i))
++                if (Quest const* q = sObjectMgr->GetQuestTemplate(id);
++                    q && q->GetSrcItemId() == proto->ItemId && q->RequiredItemId[0] == proto->ItemId && Machbar(q))
++                    return true;
++        return false;
++    }
++
++    bool AbgabeRuht(Player* bot, uint32 spawnId, bool objekt)
++    {
++        if (!Gilt(bot))
++            return false;
++        std::shared_ptr<Lage const> const l = Stand();
++        return l && (objekt ? l->ruhtObjekt : l->ruhtKreatur).count(spawnId);
++    }
++
++    bool Konsole(std::string const& args)
++    {
++        std::shared_ptr<Lage const> const l = Stand();
++        if (args.empty() || args == "status")
++        {
++            size_t unterwegs = 0, da = 0;
++            {
++                std::lock_guard<std::mutex> lock(g_fMx);
++                for (auto const& [g, b] : g_besuch)
++                    ++(b.da ? da : unterwegs);
++            }
++            LOG_INFO("playerbots", "[SW Fest] {} – {} unterwegs, {} am Festplatz", Aktiv() ? "aktiv" : "aus", unterwegs, da);
++            if (!l)
++                return true;
++            for (Laufend const& f : l->feste)
++                LOG_INFO("playerbots", "[SW Fest]   Ereignis {}: {}, bis {}", f.id, f.art->name, Tag(f.ende - 1, "zum"));
++            for (Platz const& o : l->plaetze)
++                LOG_INFO("playerbots", "[SW Fest]   Platz {} (Karte {}, {:.0f}, {:.0f}, {:.0f}): {} Leute, {}{}, Stufe {}", o.name,
++                         o.p.map, o.p.x, o.p.y, o.p.z, o.leute.size(), o.p.seiten & 1 ? "A" : "", o.p.seiten & 2 ? "H" : "",
++                         o.p.stufe);
++            for (auto const& [id, q] : l->quests)
++                LOG_INFO("playerbots", "[SW Fest]   Quest {}: {} Geber, {} Abgeber", id, q.geber.size(), q.nehmer.size());
++            return true;
++        }
++        bool const los = args.rfind("los ", 0) == 0;
++        std::string const name = los ? args.substr(4) : args;
++        Player* bot = ObjectAccessor::FindPlayerByName(name, false);
++        if (!bot)
++        {
++            LOG_INFO("playerbots", "[SW Fest] fest status | fest <Name> | fest los <Name> – {} nicht im Spiel", name);
++            return false;
++        }
++        if (los)
++        {
++            PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
++            if (!ai || !Gilt(bot) || ai->HasGameClientMaster())
++            {
++                LOG_INFO("playerbots", "[SW Fest] {}: Schalter gilt nicht oder kein freier Bot", bot->GetName());
++                return false;
++            }
++            {
++                std::lock_guard<std::mutex> lock(g_fMx);
++                g_erzwungen.insert(bot->GetGUID().GetCounter());
++            }
++            ai->rpgInfo.ChangeToIdle();
++        }
++        std::string const tun = Tun(bot);
++        LOG_INFO("playerbots", "[SW Fest] {}: gilt {}, {} – weiß: {}", bot->GetName(), Gilt(bot) ? "ja" : "nein",
++                 tun.empty() ? "kein Besuch" : tun, Satz(bot));
++        return true;
++    }
++
++    void AddScripts()
++    {
++        new SwFestWorldScript();
++        new SwFestPlayerScript();
++    }
++}
+diff --git a/src/Ai/World/Rpg/SwFest.h b/src/Ai/World/Rpg/SwFest.h
+new file mode 100644
+index 0000000..8924373
+--- /dev/null
++++ b/src/Ai/World/Rpg/SwFest.h
+@@ -0,0 +1,87 @@
++/*
++ * Silberwacht SW-902: Bots feiern laufende Feste (Schalter „feste-feiern“)
++ *
++ * Befund (01.01.2027, live): Kein Bot wusste, dass Winterhauch läuft, keiner gab eine Winterhauch-Quest ab
++ * (IsQuestWorthDoing lehnt Saison-Quests ab), und 712 Einladungen zum Jahrmarkt hingen im Questlog fest, weil die Bots
++ * den Gutschein sofort als „unnütz“ zerstörten. Dieses Blatt führt je Minute Buch über die laufenden Weltereignisse:
++ *   (a) Wissen: Satz() liefert „Winterhauch bis 1. Januar …“ für den [JETZT]-Block (SwJetzt), also für beide Chats, ohne
++ *       zusätzliche KI-Anfrage. Beginn() schreibt das Fest-Erlebnis im Seelenfaden auf Deutsch, nur für echte Feste.
++ *   (b) Reden: Gespraech() liefert einen Faden fürs Stadtgespräch (0105, Textbausteine, ohne KI).
++ *       Stube() und Trinkspruch() bringen das Fest ins Gasthaus: Wirtshauslärm (SwWirtshaus) und Tischgespräche
++ *       (SwGasthaus) drehen sich bei laufendem Fest zu einem guten Teil darum.
++ *       Besuche und Quests landen in der Chronik (fest_besuch, fest_quest), Schneebälle, Feuerwerk und Geschenke in der
++ *       Tagessumme (fest_schneeball, fest_feuerwerk, fest_geschenk): daraus berichten die Zeitungen.
++ *   (c) Feiern: Start() schickt untätige Bots zu einem Festplatz (Händler, Questgeber und Gäste des Ereignisses, nach
++ *       Fraktion und Stufe), dort wechseln sie zwischen Umherschauen und Tanz. Gesten, /s-Zeilen (nur mit
++ *       echten Zuhörern) und das Festspiel kommen aus dem Takt: Schneebälle an Winterhauch (mit Rückwurf), Feuerwerk auf
++ *       Jahrmarkt und Mondfest, Rosenblätter, Blumen, Kostüme – nur Spaßzauber ohne Schaden. In Städten spielen Bots
++ *       auch ohne Festbesuch, wenn ein echter Spieler in der Nähe steht.
++ *   (d) Quests: QuestMachbar() erlaubt Fest-Quests, die ein Bot wirklich schafft: hingehen, reden, abgeben. Nicht dabei:
++ *       Quests mit Sammel-, Kampf- oder Ereignis-Zielen (Fackelwerfen, Plätzchen backen, Eiersuche, Kinderwoche).
++ *       GegenstandBehalten() schützt mitgegebene Fest-Gegenstände, AbgabeRuht() blendet Abgeber aus, deren Fest ruht.
++ *
++ * Schalter (docs/schalter.md): aus = keine Pflege, alle Funktionen antworten wie vorher (ein Flag). beta = Bot-Anteil.
++ * an = alle Zufallsbots. Stellschrauben über sw_bot_einstellung „Lebensglut.Fest.*“ (ohne Neustart):
++ *   Prozent 30 · QuestProzent 60 · Gleichzeitig 80 · ProOrt 20 · MinStufe 5 · MaxWeg 6000 · MinutenVon 12 · MinutenBis 30
++ *   PauseStundenVon 8 · PauseStundenBis 20 · AbStunde 8 · ReiseMinuten 60
++ *   StadtSpielProzent 15 (je echter Spieler in der Stadt und 5 s)
++ * Konsole: „.playerbots rndbot fest status“, „fest <Name>“, „fest los <Name>“.
++ *
++ * Fäden: Takt und Gespraech im Welt-Thread (Maps ruhen dann), alles andere aus jedem Thread. Die Lage ist ein
++ * unveränderlicher Stand hinter shared_ptr; g_fMx schützt nur die Besuche, darunter wird nichts Fremdes aufgerufen.
++ */
++
++#ifndef SW_FEST_H
++#define SW_FEST_H
++
++#include "Define.h"
++
++#include <string>
++#include <utility>
++#include <vector>
++
++class Player;
++class PlayerbotAI;
++class Quest;
++struct ItemTemplate;
++struct NewRpgInfo;
++
++namespace SwFest
++{
++    constexpr char const* SCHALTER = "feste-feiern";
++
++    // Schalter nicht „aus“ (Flag, jeder Thread)
++    bool Aktiv();
++    bool Gilt(Player const* bot);
++
++    // (a) ein Satz für das Jetzt-Blatt, leer = kein Fest
++    std::string Satz(Player* bot);
++    // Tätigkeit während eines Besuchs („feiert auf dem Mondfest“), leer = kein Besuch
++    std::string Tun(Player* bot);
++    // Erlebnis beim Ereignisbeginn, leer = kein echtes Fest (Welt-Thread)
++    std::string Beginn(uint16 ereignis);
++
++    // (b) Faden fürs Stadtgespräch: Zeilen (Sprecher 0 = Eröffnung, 1 … = Antworten), leer = kein Fest (Welt-Thread)
++    std::vector<std::pair<uint8, std::string>> Gespraech(Player* a, size_t andere);
++
++    // Gesprächsstoff im Gasthaus: Eröffnung und mögliche Antworten, leer = nichts zu feiern (Welt-Thread)
++    std::vector<std::pair<std::string, std::vector<std::string>>> Stube(Player* hoerer);
++    std::string Trinkspruch();
++
++    // (c) RPG_IDLE (Map-Thread des Bots): true = Besuch beginnt oder läuft weiter
++    bool Start(Player* bot, PlayerbotAI* botAI, NewRpgInfo& info);
++    // Festtanz beenden, sobald die Rast vorbei ist (Map-Thread)
++    void TanzEnde(Player* bot);
++
++    // (d) Quests
++    bool QuestMachbar(Player* bot, Quest const* quest);
++    // beim Ausmisten des Questlogs behalten: machbar, und das Fest läuft
++    bool QuestBehalten(Player* bot, Quest const* quest);
++    bool GegenstandBehalten(Player* bot, ItemTemplate const* proto);
++    bool AbgabeRuht(Player* bot, uint32 spawnId, bool objekt);
++
++    bool Konsole(std::string const& args);
++    void AddScripts();
++}
++
++#endif
+diff --git a/src/Ai/World/Rpg/SwJetzt.cpp b/src/Ai/World/Rpg/SwJetzt.cpp
+index 34a6171..101b9ad 100644
+--- a/src/Ai/World/Rpg/SwJetzt.cpp
++++ b/src/Ai/World/Rpg/SwJetzt.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "SwJetzt.h"
+ 
++#include "SwFest.h"
+ #include "SwVerbindlichkeitHaken.h"
+ #include "SwBotAuction.h"
+ #include "SwLebensglut.h"
+@@ -96,6 +97,7 @@ namespace
+         std::string name;
+         uint32 zone = 0, area = 0;
+         std::string ort, tun, warum, heute, zusage, gruppe, glut;
++        std::string fest;  // SW-902: laufendes oder baldiges Fest (Schalter feste-feiern)
+         float laune = 0.0f;
+     };
+ 
+@@ -204,6 +206,14 @@ namespace
+             b.tun = was;  // Planschritte („geht zum Reitlehrer“) sagen mehr als der Lager-Status
+         else
+             b.tun = StatusWort(st);
++        // SW-902: Festbesuch sagt mehr als „ist unter Leuten“
++        if (st == RPG_GO_CAMP || st == RPG_WANDER_NPC || st == RPG_REST || st == RPG_IDLE)
++            if (std::string const fest = SwFest::Tun(bot); !fest.empty() && bot->IsAlive() && !bot->IsInCombat())
++            {
++                b.tun = fest;
++                warum.clear();
++            }
++        b.fest = SwFest::Satz(bot);
+         if (b.tun.empty())
+             warum.clear();
+         b.warum = warum;
+@@ -310,6 +320,11 @@ namespace
+             teile.push_back(" Zugesagt: " + Kurz(b.s.zusage, 70) + ".");
+         if (std::string const w = WortText(b); !w.empty())
+             teile.push_back(" Gesagt: " + w + ".");
++        if (!b.s.fest.empty())  // SW-902: bekommt eigenen Platz, damit es nichts anderes verdrängt
++        {
++            teile.push_back(" Fest: " + Kurz(b.s.fest, 190) + ".");
++            maxBytes = std::min<uint32>(600, maxBytes + uint32(teile.back().size()));
++        }
+         if (!b.s.gruppe.empty())
+             teile.push_back(" Gruppe: " + Kurz(b.s.gruppe, 50) + ".");
+         if (char const* l = LauneWort(b.s.laune); *l)
+diff --git a/src/Ai/World/Rpg/SwWirtshaus.cpp b/src/Ai/World/Rpg/SwWirtshaus.cpp
+index 2176383..1384c51 100644
+--- a/src/Ai/World/Rpg/SwWirtshaus.cpp
++++ b/src/Ai/World/Rpg/SwWirtshaus.cpp
+@@ -19,6 +19,7 @@
+ #include "Random.h"
+ #include "RandomPlayerbotMgr.h"
+ #include "ScriptMgr.h"
++#include "SwFest.h"
+ #include "SwSchalter.h"
+ #include "World.h"
+ 
+@@ -330,10 +331,16 @@ namespace
+             return;
+         }
+         bool const spaet = phase == SPAET;
+-        // Gewichte: Gespräch, Neuigkeit, Wirt, Trinkspruch, Witz, Würfel, Klage, Lied, Lallen
++        // SW-902: bei laufendem Fest dreht sich gut ein Drittel der Ereignisse darum
++        std::vector<Faden> feste;
++        for (auto& [auf, antworten] : SwFest::Stube(hoerer))
++            feste.push_back({auf, antworten});
++        std::string const festspruch = SwFest::Trinkspruch();
++        // Gewichte: Gespräch, Neuigkeit, Wirt, Trinkspruch, Witz, Würfel, Klage, Lied, Lallen, Fest
+         std::vector<Faden> const neu = Neuigkeiten(hoerer);
+-        uint32 const g[9] = {30, neu.empty() ? 0u : 18u, 12, spaet ? 16u : 10u, 10, 6,
+-                             SwLebensglut::LageVon(a) >= SwLebensglut::LAGE_PLEITE ? 10u : 0u, spaet ? 12u : 2u, spaet ? 14u : 3u};
++        uint32 const g[10] = {30, neu.empty() ? 0u : 18u, 12, spaet ? 16u : 10u, 10, 6,
++                             SwLebensglut::LageVon(a) >= SwLebensglut::LAGE_PLEITE ? 10u : 0u, spaet ? 12u : 2u, spaet ? 14u : 3u,
++                              feste.empty() ? 0u : festspruch.empty() ? 6u : 50u};
+         uint32 sum = 0;
+         for (uint32 x : g)
+             sum += x;
+@@ -345,14 +352,15 @@ namespace
+         {
+             case 0:
+             case 1:
++            case 9:
+             {
+-                Faden const& f = art == 0 ? Eins(Gespraeche()) : Eins(neu);
++                Faden const& f = art == 0 ? Eins(Gespraeche()) : art == 1 ? Eins(neu) : Eins(feste);
+                 Spaeter(a, 0, f.auf, EMOTE_ONESHOT_TALK);
+                 uint32 t = 0;
+                 std::vector<std::string> ant = f.antworten;
+                 std::shuffle(ant.begin(), ant.end(), std::mt19937(urand(0, 0xFFFFFF)));
+                 uint32 i = 0;
+-                for (Player* b : andere(urand(1, 3)))
++                for (Player* b : andere(std::min<uint32>(urand(1, 3), uint32(ant.size()))))
+                 {
+                     t += urand(4, 8);
+                     Spaeter(b, t, ant[i++ % ant.size()], urand(0, 2) ? EMOTE_ONESHOT_TALK : EMOTE_ONESHOT_LAUGH, rausch);
+@@ -366,7 +374,9 @@ namespace
+                 break;
+             case 3:
+             {
+-                Spaeter(a, 0, Ersetze(Eins(Trinksprueche()), "{stadt}", stadt.empty() ? "uns" : stadt), EMOTE_ONESHOT_CHEER, rausch);
++                Spaeter(a, 0, !festspruch.empty() && urand(0, 1) ? festspruch
++                                                                 : Ersetze(Eins(Trinksprueche()), "{stadt}", stadt.empty() ? "uns" : stadt),
++                        EMOTE_ONESHOT_CHEER, rausch);
+                 uint32 t = 2;
+                 for (Player* b : andere(urand(2, 4)))
+                     Spaeter(b, t += urand(1, 2), Eins(Chor()), EMOTE_ONESHOT_CHEER, rausch);
+diff --git a/src/Bot/RandomPlayerbotMgr.cpp b/src/Bot/RandomPlayerbotMgr.cpp
+index 383d2b4..444cb9f 100644
+--- a/src/Bot/RandomPlayerbotMgr.cpp
++++ b/src/Bot/RandomPlayerbotMgr.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "SwVerbindlichkeitHaken.h"
++#include "SwFest.h"
+ #include "SwJetzt.h"
+ #include "RandomPlayerbotMgr.h"
+ #include "SwTeleLog.h"
+@@ -3412,6 +3413,9 @@ bool RandomPlayerbotMgr::HandlePlayerbotConsoleCommand(ChatHandler* /*handler*/,
+     // SW-651 (Schalter echt-stimme): „jetzt status“ / „jetzt <Name> [sag <Text>]“ – Jetzt-Blatt und [JETZT]-Block ins Log
+     if (cmd.rfind("jetzt", 0) == 0)
+         return SwJetzt::Konsole(cmd.size() > 6 ? cmd.substr(6) : std::string());
++    // SW-902 (Schalter feste-feiern): „fest status“ / „fest <Name>“ / „fest los <Name>“
++    if (cmd.rfind("fest ", 0) == 0)
++        return SwFest::Konsole(cmd.substr(5));
+     // SW 0138 (SW-466): „seelenfaden <Name> [laune <n>|anlass <art>]“ / „seelenfaden status|takt“
+     if (cmd.rfind("seelenfaden ", 0) == 0)
+         return SwSeelenfaden::Konsole(cmd.substr(12));
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index 33e2ba7..f7c5c96 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -12,6 +12,7 @@
+ #include "SwGasthaus.h"
+ #include "SwTrunksucht.h"
+ #include "SwWirtshaus.h"
++#include "SwFest.h"
+ #include "SwJetzt.h"
+ #include "SwKriminalitaet.h"
+ #include "SwStadtgespraech.h"
+@@ -690,6 +691,7 @@ void AddPlayerbotsScripts()
+     SwGasthaus::AddScripts();           // SW 0147 (SW-549)
+     SwTrunksucht::AddScripts();          // SW-631 Trunksucht (Schalter trunksucht)
+     SwWirtshaus::AddScripts();           // SW-658 Wirtshauslärm (Schalter gasthaus-laut)
++    SwFest::AddScripts();                // SW-902 Feste feiern (Schalter feste-feiern)
+     SwJetzt::AddScripts();               // SW-651 Jetzt-Blatt (Schalter echt-stimme)
+     SwBotWaechter::AddScripts();  // SW 0101 (SW-404)
+     SwSchwerkraft::AddScripts();  // SW 0122 (SW-404)
