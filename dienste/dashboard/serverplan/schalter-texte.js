@@ -51,6 +51,20 @@ module.exports = {
     tickets: ['SW-611'],
     quelle: 'patches/pb/mod-playerbots/0153-sw-navi-gedaechtnis.patch',
   },
+  'feste-feiern': {
+    kurz: 'Bots kennen laufende Feste, reden darüber, feiern mit und machen Fest-Quests.',
+    was: 'Läuft ein Weltereignis wie Winterhauch oder der Dunkelmond-Jahrmarkt, steht es mit Ende und Ort im Jetzt-Blatt der Bots (beide Chats) '
+      + 'und kommt im Stadtgespräch vor, ohne zusätzliche KI-Anfragen. Freie Bots besuchen Festplätze ihrer Fraktion und Stufe (höchstens 80 zugleich, '
+      + '20 je Ort), schauen sich um, tanzen und treiben das passende Festspiel: Schneebälle, Feuerwerk, Blüten, Kostüme. Sie nehmen Fest-Quests an, '
+      + 'bei denen man hingeht, redet oder Mitgegebenes abliefert, und werfen den Gutschein vom Jahrmarkt nicht mehr weg. Nicht dabei: Sammel-, '
+      + 'Kampf- und Geschicklichkeits-Quests der Feste. Stellschrauben: Lebensglut.Fest.*.',
+    aus: 'Bots wissen nichts von laufenden Festen, besuchen sie nicht und lehnen Fest-Quests ab.',
+    beta: BETA_BOT,
+    an: 'Alle Zufallsbots feiern mit.',
+    teile: ['Welt', 'Bots', 'KI-Chat'],
+    tickets: ['SW-902'],
+    quelle: 'patches/pb/mod-playerbots/0175-sw-feste-feiern.patch',
+  },
   'rpg-erreichbar': {
     kurz: 'Bots wählen beim Umherziehen und bei Questgebern nur Ziele, zu denen ein Weg führt.',
     was: 'Bots wählten beim Umherziehen und bei Questgebern auch NPCs ohne Weg (z. B. eine Wache auf dem Dach in Dolanaar), liefen bis ans Ende '
